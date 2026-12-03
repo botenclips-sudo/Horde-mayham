@@ -110,6 +110,9 @@ export class Sfx {
   private nextStepTime = 0;
   private drone: { osc: OscillatorNode[]; gain: GainNode } | null = null;
   muted = false;
+  /** Bus levels from the Settings screen, 0..1 (1 = the original mix). */
+  private musicVol = 1;
+  private sfxVol = 1;
 
   constructor() {
     try {
@@ -136,10 +139,10 @@ export class Sfx {
       this.master.gain.value = this.muted ? 0 : 0.8;
       this.master.connect(comp);
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = 0.55;
+      this.sfxBus.gain.value = 0.55 * this.sfxVol;
       this.sfxBus.connect(this.master);
       this.musicBus = this.ctx.createGain();
-      this.musicBus.gain.value = 0.32;
+      this.musicBus.gain.value = 0.32 * this.musicVol;
       this.musicBus.connect(this.master);
       const len = this.ctx.sampleRate * 3;
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -176,6 +179,21 @@ export class Sfx {
     }
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.8, this.ctx.currentTime, 0.05);
     return this.muted;
+  }
+
+  /** Music and effects volume, 0..1 each. Safe to call before audio is unlocked. */
+  setVolumes(music: number, sfx: number) {
+    this.musicVol = music;
+    this.sfxVol = sfx;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.musicBus?.gain.setTargetAtTime(0.32 * music, t, 0.05);
+    this.sfxBus?.gain.setTargetAtTime(0.55 * sfx, t, 0.05);
+  }
+
+  /** Turns sound on or off (same saved flag as toggleMute). */
+  setMuted(m: boolean) {
+    if (m !== this.muted) this.toggleMute();
   }
 
   /** Silences everything while an ad plays, without touching the player's mute setting. */

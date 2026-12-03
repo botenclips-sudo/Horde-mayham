@@ -1,3 +1,5 @@
+import { settings } from './settings';
+
 // Keyboard + mouse on desktop, twin floating joysticks + buttons on touch screens.
 
 export interface Stick {
@@ -105,7 +107,8 @@ export class Input {
       return;
     }
     const stick: Stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
-    if (e.clientX < window.innerWidth / 2) {
+    // Move with the left thumb, aim with the right (swapped for left-handed players).
+    if (e.clientX < window.innerWidth / 2 !== settings.leftHanded) {
       if (!this.move) this.move = stick;
     } else if (!this.aim) this.aim = stick;
   }

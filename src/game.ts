@@ -10,6 +10,7 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec } from './input';
 import { tuneWeapon } from './upgrades';
+import { BUTTON_SCALE, settings } from './settings';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -954,7 +955,8 @@ export class Game {
   // ---------------------------------------------------------------- setup
 
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
+    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : 1.5);
     this.vignette = null;
     this.w = window.innerWidth;
     this.h = window.innerHeight;
@@ -1027,10 +1029,17 @@ export class Game {
     return { wave: 0, kills: 0, killsByKind: {}, killsByWeapon: {}, bosses: 0, elites: 0, bestCombo: 0, grenadeKills: 0, brains: 0, trainKills: 0, ventKills: 0, pinKills: 0, barrelKills: 0, laserKills: 0, turned: 0, shaken: 0, hitsTaken: 0, revives: 0, bestBurst: 0, flawlessWaves: 0, time: 0, teamRevives: 0, coop: false };
   }
 
+  /** Re-applies the graphics quality setting (also mid-run, from the pause menu). */
+  applyQuality() {
+    this.liteZombies = settings.quality === 'low';
+    this.lagT = 0;
+    this.resize();
+  }
+
   newRun() {
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
     this.drop = Game.emptyDrop();
-    this.liteZombies = false;
+    this.liteZombies = settings.quality === 'low';
     this.lagT = 0;
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
@@ -2321,13 +2330,18 @@ export class Game {
     const inp = this.input;
     const btns = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
     if (inp.touchMode && this.state === 'playing') {
-      const cy = clamp(this.h * 0.5, 150, this.h - 120);
       // Sized for thumbs: every button is at least 56px across, with clear gaps between them.
-      btns.push({ id: 'dash', x: this.w - 58, y: cy + 18, r: 36, label: 'DASH' });
-      btns.push({ id: 'nade', x: this.w - 142, y: cy + 34, r: 31, label: 'NADE' });
-      btns.push({ id: 'swap', x: this.w - 58, y: cy - 70, r: 30, label: 'SWAP' });
-      btns.push({ id: 'reload', x: this.w - 140, y: cy - 50, r: 29, label: 'R' });
-      if (this.kit.length) btns.push({ id: 'deploy', x: this.w - 218, y: cy + 52, r: 28, label: DEPLOYS[this.kit[0]].icon });
+      // Settings scale the cluster, and left-handed mode mirrors it onto the left edge.
+      const k = BUTTON_SCALE[settings.buttonSize];
+      // Keep the top button (swap) clear of the HUD rows in the top corners.
+      const cy = clamp(this.h * 0.5, 76 + 100 * k, this.h - 100 * k);
+      const add = (id: string, dx: number, dy: number, r: number, label: string) =>
+        btns.push({ id, x: settings.leftHanded ? dx * k : this.w - dx * k, y: cy + dy * k, r: r * k, label });
+      add('dash', 58, 18, 36, 'DASH');
+      add('nade', 142, 34, 31, 'NADE');
+      add('swap', 58, -70, 30, 'SWAP');
+      add('reload', 140, -50, 29, 'R');
+      if (this.kit.length) add('deploy', 218, 52, 28, DEPLOYS[this.kit[0]].icon);
     }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
@@ -5145,7 +5159,9 @@ export class Game {
     if (T.step < 0 || T.step >= TUTORIAL.length || this.state !== 'playing' || this.banner.t > 0 || this.drop.phase === 'heli') return;
     const ctx = this.ctx;
     const tip = TUTORIAL[T.step];
-    const text = this.input.touchMode ? tip.touch : tip.pc;
+    // Left-handed players move with the right thumb and aim with the left.
+    const swapHands = (t: string) => t.replace(/LEFT|RIGHT/g, (m) => (m === 'LEFT' ? 'RIGHT' : 'LEFT'));
+    const text = this.input.touchMode ? (settings.leftHanded ? swapHands(tip.touch) : tip.touch) : tip.pc;
     const y = Math.min(this.h * 0.3, 150);
     ctx.save();
     ctx.font = `600 15px ${MONO}`;
@@ -5902,6 +5918,7 @@ export class Game {
   }
 
   addShake(v: number) {
+    if (!settings.shake) return;
     this.trauma = Math.min(1, this.trauma + v);
   }
 
@@ -6483,7 +6500,7 @@ export class Game {
       // seconds, switch to lighter zombies for the rest of the run.
       this.frameAvg += (dt - this.frameAvg) * 0.05;
       this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2) this.liteZombies = true;
+      if (this.lagT > 2 && settings.quality === 'auto') this.liteZombies = true;
     }
     const p = this.p;
     const playing = this.state !== 'menu';
@@ -9444,9 +9461,9 @@ export class Game {
       ctx.fillText(`${w.ammo} / ${this.weaponMag(w)}`, this.w - 74, pad + 28);
     }
 
-    // Combo meter (left side, clear of the touch buttons)
+    // Combo meter (left side, clear of the touch buttons; right side when they are mirrored)
     if (this.combo >= 3) {
-      const cx = pad;
+      const cx = settings.leftHanded && this.input.touchMode ? this.w - pad - 160 : pad;
       const cy = Math.max(pad + 100, Math.min(this.h * 0.4, 170)) + this.allies.length * 24;
       const pop = 1 + Math.max(0, this.comboPop) * 2;
       ctx.textAlign = 'left';
@@ -9528,8 +9545,9 @@ export class Game {
         ctx.fillStyle = 'rgba(255,255,255,0.55)';
         ctx.font = `13px ${MONO}`;
         ctx.textAlign = 'center';
-        if (!inp.move) ctx.fillText('drag here to move', this.w * 0.22, this.h - 50);
-        if (!inp.aim) ctx.fillText('drag here to aim + shoot', this.w * 0.68, this.h - 50);
+        const lh = settings.leftHanded;
+        if (!inp.move) ctx.fillText('drag here to move', this.w * (lh ? 0.78 : 0.22), this.h - 50);
+        if (!inp.aim) ctx.fillText('drag here to aim + shoot', this.w * (lh ? 0.32 : 0.68), this.h - 50);
       }
     } else if (this.state === 'playing') {
       // Crosshair

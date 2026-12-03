@@ -5,6 +5,7 @@ import { Sfx } from './audio';
 import { Game, OpResult, RunSave, RunSummary, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
+import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { WEAPONS } from './data';
@@ -28,7 +29,7 @@ const input = new Input(canvas);
 input.touchMode = window.matchMedia('(pointer: coarse)').matches;
 const sfx = new Sfx();
 
-const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over'];
+const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings'];
 function show(id: string | null) {
   if (id === 'pause') syncSaveButton();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
@@ -1696,44 +1697,130 @@ try {
 } catch {
   /* storage blocked: keep the default */
 }
-function syncAimLabel() {
-  $('aimassist').textContent = game.aimAssist ? '🎯 Aim assist on' : '🎯 Aim assist off';
-}
-syncAimLabel();
-$('aimassist').addEventListener('click', () => {
-  game.aimAssist = !game.aimAssist;
+function setAimAssist(on: boolean) {
+  game.aimAssist = on;
   try {
-    localStorage.setItem('horde-aimassist', game.aimAssist ? '1' : '0');
+    localStorage.setItem('horde-aimassist', on ? '1' : '0');
   } catch {
     /* storage blocked */
   }
-  syncAimLabel();
-});
-// Enemy look: Blender bug swarm (default) or the classic painted zombies.
-function syncEnemyLabel() {
-  $('enemystyle').textContent = swarmOn() ? '🪲 Enemies: Swarm' : '🧟 Enemies: Classic';
 }
-syncEnemyLabel();
-$('enemystyle').addEventListener('click', () => {
-  setSwarm(!swarmOn());
-  syncEnemyLabel();
-});
-function syncSoundLabels() {
-  for (const id of ['sound', 'sound2']) $(id).textContent = sfx.muted ? '🔇 Sound off' : '🔊 Sound on';
+sfx.setVolumes(settings.music / 100, settings.sfx / 100);
+
+// ---------------------------------------------------------------- settings screen
+/** Screen the settings were opened from (title menu or pause), so Back returns there. */
+let settingsFrom = 'menu';
+function openSettings(from: string) {
+  settingsFrom = from;
+  renderSettings();
+  show('settings');
+  $('settings').scrollTop = 0;
 }
-for (const id of ['sound', 'sound2'])
-  $(id).addEventListener('click', () => {
-    sfx.unlock();
-    sfx.toggleMute();
-    syncSoundLabels();
+$('settings-btn').addEventListener('click', () => openSettings('menu'));
+$('settings2').addEventListener('click', () => openSettings('pause'));
+$('settings-back').addEventListener('click', () => show(settingsFrom));
+$('set-reset').addEventListener('click', () => {
+  setSetting('music', 100);
+  setSetting('sfx', 100);
+  setSetting('quality', 'auto');
+  setSetting('shake', true);
+  setSetting('buttonSize', 'normal');
+  setSetting('leftHanded', false);
+  sfx.setVolumes(1, 1);
+  sfx.setMuted(false);
+  setAimAssist(true);
+  setSwarm(true);
+  game.applyQuality();
+  renderSettings();
+});
+
+type Choice = { label: string; on: boolean; pick: () => void };
+function segRow(name: string, hint: string, choices: Choice[]) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div><div class="seg"></div>`;
+  const seg = row.querySelector('.seg')!;
+  for (const c of choices) {
+    const b = document.createElement('button');
+    b.textContent = c.label;
+    b.className = c.on ? 'on' : '';
+    b.setAttribute('aria-pressed', String(c.on));
+    b.addEventListener('click', () => {
+      c.pick();
+      renderSettings();
+    });
+    seg.appendChild(b);
+  }
+  return row;
+}
+function sliderRow(name: string, value: number, set: (v: number) => void, test: () => void) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<b class="set-val">${value}%</b></div><input type="range" class="set-range" min="0" max="100" step="5" aria-label="${name}" />`;
+  const r = row.querySelector<HTMLInputElement>('input')!;
+  const val = row.querySelector('.set-val')!;
+  const paint = () => r.style.setProperty('--fill', `${r.value}%`);
+  r.value = String(value);
+  paint();
+  r.addEventListener('input', () => {
+    val.textContent = `${r.value}%`;
+    paint();
+    set(Number(r.value));
   });
+  r.addEventListener('change', test);
+  return row;
+}
+function section(title: string, rows: HTMLElement[]) {
+  const s = document.createElement('section');
+  s.className = 'set-sec';
+  s.innerHTML = `<div class="t-label">// ${title}</div>`;
+  for (const r of rows) s.appendChild(r);
+  return s;
+}
+function renderSettings() {
+  const body = $('set-body');
+  body.innerHTML = '';
+  const onOff = (v: boolean, set: (v: boolean) => void): Choice[] => [
+    { label: 'On', on: v, pick: () => set(true) },
+    { label: 'Off', on: !v, pick: () => set(false) },
+  ];
+  const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
+  body.appendChild(
+    section('Sound', [
+      segRow('Sound', 'Everything on or off (M key)', onOff(!sfx.muted, (v) => (sfx.unlock(), sfx.setMuted(!v)))),
+      sliderRow('Music', settings.music, (v) => (setSetting('music', v), vol()), () => {}),
+      sliderRow('Effects', settings.sfx, (v) => (setSetting('sfx', v), vol()), () => (sfx.unlock(), sfx.play('shotgun'))),
+    ]),
+  );
+  const q = (v: Quality, label: string): Choice => ({ label, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
+  body.appendChild(
+    section('Graphics', [
+      segRow('Quality', settings.quality === 'auto' ? 'Drops detail if your phone lags' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
+      segRow('Enemies', 'Alien bugs or classic zombies', [
+        { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
+        { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
+      ]),
+      segRow('Screen shake', 'Camera kick on hits and blasts', onOff(settings.shake, (v) => setSetting('shake', v))),
+    ]),
+  );
+  const size = (v: ButtonSize, label: string): Choice => ({ label, on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
+  body.appendChild(
+    section('Controls', [
+      segRow('Aim assist', 'Bends touch aim toward zombies', onOff(game.aimAssist, setAimAssist)),
+      segRow('Button size', 'Dash, grenade, swap, reload', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
+      segRow('Hand', settings.leftHanded ? 'Move right, aim + buttons left' : 'Move left, aim + buttons right', [
+        { label: 'Right', on: !settings.leftHanded, pick: () => setSetting('leftHanded', false) },
+        { label: 'Left', on: settings.leftHanded, pick: () => setSetting('leftHanded', true) },
+      ]),
+    ]),
+  );
+}
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {
     sfx.toggleMute();
-    syncSoundLabels();
+    if (!$('settings').classList.contains('hidden')) renderSettings();
   }
 });
-syncSoundLabels();
 function syncClipLabel() {
   $('clips-toggle').textContent = clips.enabled ? '🎬 Clips on' : '🎬 Clips off';
 }
