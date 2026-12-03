@@ -95,6 +95,8 @@ for (const map of MAPS) {
             }
             if (waveT > FIGHT_S) for (const z of g.zombies) if (!z.dead) g.damageZombie(z, 1e7, 0, false, 0, true);
             g.update(1 / 60);
+            // Hot Drop rescue: take the first perk on offer and fight on.
+            if (g.state === 'paused') document.querySelector('#perk-cards .card')?.click();
             t += 1 / 60;
             waveT += 1 / 60;
             for (const z of g.zombies) if (!Number.isFinite(z.x) || !Number.isFinite(z.y) || !Number.isFinite(z.hp)) out.nan = true;

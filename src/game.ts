@@ -12,6 +12,7 @@ import { Input, STICK_RADIUS, stickVec } from './input';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmWalk, SWARM_WALK } from './swarmArt';
+import { drawChopper, drawChopperShadow } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
@@ -521,7 +522,48 @@ export interface Hooks {
   onReviveOffer?: () => void;
   /** Story mode: an op was won or lost. */
   onOpEnd?: (r: OpResult) => void;
+  /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
+  onRescue?: () => void;
 }
+
+/** Hot Drop: the civilian fleeing the horde when your chopper arrives. */
+interface Survivor {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hp: number;
+  state: 'run' | 'safe' | 'dead';
+  /** Seconds left sprawled on the floor after a stumble, and time until the next one. */
+  trip: number;
+  tripT: number;
+  help: number;
+}
+
+/** Hot Drop: the chopper insertion that opens a solo survival run. */
+interface HotDrop {
+  phase: 'off' | 'heli' | 'live';
+  t: number;
+  dur: number;
+  survivor: Survivor | null;
+  /** Your real loadout, handed back when wave 1 ends. */
+  borrowed: { weapons: OwnedWeapon[]; wi: number } | null;
+  /** Countdown from the rescue to the perk pick. */
+  perkT: number;
+  /** Seconds since touchdown (the chopper peels away). */
+  out: number;
+  /** The chopper coming back to winch the rescued survivor out. */
+  lift: { x: number; y: number; t: number } | null;
+}
+
+const SURVIVOR_HP = 60;
+const SURVIVOR_SPEED = 100;
+/** Approach heading of the insertion chopper, and its scale (it hangs above the action). */
+const HELI_DIR = 0.42;
+const HELI_SCALE = 1.3;
+/** How far up-screen the chopper's door hangs above the drop point (its altitude, faked top-down). */
+const ROPE = 120;
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
@@ -709,6 +751,7 @@ export class Game {
   aimAssist = true;
   /** First-run coach tips: which step is showing (-1 = off) and progress toward finishing it. */
   private tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
+  private drop: HotDrop = Game.emptyDrop();
   private fireCd = 0;
   private spin = 0;
   private dashT = 0;
@@ -951,6 +994,7 @@ export class Game {
 
   newRun() {
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
+    this.drop = Game.emptyDrop();
     this.liteZombies = false;
     this.lagT = 0;
     // Permanent training from the base screen.
@@ -1096,6 +1140,8 @@ export class Game {
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
     const miniBoss = !boss && this.wave % 10 === 5;
     this.toSpawn = 10 + this.wave * 5;
+    // The first waves come thick and fast: action within seconds of tapping Start, not a slow trickle.
+    if (this.earlyRush()) this.toSpawn = [0, 24, 24, 28][this.wave];
     if (boss) this.toSpawn = Math.round(this.toSpawn * (this.mode === 'bossrush' ? 0.3 : 0.5));
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
     if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : 0.7));
@@ -1115,7 +1161,9 @@ export class Game {
       this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60), { mini: true });
     }
     this.hideMimics();
-    this.waveIntro(kind, miniBoss);
+    // Solo survival runs open with the Hot Drop; its banner shows on touchdown.
+    if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
+    else this.waveIntro(kind, miniBoss);
     if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0 });
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
@@ -1162,7 +1210,7 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
-    this.spawnT = 1.2;
+    this.spawnT = this.earlyRush() ? 0.3 : 1.2;
     this.quietT = 0;
     this.mortars = [];
     this.spikes = [];
@@ -1204,6 +1252,476 @@ export class Game {
   /** First wave a kind spawns on this map. */
   private kindStart(k: ZombieKind, normal: number) {
     return this.map.natives?.[k] ?? normal;
+  }
+
+  // ---------------------------------------------------------------- hot drop
+
+  static emptyDrop(): HotDrop {
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, out: 9, lift: null };
+  }
+
+  /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
+  private hotDropOn() {
+    return !this.net && !this.op && this.mode !== 'bossrush';
+  }
+
+  /** Waves 1 to 3 of a survival run: more zombies, arriving faster, so there is no dead air at the start. */
+  private earlyRush() {
+    return !this.op && this.mode !== 'bossrush' && this.wave >= 1 && this.wave <= 3;
+  }
+
+  /** The survivor still needs you, or the rescue perk pick is about to open: the wave can't end yet. */
+  private dropBusy() {
+    return this.drop.survivor?.state === 'run' || this.drop.perkT > 0;
+  }
+
+  /** Everyone the horde chases: the players, plus a fleeing survivor. */
+  private huntTargets() {
+    const ts = this.targets();
+    const s = this.drop.survivor;
+    if (s && s.state === 'run') ts.push(s);
+    return ts;
+  }
+
+  private startHotDrop() {
+    const D = (this.drop = Game.emptyDrop());
+    D.phase = 'heli';
+    // The full fly-in for the first few runs; after that a quick drop that gets out of the way.
+    D.dur = meta.data.totals.runs >= 3 ? 1.2 : 3.6;
+    // A loaner for wave 1: start the run feeling powerful.
+    const mg = WEAPONS.find((w) => w.id === 'minigun');
+    if (mg) {
+      D.borrowed = { weapons: this.weapons, wi: this.wi };
+      const w = this.makeWeapon({ ...mg, name: 'Borrowed Minigun', spinup: 0.3, moveSlow: 0.85 });
+      w.ammo = this.weaponMag(w);
+      this.weapons = [w];
+      this.wi = 0;
+    }
+    this.placeSurvivor();
+    const f = this.heliCam();
+    this.cam = { x: f.x, y: f.y };
+  }
+
+  /** Puts a survivor 500ish units out with a pack of the horde on their heels, on a clear path to you. */
+  private placeSurvivor() {
+    const p = this.p;
+    this.buildFlow();
+    const m = BORDER + 70;
+    const open = (x: number, y: number) =>
+      x > m && y > m && x < WORLD_W - m && y < WORLD_H - m && !this.pointInWall(x, y) && !this.pointInWall(x + 18, y) && !this.pointInWall(x - 18, y) && !this.pointInWall(x, y + 18) && !this.pointInWall(x, y - 18);
+    let spot: { x: number; y: number; a: number } | null = null;
+    for (let i = 0; i < 120 && !spot; i++) {
+      const a = rand(0, Math.PI * 2);
+      const d = rand(460, 580) - i * 2;
+      const x = p.x + Math.cos(a) * d;
+      const y = p.y + Math.sin(a) * d;
+      if (!open(x, y) || !open(x + Math.cos(a) * 150, y + Math.sin(a) * 150)) continue;
+      const f = this.flow[Math.floor(y / CELL) * FLOW_W + Math.floor(x / CELL)];
+      // A clear run to you, not a maze around cover.
+      if (f < 0 || f * CELL > d * 1.4) continue;
+      spot = { x, y, a };
+    }
+    if (!spot) return;
+    const { x, y, a } = spot;
+    this.drop.survivor = { x, y, vx: 0, vy: 0, angle: a + Math.PI, hp: SURVIVOR_HP, state: 'run', trip: 0, tripT: rand(1.6, 2.2), help: 0 };
+    // The pack: walkers right behind, two runners further back that close the gap.
+    for (let i = 0; i < 8; i++) {
+      const runner = i < 2;
+      const back = runner ? rand(200, 240) : rand(55, 150);
+      const side = rand(-60, 60);
+      let zx = x + Math.cos(a) * back - Math.sin(a) * side;
+      let zy = y + Math.sin(a) * back + Math.cos(a) * side;
+      if (!open(zx, zy)) {
+        zx = x + Math.cos(a) * (60 + i * 8);
+        zy = y + Math.sin(a) * (60 + i * 8);
+      }
+      this.spawnZombie(runner ? 'runner' : 'walker', zx, zy);
+    }
+  }
+
+  /** The cinematic part: the chopper flies in and you fast-rope down while the chase plays out. Any touch skips. */
+  private updateHeli(dt: number) {
+    const D = this.drop;
+    D.t += dt;
+    const inp = this.input;
+    if (D.t > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size)) D.t = D.dur;
+    this.updateZombies(dt);
+    this.updateSurvivor(dt);
+    this.updateEffects(dt, dt);
+    if (D.t >= D.dur) this.landDrop();
+  }
+
+  private landDrop() {
+    const D = this.drop;
+    const p = this.p;
+    D.phase = 'live';
+    D.out = 0;
+    this.invT = Math.max(this.invT, 1);
+    this.addShake(0.45);
+    this.buzz([30, 30, 60]);
+    this.sfx.play('slam');
+    this.ring({ x: p.x, y: p.y, r: 10, max: 150, life: 0.4, color: 'rgba(255,230,160,' });
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      this.spawnParticle(p.x, p.y, Math.cos(a) * rand(160, 260), Math.sin(a) * rand(160, 260), rand(0.3, 0.6), rand(4, 8), '#8a7f6a', 4, false, false, 6);
+    }
+    // Touchdown shoves back anything already on the drop zone.
+    for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 150) this.damageZombie(z, 40, Math.atan2(z.y - p.y, z.x - p.x), false, 420);
+    this.showBanner('HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
+    this.sfx.play('wave');
+    if (D.borrowed) this.toast('🔫 Borrowed Minigun: wave 1 only');
+  }
+
+  /** After touchdown: the chase, the rescue and its perk pick, and the choppers coming and going. */
+  private updateDrop(dt: number) {
+    const D = this.drop;
+    if (D.phase === 'off') return;
+    D.out += dt;
+    if (D.lift) D.lift.t += dt;
+    this.updateSurvivor(dt);
+    // Never let a survivor wedged somewhere hold the wave open: once the horde is gone (or after
+    // 40s) the chopper swings by and picks them up wherever they are.
+    const s = D.survivor;
+    if (s && s.state === 'run' && (D.out > 40 || (this.toSpawn <= 0 && !this.zombies.some((z) => !z.dead && !z.lurk)))) this.rescueSurvivor();
+    if (D.perkT > 0) {
+      D.perkT -= dt;
+      if (D.perkT <= 0 && this.hooks.onRescue) {
+        this.state = 'paused';
+        this.input.reset();
+        this.hooks.onRescue();
+      }
+    }
+  }
+
+  private updateSurvivor(dt: number) {
+    const s = this.drop.survivor;
+    if (!s || s.state !== 'run') return;
+    const p = this.p;
+    if (s.help > 0) s.help -= dt;
+    const dx = p.x - s.x;
+    const dy = p.y - s.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (this.drop.phase === 'live' && !this.down && d < 70) {
+      this.rescueSurvivor();
+      return;
+    }
+    if (s.trip > 0) {
+      s.trip -= dt;
+      return;
+    }
+    s.tripT -= dt;
+    if (s.tripT <= 0) {
+      // Panic: a stumble now and then lets the horde catch up.
+      s.trip = 0.5;
+      s.tripT = rand(1.8, 2.8);
+      return;
+    }
+    // Run for you around cover.
+    const dir = d > 60 ? this.flowDir(s.x, s.y) : null;
+    const ux = dir ? dir.x : dx / d;
+    const uy = dir ? dir.y : dy / d;
+    s.vx = ux * SURVIVOR_SPEED;
+    s.vy = uy * SURVIVOR_SPEED;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    this.collideWalls(s, 12);
+    s.angle = Math.atan2(uy, ux);
+  }
+
+  private hurtSurvivor(amount: number, from: { x: number; y: number } | null) {
+    const s = this.drop.survivor;
+    if (!s || s.state !== 'run' || amount <= 0) return;
+    s.hp -= amount;
+    this.spawnBlood(s.x, s.y, from ? Math.atan2(s.y - from.y, s.x - from.x) : rand(0, Math.PI * 2), '#a0201a', 0.6);
+    if (s.help <= 0) {
+      this.addText(s.x, s.y - 30, 'HELP!', '#ff8a2b', 16);
+      s.help = 1.4;
+    }
+    if (s.hp > 0) return;
+    s.state = 'dead';
+    for (let i = 0; i < 14; i++) this.spawnBlood(s.x, s.y, rand(0, Math.PI * 2), '#a0201a', 1);
+    this.showShout('SURVIVOR LOST', '#e0483e');
+    this.sfx.play('death');
+  }
+
+  private rescueSurvivor() {
+    const D = this.drop;
+    const s = D.survivor!;
+    s.state = 'safe';
+    D.lift = { x: s.x, y: s.y, t: 0 };
+    D.perkT = 0.7;
+    this.invT = Math.max(this.invT, 1.5);
+    this.showShout('SURVIVOR RESCUED!', '#5dff7a');
+    this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
+    this.flash = { t: 0.3, color: '#5dff7a', max: 0.25 };
+    this.sfx.play('levelup');
+    this.buzz([40, 50, 40]);
+    this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
+    this.hooks.onHighlight?.('Survivor rescued');
+  }
+
+  /** Hands your own guns back once the loaner's wave is over (or the run ends). */
+  private returnBorrowed() {
+    const B = this.drop.borrowed;
+    if (!B) return;
+    this.drop.borrowed = null;
+    this.weapons = B.weapons;
+    this.wi = Math.min(B.wi, this.weapons.length - 1);
+    for (const w of this.weapons) w.ammo = this.weaponMag(w);
+  }
+
+  /** During the fly-in: open on the chase, then pan to the drop zone. */
+  private heliCam() {
+    const D = this.drop;
+    const p = this.p;
+    const s = D.survivor;
+    if (!s || D.dur < 2) return { x: p.x, y: p.y };
+    const k = D.t / D.dur;
+    const w = k < 0.3 ? 0.85 : 0.85 * Math.max(0, 1 - (k - 0.3) / 0.4);
+    return { x: p.x + (s.x - p.x) * w, y: p.y + (s.y - p.y) * w };
+  }
+
+  /** Pulled-back camera during the fly-in, easing in to the normal view by touchdown. */
+  private dropZoom() {
+    const D = this.drop;
+    if (D.phase !== 'heli') return 1;
+    const k = clamp(D.t / D.dur, 0, 1);
+    const e = k * k * (3 - 2 * k);
+    return 0.62 + 0.38 * e;
+  }
+
+  /** Every chopper on screen: the insertion (flying in, hovering, peeling away) and the extraction. */
+  private dropChoppers(): { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] {
+    const D = this.drop;
+    if (D.phase === 'off') return [];
+    const out: { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] = [];
+    const dx = Math.cos(HELI_DIR);
+    const dy = Math.sin(HELI_DIR);
+    // Hover so the side door sits ROPE units up-screen of the rope's foot: top-down, height reads as "further up".
+    const door = { x: -7 * HELI_SCALE, y: 20 * HELI_SCALE };
+    const hover = (x: number, y: number) => ({ x: x - (door.x * dx - door.y * dy), y: y - ROPE - (door.x * dy + door.y * dx) });
+    const ease = (k: number) => 1 - (1 - k) * (1 - k);
+    const p = this.p;
+    if (D.phase === 'heli') {
+      const k = clamp(D.t / D.dur, 0, 1);
+      const a = ease(Math.min(1, k / 0.45));
+      const h = hover(p.x, p.y);
+      out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.rappelHeight() } : null });
+    } else if (D.out < 2.4) {
+      const e = D.out / 2.4;
+      const h = hover(p.x, p.y);
+      out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+    }
+    const L = D.lift;
+    if (L && L.t < 2.8) {
+      const h = hover(L.x, L.y);
+      if (L.t < 0.9) {
+        const a = ease(L.t / 0.9);
+        out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: null });
+      } else if (L.t < 1.7) out.push({ x: h.x, y: h.y, scale: HELI_SCALE, alpha: 1, door: 1, rope: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
+      else {
+        const e = (L.t - 1.7) / 1.1;
+        out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+      }
+    }
+    return out;
+  }
+
+  private drawDropShadows() {
+    for (const c of this.dropChoppers()) drawChopperShadow(this.ctx, c.x, c.y, HELI_DIR, 0.5 + (c.scale - HELI_SCALE), c.alpha);
+  }
+
+  private drawDropChoppers() {
+    const ctx = this.ctx;
+    for (const c of this.dropChoppers()) {
+      if (c.rope) {
+        const dx = Math.cos(HELI_DIR);
+        const dy = Math.sin(HELI_DIR);
+        const ox = c.x + (-7 * dx - 20 * dy) * c.scale;
+        const oy = c.y + (-7 * dy + 20 * dx) * c.scale;
+        ctx.strokeStyle = 'rgba(30,28,24,0.9)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.quadraticCurveTo((ox + c.rope.x) / 2 + Math.sin(this.clock * 7) * 6, (oy + c.rope.y) / 2, c.rope.x, c.rope.y);
+        ctx.stroke();
+      }
+      drawChopper(ctx, c.x, c.y, HELI_DIR, c.scale, this.clock, c.door, c.alpha);
+    }
+  }
+
+  /** 0..1 up the rope while you fast-rope down (1 = still in the door). */
+  private rappelHeight() {
+    const k = clamp(this.drop.t / this.drop.dur, 0, 1);
+    return k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
+  }
+
+  /** You, sliding down the rope: drawn higher up and bigger (closer to the camera) until your boots hit the floor. */
+  private drawRappel() {
+    const D = this.drop;
+    if (D.t / D.dur < 0.45) return;
+    const a = this.rappelHeight();
+    const p = this.p;
+    const ctx = this.ctx;
+    // Your shadow waits on the floor.
+    ctx.fillStyle = `rgba(0,0,0,${0.45 - a * 0.25})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x + 3, p.y + 5, 16 - a * 6, 14 - a * 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(p.x, p.y - ROPE * a);
+    ctx.scale(1 + 0.8 * a, 1 + 0.8 * a);
+    ctx.translate(-p.x, -p.y);
+    this.drawPlayer();
+    ctx.restore();
+  }
+
+  private drawSurvivor() {
+    const D = this.drop;
+    const s = D.survivor;
+    if (!s) return;
+    const ctx = this.ctx;
+    const tint = '#ff8a2b';
+    if (s.state === 'dead') {
+      const flat = playerFrame('down', tint);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.fillStyle = 'rgba(90,20,14,0.8)';
+      ctx.beginPath();
+      ctx.ellipse(-2, 3, 30, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (flat) ctx.drawImage(flat, -(DOWN_UNITS * 0.31), -(DOWN_UNITS * 0.31), DOWN_UNITS * 0.62, DOWN_UNITS * 0.62);
+      ctx.restore();
+      return;
+    }
+    // Rescued: hauled up into the chopper while it hovers.
+    let lift = 0;
+    if (s.state === 'safe') {
+      lift = D.lift ? clamp((D.lift.t - 0.9) / 0.8, 0, 1) : 1;
+      if (lift >= 1) return;
+    }
+    let st = this.strides.get(-50);
+    if (!st) this.strides.set(-50, (st = { x: s.x, y: s.y, d: 0, moving: 0 }));
+    const step = Math.hypot(s.x - st.x, s.y - st.y);
+    if (step < 40) st.d += step * 1.3;
+    st.moving = step > 0.3 ? 0.25 : Math.max(0, st.moving - 1 / 60);
+    st.x = s.x;
+    st.y = s.y;
+    const lower = playerFrame(st.moving > 0 ? walkFrame(st.d) : 'idle_under', tint);
+    const upper = playerFrame('idle_over', tint);
+    ctx.save();
+    ctx.translate(s.x, s.y - ROPE * lift);
+    if (lift) {
+      ctx.globalAlpha = 1 - lift;
+      ctx.scale(1 + lift * 0.7, 1 + lift * 0.7);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.beginPath();
+    ctx.ellipse(3, 5, 15, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Sprawled after a stumble: tipped over and smaller.
+    ctx.rotate(s.angle + (s.trip > 0 ? 0.9 : 0));
+    const sz = CELL_UNITS * (s.trip > 0 ? 0.85 : 0.92);
+    if (lower) ctx.drawImage(lower, -sz / 2, -sz / 2, sz, sz);
+    if (upper) ctx.drawImage(upper, -sz / 2, -sz / 2, sz, sz);
+    if (!lower) {
+      ctx.fillStyle = tint;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 12, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#c9a27e';
+      ctx.beginPath();
+      ctx.arc(1, 0, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** Cinematic letterbox and captions while the chopper flies in. */
+  private drawDropOverlay() {
+    const ctx = this.ctx;
+    const D = this.drop;
+    const k = clamp(D.t / D.dur, 0, 1);
+    const bar = Math.round(this.h * 0.11 * Math.min(1, (1 - k) * 6, D.t * 6));
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, this.w, bar);
+    ctx.fillRect(0, this.h - bar, this.w, bar);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `600 14px ${MONO}`;
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillText(D.dur > 2 ? 'HOT DROP // INSERTION' : 'HOT DROP', 18, bar / 2 || 20);
+    if (D.survivor && k < 0.55) {
+      ctx.textAlign = 'center';
+      ctx.font = `600 15px ${MONO}`;
+      ctx.fillStyle = '#ff8a2b';
+      ctx.fillText('SURVIVOR SPOTTED · HORDE ON THEIR HEELS', this.w / 2, this.h - bar / 2 - (bar ? 0 : 24));
+    }
+    if (D.dur > 2) {
+      ctx.textAlign = 'right';
+      ctx.font = `13px ${MONO}`;
+      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(this.clock * 5);
+      ctx.fillStyle = '#f2f2e8';
+      ctx.fillText('TAP TO SKIP ▸', this.w - 18, bar / 2 || 20);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  /** While the survivor runs: their health over their head, or an arrow at the screen edge pointing to them. */
+  private drawSurvivorMarker() {
+    const s = this.drop.survivor;
+    if (!s || s.state !== 'run' || this.state !== 'playing') return;
+    const ctx = this.ctx;
+    const sp = this.toScreen(s.x, s.y);
+    const pad = 44;
+    const onScreen = sp.x > pad && sp.y > pad && sp.x < this.w - pad && sp.y < this.h - pad;
+    const frac = clamp(s.hp / SURVIVOR_HP, 0, 1);
+    ctx.save();
+    if (onScreen) {
+      const w = 44;
+      // Above the floating HELP! shouts.
+      const y = sp.y - 58 * this.zoom - 8;
+      ctx.fillStyle = HUD_PLATE;
+      ctx.fillRect(sp.x - w / 2 - 2, y - 2, w + 4, 8);
+      ctx.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e';
+      ctx.fillRect(sp.x - w / 2, y, w * frac, 4);
+      ctx.font = `600 11px ${MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = '#ff8a2b';
+      ctx.fillText('SURVIVOR', sp.x, y - 3);
+    } else {
+      // Arrow pinned to the screen edge, pointing the way.
+      const cx = this.w / 2;
+      const cy = this.h / 2;
+      const a = Math.atan2(sp.y - cy, sp.x - cx);
+      const t = Math.min((this.w / 2 - pad) / Math.abs(Math.cos(a) || 1e-6), (this.h / 2 - pad) / Math.abs(Math.sin(a) || 1e-6));
+      const x = cx + Math.cos(a) * t;
+      const y = cy + Math.sin(a) * t;
+      const pulse = 1 + 0.12 * Math.sin(this.clock * 8);
+      ctx.translate(x, y);
+      ctx.fillStyle = HUD_PLATE;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = frac > 0.25 ? '#ff8a2b' : '#e0483e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+      ctx.stroke();
+      ctx.rotate(a);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#ff8a2b';
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-6, -9);
+      ctx.lineTo(-2, 0);
+      ctx.lineTo(-6, 9);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- story ops
@@ -1543,6 +2061,11 @@ export class Game {
       this.hooks.onPause();
       return;
     }
+    if (this.drop.phase === 'heli') {
+      this.updateHeli(rawDt);
+      inp.clearPressed();
+      return;
+    }
     if (!this.down) {
       if (inp.consume('q') || inp.consume('swap') || inp.consume('wheeldown')) this.switchWeapon(1);
       if (inp.consume('wheelup')) this.switchWeapon(-1);
@@ -1566,6 +2089,7 @@ export class Game {
       this.updateSpawning(dt);
       this.rescueStragglers(dt);
       this.updateZombies(dt);
+      this.updateDrop(dt);
     }
     this.updateBullets(dt);
     this.updateGrenades(dt);
@@ -1591,7 +2115,7 @@ export class Game {
       return;
     }
 
-    if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0) {
+    if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
       this.clearT = 1.6;
       this.showBanner('WAVE CLEARED', `+$${this.clearBonus()} ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       // Vacuum up any cash left on the floor.
@@ -1643,6 +2167,7 @@ export class Game {
     this.grenades = [];
     this.combo = 0;
     this.comboT = 0;
+    this.returnBorrowed();
     this.state = 'between';
     if (this.tut.step === TUTORIAL.length - 1) this.finishTutorial();
     this.input.reset();
@@ -2088,10 +2613,10 @@ export class Game {
     const opCap = this.op ? (this.op.goal.type === 'boss' ? 26 : this.op.goal.type === 'defend' ? 40 : 55) : Infinity;
     const cap = Math.min(30 + this.wave * 4, 100, opCap) + (this.has('horde') ? 30 : 0);
     if (this.spawnT > 0 || this.zombies.length >= cap) return;
-    this.spawnT = Math.max(0.22, 0.85 - this.wave * 0.05) * (this.op?.goal.type === 'boss' ? 2.4 : this.op?.goal.type === 'defend' ? 1.5 : this.op ? 1.15 : 1);
+    this.spawnT = Math.max(0.22, 0.85 - this.wave * 0.05) * (this.op?.goal.type === 'boss' ? 2.4 : this.op?.goal.type === 'defend' ? 1.5 : this.op ? 1.15 : this.earlyRush() ? [0, 0.55, 0.85, 0.8][this.wave] : 1);
     const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
     const gate = far.length ? far[Math.floor(Math.random() * far.length)] : this.farthestGate();
-    const group = Math.min(this.toSpawn, 1 + Math.floor(Math.random() * (2 + this.wave / 3)));
+    const group = Math.min(this.toSpawn, 1 + Math.floor(Math.random() * (2 + this.wave / 3)) + (this.earlyRush() && this.wave === 1 ? 1 : 0));
     const w = this.wave;
     const chances: [ZombieKind, number][] = [
       ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
@@ -2365,7 +2890,7 @@ export class Game {
   }
 
   private updateZombies(dt: number) {
-    const ts = this.targets();
+    const ts = this.huntTargets();
     const zs = this.zombies;
     const frozen = this.active.freeze > 0;
     this.flowT -= dt;
@@ -3755,6 +4280,10 @@ export class Game {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
     // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
     if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
+    if (who === this.drop.survivor) {
+      this.hurtSurvivor(amount, from);
+      return;
+    }
     if (who === this.opS.gen) {
       this.hurtGen(amount);
       return;
@@ -3875,6 +4404,7 @@ export class Game {
     this.flash = { t: 0.5, color: '#a00000', max: 0.5 };
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);
     this.input.reset();
+    this.returnBorrowed();
     this.hooks.onGameOver(this.summary());
   }
 
@@ -4517,7 +5047,7 @@ export class Game {
   private drawTutorial() {
     const T = this.tut;
     // Wait for the wave banner to clear so the two never overlap.
-    if (T.step < 0 || T.step >= TUTORIAL.length || this.state !== 'playing' || this.banner.t > 0) return;
+    if (T.step < 0 || T.step >= TUTORIAL.length || this.state !== 'playing' || this.banner.t > 0 || this.drop.phase === 'heli') return;
     const ctx = this.ctx;
     const tip = TUTORIAL[T.step];
     const text = this.input.touchMode ? tip.touch : tip.pc;
@@ -5873,11 +6403,16 @@ export class Game {
         tx = (p.x + this.killCam.x * 2) / 3;
         ty = (p.y + this.killCam.y * 2) / 3;
       }
+      if (this.drop.phase === 'heli') {
+        const f = this.heliCam();
+        tx = f.x;
+        ty = f.y;
+      }
       const k = 1 - Math.exp(-dt * 6);
       this.cam.x += (tx - this.cam.x) * k;
       this.cam.y += (ty - this.cam.y) * k;
     }
-    const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85);
+    const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85) * this.dropZoom();
     const sh = this.trauma * this.trauma * 16;
     const sx = rand(-sh, sh);
     const sy = rand(-sh, sh);
@@ -5902,10 +6437,13 @@ export class Game {
     this.drawPickups();
     this.drawBarrels();
     this.drawDeploys();
+    this.drawDropShadows();
+    this.drawSurvivor();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
     if (this.state !== 'over' && playing) {
       this.drawAllies();
-      this.drawPlayer();
+      if (this.drop.phase === 'heli') this.drawRappel();
+      else this.drawPlayer();
     }
     // Parasites riding you sit on top of you.
     for (const z of this.zombies) if (z.latch) this.drawZombie(z);
@@ -5932,6 +6470,7 @@ export class Game {
     this.drawGlow();
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
+    this.drawDropChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     for (const t of this.texts) {
@@ -5949,8 +6488,10 @@ export class Game {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (this.clean) return;
     this.drawScreenFx();
-    if (playing) {
+    if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
+    else if (playing) {
       this.drawHud();
+      this.drawSurvivorMarker();
       this.drawTutorial();
     }
   }
@@ -5998,6 +6539,10 @@ export class Game {
       hole(lamp.x, lamp.y, 260, a);
     }
     for (const lt of this.lights) hole(lt.x, lt.y, lt.r * (0.6 + 0.4 * (lt.life / lt.max)), Math.min(1, (lt.life / lt.max) * 1.4));
+    // Hot Drop: the survivor carries a torch, and each chopper sweeps a spotlight below it.
+    const sv = this.drop.survivor;
+    if (sv && sv.state !== 'dead') hole(sv.x, sv.y, 170, 0.75);
+    for (const c of this.dropChoppers()) hole(c.x, c.y + ROPE, 280, 0.65 * c.alpha);
     for (const pw of this.powers) hole(pw.x, pw.y, 90, 0.7);
     for (const c of this.consoles) {
       if (!powerOut) hole(c.x, c.y, 90, 0.5);
@@ -6431,7 +6976,7 @@ export class Game {
     if (this.active.rage > 0 && this.state === 'playing') glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
     ctx.globalAlpha = 1;
     // Laser sight
-    if (this.state === 'playing' && !this.down) {
+    if (this.state === 'playing' && !this.down && this.drop.phase !== 'heli') {
       const w = this.weapons[this.wi];
       if (w.def.kind !== 'flame' && w.def.kind !== 'frost') {
         const mx = p.x + Math.cos(p.angle) * (w.def.length + 4);

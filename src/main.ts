@@ -51,6 +51,15 @@ const game = new Game(canvas, input, sfx, {
     clips.pause(true);
     offerRevive();
   },
+  // Hot Drop: saving the survivor earns a perk pick right there, mid-wave.
+  onRescue: () => {
+    clips.pause(true);
+    showPerks('Survivor rescued!', () => {
+      show(null);
+      game.state = 'playing';
+      clips.pause(false);
+    });
+  },
 });
 
 // Dev builds only: lets browser tests drive the game.
@@ -75,8 +84,8 @@ setInterval(() => {
 /** A friend's challenge waiting to be played (from a pasted code or a #c= link). */
 let challenge: Challenge | null = null;
 
-function showPerks() {
-  $('perks-title').textContent = `Wave ${game.wave} cleared!`;
+function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
+  $('perks-title').textContent = title;
   const wrap = $('perk-cards');
   wrap.innerHTML = '';
   for (const perk of game.rollPerks(3)) {
@@ -90,7 +99,7 @@ function showPerks() {
     (card.children[3] as HTMLElement).textContent = perk.rarity;
     card.addEventListener('click', () => {
       game.pickPerk(perk);
-      showShop();
+      after();
     });
     wrap.appendChild(card);
   }

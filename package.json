@@ -12,7 +12,8 @@
     "preview": "vite preview --host",
     "test:soak": "node tests/soak.mjs",
     "test:coop": "node tests/coop.mjs",
-    "test": "npm run typecheck && npm run test:soak && npm run test:coop"
+    "test:hotdrop": "node tests/hotdrop.mjs",
+    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:coop"
   },
   "devDependencies": {
     "playwright": "1.63.0",
