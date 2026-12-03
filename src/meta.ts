@@ -2,6 +2,7 @@
 // unlocked guns and their mastery, permanent training, and daily missions.
 
 import { WEAPONS, ZombieKind } from './data';
+import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
 import { BADGES, BadgeDef } from './achievements';
 import { OPS } from './campaign';
@@ -28,7 +29,9 @@ export interface SaveData {
   level: number;
   best: number;
   unlocked: string[]; // weapon ids you can start a run with
-  mastery: Record<string, number>; // weapon id -> mastery level (0..10)
+  mastery: Record<string, number>; // legacy (replaced by upgrades); refunded and emptied on load
+  upgrades: Record<string, GunUpgrades>; // weapon id -> Armory upgrade tree levels
+  refund: number; // brains refunded from old mastery, shown once in the Armory
   training: Record<string, number>;
   loadout: string[];
   missionDay: string;
@@ -301,6 +304,8 @@ function fresh(): SaveData {
     best,
     unlocked: ['pistol'],
     mastery: {},
+    upgrades: {},
+    refund: 0,
     training: {},
     loadout: ['pistol'],
     missionDay: '',
@@ -352,7 +357,25 @@ function sanitize(raw: unknown): SaveData {
   d.best = Math.max(d.best, num(r.best, 0));
   const ids = new Set(WEAPONS.map((w) => w.id));
   if (Array.isArray(r.unlocked)) d.unlocked = Array.from(new Set(['pistol', ...r.unlocked.filter((x) => ids.has(x))]));
-  if (r.mastery && typeof r.mastery === 'object') for (const [k, v] of Object.entries(r.mastery)) if (ids.has(k)) d.mastery[k] = Math.min(MASTERY_MAX, Math.max(0, num(v, 0)));
+  if (r.upgrades && typeof r.upgrades === 'object')
+    for (const [k, v] of Object.entries(r.upgrades)) {
+      if (!ids.has(k) || !Array.isArray(v)) continue;
+      const u = noUpgrades();
+      for (let i = 0; i < 4; i++) u[i] = Math.min(TRACK_MAX, Math.max(0, Math.floor(num(v[i], 0))));
+      u[4] = v[4] && SPECIALS[k] ? 1 : 0;
+      d.upgrades[k] = u;
+    }
+  d.refund = Math.max(0, num(r.refund, 0));
+  // The old 10-level mastery became the upgrade tree: pay back every brain spent on it, once
+  // (d.mastery stays empty, so the next load finds nothing left to refund).
+  if (r.mastery && typeof r.mastery === 'object')
+    for (const [k, v] of Object.entries(r.mastery)) {
+      const lv = ids.has(k) ? Math.min(MASTERY_MAX, Math.max(0, Math.floor(num(v, 0)))) : 0;
+      for (let i = 0; i < lv; i++) {
+        d.brains += masteryCost(i);
+        d.refund += masteryCost(i);
+      }
+    }
   if (r.training && typeof r.training === 'object')
     for (const t of TRAINING) d.training[t.id] = Math.min(t.max, Math.max(0, num((r.training as Record<string, unknown>)[t.id], 0)));
   if (Array.isArray(r.loadout)) d.loadout = r.loadout.filter((x) => d.unlocked.includes(x)).slice(0, 2);
@@ -460,10 +483,6 @@ class Meta {
     return this.data.training[id] ?? 0;
   }
 
-  mastery(id: string) {
-    return this.data.mastery[id] ?? 0;
-  }
-
   slots() {
     return this.data.level >= 3 ? 2 : 1;
   }
@@ -497,10 +516,45 @@ class Meta {
     return true;
   }
 
-  upgradeGun(id: string) {
-    const lv = this.mastery(id);
-    if (!this.data.unlocked.includes(id) || lv >= MASTERY_MAX || !this.spend(masteryCost(lv))) return false;
-    this.data.mastery[id] = lv + 1;
+  /** Armory upgrade levels for a gun: [dmg, rate, mag, reload, special]. */
+  upgrades(id: string): GunUpgrades {
+    return this.data.upgrades[id] ?? noUpgrades();
+  }
+
+  /** Total upgrade points on a gun (tracks + special), out of 4*TRACK_MAX+1. */
+  upgradePoints(id: string) {
+    return this.upgrades(id).reduce((a, b) => a + b, 0);
+  }
+
+  trackCost(id: string, track: number) {
+    return trackCost(GUN_UNLOCK[id] ?? 2000, this.upgrades(id)[track]);
+  }
+
+  specialCost(id: string) {
+    return specialCost(GUN_UNLOCK[id] ?? 2000);
+  }
+
+  /** Every track is high enough to buy the special. */
+  specialReady(id: string) {
+    return this.upgrades(id).slice(0, 4).every((l) => l >= SPECIAL_REQ);
+  }
+
+  buyTrack(id: string, track: number) {
+    const u = [...this.upgrades(id)] as GunUpgrades;
+    if (!this.data.unlocked.includes(id) || track < 0 || track > 3 || u[track] >= TRACK_MAX || !this.spend(this.trackCost(id, track))) return false;
+    u[track]++;
+    this.data.upgrades[id] = u;
+    this.save();
+    return true;
+  }
+
+  /** Buys the gun's special with brains, or with diamonds when `dia` is set. */
+  buySpecial(id: string, dia = false) {
+    const u = [...this.upgrades(id)] as GunUpgrades;
+    if (!this.data.unlocked.includes(id) || !SPECIALS[id] || u[4] || !this.specialReady(id)) return false;
+    if (dia ? !this.spendDiamonds(SPECIAL_DIAMONDS) : !this.spend(this.specialCost(id))) return false;
+    u[4] = 1;
+    this.data.upgrades[id] = u;
     this.save();
     return true;
   }

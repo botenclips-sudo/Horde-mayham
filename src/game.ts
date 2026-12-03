@@ -9,6 +9,7 @@ export { WORLD_H, WORLD_W };
 const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec } from './input';
+import { tuneWeapon } from './upgrades';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -1085,7 +1086,9 @@ export class Game {
   }
 
   private makeWeapon(def: WeaponDef): OwnedWeapon {
-    return { def, level: 1, ammo: def.mag, reloadT: 0 };
+    // Permanent Armory upgrades ride on a tuned copy of the gun.
+    const tuned = tuneWeapon(def, meta.data.upgrades[def.id]);
+    return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
   startWave() {
@@ -1415,13 +1418,13 @@ export class Game {
   // ---------------------------------------------------------------- perks & shop
 
   weaponDamage(w: OwnedWeapon) {
-    return w.def.damage * (1 + 0.25 * (w.level - 1)) * (1 + 0.06 * meta.mastery(w.def.id)) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
+    return w.def.damage * (1 + 0.25 * (w.level - 1)) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
   }
   private weaponRate(w: OwnedWeapon) {
     return w.def.fireRate * (1 + 0.08 * (w.level - 1)) * this.stats.fireRate * (this.active.rage > 0 ? 1.5 : 1);
   }
   private weaponMag(w: OwnedWeapon) {
-    return Math.max(1, Math.round(w.def.mag * (1 + 0.04 * meta.mastery(w.def.id)) * this.stats.mag));
+    return Math.max(1, Math.round(w.def.mag * this.stats.mag));
   }
 
   rollPerks(n = 3): PerkDef[] {
@@ -1965,7 +1968,7 @@ export class Game {
       return;
     }
     if (kind === 'tesla') {
-      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg);
+      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, w.def.ricochet ?? 0);
       this.addLight(mx, my, 200, 0.08, '#8ad8ff');
       this.sfx.play('tesla');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
@@ -1974,7 +1977,7 @@ export class Game {
     if (kind === 'grenade') {
       for (let i = 0; i < n; i++) {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
-        this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.vortex ? 150 : w.def.cluster ? 95 : 110, impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
+        this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
       this.addLight(mx, my, 160, 0.07, w.def.vortex ? '#c08aff' : w.def.cluster ? '#ffcf5a' : '#b0ff7a');
       this.addShake(w.def.shake * 0.5);
@@ -3581,7 +3584,7 @@ export class Game {
   }
 
   /** Tesla gun: an arc to the nearest zombie in front, chaining onward. */
-  private teslaArc(x: number, y: number, angle: number, dmg: number) {
+  private teslaArc(x: number, y: number, angle: number, dmg: number, extra = 0) {
     let best: Zombie | null = null;
     let bd = 360;
     for (const z of this.zombies) {
@@ -3602,7 +3605,7 @@ export class Game {
     const hit: number[] = [];
     let from = { x, y };
     let cur: Zombie | null = best;
-    const jumps = 4 + this.stats.ricochet * 2;
+    const jumps = 4 + this.stats.ricochet * 2 + extra;
     for (let i = 0; cur && i <= jumps; i++) {
       this.bolts.push({ x1: from.x, y1: from.y, x2: cur.x, y2: cur.y, life: 0.1, color: i ? '#b8ecff' : '#ffffff' });
       hit.push(cur.id);
@@ -3943,7 +3946,7 @@ export class Game {
       b.life -= dt;
       if (b.life <= 0) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
-        if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost);
+        if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost, b.blast);
         continue;
       }
       if (b.boomerang && this.pointInWall(b.x, b.y)) {
@@ -3970,7 +3973,7 @@ export class Game {
       }
       if (this.pointInWall(b.x, b.y)) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x - b.vx * dt, b.y - b.vy * dt, b.dmg, b.blast ?? 115, 0);
-        if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost);
+        if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost, b.blast);
         else if (b.kind === 'bullet') for (let i = 0; i < 3; i++) this.spawnParticle(b.x - b.vx * dt, b.y - b.vy * dt, rand(-120, 120), rand(-120, 120), 0.15, 2, '#ffd27a', 6, false, true);
         continue;
       }
@@ -4023,7 +4026,7 @@ export class Game {
         }
         if (b.goo) {
           this.damageZombie(z, b.dmg, Math.atan2(b.vy, b.vx), false, 60);
-          this.addGoo(b.x, b.y, b.dmg);
+          this.addGoo(b.x, b.y, b.dmg, false, b.blast);
           alive = false;
           break;
         }
@@ -4230,10 +4233,10 @@ export class Game {
     });
   }
 
-  private addGoo(x: number, y: number, dmg: number, ghost = false) {
+  private addGoo(x: number, y: number, dmg: number, ghost = false, r = 46) {
     if (this.pointInWall(x, y)) return;
     if (this.goos.length > 40) this.goos.shift();
-    this.goos.push({ x, y, r: 46, life: 2.6, max: 2.6, dps: dmg * 0.9, tick: 0.1, ghost });
+    this.goos.push({ x, y, r, life: 2.6, max: 2.6, dps: dmg * 0.9, tick: 0.1, ghost });
     for (let i = 0; i < 6; i++) this.spawnParticle(x, y, rand(-140, 140), rand(-140, 140), 0.3, rand(3, 5), '#b6ff5a', 5, false, true);
     if (!ghost) this.sfx.play('splat', 0.35);
   }
