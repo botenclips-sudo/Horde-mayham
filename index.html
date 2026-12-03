@@ -47,7 +47,7 @@
             <button class="util base-btn" data-tab="badges">🏅 Badges</button>
             <button class="util base-btn" data-tab="ranks">🏆 Ranks</button>
             <button class="util base-btn" data-tab="save">💾 Save</button>
-            <button id="sound" class="util">🔊 Sound on</button>
+            <button id="settings-btn" class="util">⚙ Settings</button>
             <span id="clips-wrap" class="util-wrap"><button id="clips-toggle" class="util">🎬 Clips on</button></span>
             <a class="util" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">✉ Support</a>
           </div>
@@ -156,9 +156,7 @@
       <div class="panel" data-code="HLD-06 // OPS ON HOLD">
         <h2>Paused</h2>
         <button id="resume" class="big">RESUME</button>
-        <button id="sound2" class="ghost">🔊 Sound on</button>
-        <button id="aimassist" class="ghost">🎯 Aim assist on</button>
-        <button id="enemystyle" class="ghost">🪲 Enemies: Swarm</button>
+        <button id="settings2" class="ghost">⚙ Settings</button>
         <button id="quit" class="ghost">Quit run</button>
         <p class="tiny">Need help? <a class="link" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">lowtorchgames.support@gmail.com</a></p>
       </div>
@@ -213,6 +211,18 @@
         </div>
         <button id="again" class="big">PLAY AGAIN</button>
         <button id="to-base" class="ghost">Upgrades</button>
+      </div>
+    </div>
+
+    <div id="settings" class="overlay hidden">
+      <header class="topbar">
+        <button id="settings-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
+        <div class="topbar-title"><b>SYS</b> // Settings</div>
+        <div class="topbar-right"></div>
+      </header>
+      <div class="panel settings-panel" data-code="SYS-09 // FIELD CONFIG">
+        <div id="set-body" class="set-body"></div>
+        <button id="set-reset" class="ghost set-reset">Reset to defaults</button>
       </div>
     </div>
 
