@@ -34,7 +34,10 @@
           </div>
         </div>
         <div class="title-right">
-          <button id="play" class="big">PLAY</button>
+          <div class="play-row">
+            <button id="continue" class="big continue-btn hidden"><span class="c-main">▶ CONTINUE</span><span id="continue-sub" class="c-sub"></span></button>
+            <button id="play" class="big">PLAY</button>
+          </div>
           <button id="coop-btn" class="big coop-btn">👥 CO-OP</button>
           <div class="base-row">
             <button class="base-btn" data-tab="armory"><span class="bi">🔫</span>Armory</button>
@@ -156,10 +159,14 @@
       <div class="panel" data-code="HLD-06 // OPS ON HOLD">
         <h2>Paused</h2>
         <button id="resume" class="big">RESUME</button>
+        <div class="exit-row">
+          <button id="save-exit" class="ghost save-exit hidden">💾 Save &amp; exit</button>
+          <button id="quit" class="ghost">Quit run</button>
+        </div>
+        <p id="save-note" class="tiny hidden"></p>
         <button id="sound2" class="ghost">🔊 Sound on</button>
         <button id="aimassist" class="ghost">🎯 Aim assist on</button>
         <button id="enemystyle" class="ghost">🪲 Enemies: Swarm</button>
-        <button id="quit" class="ghost">Quit run</button>
         <p class="tiny">Need help? <a class="link" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">lowtorchgames.support@gmail.com</a></p>
       </div>
     </div>
