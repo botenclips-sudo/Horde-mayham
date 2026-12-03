@@ -240,6 +240,57 @@ button.big.coop-btn:active {
   box-shadow: none;
 }
 
+/* PLAY shares its row with CONTINUE when a saved run is waiting. */
+.play-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.play-row > button {
+  flex: 1 1 0;
+  margin: 0;
+  min-width: 0;
+}
+.play-row > .continue-btn:not(.hidden) {
+  flex-grow: 1.6;
+}
+
+.exit-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.exit-row > button {
+  flex: 1 1 0;
+  margin: 0;
+}
+
+/* Continue a saved run: green so it reads as "pick up where you left off", not a new deploy. */
+button.big.continue-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 52px;
+  background:
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.35) 0 8px, transparent 8px 16px) bottom / 100% 5px no-repeat,
+    linear-gradient(180deg, #5fbf62, #3c8f41);
+  color: #08140a;
+}
+
+.continue-btn .c-sub {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+  font-weight: 700;
+}
+
+button.ghost.save-exit {
+  border-color: #5fbf62;
+  color: #9be29d;
+  min-height: 44px;
+}
+
 button.ghost {
   border-radius: 0;
   border-color: var(--edge-hi);

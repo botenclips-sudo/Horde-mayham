@@ -2,7 +2,7 @@ import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
 import { Sfx } from './audio';
-import { Game, OpResult, RunSummary, SUITS } from './game';
+import { Game, OpResult, RunSave, RunSummary, SUITS } from './game';
 import { Input } from './input';
 import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, MASTERY_MAX, masteryCost, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
@@ -29,6 +29,7 @@ const sfx = new Sfx();
 
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over'];
 function show(id: string | null) {
+  if (id === 'pause') syncSaveButton();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
 }
@@ -40,7 +41,7 @@ const game = new Game(canvas, input, sfx, {
     clips.pause(true);
     showPerks();
   },
-  onGameOver: (s) => setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900),
+  onGameOver: (s) => (clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
   onOpEnd: (r) => setTimeout(() => showOpOver(r), 400),
   onPause: () => {
     clips.pause(true);
@@ -84,6 +85,79 @@ setInterval(() => {
 /** A friend's challenge waiting to be played (from a pasted code or a #c= link). */
 let challenge: Challenge | null = null;
 
+// ---------------------------------------------------------------- saved runs
+// A solo run can be saved and continued later. It is frozen at a wave boundary: between waves it saves as is,
+// mid-wave it saves the state the wave started with, so that wave replays from the top.
+
+const SAVE_KEY = 'horde-run-save';
+/** The perk for the wave just cleared is still waiting to be picked. */
+let perkPending = false;
+
+function readSave(): RunSave | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as RunSave | null;
+    return s && s.v === 1 && s.wave > 0 ? s : null;
+  } catch {
+    return null;
+  }
+}
+function writeSave(s: RunSave) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function clearSave() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    /* storage blocked */
+  }
+}
+/** What Save & exit would keep right now (null when this run can't be saved). */
+function currentSave(): RunSave | null {
+  if (!game.canSave() || game.awaitingRevive) return null;
+  if (game.state === 'between') return game.runSave(perkPending);
+  return game.waveSave;
+}
+/** Starting something new ends the saved run for good: bank its XP and brains like a quit would. */
+function abandonSave() {
+  const s = readSave();
+  if (!s) return;
+  clearSave();
+  meta.finishRun(s.report, s.mode, s.map, s.challenge);
+}
+function syncSaveButton() {
+  const s = currentSave();
+  $('save-exit').classList.toggle('hidden', !s);
+  const note = $('save-note');
+  note.classList.toggle('hidden', !s);
+  if (s) note.textContent = game.state === 'between' ? 'Save & exit keeps this run for later. Quit ends it.' : `Save & exit keeps this run. Wave ${s.wave + 1} restarts from the top when you continue.`;
+}
+function syncContinue() {
+  const s = readSave();
+  $('continue').classList.toggle('hidden', !s);
+  if (!s) return;
+  const mode = s.challenge ? 'Challenge' : (MODES.find((m) => m.id === s.mode)?.name ?? 'Endless');
+  $('continue-sub').textContent = `WAVE ${s.wave + 1} · ${mapById(s.map).name.toUpperCase()}${s.mode === 'endless' && !s.challenge ? '' : ` · ${mode.toUpperCase()}`}`;
+}
+function continueRun() {
+  const s = readSave();
+  if (!s) return syncContinue();
+  sfx.unlock();
+  goFullscreen();
+  challenge = null;
+  pausedFrom = null;
+  runBadges = [];
+  game.loadRun(s);
+  clips.start();
+  clips.pause(true);
+  if (s.perkPending) showPerks();
+  else showShop();
+}
+
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   $('perks-title').textContent = title;
   const wrap = $('perk-cards');
@@ -98,11 +172,13 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     (card.children[2] as HTMLElement).textContent = perk.desc;
     (card.children[3] as HTMLElement).textContent = perk.rarity;
     card.addEventListener('click', () => {
+      perkPending = false;
       game.pickPerk(perk);
       after();
     });
     wrap.appendChild(card);
   }
+  perkPending = after === showShop; // a Hot Drop rescue pick is mid-wave, not a wave-clear pick
   show('perks');
 }
 
@@ -208,6 +284,7 @@ const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 function startOp(i: number) {
   const op = OPS[i];
   if (!op || !meta.opUnlocked(i)) return;
+  abandonSave();
   opPick = i;
   sfx.unlock();
   goFullscreen();
@@ -307,6 +384,7 @@ function refreshMenu() {
   $('m-diamonds').textContent = String(d.diamonds);
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
+  syncContinue();
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
@@ -1049,6 +1127,7 @@ function startRun() {
     startOp(opPick);
     return;
   }
+  abandonSave();
   if (challenge) {
     game.configure(challenge.mode, challenge);
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
@@ -1266,6 +1345,7 @@ function coopStart() {
 function beginCoopRun() {
   const r = room;
   if (!r) return;
+  abandonSave();
   sfx.unlock();
   goFullscreen();
   game.setSquad(r.isHost ? 'host' : 'client', r.me, squad);
@@ -1481,7 +1561,22 @@ window.addEventListener('keydown', (e) => {
   $(open).querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
   input.clearPressed(); // so the game does not also read this Escape as "pause" right after resuming
 });
+$('continue').addEventListener('click', continueRun);
+$('save-exit').addEventListener('click', () => {
+  const s = currentSave();
+  if (!s || !writeSave(s)) {
+    $('save-note').textContent = "Couldn't save on this device (storage is blocked).";
+    return;
+  }
+  pausedFrom = null;
+  clips.stop();
+  refreshMenu();
+  game.newRun();
+  game.state = 'menu';
+  show('menu');
+});
 $('quit').addEventListener('click', () => {
+  clearSave();
   pausedFrom = null;
   clips.stop();
   // Quitting still banks XP, brains and mission progress.
@@ -1503,6 +1598,11 @@ portrait.addEventListener('change', () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
+  // Phones kill background tabs: keep a save so the run can be continued if this one never comes back.
+  if (document.hidden) {
+    const s = currentSave();
+    if (s) writeSave(s);
+  }
   if (document.hidden && game.state === 'playing') {
     game.state = 'paused';
     input.reset();

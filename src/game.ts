@@ -512,6 +512,40 @@ export interface RunSummary {
   weapons: string[];
 }
 
+/** A solo run frozen at a wave boundary, so it can be continued later (see Game.runSave / loadRun). */
+export interface RunSave {
+  v: 1;
+  /** When it was saved (ms). */
+  at: number;
+  mode: string;
+  label: string;
+  challenge: Challenge | null;
+  map: string;
+  muts: string[];
+  /** Waves cleared so far; the run continues with wave + 1. */
+  wave: number;
+  /** The perk for the cleared wave has not been picked yet. */
+  perkPending: boolean;
+  stats: Stats;
+  perks: [string, number][];
+  guns: { id: string; level: number }[];
+  wi: number;
+  cash: number;
+  armor: number;
+  nadesMax: number;
+  hp: number;
+  reviveLeft: number;
+  reviveOffered: boolean;
+  report: RunReport;
+  kills: number;
+  earned: number;
+  time: number;
+  bestCombo: number;
+  gear: GearBonus;
+  loot: GearItem[];
+  kit: DeployKind[];
+}
+
 export interface Hooks {
   onWaveCleared: (wave: number) => void;
   onGameOver: (s: RunSummary) => void;
@@ -1132,7 +1166,65 @@ export class Game {
     return { def, level: 1, ammo: def.mag, reloadT: 0 };
   }
 
+  /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  canSave() {
+    return !this.net && !this.op && this.mode !== 'daily' && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
+  }
+
+  /** The run as it stands right now (call between waves). */
+  runSave(perkPending = false): RunSave {
+    return JSON.parse(
+      JSON.stringify({
+        v: 1, at: Date.now(), mode: this.mode, label: this.modeLabel, challenge: this.challenge, map: this.map.id, muts: [...this.mutators],
+        wave: this.wave, perkPending, stats: this.stats, perks: [...this.perkCounts], guns: this.weapons.map((w) => ({ id: w.def.id, level: w.level })),
+        wi: this.wi, cash: this.cash, armor: this.armor, nadesMax: this.grenadesMax, hp: this.p.hp, reviveLeft: this.reviveLeft, reviveOffered: this.reviveOffered,
+        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit,
+      } satisfies RunSave),
+    );
+  }
+
+  /** Taken as each wave starts: quitting mid-wave saves this, so the wave replays from the top. */
+  waveSave: RunSave | null = null;
+
+  /** Puts a saved run back, between waves (the caller shows the perk or shop screen). */
+  loadRun(s: RunSave) {
+    this.configure(s.mode, s.challenge);
+    this.setMap(s.map);
+    this.mutators = new Set(s.muts);
+    this.modeLabel = s.label;
+    this.newRun();
+    this.stats = { ...baseStats(), ...s.stats };
+    this.perkCounts = new Map(s.perks);
+    this.gear = s.gear;
+    this.weapons = s.guns.map((g) => {
+      const w = this.makeWeapon(WEAPONS.find((x) => x.id === g.id) ?? WEAPONS[0]);
+      w.level = g.level;
+      w.ammo = this.weaponMag(w);
+      return w;
+    });
+    this.wi = Math.min(s.wi, this.weapons.length - 1);
+    this.cash = s.cash;
+    this.armor = s.armor;
+    this.grenadesMax = s.nadesMax;
+    this.grenadeCount = s.nadesMax;
+    this.p.hp = Math.min(Math.max(1, s.hp), this.stats.maxHp);
+    this.reviveLeft = s.reviveLeft;
+    this.reviveOffered = s.reviveOffered;
+    this.report = { ...Game.emptyReport(), ...s.report };
+    this.kills = s.kills;
+    this.earned = s.earned;
+    this.runTime = s.time;
+    this.bestCombo = s.bestCombo;
+    this.loot = s.loot;
+    this.kit = s.kit;
+    this.wave = s.wave;
+    this.waveSave = null;
+    this.state = 'between';
+    this.input.reset();
+  }
+
   startWave() {
+    this.waveSave = this.canSave() ? this.runSave() : null;
     this.wave++;
     // Boss Rush jumps straight from boss wave to boss wave.
     if (this.mode === 'bossrush') this.wave = Math.ceil(this.wave / 10) * 10;
