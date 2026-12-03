@@ -9,6 +9,8 @@ export { WORLD_H, WORLD_W };
 const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec } from './input';
+import { tuneWeapon } from './upgrades';
+import { BUTTON_SCALE, settings } from './settings';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -512,6 +514,40 @@ export interface RunSummary {
   weapons: string[];
 }
 
+/** A solo run frozen at a wave boundary, so it can be continued later (see Game.runSave / loadRun). */
+export interface RunSave {
+  v: 1;
+  /** When it was saved (ms). */
+  at: number;
+  mode: string;
+  label: string;
+  challenge: Challenge | null;
+  map: string;
+  muts: string[];
+  /** Waves cleared so far; the run continues with wave + 1. */
+  wave: number;
+  /** The perk for the cleared wave has not been picked yet. */
+  perkPending: boolean;
+  stats: Stats;
+  perks: [string, number][];
+  guns: { id: string; level: number }[];
+  wi: number;
+  cash: number;
+  armor: number;
+  nadesMax: number;
+  hp: number;
+  reviveLeft: number;
+  reviveOffered: boolean;
+  report: RunReport;
+  kills: number;
+  earned: number;
+  time: number;
+  bestCombo: number;
+  gear: GearBonus;
+  loot: GearItem[];
+  kit: DeployKind[];
+}
+
 export interface Hooks {
   onWaveCleared: (wave: number) => void;
   onGameOver: (s: RunSummary) => void;
@@ -919,7 +955,8 @@ export class Game {
   // ---------------------------------------------------------------- setup
 
   resize() {
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
+    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : 1.5);
     this.vignette = null;
     this.w = window.innerWidth;
     this.h = window.innerHeight;
@@ -992,10 +1029,17 @@ export class Game {
     return { wave: 0, kills: 0, killsByKind: {}, killsByWeapon: {}, bosses: 0, elites: 0, bestCombo: 0, grenadeKills: 0, brains: 0, trainKills: 0, ventKills: 0, pinKills: 0, barrelKills: 0, laserKills: 0, turned: 0, shaken: 0, hitsTaken: 0, revives: 0, bestBurst: 0, flawlessWaves: 0, time: 0, teamRevives: 0, coop: false };
   }
 
+  /** Re-applies the graphics quality setting (also mid-run, from the pause menu). */
+  applyQuality() {
+    this.liteZombies = settings.quality === 'low';
+    this.lagT = 0;
+    this.resize();
+  }
+
   newRun() {
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
     this.drop = Game.emptyDrop();
-    this.liteZombies = false;
+    this.liteZombies = settings.quality === 'low';
     this.lagT = 0;
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
@@ -1129,10 +1173,70 @@ export class Game {
   }
 
   private makeWeapon(def: WeaponDef): OwnedWeapon {
-    return { def, level: 1, ammo: def.mag, reloadT: 0 };
+    // Permanent Armory upgrades ride on a tuned copy of the gun.
+    const tuned = tuneWeapon(def, meta.data.upgrades[def.id]);
+    return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
+  }
+
+  /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  canSave() {
+    return !this.net && !this.op && this.mode !== 'daily' && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
+  }
+
+  /** The run as it stands right now (call between waves). */
+  runSave(perkPending = false): RunSave {
+    return JSON.parse(
+      JSON.stringify({
+        v: 1, at: Date.now(), mode: this.mode, label: this.modeLabel, challenge: this.challenge, map: this.map.id, muts: [...this.mutators],
+        wave: this.wave, perkPending, stats: this.stats, perks: [...this.perkCounts], guns: this.weapons.map((w) => ({ id: w.def.id, level: w.level })),
+        wi: this.wi, cash: this.cash, armor: this.armor, nadesMax: this.grenadesMax, hp: this.p.hp, reviveLeft: this.reviveLeft, reviveOffered: this.reviveOffered,
+        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit,
+      } satisfies RunSave),
+    );
+  }
+
+  /** Taken as each wave starts: quitting mid-wave saves this, so the wave replays from the top. */
+  waveSave: RunSave | null = null;
+
+  /** Puts a saved run back, between waves (the caller shows the perk or shop screen). */
+  loadRun(s: RunSave) {
+    this.configure(s.mode, s.challenge);
+    this.setMap(s.map);
+    this.mutators = new Set(s.muts);
+    this.modeLabel = s.label;
+    this.newRun();
+    this.stats = { ...baseStats(), ...s.stats };
+    this.perkCounts = new Map(s.perks);
+    this.gear = s.gear;
+    this.weapons = s.guns.map((g) => {
+      const w = this.makeWeapon(WEAPONS.find((x) => x.id === g.id) ?? WEAPONS[0]);
+      w.level = g.level;
+      w.ammo = this.weaponMag(w);
+      return w;
+    });
+    this.wi = Math.min(s.wi, this.weapons.length - 1);
+    this.cash = s.cash;
+    this.armor = s.armor;
+    this.grenadesMax = s.nadesMax;
+    this.grenadeCount = s.nadesMax;
+    this.p.hp = Math.min(Math.max(1, s.hp), this.stats.maxHp);
+    this.reviveLeft = s.reviveLeft;
+    this.reviveOffered = s.reviveOffered;
+    this.report = { ...Game.emptyReport(), ...s.report };
+    this.kills = s.kills;
+    this.earned = s.earned;
+    this.runTime = s.time;
+    this.bestCombo = s.bestCombo;
+    this.loot = s.loot;
+    this.kit = s.kit;
+    this.wave = s.wave;
+    this.waveSave = null;
+    this.state = 'between';
+    this.input.reset();
   }
 
   startWave() {
+    this.waveSave = this.canSave() ? this.runSave() : null;
     this.wave++;
     // Boss Rush jumps straight from boss wave to boss wave.
     if (this.mode === 'bossrush') this.wave = Math.ceil(this.wave / 10) * 10;
@@ -1933,13 +2037,13 @@ export class Game {
   // ---------------------------------------------------------------- perks & shop
 
   weaponDamage(w: OwnedWeapon) {
-    return w.def.damage * (1 + 0.25 * (w.level - 1)) * (1 + 0.06 * meta.mastery(w.def.id)) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
+    return w.def.damage * (1 + 0.25 * (w.level - 1)) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
   }
   private weaponRate(w: OwnedWeapon) {
     return w.def.fireRate * (1 + 0.08 * (w.level - 1)) * this.stats.fireRate * (this.active.rage > 0 ? 1.5 : 1);
   }
   private weaponMag(w: OwnedWeapon) {
-    return Math.max(1, Math.round(w.def.mag * (1 + 0.04 * meta.mastery(w.def.id)) * this.stats.mag));
+    return Math.max(1, Math.round(w.def.mag * this.stats.mag));
   }
 
   rollPerks(n = 3): PerkDef[] {
@@ -2226,13 +2330,18 @@ export class Game {
     const inp = this.input;
     const btns = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
     if (inp.touchMode && this.state === 'playing') {
-      const cy = clamp(this.h * 0.5, 150, this.h - 120);
       // Sized for thumbs: every button is at least 56px across, with clear gaps between them.
-      btns.push({ id: 'dash', x: this.w - 58, y: cy + 18, r: 36, label: 'DASH' });
-      btns.push({ id: 'nade', x: this.w - 142, y: cy + 34, r: 31, label: 'NADE' });
-      btns.push({ id: 'swap', x: this.w - 58, y: cy - 70, r: 30, label: 'SWAP' });
-      btns.push({ id: 'reload', x: this.w - 140, y: cy - 50, r: 29, label: 'R' });
-      if (this.kit.length) btns.push({ id: 'deploy', x: this.w - 218, y: cy + 52, r: 28, label: DEPLOYS[this.kit[0]].icon });
+      // Settings scale the cluster, and left-handed mode mirrors it onto the left edge.
+      const k = BUTTON_SCALE[settings.buttonSize];
+      // Keep the top button (swap) clear of the HUD rows in the top corners.
+      const cy = clamp(this.h * 0.5, 76 + 100 * k, this.h - 100 * k);
+      const add = (id: string, dx: number, dy: number, r: number, label: string) =>
+        btns.push({ id, x: settings.leftHanded ? dx * k : this.w - dx * k, y: cy + dy * k, r: r * k, label });
+      add('dash', 58, 18, 36, 'DASH');
+      add('nade', 142, 34, 31, 'NADE');
+      add('swap', 58, -70, 30, 'SWAP');
+      add('reload', 140, -50, 29, 'R');
+      if (this.kit.length) add('deploy', 218, 52, 28, DEPLOYS[this.kit[0]].icon);
     }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
@@ -2490,7 +2599,7 @@ export class Game {
       return;
     }
     if (kind === 'tesla') {
-      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg);
+      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, w.def.ricochet ?? 0);
       this.addLight(mx, my, 200, 0.08, '#8ad8ff');
       this.sfx.play('tesla');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
@@ -2499,7 +2608,7 @@ export class Game {
     if (kind === 'grenade') {
       for (let i = 0; i < n; i++) {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
-        this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.vortex ? 150 : w.def.cluster ? 95 : 110, impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
+        this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
       this.addLight(mx, my, 160, 0.07, w.def.vortex ? '#c08aff' : w.def.cluster ? '#ffcf5a' : '#b0ff7a');
       this.addShake(w.def.shake * 0.5);
@@ -4106,7 +4215,7 @@ export class Game {
   }
 
   /** Tesla gun: an arc to the nearest zombie in front, chaining onward. */
-  private teslaArc(x: number, y: number, angle: number, dmg: number) {
+  private teslaArc(x: number, y: number, angle: number, dmg: number, extra = 0) {
     let best: Zombie | null = null;
     let bd = 360;
     for (const z of this.zombies) {
@@ -4127,7 +4236,7 @@ export class Game {
     const hit: number[] = [];
     let from = { x, y };
     let cur: Zombie | null = best;
-    const jumps = 4 + this.stats.ricochet * 2;
+    const jumps = 4 + this.stats.ricochet * 2 + extra;
     for (let i = 0; cur && i <= jumps; i++) {
       this.bolts.push({ x1: from.x, y1: from.y, x2: cur.x, y2: cur.y, life: 0.1, color: i ? '#b8ecff' : '#ffffff' });
       hit.push(cur.id);
@@ -4473,7 +4582,7 @@ export class Game {
       b.life -= dt;
       if (b.life <= 0) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
-        if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost);
+        if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost, b.blast);
         continue;
       }
       if (b.boomerang && this.pointInWall(b.x, b.y)) {
@@ -4500,7 +4609,7 @@ export class Game {
       }
       if (this.pointInWall(b.x, b.y)) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x - b.vx * dt, b.y - b.vy * dt, b.dmg, b.blast ?? 115, 0);
-        if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost);
+        if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost, b.blast);
         else if (b.kind === 'bullet') for (let i = 0; i < 3; i++) this.spawnParticle(b.x - b.vx * dt, b.y - b.vy * dt, rand(-120, 120), rand(-120, 120), 0.15, 2, '#ffd27a', 6, false, true);
         continue;
       }
@@ -4553,7 +4662,7 @@ export class Game {
         }
         if (b.goo) {
           this.damageZombie(z, b.dmg, Math.atan2(b.vy, b.vx), false, 60);
-          this.addGoo(b.x, b.y, b.dmg);
+          this.addGoo(b.x, b.y, b.dmg, false, b.blast);
           alive = false;
           break;
         }
@@ -4760,10 +4869,10 @@ export class Game {
     });
   }
 
-  private addGoo(x: number, y: number, dmg: number, ghost = false) {
+  private addGoo(x: number, y: number, dmg: number, ghost = false, r = 46) {
     if (this.pointInWall(x, y)) return;
     if (this.goos.length > 40) this.goos.shift();
-    this.goos.push({ x, y, r: 46, life: 2.6, max: 2.6, dps: dmg * 0.9, tick: 0.1, ghost });
+    this.goos.push({ x, y, r, life: 2.6, max: 2.6, dps: dmg * 0.9, tick: 0.1, ghost });
     for (let i = 0; i < 6; i++) this.spawnParticle(x, y, rand(-140, 140), rand(-140, 140), 0.3, rand(3, 5), '#b6ff5a', 5, false, true);
     if (!ghost) this.sfx.play('splat', 0.35);
   }
@@ -5050,7 +5159,9 @@ export class Game {
     if (T.step < 0 || T.step >= TUTORIAL.length || this.state !== 'playing' || this.banner.t > 0 || this.drop.phase === 'heli') return;
     const ctx = this.ctx;
     const tip = TUTORIAL[T.step];
-    const text = this.input.touchMode ? tip.touch : tip.pc;
+    // Left-handed players move with the right thumb and aim with the left.
+    const swapHands = (t: string) => t.replace(/LEFT|RIGHT/g, (m) => (m === 'LEFT' ? 'RIGHT' : 'LEFT'));
+    const text = this.input.touchMode ? (settings.leftHanded ? swapHands(tip.touch) : tip.touch) : tip.pc;
     const y = Math.min(this.h * 0.3, 150);
     ctx.save();
     ctx.font = `600 15px ${MONO}`;
@@ -5807,6 +5918,7 @@ export class Game {
   }
 
   addShake(v: number) {
+    if (!settings.shake) return;
     this.trauma = Math.min(1, this.trauma + v);
   }
 
@@ -6388,7 +6500,7 @@ export class Game {
       // seconds, switch to lighter zombies for the rest of the run.
       this.frameAvg += (dt - this.frameAvg) * 0.05;
       this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2) this.liteZombies = true;
+      if (this.lagT > 2 && settings.quality === 'auto') this.liteZombies = true;
     }
     const p = this.p;
     const playing = this.state !== 'menu';
@@ -9349,9 +9461,9 @@ export class Game {
       ctx.fillText(`${w.ammo} / ${this.weaponMag(w)}`, this.w - 74, pad + 28);
     }
 
-    // Combo meter (left side, clear of the touch buttons)
+    // Combo meter (left side, clear of the touch buttons; right side when they are mirrored)
     if (this.combo >= 3) {
-      const cx = pad;
+      const cx = settings.leftHanded && this.input.touchMode ? this.w - pad - 160 : pad;
       const cy = Math.max(pad + 100, Math.min(this.h * 0.4, 170)) + this.allies.length * 24;
       const pop = 1 + Math.max(0, this.comboPop) * 2;
       ctx.textAlign = 'left';
@@ -9433,8 +9545,9 @@ export class Game {
         ctx.fillStyle = 'rgba(255,255,255,0.55)';
         ctx.font = `13px ${MONO}`;
         ctx.textAlign = 'center';
-        if (!inp.move) ctx.fillText('drag here to move', this.w * 0.22, this.h - 50);
-        if (!inp.aim) ctx.fillText('drag here to aim + shoot', this.w * 0.68, this.h - 50);
+        const lh = settings.leftHanded;
+        if (!inp.move) ctx.fillText('drag here to move', this.w * (lh ? 0.78 : 0.22), this.h - 50);
+        if (!inp.aim) ctx.fillText('drag here to aim + shoot', this.w * (lh ? 0.32 : 0.68), this.h - 50);
       }
     } else if (this.state === 'playing') {
       // Crosshair

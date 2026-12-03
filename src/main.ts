@@ -2,9 +2,11 @@ import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
 import { Sfx } from './audio';
-import { Game, OpResult, RunSummary, SUITS } from './game';
+import { Game, OpResult, RunSave, RunSummary, SUITS } from './game';
 import { Input } from './input';
-import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, MASTERY_MAX, masteryCost, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
+import { ButtonSize, Quality, setSetting, settings } from './settings';
+import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { WEAPONS } from './data';
 import { goalText, OPS, star3Text } from './campaign';
@@ -27,8 +29,9 @@ const input = new Input(canvas);
 input.touchMode = window.matchMedia('(pointer: coarse)').matches;
 const sfx = new Sfx();
 
-const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over'];
+const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings'];
 function show(id: string | null) {
+  if (id === 'pause') syncSaveButton();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
 }
@@ -40,7 +43,7 @@ const game = new Game(canvas, input, sfx, {
     clips.pause(true);
     showPerks();
   },
-  onGameOver: (s) => setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900),
+  onGameOver: (s) => (clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
   onOpEnd: (r) => setTimeout(() => showOpOver(r), 400),
   onPause: () => {
     clips.pause(true);
@@ -84,6 +87,79 @@ setInterval(() => {
 /** A friend's challenge waiting to be played (from a pasted code or a #c= link). */
 let challenge: Challenge | null = null;
 
+// ---------------------------------------------------------------- saved runs
+// A solo run can be saved and continued later. It is frozen at a wave boundary: between waves it saves as is,
+// mid-wave it saves the state the wave started with, so that wave replays from the top.
+
+const SAVE_KEY = 'horde-run-save';
+/** The perk for the wave just cleared is still waiting to be picked. */
+let perkPending = false;
+
+function readSave(): RunSave | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as RunSave | null;
+    return s && s.v === 1 && s.wave > 0 ? s : null;
+  } catch {
+    return null;
+  }
+}
+function writeSave(s: RunSave) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(s));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function clearSave() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    /* storage blocked */
+  }
+}
+/** What Save & exit would keep right now (null when this run can't be saved). */
+function currentSave(): RunSave | null {
+  if (!game.canSave() || game.awaitingRevive) return null;
+  if (game.state === 'between') return game.runSave(perkPending);
+  return game.waveSave;
+}
+/** Starting something new ends the saved run for good: bank its XP and brains like a quit would. */
+function abandonSave() {
+  const s = readSave();
+  if (!s) return;
+  clearSave();
+  meta.finishRun(s.report, s.mode, s.map, s.challenge);
+}
+function syncSaveButton() {
+  const s = currentSave();
+  $('save-exit').classList.toggle('hidden', !s);
+  const note = $('save-note');
+  note.classList.toggle('hidden', !s);
+  if (s) note.textContent = game.state === 'between' ? 'Save & exit keeps this run for later. Quit ends it.' : `Save & exit keeps this run. Wave ${s.wave + 1} restarts from the top when you continue.`;
+}
+function syncContinue() {
+  const s = readSave();
+  $('continue').classList.toggle('hidden', !s);
+  if (!s) return;
+  const mode = s.challenge ? 'Challenge' : (MODES.find((m) => m.id === s.mode)?.name ?? 'Endless');
+  $('continue-sub').textContent = `WAVE ${s.wave + 1} · ${mapById(s.map).name.toUpperCase()}${s.mode === 'endless' && !s.challenge ? '' : ` · ${mode.toUpperCase()}`}`;
+}
+function continueRun() {
+  const s = readSave();
+  if (!s) return syncContinue();
+  sfx.unlock();
+  goFullscreen();
+  challenge = null;
+  pausedFrom = null;
+  runBadges = [];
+  game.loadRun(s);
+  clips.start();
+  clips.pause(true);
+  if (s.perkPending) showPerks();
+  else showShop();
+}
+
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   $('perks-title').textContent = title;
   const wrap = $('perk-cards');
@@ -98,11 +174,13 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     (card.children[2] as HTMLElement).textContent = perk.desc;
     (card.children[3] as HTMLElement).textContent = perk.rarity;
     card.addEventListener('click', () => {
+      perkPending = false;
       game.pickPerk(perk);
       after();
     });
     wrap.appendChild(card);
   }
+  perkPending = after === showShop; // a Hot Drop rescue pick is mid-wave, not a wave-clear pick
   show('perks');
 }
 
@@ -122,7 +200,7 @@ function showShop() {
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `$${item.price}`;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    if (gun) b.firstElementChild!.insertAdjacentHTML('beforeend', gunStats(gun));
+    if (gun) b.firstElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) showShop();
     });
@@ -186,11 +264,14 @@ const GUN_STATS: [string, (w: Gun) => number][] = [
   ['RNG', (w) => w.speed * w.life],
 ];
 const GUN_MAX = GUN_STATS.map(([, f]) => Math.max(...WEAPONS.map(f)));
-function gunStats(w: Gun) {
+function gunStats(w: Gun, up?: Gun) {
   const rows = GUN_STATS.map(([label, f], i) => {
     // Square root so one extreme gun (minigun rate, rocket damage) doesn't flatten everything else.
-    const pct = Math.max(6, Math.round(Math.sqrt(f(w) / GUN_MAX[i]) * 100));
-    return `<span>${label}</span><i><b style="width:${pct}%"></b></i>`;
+    const bar = (g: Gun) => Math.min(100, Math.max(6, Math.round(Math.sqrt(f(g) / GUN_MAX[i]) * 100)));
+    const pct = bar(w);
+    // The green tail is what the gun's Armory upgrades add on top.
+    const extra = up ? Math.max(0, bar(up) - pct) : 0;
+    return `<span>${label}</span><i><b style="width:${pct}%"></b>${extra ? `<b class="up" style="width:${extra}%"></b>` : ''}</i>`;
   });
   return `<div class="wstats">${rows.join('')}</div>`;
 }
@@ -208,6 +289,7 @@ const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 function startOp(i: number) {
   const op = OPS[i];
   if (!op || !meta.opUnlocked(i)) return;
+  abandonSave();
   opPick = i;
   sfx.unlock();
   goFullscreen();
@@ -307,12 +389,14 @@ function refreshMenu() {
   $('m-diamonds').textContent = String(d.diamonds);
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
+  syncContinue();
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
 
 function openBase(t: string) {
   tab = t;
+  armGun = null;
   meta.refreshMissions();
   renderBase();
   show('base');
@@ -589,6 +673,63 @@ $('rv-dia').addEventListener('click', () => meta.spendDiamonds(DIAMOND_PRICE.rev
 $('rv-no').addEventListener('click', giveUp);
 $('rv-back').addEventListener('click', giveUp);
 
+/** The gun whose upgrade tree is open in the Armory (null = the gun grid). */
+let armGun: string | null = null;
+const UP_MAX = TRACK_MAX * 4 + 1;
+
+/** Switches between the gun grid and one gun's tree, starting at the top of the screen. */
+function openTree(id: string | null) {
+  armGun = id;
+  setTimeout(() => ($('base').scrollTop = 0));
+}
+
+/** One gun's upgrade tree: four tracks and the special. */
+function renderUpgrades(body: HTMLElement, id: string) {
+  const w = WEAPONS.find((x) => x.id === id)!;
+  const u = meta.upgrades(id);
+  const head = document.createElement('div');
+  head.className = 'up-head';
+  head.appendChild(btn('‹ All guns', null, () => openTree(null), 'up-back'));
+  head.insertAdjacentHTML('beforeend', `<div><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div></div>`);
+  const stats = document.createElement('div');
+  stats.className = 'up-stats';
+  stats.innerHTML = gunStats(w, tuneWeapon(w, u));
+  head.appendChild(stats);
+  body.appendChild(head);
+  const list = document.createElement('div');
+  list.className = 'up-tree';
+  TRACKS.forEach((t, i) => {
+    const lv = u[i];
+    const row = document.createElement('div');
+    row.className = `up-row${lv >= TRACK_MAX ? ' maxed' : ''}`;
+    const pips = Array.from({ length: TRACK_MAX }, (_, k) => `<i class="${k < lv ? 'on' : ''}${k === SPECIAL_REQ - 1 ? ' req' : ''}"></i>`).join('');
+    const now = lv ? esc(t.desc(lv)) : 'Not upgraded';
+    const next = lv < TRACK_MAX ? ` <span class="dim">→ next</span> <span class="hud">${esc(t.desc(lv + 1))}</span>` : ' · <span class="hud">MAX</span>';
+    row.innerHTML = `<div class="up-ic">${t.icon}</div><div class="up-txt"><div class="name">${esc(t.name)} <small>${lv}/${TRACK_MAX}</small></div><div class="up-pips">${pips}</div><div class="sub">${now}${next}</div></div>`;
+    if (lv < TRACK_MAX) row.appendChild(btn('Upgrade', meta.trackCost(id, i), () => meta.buyTrack(id, i) && sfx.play('buy')));
+    list.appendChild(row);
+  });
+  const sp = SPECIALS[id];
+  if (sp) {
+    const ready = meta.specialReady(id);
+    const row = document.createElement('div');
+    row.className = `up-row special${u[4] ? ' maxed' : ready ? '' : ' locked'}`;
+    const need = u[4] ? 'Unlocked' : ready ? 'Ready to unlock' : `Needs every track at level ${SPECIAL_REQ}`;
+    row.innerHTML = `<div class="up-ic">★</div><div class="up-txt"><div class="name">Special: ${esc(sp.name)}</div><div class="sub">${esc(sp.desc)}</div><div class="sub dim">${need}</div></div>`;
+    if (!u[4]) {
+      const b1 = btn('Unlock', meta.specialCost(id), () => meta.buySpecial(id) && sfx.play('perk'));
+      const b2 = dbtn('Unlock', SPECIAL_DIAMONDS, () => meta.buySpecial(id, true) && sfx.play('perk'));
+      if (!ready) b1.disabled = b2.disabled = true;
+      const bs = document.createElement('div');
+      bs.className = 'up-buys';
+      bs.append(b1, b2);
+      row.appendChild(bs);
+    }
+    list.appendChild(row);
+  }
+  body.appendChild(list);
+}
+
 function renderBase() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#base .tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
   $('b-brains').textContent = String(meta.data.brains);
@@ -597,28 +738,39 @@ function renderBase() {
   const body = $('base-body');
   body.innerHTML = '';
   const d = meta.data;
-  if (tab === 'armory') {
+  if (tab === 'armory' && armGun && d.unlocked.includes(armGun)) renderUpgrades(body, armGun);
+  else if (tab === 'armory') {
+    armGun = null;
     const lo = document.createElement('p');
     lo.className = 'tag';
     lo.innerHTML =
       `Start every run with: <b>${d.loadout.slice(0, meta.slots()).map((id) => esc(WEAPONS.find((w) => w.id === id)!.name)).join(' + ')}</b>` +
       (meta.slots() < 2 ? ' · second slot unlocks at level 3' : '') +
-      '<br>Mastery is permanent: +6% damage and +4% magazine per level, even when you buy the gun mid-run.';
+      '<br>Upgrades are permanent and work even when you buy the gun mid-run.';
     body.appendChild(lo);
+    if (d.refund) {
+      const n = document.createElement('p');
+      n.className = 'tag refund';
+      n.innerHTML = `Gun Mastery is now the <b>Upgrade Tree</b>. You got back <b class="pink">${d.refund} 🧠</b> to spend however you like.`;
+      body.appendChild(n);
+      d.refund = 0;
+      meta.save();
+    }
     const grid = document.createElement('div');
     grid.className = 'meta-grid';
     for (const w of WEAPONS) {
       const owned = d.unlocked.includes(w.id);
-      const lv = meta.mastery(w.id);
+      const pts = meta.upgradePoints(w.id);
       const card = document.createElement('div');
       card.className = `meta-card${owned ? '' : ' locked'}${d.loadout.includes(w.id) && owned ? ' equipped' : ''}`;
-      card.innerHTML = `<div class="name">${esc(w.name)}</div><div class="sub">Mastery ${lv}/${MASTERY_MAX}</div><div class="pips">${'■'.repeat(lv)}${'□'.repeat(MASTERY_MAX - lv)}</div>${gunStats(w)}`;
+      const star = meta.upgrades(w.id)[4] ? ' <span class="cyan">★</span>' : '';
+      card.innerHTML = `<div class="name">${esc(w.name)}${star}</div><div class="sub">Upgrades ${pts}/${UP_MAX}</div><div class="upbar"><b style="width:${Math.round((pts / UP_MAX) * 100)}%"></b></div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
       if (!owned && w.exclusive) card.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
       else if (!owned) card.appendChild(btn('Unlock', GUN_UNLOCK[w.id], () => meta.unlockGun(w.id) && sfx.play('buy')));
       else {
         const inLo = d.loadout.slice(0, meta.slots()).includes(w.id);
         card.appendChild(btn(inLo ? 'Equipped' : 'Equip', null, () => meta.equip(w.id), inLo ? 'on' : ''));
-        if (lv < MASTERY_MAX) card.appendChild(btn('Master', masteryCost(lv), () => meta.upgradeGun(w.id) && sfx.play('buy')));
+        card.appendChild(btn(pts >= UP_MAX ? 'Upgrades ✔' : 'Upgrade ›', null, () => openTree(w.id), 'up-open'));
       }
       grid.appendChild(card);
     }
@@ -762,10 +914,17 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
     if ($('base').classList.contains('hidden')) openBase(b.dataset.tab!);
     else {
       tab = b.dataset.tab!;
+      armGun = null;
       renderBase();
     }
   });
 $('base-back').addEventListener('click', () => {
+  // Inside a gun's upgrade tree, back returns to the gun grid first.
+  if (tab === 'armory' && armGun) {
+    armGun = null;
+    renderBase();
+    return;
+  }
   refreshMenu();
   show('menu');
 });
@@ -1049,6 +1208,7 @@ function startRun() {
     startOp(opPick);
     return;
   }
+  abandonSave();
   if (challenge) {
     game.configure(challenge.mode, challenge);
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
@@ -1266,6 +1426,7 @@ function coopStart() {
 function beginCoopRun() {
   const r = room;
   if (!r) return;
+  abandonSave();
   sfx.unlock();
   goFullscreen();
   game.setSquad(r.isHost ? 'host' : 'client', r.me, squad);
@@ -1481,7 +1642,22 @@ window.addEventListener('keydown', (e) => {
   $(open).querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
   input.clearPressed(); // so the game does not also read this Escape as "pause" right after resuming
 });
+$('continue').addEventListener('click', continueRun);
+$('save-exit').addEventListener('click', () => {
+  const s = currentSave();
+  if (!s || !writeSave(s)) {
+    $('save-note').textContent = "Couldn't save on this device (storage is blocked).";
+    return;
+  }
+  pausedFrom = null;
+  clips.stop();
+  refreshMenu();
+  game.newRun();
+  game.state = 'menu';
+  show('menu');
+});
 $('quit').addEventListener('click', () => {
+  clearSave();
   pausedFrom = null;
   clips.stop();
   // Quitting still banks XP, brains and mission progress.
@@ -1503,6 +1679,11 @@ portrait.addEventListener('change', () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
+  // Phones kill background tabs: keep a save so the run can be continued if this one never comes back.
+  if (document.hidden) {
+    const s = currentSave();
+    if (s) writeSave(s);
+  }
   if (document.hidden && game.state === 'playing') {
     game.state = 'paused';
     input.reset();
@@ -1516,44 +1697,130 @@ try {
 } catch {
   /* storage blocked: keep the default */
 }
-function syncAimLabel() {
-  $('aimassist').textContent = game.aimAssist ? '🎯 Aim assist on' : '🎯 Aim assist off';
-}
-syncAimLabel();
-$('aimassist').addEventListener('click', () => {
-  game.aimAssist = !game.aimAssist;
+function setAimAssist(on: boolean) {
+  game.aimAssist = on;
   try {
-    localStorage.setItem('horde-aimassist', game.aimAssist ? '1' : '0');
+    localStorage.setItem('horde-aimassist', on ? '1' : '0');
   } catch {
     /* storage blocked */
   }
-  syncAimLabel();
-});
-// Enemy look: Blender bug swarm (default) or the classic painted zombies.
-function syncEnemyLabel() {
-  $('enemystyle').textContent = swarmOn() ? '🪲 Enemies: Swarm' : '🧟 Enemies: Classic';
 }
-syncEnemyLabel();
-$('enemystyle').addEventListener('click', () => {
-  setSwarm(!swarmOn());
-  syncEnemyLabel();
-});
-function syncSoundLabels() {
-  for (const id of ['sound', 'sound2']) $(id).textContent = sfx.muted ? '🔇 Sound off' : '🔊 Sound on';
+sfx.setVolumes(settings.music / 100, settings.sfx / 100);
+
+// ---------------------------------------------------------------- settings screen
+/** Screen the settings were opened from (title menu or pause), so Back returns there. */
+let settingsFrom = 'menu';
+function openSettings(from: string) {
+  settingsFrom = from;
+  renderSettings();
+  show('settings');
+  $('settings').scrollTop = 0;
 }
-for (const id of ['sound', 'sound2'])
-  $(id).addEventListener('click', () => {
-    sfx.unlock();
-    sfx.toggleMute();
-    syncSoundLabels();
+$('settings-btn').addEventListener('click', () => openSettings('menu'));
+$('settings2').addEventListener('click', () => openSettings('pause'));
+$('settings-back').addEventListener('click', () => show(settingsFrom));
+$('set-reset').addEventListener('click', () => {
+  setSetting('music', 100);
+  setSetting('sfx', 100);
+  setSetting('quality', 'auto');
+  setSetting('shake', true);
+  setSetting('buttonSize', 'normal');
+  setSetting('leftHanded', false);
+  sfx.setVolumes(1, 1);
+  sfx.setMuted(false);
+  setAimAssist(true);
+  setSwarm(true);
+  game.applyQuality();
+  renderSettings();
+});
+
+type Choice = { label: string; on: boolean; pick: () => void };
+function segRow(name: string, hint: string, choices: Choice[]) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div><div class="seg"></div>`;
+  const seg = row.querySelector('.seg')!;
+  for (const c of choices) {
+    const b = document.createElement('button');
+    b.textContent = c.label;
+    b.className = c.on ? 'on' : '';
+    b.setAttribute('aria-pressed', String(c.on));
+    b.addEventListener('click', () => {
+      c.pick();
+      renderSettings();
+    });
+    seg.appendChild(b);
+  }
+  return row;
+}
+function sliderRow(name: string, value: number, set: (v: number) => void, test: () => void) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<b class="set-val">${value}%</b></div><input type="range" class="set-range" min="0" max="100" step="5" aria-label="${name}" />`;
+  const r = row.querySelector<HTMLInputElement>('input')!;
+  const val = row.querySelector('.set-val')!;
+  const paint = () => r.style.setProperty('--fill', `${r.value}%`);
+  r.value = String(value);
+  paint();
+  r.addEventListener('input', () => {
+    val.textContent = `${r.value}%`;
+    paint();
+    set(Number(r.value));
   });
+  r.addEventListener('change', test);
+  return row;
+}
+function section(title: string, rows: HTMLElement[]) {
+  const s = document.createElement('section');
+  s.className = 'set-sec';
+  s.innerHTML = `<div class="t-label">// ${title}</div>`;
+  for (const r of rows) s.appendChild(r);
+  return s;
+}
+function renderSettings() {
+  const body = $('set-body');
+  body.innerHTML = '';
+  const onOff = (v: boolean, set: (v: boolean) => void): Choice[] => [
+    { label: 'On', on: v, pick: () => set(true) },
+    { label: 'Off', on: !v, pick: () => set(false) },
+  ];
+  const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
+  body.appendChild(
+    section('Sound', [
+      segRow('Sound', 'Everything on or off (M key)', onOff(!sfx.muted, (v) => (sfx.unlock(), sfx.setMuted(!v)))),
+      sliderRow('Music', settings.music, (v) => (setSetting('music', v), vol()), () => {}),
+      sliderRow('Effects', settings.sfx, (v) => (setSetting('sfx', v), vol()), () => (sfx.unlock(), sfx.play('shotgun'))),
+    ]),
+  );
+  const q = (v: Quality, label: string): Choice => ({ label, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
+  body.appendChild(
+    section('Graphics', [
+      segRow('Quality', settings.quality === 'auto' ? 'Drops detail if your phone lags' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
+      segRow('Enemies', 'Alien bugs or classic zombies', [
+        { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
+        { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
+      ]),
+      segRow('Screen shake', 'Camera kick on hits and blasts', onOff(settings.shake, (v) => setSetting('shake', v))),
+    ]),
+  );
+  const size = (v: ButtonSize, label: string): Choice => ({ label, on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
+  body.appendChild(
+    section('Controls', [
+      segRow('Aim assist', 'Bends touch aim toward zombies', onOff(game.aimAssist, setAimAssist)),
+      segRow('Button size', 'Dash, grenade, swap, reload', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
+      segRow('Hand', settings.leftHanded ? 'Move right, aim + buttons left' : 'Move left, aim + buttons right', [
+        { label: 'Right', on: !settings.leftHanded, pick: () => setSetting('leftHanded', false) },
+        { label: 'Left', on: settings.leftHanded, pick: () => setSetting('leftHanded', true) },
+      ]),
+    ]),
+  );
+}
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {
     sfx.toggleMute();
-    syncSoundLabels();
+    if (!$('settings').classList.contains('hidden')) renderSettings();
   }
 });
-syncSoundLabels();
 function syncClipLabel() {
   $('clips-toggle').textContent = clips.enabled ? '🎬 Clips on' : '🎬 Clips off';
 }

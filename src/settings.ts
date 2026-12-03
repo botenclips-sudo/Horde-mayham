@@ -1,0 +1,55 @@
+/**
+ * Player settings (Settings screen), saved per device in localStorage.
+ * Aim assist ('horde-aimassist'), mute ('horde-muted') and enemy look ('horde-enemystyle')
+ * keep their own older keys so nobody loses what they already picked.
+ */
+
+export type Quality = 'auto' | 'high' | 'low';
+export type ButtonSize = 'small' | 'normal' | 'large';
+
+export interface Settings {
+  /** Music volume, 0..100. */
+  music: number;
+  /** Sound effects volume, 0..100. */
+  sfx: number;
+  /** auto = start detailed, drop to light zombies if the phone lags; high = never drop; low = light from the start. */
+  quality: Quality;
+  shake: boolean;
+  buttonSize: ButtonSize;
+  /** Mirrors the touch controls: move with the right thumb, aim and buttons on the left. */
+  leftHanded: boolean;
+}
+
+const KEY = 'horde-settings';
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false };
+
+export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
+
+function load(): Settings {
+  const s = { ...DEFAULTS };
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || '{}') as Partial<Settings>;
+    const pct = (v: unknown, d: number) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : d);
+    s.music = pct(raw.music, s.music);
+    s.sfx = pct(raw.sfx, s.sfx);
+    if (raw.quality === 'auto' || raw.quality === 'high' || raw.quality === 'low') s.quality = raw.quality;
+    if (typeof raw.shake === 'boolean') s.shake = raw.shake;
+    if (raw.buttonSize === 'small' || raw.buttonSize === 'normal' || raw.buttonSize === 'large') s.buttonSize = raw.buttonSize;
+    if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
+  } catch {
+    /* storage blocked or bad JSON: defaults */
+  }
+  return s;
+}
+
+export const settings: Settings = load();
+
+/** Changes one setting and saves the lot. */
+export function setSetting<K extends keyof Settings>(k: K, v: Settings[K]) {
+  settings[k] = v;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+  } catch {
+    /* storage blocked: still applies for this session */
+  }
+}
