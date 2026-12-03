@@ -937,3 +937,165 @@ a.util {
 @media (prefers-reduced-motion: reduce) {
   .rot-phone { animation: none; transform: rotate(-90deg); }
 }
+
+/* ---------------------------------------------------------------- armory upgrade tree */
+.wstats i {
+  display: flex;
+}
+
+.wstats b {
+  flex: none;
+}
+
+.wstats b.up {
+  background: var(--hud);
+}
+
+.upbar {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.upbar b {
+  display: block;
+  height: 100%;
+  background: var(--hud);
+}
+
+.tag.refund {
+  border: 1px solid var(--hud);
+  padding: 8px 10px;
+  background: rgba(166, 224, 90, 0.1);
+}
+
+.up-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.up-head .name {
+  font: 20px/1.1 var(--display);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.up-head .sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.up-head button.up-back {
+  min-height: 44px;
+  min-width: 120px;
+}
+
+.up-stats {
+  flex: 1;
+  min-width: 180px;
+  max-width: 320px;
+}
+
+.up-tree {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 8px;
+}
+
+.up-txt .hud {
+  color: var(--hud);
+}
+
+.up-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--accent);
+  background: linear-gradient(180deg, var(--panel-3), var(--panel-2));
+}
+
+.up-row.maxed {
+  border-left-color: var(--hud);
+}
+
+.up-row.special {
+  border-left-color: #8ad8ff;
+  grid-column: 1 / -1;
+}
+
+.up-row.special.locked {
+  opacity: 0.7;
+  border-style: dashed;
+}
+
+.up-ic {
+  font-size: 24px;
+  width: 34px;
+  text-align: center;
+  flex: none;
+}
+
+.up-row.special .up-ic {
+  color: #8ad8ff;
+}
+
+.up-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+.up-txt .name {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.up-txt .name small {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+.up-txt .sub {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.up-txt .dim {
+  color: var(--muted);
+}
+
+.up-pips {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.up-pips i {
+  width: 22px;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.up-pips i.on {
+  background: var(--accent);
+}
+
+.up-pips i.req {
+  box-shadow: 0 -3px 0 #8ad8ff;
+}
+
+.up-row button.buy {
+  min-height: 44px;
+  flex: none;
+}
+
+.up-buys {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
