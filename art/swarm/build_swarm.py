@@ -14,9 +14,10 @@ import bpy, bmesh, math, sys, os, json, random
 from mathutils import Vector, Euler
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
-MODE, OUT = argv[0], argv[1]
+MODE, OUT = (argv + ['', ''])[:2] if __name__ == '__main__' else ('', '')
 EXTRA = argv[2:]
-os.makedirs(OUT, exist_ok=True)
+if OUT:
+    os.makedirs(OUT, exist_ok=True)
 TAU = math.pi * 2
 
 # ------------------------------------------------------------------ scene helpers
@@ -1215,4 +1216,5 @@ def turn():
 def meta():
     print(json.dumps({k: {'span': v[2], 'cell': v[3], 'frames': WALK + 1} for k, v in KINDS.items()}))
 
-{'sprites': sprites, 'showcase': showcase, 'turn': turn, 'meta': meta}[MODE]()
+if __name__ == '__main__':
+    {'sprites': sprites, 'showcase': showcase, 'turn': turn, 'meta': meta}[MODE]()
