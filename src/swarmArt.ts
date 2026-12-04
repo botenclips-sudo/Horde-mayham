@@ -102,12 +102,13 @@ function canvas(n: number) {
  * A faint cool rim around the body (not the baked shadow), like the player's, so dark shells
  * still separate from dark floors under the flashlight darkness.
  */
-function rimmed(src: HTMLCanvasElement): HTMLCanvasElement {
+export function rimmed(src: HTMLCanvasElement): HTMLCanvasElement {
   const n = src.width;
   const out = canvas(n);
+  out.height = src.height;
   const g = out.getContext('2d')!;
   try {
-    const d = src.getContext('2d')!.getImageData(0, 0, n, n);
+    const d = src.getContext('2d')!.getImageData(0, 0, n, src.height);
     const px = d.data;
     for (let i = 0; i < px.length; i += 4) {
       const solid = px[i + 3] > 175;
@@ -117,6 +118,7 @@ function rimmed(src: HTMLCanvasElement): HTMLCanvasElement {
       px[i + 3] = solid ? 255 : 0;
     }
     const m = canvas(n);
+    m.height = src.height;
     m.getContext('2d')!.putImageData(d, 0, 0);
     g.globalAlpha = 0.55;
     if ('filter' in g) g.filter = `blur(${Math.max(1, n / 110)}px)`;
@@ -161,19 +163,26 @@ function rng(seed: number) {
 
 /** Cracked shell and drips of glowing ichor, only where the creature is. */
 function wound(c: HTMLCanvasElement, kind: string, level: number) {
-  const g = c.getContext('2d')!;
-  const n = c.width;
   const span = SWARM_META[kind][0];
-  const R = n / span; // px per R unit
-  const r = rng(kind.length * 131 + level * 7 + kind.charCodeAt(0));
+  woundCanvas(c, kind.length * 131 + level * 7 + kind.charCodeAt(0), c.width / span, level, -0.15, 0);
+}
+
+/**
+ * Cracks and ichor beads over whatever is drawn on `c` (source-atop). R = px per R unit;
+ * (ox, oy) = where to centre them, in R units from the canvas centre.
+ */
+export function woundCanvas(c: HTMLCanvasElement, seed: number, R: number, level: number, ox: number, oy: number) {
+  const g = c.getContext('2d')!;
+  const r = rng(seed);
+  const spread = Math.min(R * 0.6, Math.min(c.width, c.height) * 0.4);
   g.save();
   g.globalCompositeOperation = 'source-atop';
-  g.translate(n / 2, n / 2);
+  g.translate(c.width / 2 + ox * R, c.height / 2 + oy * R);
   const spots = level === 1 ? 3 : 6;
   for (let i = 0; i < spots; i++) {
     const a = r() * Math.PI * 2;
-    const d = Math.sqrt(r()) * R * 0.6;
-    const x = Math.cos(a) * d - R * 0.15;
+    const d = Math.sqrt(r()) * spread;
+    const x = Math.cos(a) * d;
     const y = Math.sin(a) * d;
     // Crack: a short dark zig-zag
     g.strokeStyle = 'rgba(20,10,24,0.75)';

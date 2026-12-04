@@ -13,7 +13,8 @@ import { tuneWeapon } from './upgrades';
 import { BUTTON_SCALE, settings } from './settings';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
-import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmWalk, SWARM_WALK } from './swarmArt';
+import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
+import { drawRig, drawRigGlow, hasRig, hitRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
 import { drawChopper, drawChopperShadow } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
@@ -100,6 +101,9 @@ interface Zombie {
   phase: number;
   /** Swarm frame drawn this tick (for the glow pass). */
   bugF?: number;
+  /** Swarm bosses: the animated Blender part rig (drawn this tick if rigOn). */
+  rig?: RigState;
+  rigOn?: boolean;
   face: number;
   dead: boolean;
   spitCd: number;
@@ -2985,6 +2989,8 @@ export class Game {
   }
 
   private spawnZombie(kind: ZombieKind, x: number, y: number, opts: { elite?: EliteKind; mini?: boolean; gen?: number } = {}): Zombie {
+    // Start loading a Swarm boss's Blender part rig as soon as it spawns.
+    if (BOSS_KINDS.has(kind) && swarmOn()) rigReady(kind);
     const def = ZOMBIES[kind];
     const wv = Math.max(1, this.wave);
     const hpScale = 1 + 0.16 * (wv - 1) + 0.006 * (wv - 1) ** 2;
@@ -5431,6 +5437,7 @@ export class Game {
       return;
     }
     z.regenT = 0;
+    if (z.rigOn && z.rig && !quiet) this.rigHitFx(z, angle, dmg);
     if (this.net === 'client') {
       this.netHit(z, dmg, angle, crit, knock, quiet, fx);
       return;
@@ -5473,7 +5480,7 @@ export class Game {
     z.ky += Math.sin(angle) * k;
     if (this.stats.frost > 0 && z.def.kind !== 'electric') z.slow = 1.5;
     if (!quiet) {
-      for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
+      if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
       if (crit || dmg >= 20) this.addText(z.x + rand(-8, 8), z.y - z.r - 4, String(Math.round(dmg)), crit ? '#ffd23f' : dmg >= 150 ? '#ffb347' : '#ffffff', clamp(11 + Math.sqrt(dmg) * (crit ? 1.2 : 0.7), 12, crit ? 30 : 22));
       this.sfx.play('hit');
     }
@@ -6558,7 +6565,7 @@ export class Game {
     z.hp -= dmg;
     z.flash = 0.07;
     if (!quiet) {
-      for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
+      if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
       if (crit || dmg >= 20) this.addText(z.x + rand(-8, 8), z.y - z.r - 4, String(Math.round(dmg)), crit ? '#ffd23f' : dmg >= 150 ? '#ffb347' : '#ffffff', clamp(11 + Math.sqrt(dmg) * (crit ? 1.2 : 0.7), 12, crit ? 30 : 22));
       this.sfx.play('hit');
     }
@@ -6922,15 +6929,23 @@ export class Game {
       const r = z.r;
       const c = Math.cos(z.face);
       const s = Math.sin(z.face);
-      const bugEyes = swarmOn() && hasSwarm(z.def.kind) ? swarmEyeSpot(z.def.kind) : null;
+      const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
+      const bugEyes = rigE ? swarmEyeSpot(z.def.kind) : swarmOn() && hasSwarm(z.def.kind) ? swarmEyeSpot(z.def.kind) : null;
       const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
-      const ex = z.x + c * r * fwd;
-      const ey = z.y + s * r * fwd;
-      const ox = -s * r * side;
-      const oy = c * r * side;
+      // Rigged bosses: the eyes follow the animated head.
+      const hc = rigE ? Math.cos(rigE[2]) : c;
+      const hs = rigE ? Math.sin(rigE[2]) : s;
+      const ex = rigE ? rigE[0] : z.x + c * r * fwd;
+      const ey = rigE ? rigE[1] : z.y + s * r * fwd;
+      const ox = -hs * r * side;
+      const oy = hc * r * side;
       if (this.crawlerAlpha(z) < 0.6 || z.lurk) continue;
+      if (rigE && !this.liteZombies) {
+        ctx.globalAlpha = 0.85;
+        drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
+      }
       // Swarm bio-lights: the emission-only frame, added over the darkness.
-      const glowF = bugEyes && !this.liteZombies && z.bugF !== undefined ? swarmGlow(z.def.kind, z.bugF) : null;
+      const glowF = !rigE && bugEyes && !this.liteZombies && z.bugF !== undefined ? swarmGlow(z.def.kind, z.bugF) : null;
       if (glowF) {
         const span = swarmSpan(z.def.kind) * r;
         ctx.save();
@@ -8407,6 +8422,60 @@ export class Game {
     return swarmFrame(kind, f, z.id % VARIANTS, tint, kind === 'blob' ? 0 : hurt);
   }
 
+  /**
+   * Swarm bosses: the Blender part rig (see bossRig.ts). Called inside drawZombie's
+   * boss-local transform. Returns false while the parts are still loading.
+   */
+  private drawBossRig(z: Zombie, tint: Tint, windup: boolean, hurt: number, alpha: number) {
+    const kind = z.def.kind;
+    if (!rigReady(kind)) return false;
+    const st = (z.rig ??= newRig(kind));
+    const S = z.r * swarmVis(kind);
+    const tgt = this.nearest(this.targets(), z.x, z.y) ?? this.p;
+    updateRig(st, z.x, z.y, z.face, S, this.clock, {
+      windup,
+      charge: z.boss?.state === 'charge',
+      strikes: [z.attackCd, z.brood?.spit ?? 0, z.titan?.boulder ?? 0, z.zero?.tendril ?? 0],
+      pumps: [kind === 'boss' ? (z.boss?.summon ?? 0) : 0, z.brood?.lay ?? 0, z.sludge?.mortar ?? 0, z.reap?.orbs ?? 0],
+      look: Math.atan2(tgt.y - z.y, tgt.x - z.x) - st.face,
+      phase: z.zero?.phase,
+    });
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.rotate(-z.face);
+    ctx.translate(-z.x, -z.y);
+    ctx.globalAlpha = alpha;
+    // Hits flash only the part that was struck (bossRig), so drop the whole-body flash.
+    const ok = drawRig(ctx, st, S, tint === Tint.Hit ? Tint.None : tint, hurt);
+    ctx.restore();
+    return ok;
+  }
+
+  /** A shot landed on a rigged boss: flash + kick the part, sparks off chitin, goo off flesh. */
+  private rigHitFx(z: Zombie, angle: number, dmg: number) {
+    const st = z.rig!;
+    const h = hitRig(st, z.r * swarmVis(z.def.kind), angle, dmg);
+    if (!h || this.clock - st.fxT < 0.045) return;
+    st.fxT = this.clock;
+    const back = angle + Math.PI;
+    if (h.hard) {
+      const ice = z.def.kind === 'titan';
+      for (let i = 0; i < 4; i++) {
+        const a = back + rand(-0.9, 0.9);
+        const sp = rand(220, 420);
+        this.spawnParticle(h.x, h.y, Math.cos(a) * sp, Math.sin(a) * sp, rand(0.1, 0.2), rand(1.8, 3.2), i % 2 ? (ice ? '#e8f8ff' : '#fff4c0') : ice ? '#9ae6ff' : '#ffc860', 7, false, true);
+      }
+      if (Math.random() < 0.35) this.addLight(h.x, h.y, 50, 0.07, ice ? '#bfe8ff' : '#ffd27a');
+    } else {
+      const goo = RIG_GOO[z.def.kind] ?? '#c8ff5a';
+      for (let i = 0; i < 3; i++) {
+        const a = angle + rand(-0.8, 0.8);
+        const sp = rand(70, 220);
+        this.spawnParticle(h.x, h.y, Math.cos(a) * sp, Math.sin(a) * sp, rand(0.3, 0.55), rand(2.5, 5.5), goo, 6, i === 0, i === 1);
+      }
+    }
+  }
+
   private drawZombie(z: Zombie) {
     const ctx = this.ctx;
     const r = z.r;
@@ -8477,7 +8546,9 @@ export class Game {
 
     // Blender "swarm" bugs: one pre-rendered frame replaces feet, arms and body.
     const hurtLvl = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
-    const bug = swarmOn() && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
+    const rigged = swarmOn() && hasRig(kind) && this.drawBossRig(z, tint, windup, hurtLvl, alpha);
+    z.rigOn = rigged;
+    const bug = !rigged && swarmOn() && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
     if (bug) {
       const span = swarmSpan(kind) * r;
       const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
@@ -8487,8 +8558,9 @@ export class Game {
       ctx.drawImage(bug, -s / 2, -s / 2, s, s);
     }
     // 1. What sits under the body: feet, legs, shrouds.
+    const art = rigged || !!bug;
     const lite = this.liteZombies;
-    if (bug) {
+    if (art) {
       /* the swarm sprite already has legs */
     } else if (!lite && hasFeet(kind)) {
       ctx.fillStyle = flat(icy ? '#3a5a6a' : '#1c1814');
@@ -8498,7 +8570,7 @@ export class Game {
         ctx.fill();
       }
     }
-    if (bug) {
+    if (art) {
       /* legs, tendrils and wings are part of the swarm sprite */
     } else if (kind === 'dog') {
       // Four jointed legs with paws, trotting.
@@ -8626,7 +8698,7 @@ export class Game {
     // 2. Arms reaching forward, swinging as they shamble (pre-posed frames).
     // Only lasting states recolor the arms; quick flashes show on the body alone.
     const armTint = tint === Tint.Icy || tint === Tint.Burn ? tint : Tint.None;
-    const arms = lite || bug ? null : armsSprite(def, Math.round((z.phase / (Math.PI * 2)) * ARM_FRAMES), armTint);
+    const arms = lite || art ? null : armsSprite(def, Math.round((z.phase / (Math.PI * 2)) * ARM_FRAMES), armTint);
     if (arms) stamp(ctx, arms, r, windup ? 1.08 : 1, 1);
 
     // 3. The detailed body, swaying a little, plus gore as it gets hurt.
@@ -8635,7 +8707,7 @@ export class Game {
     // Blobs jiggle; psykers bob as they float.
     const wob = kind === 'blob' ? Math.sin(this.clock * 7 + z.id) * 0.07 : 0;
     const bob = kind === 'psyker' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
-    if (!bug) {
+    if (!art) {
       ctx.save();
       ctx.rotate(swing * (r >= 40 ? 0.02 : kind === 'blob' ? 0 : 0.05));
       stamp(ctx, bodySprite(def, variant, tint, kind === 'blob' ? 0 : hurtLvl), r, pulse * (1 + wob) * bob, pulse * (1 - wob) * bob);
@@ -8654,9 +8726,9 @@ export class Game {
       // Scuffed riot shield held out front.
       const g = ctx.createLinearGradient(r * 0.9, -r, r * 1.5, r);
       // Riot shield for zombies; a bony chitin face plate for the swarm.
-      g.addColorStop(0, hit ? '#fff' : bug ? 'rgba(240,222,186,0.97)' : 'rgba(200,220,235,0.95)');
-      g.addColorStop(0.5, hit ? '#fff' : bug ? 'rgba(186,150,104,0.97)' : 'rgba(130,150,165,0.95)');
-      g.addColorStop(1, hit ? '#fff' : bug ? 'rgba(110,80,50,0.97)' : 'rgba(70,85,100,0.95)');
+      g.addColorStop(0, hit ? '#fff' : art ? 'rgba(240,222,186,0.97)' : 'rgba(200,220,235,0.95)');
+      g.addColorStop(0.5, hit ? '#fff' : art ? 'rgba(186,150,104,0.97)' : 'rgba(130,150,165,0.95)');
+      g.addColorStop(1, hit ? '#fff' : art ? 'rgba(110,80,50,0.97)' : 'rgba(70,85,100,0.95)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(r * 0.35, 0, r * 1.25, -1.05, 1.05);
@@ -8665,8 +8737,8 @@ export class Game {
       ctx.strokeStyle = '#20262c';
       ctx.lineWidth = r * 0.06;
       ctx.stroke();
-      ctx.fillStyle = bug ? 'rgba(70,45,25,0.6)' : 'rgba(20,30,40,0.7)';
-      if (!bug) ctx.fillRect(r * 1.18, -r * 0.35, r * 0.16, r * 0.7);
+      ctx.fillStyle = art ? 'rgba(70,45,25,0.6)' : 'rgba(20,30,40,0.7)';
+      if (!art) ctx.fillRect(r * 1.18, -r * 0.35, r * 0.16, r * 0.7);
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
       ctx.lineWidth = r * 0.04;
       ctx.beginPath();
@@ -8689,7 +8761,7 @@ export class Game {
       ];
       for (let i = 0; i < z.plates; i++) {
         const [px, py] = spots[i];
-        if (bug) {
+        if (art) {
           // Swarm guards wear extra chitin scutes instead of metal plates.
           ctx.fillStyle = flat('#5e7a3a');
           ctx.beginPath();
@@ -8742,7 +8814,7 @@ export class Game {
       }
       ctx.stroke();
     }
-    if (kind === 'screamer' && !bug) {
+    if (kind === 'screamer' && !art) {
       // Gaping mouth that stretches wide right before a scream.
       const open = z.abilityCd < 0.6;
       ctx.fillStyle = '#1a0006';
@@ -8767,7 +8839,7 @@ export class Game {
         }
       }
     }
-    if (kind === 'necro' && !bug) {
+    if (kind === 'necro' && !art) {
       // Gnarled staff with a glowing skull orb.
       ctx.strokeStyle = flat('#5a4630');
       ctx.lineWidth = r * 0.16;
@@ -8786,7 +8858,7 @@ export class Game {
       ctx.arc(r * 1.82, r * 0.78, r * 0.05, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (kind === 'reaper' && !bug) {
+    if (kind === 'reaper' && !art) {
       // The scythe swings back during the wind-up.
       const wind = z.reap && z.reap.windup > 0 ? -1.3 : 0.35 * Math.sin(z.phase * 0.5);
       ctx.save();
