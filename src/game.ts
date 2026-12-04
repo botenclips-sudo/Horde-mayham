@@ -493,7 +493,30 @@ interface OwnedWeapon {
   level: number;
   ammo: number;
   reloadT: number;
+  /** The Hot Drop loaner: it heats up as it fires and gets thrown away when it overheats. */
+  loaner?: boolean;
 }
+
+/** A gun thrown on the floor (the overheated loaner): flies, bounces, then lies there steaming. */
+interface TossedGun {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  /** Height off the floor and its vertical speed. */
+  h: number;
+  vh: number;
+  rot: number;
+  vr: number;
+  /** Seconds since it left your hands (it cools off and fades over time). */
+  t: number;
+  bounces: number;
+}
+
+/** Shots the loaner minigun takes to overheat, how fast it cools off, and the sidearm draw time. */
+const HEAT_SHOTS = 150;
+const HEAT_COOL = 0.035;
+const SWAP_T = 0.65;
 
 export interface ShopItem {
   id: string;
@@ -591,6 +614,10 @@ interface HotDrop {
   out: number;
   /** The chopper coming back to winch the rescued survivor out. */
   lift: { x: number; y: number; t: number } | null;
+  /** Borrowed minigun heat, 0..1; at 1 it overheats and you throw it away. */
+  heat: number;
+  /** Countdown to the next overheating warning beep. */
+  warnT: number;
 }
 
 const SURVIVOR_HP = 60;
@@ -878,6 +905,9 @@ export class Game {
   /** Diamond-shop skin for this player (null = the slot's normal suit). */
   skin: string[] | null = null;
   private corpses: { x: number; y: number }[] = [];
+  /** Guns thrown on the floor, and the time left drawing your sidearm after a throw. */
+  tossed: TossedGun[] = [];
+  swapT = 0;
   private nadeBlast = false;
   private cause: '' | 'train' | 'barrel' | 'vent' | 'pin' | 'laser' = '';
   private burst = 0;
@@ -1039,6 +1069,8 @@ export class Game {
   newRun() {
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
     this.drop = Game.emptyDrop();
+    this.tossed = [];
+    this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
     this.lagT = 0;
     // Permanent training from the base screen.
@@ -1361,7 +1393,7 @@ export class Game {
   // ---------------------------------------------------------------- hot drop
 
   static emptyDrop(): HotDrop {
-    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, out: 9, lift: null };
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, out: 9, lift: null, heat: 0, warnT: 0 };
   }
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
@@ -1398,6 +1430,7 @@ export class Game {
       D.borrowed = { weapons: this.weapons, wi: this.wi };
       const w = this.makeWeapon({ ...mg, name: 'Borrowed Minigun', spinup: 0.3, moveSlow: 0.85 });
       w.ammo = this.weaponMag(w);
+      w.loaner = true;
       this.weapons = [w];
       this.wi = 0;
     }
@@ -1535,6 +1568,8 @@ export class Game {
   private hurtSurvivor(amount: number, from: { x: number; y: number } | null) {
     const s = this.drop.survivor;
     if (!s || s.state !== 'run' || amount <= 0) return;
+    // They can't die before you've even landed: you get a fair shot at the rescue.
+    if (this.drop.phase === 'heli') amount = Math.min(amount, Math.max(0, s.hp - SURVIVOR_HP * 0.35));
     s.hp -= amount;
     this.spawnBlood(s.x, s.y, from ? Math.atan2(s.y - from.y, s.x - from.x) : rand(0, Math.PI * 2), '#a0201a', 0.6);
     if (s.help <= 0) {
@@ -1569,9 +1604,154 @@ export class Game {
     const B = this.drop.borrowed;
     if (!B) return;
     this.drop.borrowed = null;
+    this.drop.heat = 0;
     this.weapons = B.weapons;
     this.wi = Math.min(B.wi, this.weapons.length - 1);
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
+  }
+
+  /** Loaner minigun heat: cools slowly, smokes and beeps when it's close, and overheats at full. */
+  private updateHeat(w: OwnedWeapon, firing: boolean, dt: number) {
+    const D = this.drop;
+    if (!w.loaner || !D.borrowed) return;
+    if (!firing || w.reloadT > 0) D.heat = Math.max(0, D.heat - HEAT_COOL * dt);
+    if (D.heat >= 1) {
+      this.overheat();
+      return;
+    }
+    if (D.heat < 0.7) return;
+    const p = this.p;
+    const k = (D.heat - 0.7) / 0.3;
+    // Smoke pours off the barrels and the warning beep speeds up.
+    if (Math.random() < 0.25 + k * 0.6) {
+      const l = w.def.length * rand(0.4, 1);
+      this.spawnParticle(p.x + Math.cos(p.angle) * l, p.y + Math.sin(p.angle) * l, rand(-20, 20), rand(-50, -20), rand(0.5, 0.9), rand(3, 6), k > 0.6 ? '#7a6a62' : '#9a948c', 1.5, false, false, 10);
+    }
+    D.warnT -= dt;
+    if (D.warnT <= 0) {
+      D.warnT = 0.55 - k * 0.4;
+      this.sfx.play('heatwarn', 0.5 + k * 0.5);
+    }
+  }
+
+  /** The loaner cooks off: you throw it on the floor and pull your own gun. */
+  private overheat() {
+    const p = this.p;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    // Flung out to the side and a bit behind, so it lands where you can watch it smoke.
+    const a = p.angle + side * 2;
+    const sp = rand(170, 210);
+    this.tossed.push({
+      x: p.x + Math.cos(p.angle) * 10,
+      y: p.y + Math.sin(p.angle) * 10,
+      vx: Math.cos(a) * sp + p.vx * 0.4,
+      vy: Math.sin(a) * sp + p.vy * 0.4,
+      h: 16,
+      vh: 260,
+      rot: p.angle,
+      vr: side * rand(9, 13),
+      t: 0,
+      bounces: 0,
+    });
+    for (let i = 0; i < 14; i++) this.spawnParticle(p.x + Math.cos(p.angle) * 24, p.y + Math.sin(p.angle) * 24, rand(-120, 120), rand(-120, 120), rand(0.2, 0.45), rand(2, 4), i % 2 ? '#ffb347' : '#ff5a2a', 4, false, true);
+    this.addLight(p.x, p.y, 160, 0.25, '#ff6a3a');
+    this.returnBorrowed();
+    this.swapT = SWAP_T;
+    this.fireCd = Math.max(this.fireCd, SWAP_T);
+    this.spin = 0;
+    this.sfx.play('overheat');
+    this.buzz([70, 40, 30]);
+    this.addShake(0.25);
+    this.addText(p.x, p.y - 36, 'OVERHEATED!', '#ff6a3a', 18);
+    this.toast('🔥 Minigun overheated: sidearm out!');
+  }
+
+  /** Thrown guns: arc through the air, bounce and clatter, then steam on the floor. */
+  private updateTossed(dt: number) {
+    for (const g of this.tossed) {
+      g.t += dt;
+      if (g.h > 0 || g.vh > 0) {
+        g.vh -= 1100 * dt;
+        g.h += g.vh * dt;
+        if (g.h <= 0) {
+          g.h = 0;
+          g.bounces++;
+          this.sfx.play('clank', g.bounces === 1 ? 2 : 1);
+          this.sfx.play('thud', g.bounces === 1 ? 1 : 0.5);
+          if (g.bounces === 1) this.addShake(0.12);
+          for (let i = 0; i < 6; i++) this.spawnParticle(g.x, g.y, rand(-90, 90), rand(-90, 90), rand(0.25, 0.5), rand(3, 6), '#8a7f6a', 4, false, false, 5);
+          if (g.bounces < 3) g.vh = 200 / g.bounces ** 1.5;
+          else g.vh = 0;
+          g.vx *= 0.55;
+          g.vy *= 0.55;
+          g.vr *= 0.5;
+        }
+      } else {
+        const k = Math.exp(-dt * 6);
+        g.vx *= k;
+        g.vy *= k;
+        g.vr *= k;
+      }
+      g.x += g.vx * dt;
+      g.y += g.vy * dt;
+      g.rot += g.vr * dt;
+      this.collideWalls(g, 10);
+      // It stays hot for a while: steam and a dull glow.
+      const hot = 1 - g.t / 9;
+      if (hot > 0 && g.h <= 0 && Math.random() < hot * 0.5) this.spawnParticle(g.x + rand(-14, 14), g.y + rand(-6, 6), rand(-10, 10), rand(-40, -20), rand(0.6, 1.1), rand(3, 6), '#8f8a84', 1, false, false, 9);
+    }
+    if (this.tossed.length) this.tossed = this.tossed.filter((g) => g.t < 60);
+  }
+
+  private drawTossed() {
+    const ctx = this.ctx;
+    for (const g of this.tossed) {
+      const hot = clamp(1 - g.t / 9, 0, 1);
+      const fade = clamp((60 - g.t) / 4, 0, 1);
+      if (hot > 0) this.addLight(g.x, g.y, 50 + 40 * hot, 0.05, '#ff5a2a');
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath();
+      ctx.ellipse(g.x + 3, g.y + 4, 24, 9, g.rot, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.translate(g.x, g.y - g.h * 0.7);
+      ctx.rotate(g.rot);
+      const s = 1 + g.h / 160;
+      ctx.scale(s, s);
+      // Ammo belt trailing off the drum, body, carry handle, drum, then the barrel cluster glowing
+      // from orange back to steel as it cools.
+      ctx.scale(1.45, 1.45);
+      ctx.strokeStyle = '#b8902a';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([2, 1.5]);
+      ctx.beginPath();
+      ctx.moveTo(-10, 8);
+      ctx.quadraticCurveTo(-20, 22, -34, 16);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#26282a';
+      ctx.fillRect(-20, -7, 28, 14);
+      ctx.fillStyle = '#6a6e70';
+      ctx.fillRect(-20, -7, 28, 3);
+      ctx.fillStyle = '#3d4a2e';
+      ctx.fillRect(-15, 5, 12, 8);
+      ctx.strokeStyle = '#8a8e90';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-12, -12, 12, 6);
+      ctx.fillStyle = '#4a4e52';
+      ctx.fillRect(8, -6, 4, 12);
+      ctx.fillRect(26, -6, 3, 12);
+      ctx.fillStyle = '#9a9ea2';
+      for (let i = -1; i <= 1; i++) ctx.fillRect(8, i * 3.6 - 1.2, 26, 2.4);
+      if (hot > 0) {
+        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.9 * hot})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3.6 - 1.2, 20, 2.4);
+        ctx.fillStyle = `rgba(255,230,140,${0.7 * hot})`;
+        ctx.fillRect(32, -5, 3, 10);
+      }
+      ctx.restore();
+    }
   }
 
   /** During the fly-in: open on the chase, then pan to the drop zone. */
@@ -2195,6 +2375,7 @@ export class Game {
       this.updateZombies(dt);
       this.updateDrop(dt);
     }
+    this.updateTossed(dt);
     this.updateBullets(dt);
     this.updateGrenades(dt);
     this.updateHazards(dt);
@@ -2468,6 +2649,13 @@ export class Game {
 
     // Weapon
     this.fireCd -= dt;
+    this.updateHeat(w, firing, dt);
+    if (this.swapT > 0) {
+      const was = this.swapT;
+      this.swapT = Math.max(0, this.swapT - dt);
+      // The sidearm racks as it comes up.
+      if (was > SWAP_T * 0.35 && this.swapT <= SWAP_T * 0.35) this.sfx.play('reload');
+    }
     if (w.def.spinup) this.spin = clamp(this.spin + (firing && w.reloadT <= 0 ? dt / w.def.spinup : -dt * 2), 0, 1);
     if (w.reloadT > 0) {
       w.reloadT -= dt;
@@ -2580,6 +2768,7 @@ export class Game {
     const rate = this.weaponRate(w) * (w.def.spinup ? 0.25 + 0.75 * this.spin : 1);
     this.fireCd = 1 / rate;
     if (this.active.ammo <= 0) w.ammo--;
+    if (w.loaner && this.drop.borrowed) this.drop.heat = Math.min(1, this.drop.heat + 1 / HEAT_SHOTS);
     const dmg = this.weaponDamage(w);
     const kind = w.def.kind;
     const n = kind === 'bullet' ? w.def.pellets + this.stats.extraShots : (w.def.homing ? w.def.pellets : 1) + (kind === 'rocket' || kind === 'grenade' || kind === 'tesla' ? Math.floor(this.stats.extraShots / 2) : 0);
@@ -6549,6 +6738,7 @@ export class Game {
     this.drawPickups();
     this.drawBarrels();
     this.drawDeploys();
+    this.drawTossed();
     this.drawDropShadows();
     this.drawSurvivor();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
@@ -8855,7 +9045,9 @@ export class Game {
     }
     ctx.globalAlpha = 1;
     const hurt = this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0;
-    this.drawSoldier(p.x, p.y, p.angle, w.def, this.spin, hurt, this.slot, this.down, this.reviveProg, -1, this.kick);
+    const draw = this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1;
+    const heat = w.loaner && this.drop.borrowed ? this.drop.heat : 0;
+    this.drawSoldier(p.x, p.y, p.angle, w.def, this.spin, hurt, this.slot, this.down, this.reviveProg, -1, this.kick, draw, heat);
     this.kick = Math.max(0, this.kick - 0.12);
     if (!this.down) this.drawOrbitals();
   }
@@ -8883,7 +9075,7 @@ export class Game {
     }
   }
 
-  private drawSoldier(x: number, y: number, angle: number, def: WeaponDef, spin: number, hurt: boolean, slot: number, down: boolean, revive: number, who = -1, kick = 0) {
+  private drawSoldier(x: number, y: number, angle: number, def: WeaponDef, spin: number, hurt: boolean, slot: number, down: boolean, revive: number, who = -1, kick = 0, draw = 1, heat = 0) {
     const ctx = this.ctx;
     const suit = (slot === this.slot && this.skin) || SUITS[slot] || SUITS[0];
     // Blender-rendered operator sprites (falls back to the flat shapes until the atlas loads).
@@ -8951,6 +9143,14 @@ export class Game {
     ctx.rotate(angle);
     const half = CELL_UNITS / 2;
     if (lower) ctx.drawImage(lower, -half, -half, CELL_UNITS, CELL_UNITS);
+    // Pulling a gun: it swings up from the hip into the aim.
+    ctx.save();
+    if (draw < 1) {
+      const e = 1 - draw * draw * (3 - 2 * draw);
+      ctx.translate(-e * 14, e * 12);
+      ctx.rotate(e * 1.4);
+      ctx.globalAlpha = Math.min(1, draw * 2.5);
+    }
     const gl = def.length;
     const kind = def.id;
     ctx.fillStyle = '#1c1c1c';
@@ -8959,6 +9159,14 @@ export class Game {
       ctx.fillStyle = '#555';
       const spinOff = (this.clock * 60 * spin) % 3;
       for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3 - 1 + spinOff * 0.3, gl - 8, 1.5);
+      if (heat > 0.3) {
+        // Barrels glow as the loaner heats up, flickering near the end.
+        const k = (heat - 0.3) / 0.7;
+        const fl = heat > 0.85 ? 0.75 + 0.25 * Math.sin(this.clock * 40) : 1;
+        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.7 * k) * fl})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.45, i * 3 - 1 + spinOff * 0.3, gl * 0.55 - 8, 1.5);
+        if (k > 0.5) this.addLight(x + Math.cos(angle) * gl * 0.8, y + Math.sin(angle) * gl * 0.8, 30 + 40 * k, 0.03, '#ff5a2a');
+      }
     } else if (kind === 'flamer') {
       ctx.fillStyle = '#8a2c1a';
       ctx.fillRect(-14, -6, 8, 12);
@@ -9057,6 +9265,7 @@ export class Game {
       ctx.fillStyle = '#353535';
       ctx.fillRect(6, -2, gl - 6, 2);
     }
+    ctx.restore();
     if (upper) {
       // Arms, gloves and head on top of the gun; a shot kicks them back a touch.
       const k = -kick * 2.2;
@@ -9459,6 +9668,26 @@ export class Game {
     } else {
       ctx.fillStyle = w.ammo === 0 ? '#e0483e' : '#c9d1b8';
       ctx.fillText(`${w.ammo} / ${this.weaponMag(w)}`, this.w - 74, pad + 28);
+    }
+    if (w.loaner && this.drop.borrowed) {
+      // Heat bar under the gun box: amber, then red and flashing near the top.
+      const ht = this.drop.heat;
+      const bx = this.w - 64 - wBoxW;
+      const by = pad + 48;
+      const danger = ht > 0.75;
+      const blink = danger && Math.floor(this.clock * 6) % 2 === 0;
+      ctx.fillStyle = HUD_PLATE;
+      ctx.fillRect(bx, by, wBoxW, 20);
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(bx + 8, by + 13, wBoxW - 16, 4);
+      ctx.fillStyle = danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f';
+      ctx.fillRect(bx + 8, by + 13, (wBoxW - 16) * ht, 4);
+      ctx.font = `10px ${MONO}`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = blink ? '#fff' : danger ? '#ff6a4a' : '#c9d1b8';
+      ctx.fillText(danger ? 'OVERHEATING!' : 'HEAT', bx + 8, by + 10);
+      ctx.textAlign = 'right';
+      ctx.fillText(`${Math.round(ht * 100)}%`, bx + wBoxW - 8, by + 10);
     }
 
     // Combo meter (left side, clear of the touch buttons; right side when they are mirrored)

@@ -1,6 +1,9 @@
 // Synthesized sound effects and a procedural soundtrack, so the game needs no audio files.
 
 export type SfxKind =
+  | 'heatwarn'
+  | 'overheat'
+  | 'thud'
   | 'pistol'
   | 'smg'
   | 'shotgun'
@@ -612,6 +615,19 @@ export class Sfx {
       case 'yank':
         this.tone(now, 0.25, 600, 120, 0.25 * v, 'sawtooth', bus);
         this.burst(now, 0.2, 1500, 0.25 * v, 'bandpass', bus);
+        break;
+      case 'heatwarn':
+        this.tone(now, 0.07, 1250, 1250, 0.09 * v, 'square', bus);
+        break;
+      case 'overheat':
+        // A hiss of steam, a dying whine, and a hard metallic clank.
+        this.burst(now, 0.7, 4200, 0.35 * v, 'highpass', bus);
+        this.tone(now, 0.5, 900, 140, 0.18 * v, 'sawtooth', bus);
+        this.tone(now, 0.12, 2600, 1800, 0.12 * v, 'square', bus);
+        break;
+      case 'thud':
+        this.tone(now, 0.14, 140, 50, 0.35 * v, 'sine', bus);
+        this.burst(now, 0.08, 900, 0.25 * v, 'lowpass', bus);
         break;
       case 'alarm':
         for (let i = 0; i < 3; i++) this.tone(now + i * 0.22, 0.18, 880, 660, 0.12 * v, 'square', bus);
