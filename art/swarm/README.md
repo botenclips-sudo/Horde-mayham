@@ -25,3 +25,24 @@ darkness, so the swarm stays readable in the dark (skipped in the low-fps lite m
 In game (`src/swarmArt.ts`) a frame is one drawImage plus a soft cool rim baked around the body. Hit/frozen/burn tints, three hue
 variants and the wounded look (cracks + ichor) are baked lazily per frame. The pause menu has
 an "Enemies: Swarm / Classic" switch; classic is also the fallback while a strip loads.
+
+## Boss rigs (animated parts)
+
+The seven bosses are not sprite strips any more: `build_rig.py` builds each one as separate HD
+parts (body, abdomen / shell / brain, head, mandible, each leg's femur and tibia, scythe or claw
+segments and pincer fingers, wings, elytra, tendril segments) and renders every part on its own
+with a tight top-down camera at `PPU` pixels per R unit (200 by default, the old strips were
+~147). `pack_rig.py` packs them into one atlas per boss plus a half-size glow atlas.
+
+```bash
+python build_rig.py out/rig                 # all bosses (one bpy process per boss is safest)
+python build_rig.py out/rig titan reaper    # just some
+python build_rig.py out/rig --preview titan # HD 3/4 shot of the assembled rest pose
+python pack_rig.py out/rig ../..            # -> src/assets/rig/<boss>.webp + src/rigMeta.ts
+```
+
+Only the right-hand copy of a mirrored limb is rendered; the game flips it. `src/bossRig.ts`
+puts the parts back together: legs use 2-bone IK onto feet planted on the floor, everything else
+sits on springs (idle sway, windup, strike, overshoot), and a shot flashes and kicks the part it
+hit while the game sprays sparks (hard parts) or goo (soft parts). `build_swarm.py` still lists
+the bosses in `KINDS` for the HD showcase renders, but their sprite strips are no longer shipped.

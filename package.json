@@ -13,7 +13,8 @@
     "test:soak": "node tests/soak.mjs",
     "test:coop": "node tests/coop.mjs",
     "test:hotdrop": "node tests/hotdrop.mjs",
-    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:coop"
+    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:bosses && npm run test:coop",
+    "test:bosses": "node tests/bosses.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0",
