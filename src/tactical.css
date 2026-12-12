@@ -265,6 +265,12 @@ button.big.coop-btn:active {
   margin: 0;
 }
 
+/* No saved run: no Continue button. (button.big sets display, which beat the plain .hidden rule, so a dead
+   Continue showed for every new player.) */
+button.big.continue-btn.hidden {
+  display: none;
+}
+
 /* Continue a saved run: green so it reads as "pick up where you left off", not a new deploy. */
 button.big.continue-btn {
   display: flex;
@@ -1236,4 +1242,25 @@ a.util {
   width: auto;
   margin: 14px auto 0;
   padding: 0 18px;
+}
+
+/* Landscape phones: the three daily missions side by side, so all of them fit on one screen. */
+@media (orientation: landscape) and (min-width: 600px) {
+  .missions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .missions .mission {
+    display: flex;
+    flex-direction: column;
+  }
+  .missions .mission .mtext {
+    min-height: 2.6em;
+  }
+  .missions .mission .xpbar {
+    flex: none;
+  }
+  .missions .mission button.reroll {
+    margin-top: auto;
+  }
 }
