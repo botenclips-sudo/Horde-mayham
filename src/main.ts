@@ -8,7 +8,7 @@ import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon 
 import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { WEAPONS } from './data';
+import { WEAPONS, evolutionFor } from './data';
 import { goalText, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeDef, BADGES } from './achievements';
@@ -222,11 +222,12 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     const have = game.perkCounts.get(perk.id) ?? 0;
     const card = document.createElement('button');
     card.className = `card ${perk.rarity}`;
-    card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="rarity"></div>`;
+    card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="evo-hint"></div><div class="rarity"></div>`;
     (card.children[0] as HTMLElement).textContent = perk.icon;
     (card.children[1] as HTMLElement).textContent = perk.name + (have ? ` ${have + 1}` : '');
     (card.children[2] as HTMLElement).textContent = perk.desc;
-    (card.children[3] as HTMLElement).textContent = perk.rarity;
+    (card.children[3] as HTMLElement).textContent = evoHint(perk.id);
+    (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
     card.addEventListener('click', () => {
       perkPending = false;
       game.pickPerk(perk);
@@ -234,8 +235,27 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     });
     wrap.appendChild(card);
   }
+  // Reroll: a couple per run, to chase a build.
+  const rr = $<HTMLButtonElement>('perk-reroll');
+  rr.classList.toggle('hidden', game.rerolls <= 0);
+  rr.textContent = `🎲 REROLL (${game.rerolls})`;
+  rr.onclick = () => {
+    if (game.rerolls <= 0) return;
+    game.rerolls--;
+    sfx.play('ui');
+    showPerks(title, after);
+  };
   perkPending = after === showShop; // a Hot Drop rescue pick is mid-wave, not a wave-clear pick
   show('perks');
+}
+
+/** Small print on a perk card: which evolution it builds toward, so players can plan a build. */
+function evoHint(id: string) {
+  const e = evolutionFor(id);
+  if (!e) return '';
+  const owned = (p: { id: string }) => (game.perkCounts.get(p.id) ?? 0) > 0;
+  if (owned(e.evo)) return '';
+  return e.maxed ? `Max it + ${e.other.icon} → ${e.evo.icon} ${e.evo.name}` : `With max ${e.other.icon} → ${e.evo.icon} ${e.evo.name}`;
 }
 
 function showShop() {

@@ -14,7 +14,8 @@
     "test:coop": "node tests/coop.mjs",
     "test:hotdrop": "node tests/hotdrop.mjs",
     "test:flow": "node tests/flow.mjs",
-    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:bosses && npm run test:coop",
+    "test:evolutions": "node tests/evolutions.mjs",
+    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:bosses && npm run test:coop",
     "test:bosses": "node tests/bosses.mjs"
   },
   "devDependencies": {
