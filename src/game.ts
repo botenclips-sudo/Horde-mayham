@@ -634,6 +634,8 @@ interface HotDrop {
 }
 
 const SURVIVOR_HP = 60;
+/** Seconds after touchdown the survivor shrugs off most hits (a first-time player is still reading the screen). */
+const SURVIVOR_GRACE = 1.2;
 const SURVIVOR_SPEED = 100;
 /** Approach heading of the insertion chopper, and its scale (it hangs above the action). */
 const HELI_DIR = 0.42;
@@ -718,12 +720,14 @@ const BOSS_COLORS: Partial<Record<ZombieKind, string>> = { boss: '#c065ff', broo
 const ELITE_KINDS = Object.keys(ELITES) as EliteKind[];
 
 const NEW_KIND_WAVES: Record<number, string> = {
-  2: 'SOME OF THOSE CRATES BITE',
-  3: 'ROLLERS: SIDESTEP THE CHARGE',
-  4: 'WEBBERS: THEIR WEBS SLOW YOU DOWN',
+  // Keep these in step with the spawn table in updateSpawning() and hideMimics(): a banner for a zombie that
+  // doesn't show up for three more waves teaches the wrong thing.
+  2: 'RUNNERS: FAST, BUT THEY GO DOWN EASY',
+  3: 'BLOATERS BURST: DON\'T LET THEM CLOSE',
+  4: 'TANKS INCOMING · AND SOME CRATES BITE',
   5: 'SHIELD BRUTES SPOTTED',
-  6: 'WATCH FOR LEAPERS',
-  7: 'BOMBERS: POP THEM BEFORE THEY REACH YOU',
+  6: 'LEAPERS · WEBBERS SLOW YOU DOWN',
+  7: 'BOMBERS AND ROLLERS: KEEP MOVING',
   8: 'SCREAMERS ARE HERE',
   9: 'CRAWLERS IN THE DARK',
   11: 'DOG PACKS INCOMING',
@@ -1636,8 +1640,10 @@ export class Game {
   private hurtSurvivor(amount: number, from: { x: number; y: number } | null) {
     const s = this.drop.survivor;
     if (!s || s.state !== 'run' || amount <= 0) return;
-    // They can't die before you've even landed: you get a fair shot at the rescue.
-    if (this.drop.phase === 'heli') amount = Math.min(amount, Math.max(0, s.hp - SURVIVOR_HP * 0.35));
+    // They can't get badly hurt before you've even landed, and the first second on the ground is for
+    // finding your thumbs, so the pack only scratches them. A slow first-timer still gets a fair shot.
+    if (this.drop.phase === 'heli') amount = Math.min(amount, Math.max(0, s.hp - SURVIVOR_HP * 0.7));
+    else if (this.drop.out < SURVIVOR_GRACE) amount *= 0.4;
     s.hp -= amount;
     this.spawnBlood(s.x, s.y, from ? Math.atan2(s.y - from.y, s.x - from.x) : rand(0, Math.PI * 2), '#a0201a', 0.6);
     if (s.help <= 0) {
