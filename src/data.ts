@@ -207,6 +207,22 @@ export interface Stats {
   drones: number;
   nova: number;
   maxHp: number;
+  /** Crit damage multiplier (Headhunter raises it). */
+  critMult: number;
+  /** Scavenger: chance per kill to refill the magazine. */
+  scavenge: number;
+  /** Blast Dash (1) / Thunder Dash (2): dashing sets off a shockwave. */
+  dashNova: number;
+  /** Payload: every Nth bullet is explosive (0 = off). */
+  payload: number;
+  /** Pyre: kills set zombies within this radius on fire (0 = off). */
+  pyre: number;
+  /** Chain Bombs: every ricochet bounce explodes. */
+  ricoBoom: number;
+  /** Ice Halo: saw blades freeze and hit harder. */
+  bladeFrost: number;
+  /** Drone Swarm: drones fire faster. */
+  droneRate: number;
 }
 
 export function baseStats(): Stats {
@@ -229,10 +245,19 @@ export function baseStats(): Stats {
     drones: 0,
     nova: 0,
     maxHp: 100,
+    critMult: 2.5,
+    scavenge: 0,
+    dashNova: 0,
+    payload: 0,
+    pyre: 0,
+    ricoBoom: 0,
+    bladeFrost: 0,
+    droneRate: 1,
   };
 }
 
-export type Rarity = 'common' | 'rare' | 'epic';
+/** 'evolution' perks are never rolled at random: they're offered once their recipe is complete. */
+export type Rarity = 'common' | 'rare' | 'epic' | 'evolution';
 
 export interface PerkDef {
   id: string;
@@ -242,6 +267,8 @@ export interface PerkDef {
   rarity: Rarity;
   max: number;
   apply: (s: Stats) => void;
+  /** Evolutions: [maxed perk, other perk]. The first must be at its max, the second owned at least once. */
+  recipe?: [string, string];
 }
 
 export const PERKS: PerkDef[] = [
@@ -263,6 +290,32 @@ export const PERKS: PerkDef[] = [
   { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, apply: (s) => (s.extraShots += 1) },
   { id: 'blades', name: 'Saw Blades', icon: '⚙️', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, apply: (s) => (s.blades += 1) },
   { id: 'drone', name: 'Gun Drone', icon: '🛸', desc: 'A drone shoots nearby zombies', rarity: 'epic', max: 3, apply: (s) => (s.drones += 1) },
+  // Perks that change how you play, not just a number.
+  { id: 'scavenger', name: 'Scavenger', icon: '🔋', desc: 'Kills have a 10% chance to refill your magazine', rarity: 'rare', max: 3, apply: (s) => (s.scavenge += 0.1) },
+  { id: 'blastdash', name: 'Blast Dash', icon: '💨', desc: 'Dashing sets off a shockwave', rarity: 'rare', max: 1, apply: (s) => (s.dashNova = Math.max(s.dashNova, 1)) },
+  { id: 'payload', name: 'Payload', icon: '🚀', desc: 'Every 10th bullet explodes (every 6th at 2)', rarity: 'epic', max: 2, apply: (s) => (s.payload = s.payload ? 6 : 10) },
+  { id: 'pyre', name: 'Pyre', icon: '🔥', desc: 'Kills set nearby zombies on fire', rarity: 'epic', max: 2, apply: (s) => (s.pyre += 70) },
+  // Evolutions: max the first perk, own the second, and this card shows up.
+  { id: 'chainbombs', name: 'Chain Bombs', icon: '☄️', desc: 'Every ricochet bounce explodes', rarity: 'evolution', max: 1, recipe: ['ricochet', 'explode'], apply: (s) => ((s.ricoBoom = 1), (s.ricochet += 1)) },
+  { id: 'icehalo', name: 'Ice Halo', icon: '💠', desc: 'Saw blades freeze zombies and hit 50% harder', rarity: 'evolution', max: 1, recipe: ['blades', 'frost'], apply: (s) => (s.bladeFrost = 1) },
+  { id: 'droneswarm', name: 'Drone Swarm', icon: '🛰️', desc: '+2 drones that fire twice as fast', rarity: 'evolution', max: 1, recipe: ['drone', 'multi'], apply: (s) => ((s.drones += 2), (s.droneRate = 2)) },
+  { id: 'bloodlust', name: 'Bloodlust', icon: '🩸', desc: 'Kills heal 6 HP, +40 max HP', rarity: 'evolution', max: 1, recipe: ['vampire', 'tough'], apply: (s) => ((s.lifesteal += 6), (s.maxHp += 40)) },
+  { id: 'headhunter', name: 'Headhunter', icon: '💀', desc: 'Crits deal 4x damage, +10% crit chance', rarity: 'evolution', max: 1, recipe: ['crit', 'hollow'], apply: (s) => ((s.critMult = 4), (s.crit += 0.1)) },
+  { id: 'thunderdash', name: 'Thunder Dash', icon: '⚡', desc: 'Huge shockwave on every dash', rarity: 'evolution', max: 1, recipe: ['nova', 'sprint'], apply: (s) => (s.dashNova = 2) },
+  { id: 'midas', name: 'Midas', icon: '👑', desc: '+50% cash, and cash flies to you from across the map', rarity: 'evolution', max: 1, recipe: ['greed', 'magnet'], apply: (s) => ((s.cash += 0.5), (s.magnet += 4)) },
+  { id: 'railstorm', name: 'Railstorm', icon: '🌩️', desc: 'Bullets pierce everything', rarity: 'evolution', max: 1, recipe: ['pierce', 'trigger'], apply: (s) => (s.pierce += 99) },
 ];
 
-export const RARITY_WEIGHT: Record<Rarity, number> = { common: 60, rare: 30, epic: 12 };
+/** For a perk card: the evolution it feeds into, and what else that evolution needs. */
+export function evolutionFor(id: string): { evo: PerkDef; other: PerkDef; maxed: boolean } | null {
+  for (const evo of PERKS) {
+    if (!evo.recipe) continue;
+    const [a, b] = evo.recipe;
+    if (a !== id && b !== id) continue;
+    const other = PERKS.find((p) => p.id === (a === id ? b : a))!;
+    return { evo, other, maxed: a === id };
+  }
+  return null;
+}
+
+export const RARITY_WEIGHT: Record<Rarity, number> = { common: 60, rare: 30, epic: 12, evolution: 0 };

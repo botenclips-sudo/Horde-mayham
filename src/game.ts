@@ -43,6 +43,8 @@ interface Bullet {
   color: string;
   width: number;
   canExplode: boolean;
+  /** Payload perk: this round explodes on its first hit. */
+  payload?: boolean;
   /** Saw discs: wall bounces left (drawn as a spinning blade). */
   bounce?: number;
   /** Acid Cannon: bursts into a pool of acid that eats zombies. */
@@ -577,6 +579,7 @@ export interface RunSave {
   xp?: number;
   lv?: number;
   lq?: number;
+  rr?: number;
 }
 
 export interface Hooks {
@@ -819,6 +822,9 @@ export class Game {
   /** Flow runs: XP gems fill a bar and every level is a perk pick on the spot (see gainXp). */
   xp = 0;
   xpLevel = 0;
+  /** Perk rerolls left this run. */
+  rerolls = 2;
+  private payloadN = 0;
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
   private xpPulse = 0;
@@ -1108,6 +1114,8 @@ export class Game {
     this.xpLevel = 0;
     this.levelsQueued = 0;
     this.autoTarget = null;
+    this.rerolls = 2;
+    this.payloadN = 0;
     // Equipped gear from the base screen.
     const g = (this.gear = meta.gearBonus());
     this.stats.maxHp += g.hp;
@@ -1282,7 +1290,7 @@ export class Game {
         v: 1, at: Date.now(), mode: this.mode, label: this.modeLabel, challenge: this.challenge, map: this.map.id, muts: [...this.mutators],
         wave: this.wave, perkPending, stats: this.stats, perks: [...this.perkCounts], guns: this.weapons.map((w) => ({ id: w.def.id, level: w.level })),
         wi: this.wi, cash: this.cash, armor: this.armor, nadesMax: this.grenadesMax, hp: this.p.hp, reviveLeft: this.reviveLeft, reviveOffered: this.reviveOffered,
-        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit, xp: this.xp, lv: this.xpLevel, lq: this.levelsQueued,
+        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit, xp: this.xp, lv: this.xpLevel, lq: this.levelsQueued, rr: this.rerolls,
       } satisfies RunSave),
     );
   }
@@ -1325,6 +1333,7 @@ export class Game {
     this.xp = s.xp ?? 0;
     this.xpLevel = s.lv ?? 0;
     this.levelsQueued = s.lq ?? 0;
+    this.rerolls = s.rr ?? 2;
     this.waveSave = null;
     this.state = 'between';
     this.input.reset();
@@ -2291,9 +2300,20 @@ export class Game {
     return Math.max(1, Math.round(w.def.mag * this.stats.mag));
   }
 
+  /** Evolutions whose recipe is complete (first perk maxed, second owned) and not taken yet. */
+  evolutionsReady(): PerkDef[] {
+    const n = (id: string) => this.perkCounts.get(id) ?? 0;
+    return PERKS.filter((p) => {
+      if (!p.recipe || n(p.id) > 0) return false;
+      const a = PERKS.find((x) => x.id === p.recipe![0])!;
+      return n(a.id) >= a.max && n(p.recipe[1]) > 0;
+    });
+  }
+
   rollPerks(n = 3): PerkDef[] {
-    const pool = PERKS.filter((p) => (this.perkCounts.get(p.id) ?? 0) < p.max && meta.perkUnlocked(p.id));
-    const out: PerkDef[] = [];
+    const pool = PERKS.filter((p) => !p.recipe && (this.perkCounts.get(p.id) ?? 0) < p.max && meta.perkUnlocked(p.id));
+    // A ready evolution always takes the first slot: that's the moment the build comes together.
+    const out: PerkDef[] = this.evolutionsReady().slice(0, 1);
     while (out.length < n && pool.length) {
       const total = pool.reduce((s, p) => s + RARITY_WEIGHT[p.rarity], 0);
       let r = Math.random() * total;
@@ -2683,6 +2703,7 @@ export class Game {
       const m = Math.hypot(mv.x, mv.y);
       this.dashDir = m > 0.1 ? { x: mv.x / m, y: mv.y / m } : { x: Math.cos(p.angle), y: Math.sin(p.angle) };
       this.dashT = DASH_TIME;
+      if (this.stats.dashNova) this.dashBlast();
       this.tut.dashed = true;
       this.dashCd = DASH_COOLDOWN;
       this.sfx.play('dash');
@@ -2900,8 +2921,10 @@ export class Game {
       if (w.def.pellets === 1 && n > 1) a += (i - (n - 1) / 2) * 0.1;
       if (w.def.homing) a = p.angle + (i - (n - 1) / 2) * 0.32 + rand(-0.08, 0.08);
       const sp = w.def.speed * rand(0.92, 1.05);
+      const payload = kind === 'bullet' && this.stats.payload > 0 && ++this.payloadN % this.stats.payload === 0;
       this.bullets.push({
         kind,
+        payload,
         x: mx,
         y: my,
         vx: Math.cos(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vx * 0.5 : 0),
@@ -2912,8 +2935,8 @@ export class Game {
         pierce: kind === 'flame' || kind === 'frost' ? 99 : kind === 'rocket' ? 0 : this.stats.pierce + (w.def.pierce ?? 0),
         ricochet: kind === 'bullet' ? this.stats.ricochet + (w.def.ricochet ?? 0) : 0,
         hits: [],
-        color: rage ? '#ff5a4a' : w.def.color,
-        width: w.def.width ?? (w.def.id === 'shotgun' ? 2.5 : w.def.id === 'minigun' ? 2.5 : w.def.id === 'sniper' ? 4 : 3),
+        color: payload ? '#ff8a3a' : rage ? '#ff5a4a' : w.def.color,
+        width: payload ? 5.5 : w.def.width ?? (w.def.id === 'shotgun' ? 2.5 : w.def.id === 'minigun' ? 2.5 : w.def.id === 'sniper' ? 4 : 3),
         canExplode: kind === 'bullet' && !w.def.goo && !w.def.boomerang && !w.def.charm,
         charm: w.def.charm,
         bounce: w.def.bounce,
@@ -4309,7 +4332,7 @@ export class Game {
     hits.sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y));
     hits.forEach((z, i) => {
       const crit = Math.random() < this.stats.crit;
-      this.damageZombie(z, dmg * Math.pow(0.92, i) * (crit ? 2.5 : 1), a, crit, 260);
+      this.damageZombie(z, dmg * Math.pow(0.92, i) * (crit ? this.stats.critMult : 1), a, crit, 260);
     });
     for (const b of this.barrels) if (!b.dead && b.fuse <= 0 && segDist(b.x, b.y, x, y, x2, y2) < 20) b.fuse = 0.05;
     this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
@@ -4376,7 +4399,7 @@ export class Game {
     }
     this.heat = { id: hit.id, n: Math.min(30, heat + 1) };
     const crit = Math.random() < this.stats.crit;
-    this.damageZombie(hit, dmg * (1 + heat / 20) * (crit ? 2.5 : 1), a, crit, 30, !crit && heat % 4 !== 0, 0);
+    this.damageZombie(hit, dmg * (1 + heat / 20) * (crit ? this.stats.critMult : 1), a, crit, 30, !crit && heat % 4 !== 0, 0);
     if (heat === 29) this.addText(hit.x, hit.y - hit.r - 12, 'MELTDOWN', '#ffd0f4', 13);
   }
 
@@ -4523,7 +4546,7 @@ export class Game {
       hit.push(cur.id);
       const crit = Math.random() < this.stats.crit;
       from = { x: cur.x, y: cur.y };
-      this.damageZombie(cur, dmg * Math.pow(0.85, i) * (crit ? 2.5 : 1), Math.atan2(cur.y - y, cur.x - x), crit, 60);
+      this.damageZombie(cur, dmg * Math.pow(0.85, i) * (crit ? this.stats.critMult : 1), Math.atan2(cur.y - y, cur.x - x), crit, 60);
       cur = this.nearestZombie(from.x, from.y, 170, hit);
     }
   }
@@ -4722,6 +4745,22 @@ export class Game {
       }
     }
     if (this.p.hp <= 0) this.gameOver();
+  }
+
+  /** Blast Dash / Thunder Dash: a shockwave where you dash from. */
+  private dashBlast() {
+    const p = this.p;
+    const thunder = this.stats.dashNova >= 2;
+    const radius = thunder ? 190 : 120;
+    const dmg = (thunder ? 60 + 20 * this.stats.nova : 30) * this.stats.damage;
+    this.ring({ x: p.x, y: p.y, r: 0, max: radius, life: 0.35, color: thunder ? 'rgba(255,240,120,' : 'rgba(120,200,255,' });
+    this.addLight(p.x, p.y, radius * 1.4, 0.25, thunder ? '#fff07a' : '#78c8ff');
+    if (this.net === 'client') return;
+    for (const z of this.zombies) {
+      if (z.dead) continue;
+      const d = Math.hypot(z.x - p.x, z.y - p.y);
+      if (d < radius + z.r) this.damageZombie(z, dmg, Math.atan2(z.y - p.y, z.x - p.x), false, thunder ? 700 : 450);
+    }
   }
 
   private gameOver() {
@@ -4961,7 +5000,7 @@ export class Game {
         }
         let dmg = b.dmg;
         const crit = b.kind === 'bullet' && Math.random() < this.stats.crit;
-        if (crit) dmg *= 2.5;
+        if (crit) dmg *= this.stats.critMult;
         if (b.kind === 'frost') {
           if (this.net !== 'client') this.chill(z);
           this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), false, 10, true, 8);
@@ -4974,10 +5013,15 @@ export class Game {
         }
         this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
         if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
+        if (b.payload) {
+          b.payload = false;
+          this.explode(b.x, b.y, b.dmg * 2.2 + 20 * this.stats.damage, 95, 0);
+        }
         if (b.pierce > 0) {
           b.pierce--;
         } else if (b.ricochet > 0) {
           b.ricochet--;
+          if (this.stats.ricoBoom) this.explode(b.x, b.y, b.dmg * 0.9 + 10 * this.stats.damage, 70, 0);
           const t = this.nearestZombie(b.x, b.y, 380, b.hits);
           if (t) {
             const a = Math.atan2(t.y - b.y, t.x - b.x);
@@ -5607,6 +5651,10 @@ export class Game {
     // A guest's kill: their game keeps score, combos and brains for it.
     if (this.killer) this.netSend?.(this.killer, { t: 'kill', k: kind, e: z.elite ? 1 : 0, x: Math.round(z.x), y: Math.round(z.y), n: this.nadeBlast ? 1 : 0, c: this.cause });
     else this.creditKill(kind, !!z.elite, z.x, z.y, z.r);
+    if (this.stats.pyre > 0 && !this.killer) {
+      this.ring({ x: z.x, y: z.y, r: 0, max: this.stats.pyre, life: 0.3, color: 'rgba(255,140,40,' });
+      for (const o of this.zombies) if (!o.dead && o !== z && Math.hypot(o.x - z.x, o.y - z.y) < this.stats.pyre + o.r) o.burn = Math.max(o.burn, 2.5);
+    }
     if (!boss && kind !== 'egg' && !z.mini) {
       this.corpses.push({ x: z.x, y: z.y });
       if (this.corpses.length > 40) this.corpses.shift();
@@ -5723,6 +5771,14 @@ export class Game {
       }
     }
     if (this.stats.lifesteal > 0 && !this.down) this.p.hp = Math.min(this.stats.maxHp, this.p.hp + this.stats.lifesteal);
+    if (this.stats.scavenge > 0 && Math.random() < this.stats.scavenge) {
+      const w = this.weapons[this.wi];
+      if (!w.loaner && w.ammo < this.weaponMag(w)) {
+        w.ammo = this.weaponMag(w);
+        w.reloadT = 0;
+        this.addText(this.p.x, this.p.y - 30, 'AMMO!', '#7ef0ff', 11);
+      }
+    }
     if (boss && this.net === 'client') {
       this.hooks.onHighlight?.(`${BOSS_NAMES[kind]} kill`);
       this.killCam = { x, y, t: 1.6 };
@@ -5884,6 +5940,11 @@ export class Game {
     this.active[kind] = def.duration * (1 + this.gear.power);
   }
 
+  /** Saw blade orbit (Ice Halo swings them wider). */
+  private bladeRadius() {
+    return this.stats.bladeFrost ? 92 : 78;
+  }
+
   private updateOrbitals(dt: number) {
     const p = this.p;
     const n = this.stats.blades;
@@ -5891,13 +5952,15 @@ export class Game {
       this.bladeAngle += dt * 3.4;
       for (let i = 0; i < n; i++) {
         const a = this.bladeAngle + (i * Math.PI * 2) / n;
-        const bx = p.x + Math.cos(a) * 78;
-        const by = p.y + Math.sin(a) * 78;
+        const br = this.bladeRadius();
+        const bx = p.x + Math.cos(a) * br;
+        const by = p.y + Math.sin(a) * br;
         for (const z of this.zombies) {
           if (z.dead || z.bladeCd > 0) continue;
           if (Math.hypot(z.x - bx, z.y - by) < z.r + 13) {
             z.bladeCd = 0.3;
-            this.damageZombie(z, 28 * this.stats.damage, Math.atan2(z.y - p.y, z.x - p.x), false, 220);
+            if (this.stats.bladeFrost && this.net !== 'client') this.chill(z);
+            this.damageZombie(z, 28 * this.stats.damage * (this.stats.bladeFrost ? 1.5 : 1), Math.atan2(z.y - p.y, z.x - p.x), false, 220);
           }
         }
       }
@@ -5909,7 +5972,7 @@ export class Game {
       const d = this.dronePos(i);
       const t = this.nearestZombie(d.x, d.y, 480);
       if (!t) continue;
-      this.droneT[i] = 0.5;
+      this.droneT[i] = 0.5 / this.stats.droneRate;
       const a = Math.atan2(t.y - d.y, t.x - d.x);
       this.bullets.push({ kind: 'bullet', x: d.x, y: d.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, dmg: 16 * this.stats.damage, life: 0.6, max: 0.6, pierce: 0, ricochet: 0, hits: [], color: '#7ef0ff', width: 2, canExplode: false });
       this.addLight(d.x, d.y, 80, 0.06, '#7ef0ff');
@@ -9518,12 +9581,12 @@ export class Game {
     const n = this.stats.blades;
     for (let i = 0; i < n; i++) {
       const a = this.bladeAngle + (i * Math.PI * 2) / n;
-      const bx = p.x + Math.cos(a) * 78;
-      const by = p.y + Math.sin(a) * 78;
+      const bx = p.x + Math.cos(a) * this.bladeRadius();
+      const by = p.y + Math.sin(a) * this.bladeRadius();
       ctx.save();
       ctx.translate(bx, by);
       ctx.rotate(this.clock * 20);
-      ctx.fillStyle = '#c8ccd0';
+      ctx.fillStyle = this.stats.bladeFrost ? '#9fe8ff' : '#c8ccd0';
       ctx.beginPath();
       for (let t = 0; t < 8; t++) {
         const aa = (t / 8) * Math.PI * 2;
