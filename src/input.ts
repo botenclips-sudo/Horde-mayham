@@ -16,6 +16,8 @@ export interface TouchButton {
   y: number;
   r: number;
   label: string;
+  /** A tap zone over part of the HUD (the weapon plate): not drawn as a round button. */
+  hidden?: boolean;
 }
 
 export const STICK_RADIUS = 60;

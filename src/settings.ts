@@ -20,10 +20,12 @@ export interface Settings {
   leftHanded: boolean;
   /** Touch: with the aim thumb free, the gun turns to the nearest zombie and fires by itself. */
   autoFire: boolean;
+  /** Phone vibration on hits, kills and big moments. */
+  haptics: boolean;
 }
 
 const KEY = 'horde-settings';
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true };
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -39,6 +41,7 @@ function load(): Settings {
     if (raw.buttonSize === 'small' || raw.buttonSize === 'normal' || raw.buttonSize === 'large') s.buttonSize = raw.buttonSize;
     if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
     if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
+    if (typeof raw.haptics === 'boolean') s.haptics = raw.haptics;
   } catch {
     /* storage blocked or bad JSON: defaults */
   }

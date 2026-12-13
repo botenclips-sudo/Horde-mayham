@@ -108,7 +108,7 @@ for (const map of MAPS) {
               g.startWave();
             }
             if (waveT > limit) {
-              out.stuck = { wave: g.wave, player: [Math.round(g.p.x), Math.round(g.p.y)], alive: g.zombies.filter((z) => !z.dead).length, left: g.zombies.filter((z) => !z.dead).map((z) => `${z.def.kind}@${Math.round(z.x)},${Math.round(z.y)} v${Math.round(Math.hypot(z.vx ?? 0, z.vy ?? 0))} hp${Math.round(z.hp)}`).slice(0, 6), toSpawn: g.toSpawn };
+              out.stuck = { state: g.state, lq: g.levelsQueued, wave: g.wave, player: [Math.round(g.p.x), Math.round(g.p.y)], alive: g.zombies.filter((z) => !z.dead).length, left: g.zombies.filter((z) => !z.dead).map((z) => `${z.def.kind}@${Math.round(z.x)},${Math.round(z.y)} v${Math.round(Math.hypot(z.vx ?? 0, z.vy ?? 0))} hp${Math.round(z.hp)}`).slice(0, 6), toSpawn: g.toSpawn };
               break;
             }
           }

@@ -8,7 +8,7 @@ export { WORLD_H, WORLD_W };
 
 const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
-import { Input, STICK_RADIUS, stickVec } from './input';
+import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { BUTTON_SCALE, settings } from './settings';
 import type { NetMsg } from './net';
@@ -26,7 +26,7 @@ const COMBO_TIME = 2.5;
 const FLASHLIGHT = 560;
 /** Damage multiplier for mini-boss attacks. */
 const MINI_DMG = 0.6;
-const DARKNESS = 0.8; // was 0.86: zombies outside the flashlight were too hard to read on a phone screen
+const DARKNESS = 0.7; // was 0.86, then 0.8: the horde has to read at a glance on a phone screen
 
 interface Bullet {
   kind: 'bullet' | 'flame' | 'rocket' | 'frost';
@@ -707,10 +707,10 @@ const WEAPON_BLURB: Record<string, string> = {
 /** First-run coach tips, shown one at a time until each is done. */
 const TUTORIAL = [
   { id: 'move', touch: 'LEFT THUMB ANYWHERE: MOVE', pc: 'W A S D: MOVE' },
-  { id: 'aim', touch: 'RIGHT THUMB: AIM AND FIRE (AIM ASSIST HELPS)', pc: 'MOUSE: AIM · HOLD CLICK: FIRE' },
+  { id: 'aim', touch: 'YOUR GUN AUTO-FIRES · RIGHT THUMB TO AIM IT YOURSELF', pc: 'MOUSE: AIM · HOLD CLICK: FIRE' },
   { id: 'dash', touch: 'TAP DASH TO DODGE THROUGH THEM', pc: 'SPACE: DASH THROUGH THEM' },
   { id: 'nade', touch: 'TAP NADE TO BLOW UP A CROWD', pc: 'G: THROW A GRENADE INTO A CROWD' },
-  { id: 'clear', touch: 'CLEAR THE WAVE · THEN PICK A PERK AND SHOP', pc: 'CLEAR THE WAVE · THEN PICK A PERK AND SHOP' },
+  { id: 'clear', touch: 'GRAB BLUE GEMS · A FULL BAR = NEW PERK', pc: 'GRAB BLUE GEMS · A FULL BAR = NEW PERK' },
 ] as const;
 
 const BOSS_COLORS: Partial<Record<ZombieKind, string>> = { boss: '#c065ff', brood: '#ffcf5a', juggernaut: '#ff6a3a', reaper: '#7affea', sludge: '#c8ff3a', titan: '#bfe8ff', zero: '#ff5adc' };
@@ -968,6 +968,10 @@ export class Game {
   hostPaused = false;
   private invT = 0;
   private firing = false;
+  /** Seconds since the trigger was last held (touch auto-reload). */
+  private idleFire = 0;
+  /** Width of the weapon plate in the HUD, which doubles as the swap / reload tap zone. */
+  private plateW = 0;
   /** The guest whose shot is being applied right now (host only). */
   private killer = '';
   private netT = 0;
@@ -2241,7 +2245,7 @@ export class Game {
 
   /** Haptic buzz on phones, throttled so explosions don't drone. */
   private buzz(pattern: number | number[]) {
-    if (this.buzzT > 0) return;
+    if (this.buzzT > 0 || !settings.haptics) return;
     this.buzzT = 0.12;
     try {
       navigator.vibrate?.(pattern);
@@ -2605,7 +2609,7 @@ export class Game {
 
   private updateButtons() {
     const inp = this.input;
-    const btns = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
+    const btns: TouchButton[] = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
     if (inp.touchMode && this.state === 'playing') {
       // Sized for thumbs: every button is at least 56px across, with clear gaps between them.
       // Settings scale the cluster, and left-handed mode mirrors it onto the left edge.
@@ -2616,9 +2620,11 @@ export class Game {
         btns.push({ id, x: settings.leftHanded ? dx * k : this.w - dx * k, y: cy + dy * k, r: r * k, label });
       add('dash', 58, 18, 36, 'DASH');
       add('nade', 142, 34, 31, 'NADE');
-      add('swap', 58, -70, 30, 'SWAP');
-      add('reload', 140, -50, 29, 'R');
       if (this.kit.length) add('deploy', 218, 52, 28, DEPLOYS[this.kit[0]].icon);
+      // Two thumb buttons only: reloads happen by themselves, and the weapon plate (top right) is the
+      // swap button (or a manual reload when you carry one gun).
+      const plateW = this.plateW || 120;
+      btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: this.w - 64 - plateW / 2, y: 33, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
     }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
@@ -2770,6 +2776,9 @@ export class Game {
       if (w.ammo > 0 || this.active.ammo > 0) this.fire(w);
       else this.startReload();
     }
+    // Touch: top up a part-empty magazine once you've stopped shooting for a moment (no R button).
+    this.idleFire = firing ? 0 : this.idleFire + dt;
+    if (this.input.touchMode && this.idleFire > 0.7 && w.reloadT <= 0 && !w.loaner && w.ammo < this.weaponMag(w) && this.active.ammo <= 0) this.startReload();
 
     this.novaCd -= dt;
     if (this.hurtFlash > 0) this.hurtFlash -= dt;
@@ -5765,6 +5774,8 @@ export class Game {
       }
     }
     if (this.stats.lifesteal > 0 && !this.down) this.p.hp = Math.min(this.stats.maxHp, this.p.hp + this.stats.lifesteal);
+    // A tiny tick in the hand for every kill (throttled, and off with the Vibration setting).
+    if (this.input.touchMode) this.buzz(7);
     if (this.stats.scavenge > 0 && Math.random() < this.stats.scavenge) {
       const w = this.weapons[this.wi];
       if (!w.loaner && w.ammo < this.weaponMag(w)) {
@@ -6885,7 +6896,7 @@ export class Game {
     const playing = this.state !== 'menu';
     if (playing) {
       // Camera leads a little toward where you aim.
-      const lead = this.state === 'playing' ? 60 : 0;
+      const lead = this.state === 'playing' ? 80 : 0;
       let tx = p.x + Math.cos(p.angle) * lead;
       let ty = p.y + Math.sin(p.angle) * lead;
       // Kill cam: drift toward a dying boss while time is slowed.
@@ -9317,6 +9328,17 @@ export class Game {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    // Ground ring: find yourself in the middle of a horde at a glance.
+    if (!this.down) {
+      const low = p.hp < this.stats.maxHp * 0.3;
+      ctx.strokeStyle = low ? `rgba(255,80,70,${0.55 + 0.3 * Math.sin(this.clock * 8)})` : 'rgba(120,220,255,0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 4, 24, 20, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = low ? 'rgba(255,80,70,0.08)' : 'rgba(120,220,255,0.08)';
+      ctx.fill();
+    }
     const hurt = this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0;
     const draw = this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1;
     const heat = w.loaner && this.drop.borrowed ? this.drop.heat : 0;
@@ -9933,12 +9955,26 @@ export class Game {
     ctx.textAlign = 'right';
     const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
     ctx.font = `15px ${FONT}`;
-    const wBoxW = Math.max(100, ctx.measureText(wName).width + 20);
+    // On touch screens the plate is the swap button: a ⇄ strip on its left says so.
+    const swapHint = this.input.touchMode && this.weapons.length > 1;
+    const wBoxW = Math.max(100, ctx.measureText(wName).width + 20) + (swapHint ? 24 : 0);
+    this.plateW = wBoxW;
     ctx.fillStyle = HUD_PLATE;
     ctx.fillRect(this.w - 64 - wBoxW, pad - 6, wBoxW, 50);
     brackets(ctx, this.w - 64 - wBoxW, pad - 6, wBoxW, 50);
     ctx.fillStyle = '#fff';
     ctx.fillText(wName, this.w - 74, pad + 8);
+    // The plate is the swap button on touch screens.
+    if (swapHint) {
+      ctx.fillStyle = 'rgba(240,180,41,0.16)';
+      ctx.fillRect(this.w - 64 - wBoxW, pad - 6, 22, 50);
+      ctx.font = `18px ${MONO}`;
+      ctx.fillStyle = HUD_AMBER;
+      ctx.textAlign = 'center';
+      ctx.fillText('⇄', this.w - 64 - wBoxW + 11, pad + 19);
+      ctx.textAlign = 'right';
+      ctx.font = `15px ${FONT}`;
+    }
     ctx.font = `16px ${MONO}`;
     if (w.reloadT > 0) {
       const tot = w.def.reload * this.stats.reload;
@@ -10001,6 +10037,7 @@ export class Game {
 
     // Buttons
     for (const b of this.input.buttons) {
+      if (b.hidden) continue;
       const held = this.input.heldButtons.has(b.id);
       ctx.fillStyle = held ? 'rgba(240,180,41,0.35)' : 'rgba(8,10,7,0.6)';
       ctx.strokeStyle = held ? HUD_AMBER : 'rgba(166,180,140,0.55)';
