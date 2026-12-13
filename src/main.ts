@@ -175,6 +175,10 @@ function resumeWave() {
  * seconds' breather with a Shop button before the next wave rolls in by itself.
  */
 function afterClear() {
+  while (game.levelsQueued > 0 && !game.rollPerks(1).length) {
+    game.levelsQueued--;
+    game.maxedLevel();
+  }
   if (game.levelsQueued > 0) {
     showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
       game.levelsQueued--;
@@ -218,7 +222,14 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
   $('perks-title').textContent = title;
   const wrap = $('perk-cards');
   wrap.innerHTML = '';
-  for (const perk of game.rollPerks(3)) {
+  const roll = game.rollPerks(3);
+  // Every perk already maxed: nothing to pick, carry straight on.
+  if (!roll.length) {
+    perkPending = false;
+    after();
+    return;
+  }
+  for (const perk of roll) {
     const have = game.perkCounts.get(perk.id) ?? 0;
     const card = document.createElement('button');
     card.className = `card ${perk.rarity}`;

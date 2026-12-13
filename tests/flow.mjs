@@ -157,6 +157,22 @@ r = await page.evaluate(async () => {
 });
 check(r.shots === 0, `auto-fire off: no shots without the aim thumb (${r.shots})`);
 
+// 7. Every perk maxed: a level-up pays out cash instead of opening an empty perk screen.
+r = await page.evaluate(async () => {
+  const { PERKS } = await import('/src/data.ts');
+  const g = window.game;
+  g.state = 'between';
+  g.startWave();
+  g.drop.t = g.drop.dur;
+  for (const p of PERKS) g.perkCounts.set(p.id, p.max);
+  const cash = g.cash;
+  g.xp = g.xpNeed() - 0.5;
+  g['gainXp'](1);
+  for (let i = 0; i < 3; i++) g.update(1 / 60);
+  return { state: g.state, paid: g.cash > cash, lq: g.levelsQueued };
+});
+check(r.state === 'playing' && r.paid && r.lq === 0, `all perks maxed: level-up pays cash, no stall (${JSON.stringify(r)})`);
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();
