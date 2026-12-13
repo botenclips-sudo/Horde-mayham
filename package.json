@@ -16,8 +16,9 @@
     "test:flow": "node tests/flow.mjs",
     "test:evolutions": "node tests/evolutions.mjs",
     "test:feel": "node tests/feel.mjs",
-    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:bosses && npm run test:coop",
-    "test:bosses": "node tests/bosses.mjs"
+    "test": "npm run typecheck && npm run test:audio && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:bosses && npm run test:coop",
+    "test:bosses": "node tests/bosses.mjs",
+    "test:audio": "node tests/audio.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0",

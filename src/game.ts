@@ -1094,6 +1094,7 @@ export class Game {
   /** Re-applies the graphics quality setting (also mid-run, from the pause menu). */
   applyQuality() {
     this.liteZombies = settings.quality === 'low';
+    this.sfx.bugs = swarmOn();
     this.lagT = 0;
     this.resize();
   }
@@ -1104,6 +1105,7 @@ export class Game {
     this.tossed = [];
     this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
+    this.sfx.bugs = swarmOn();
     this.lagT = 0;
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
@@ -1604,6 +1606,14 @@ export class Game {
         this.hooks.onRescue();
       }
     }
+  }
+
+  /** The chopper is heard as long as it's in the air nearby. */
+  private rotorSound() {
+    if (this.drop.phase === 'off') return;
+    let lvl = 0;
+    for (const c of this.dropChoppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
+    if (lvl > 0.01) this.sfx.loop('rotor', lvl * 0.9);
   }
 
   private updateSurvivor(dt: number) {
@@ -2277,6 +2287,14 @@ export class Game {
     this.netEvent('a', kind, vol);
   }
 
+  /** A sound placed in the world: panned by where it is on screen, quieter the further it is from you. */
+  private sfxAt(kind: SfxKind, x: number, y: number, vol = 1) {
+    const halfW = this.w / 2 / (this.zoom || 1) || 400;
+    const pan = clamp((x - this.cam.x) / halfW, -1, 1) * 0.7;
+    const d = Math.hypot(x - this.p.x, y - this.p.y);
+    this.sfx.play(kind, vol * clamp(1.15 - d / 1100, 0.3, 1), pan);
+  }
+
   private ring(r: Ring) {
     this.rings.push(r);
     this.netEvent('r', Math.round(r.x), Math.round(r.y), Math.round(r.r), Math.round(r.max), r.life, r.color);
@@ -2337,7 +2355,7 @@ export class Game {
     this.perkCounts.set(p.id, (this.perkCounts.get(p.id) ?? 0) + 1);
     this.p.hp += this.stats.maxHp - oldMax;
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
-    this.sfx.play('perk');
+    this.sfx.play(p.rarity === 'evolution' ? 'evolve' : 'pick');
   }
 
   shopItems(): ShopItem[] {
@@ -2464,6 +2482,7 @@ export class Game {
       this.updateZombies(dt);
       this.updateDrop(dt);
     }
+    this.rotorSound();
     this.updateTossed(dt);
     this.updateBullets(dt);
     this.updateGrenades(dt);
@@ -2498,7 +2517,7 @@ export class Game {
       }
       this.state = 'paused';
       this.input.reset();
-      this.sfx.play('levelup');
+      this.sfx.play('xplevel');
       this.buzz([30, 40, 60]);
       this.hooks.onLevelUp(this.xpLevel - this.levelsQueued);
       return;
@@ -2506,6 +2525,7 @@ export class Game {
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
       this.clearT = 1.6;
       this.showBanner('WAVE CLEARED', `+$${this.clearBonus()} ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
+      this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
       for (const pk of this.pickups) if (pk.kind !== 'health') pk.pulled = true;
     }
@@ -2773,7 +2793,10 @@ export class Game {
       // The sidearm racks as it comes up.
       if (was > SWAP_T * 0.35 && this.swapT <= SWAP_T * 0.35) this.sfx.play('reload');
     }
-    if (w.def.spinup) this.spin = clamp(this.spin + (firing && w.reloadT <= 0 ? dt / w.def.spinup : -dt * 2), 0, 1);
+    if (w.def.spinup) {
+      this.spin = clamp(this.spin + (firing && w.reloadT <= 0 ? dt / w.def.spinup : -dt * 2), 0, 1);
+      if (this.spin > 0.02) this.sfx.loop('spin', this.spin * 0.8);
+    }
     if (w.reloadT > 0) {
       w.reloadT -= dt;
       if (w.reloadT <= 0) w.ammo = this.weaponMag(w);
@@ -2958,7 +2981,7 @@ export class Game {
     }
     if (kind === 'flame' || kind === 'frost') {
       if (Math.random() < 0.4) this.addLight(mx, my, 150, 0.12, kind === 'flame' ? '#ff7a20' : '#7fd8ff');
-      this.sfx.play(kind === 'flame' ? 'flamer' : 'freeze');
+      this.sfx.loop(kind === 'flame' ? 'flame' : 'frost', 1);
       return;
     }
     // Muzzle flash, light, smoke and a shell casing.
@@ -5646,7 +5669,7 @@ export class Game {
     if (!quiet) {
       if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
       if (crit || dmg >= 20) this.addText(z.x + rand(-8, 8), z.y - z.r - 4, String(Math.round(dmg)), crit ? '#ffd23f' : dmg >= 150 ? '#ffb347' : '#ffffff', clamp(11 + Math.sqrt(dmg) * (crit ? 1.2 : 0.7), 12, crit ? 30 : 22));
-      this.sfx.play('hit');
+      this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y);
     }
     if (z.hp <= 0) this.killZombie(z, angle);
   }
@@ -5830,7 +5853,7 @@ export class Game {
       this.dctx.arc((z.x + rand(-z.r, z.r)) / 2, (z.y + rand(-z.r, z.r)) / 2, rand(2, z.r / 2.5), 0, Math.PI * 2);
       this.dctx.fill();
     }
-    this.sfx.play('death', boss ? 2 : 1);
+    this.sfxAt('death', z.x, z.y, boss ? 2 : 1);
     this.addShake(boss ? 1 : big ? 0.3 : 0.06);
   }
 
@@ -5925,7 +5948,7 @@ export class Game {
     this.addShake((barrel ? 0.6 : Math.min(0.55, radius / 260)) * far);
     this.zoomKick = Math.max(this.zoomKick, (barrel ? 0.06 : 0.03) * far);
     if (radius >= 130 && far > 0.5) this.hitstop = Math.max(this.hitstop, 0.04);
-    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far));
+    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5);
     if (radius >= 110 && far > 0.5) this.buzz(barrel ? 60 : 25);
   }
 
@@ -6035,7 +6058,7 @@ export class Game {
           this.openCrate(pk);
         } else if (pk.kind === 'xp') {
           this.gainXp(pk.value);
-          this.sfx.play('coin', 0.5);
+          this.sfx.play('gem');
         } else this.heal(pk.value);
         continue;
       }
@@ -6767,7 +6790,7 @@ export class Game {
     if (!quiet) {
       if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
       if (crit || dmg >= 20) this.addText(z.x + rand(-8, 8), z.y - z.r - 4, String(Math.round(dmg)), crit ? '#ffd23f' : dmg >= 150 ? '#ffb347' : '#ffffff', clamp(11 + Math.sqrt(dmg) * (crit ? 1.2 : 0.7), 12, crit ? 30 : 22));
-      this.sfx.play('hit');
+      this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y);
     }
     this.netHits.push([z.id, Math.round(dmg * 10) / 10, Math.round(angle * 100) / 100, Math.round(knock), (crit ? 1 : 0) | (quiet ? 2 : 0) | fx]);
   }

@@ -180,6 +180,7 @@ function afterClear() {
     game.maxedLevel();
   }
   if (game.levelsQueued > 0) {
+    sfx.play('xplevel');
     showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
       game.levelsQueued--;
       afterClear();
@@ -208,6 +209,7 @@ function showBreather() {
 function tickBreather() {
   if (game.state !== 'between' || $('breather').classList.contains('hidden')) return hideBreather();
   $('breather-count').textContent = String(breatherT);
+  if (breatherT > 0 && breatherT <= 3) sfx.play('tick', 0.6 + (3 - breatherT) * 0.2);
   if (breatherT-- <= 0) {
     hideBreather();
     $('next-wave').click();
