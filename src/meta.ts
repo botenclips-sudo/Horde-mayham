@@ -200,6 +200,9 @@ export interface RunReport {
   time: number;
   teamRevives: number; // co-op: teammates you picked up
   coop: boolean;
+  /** Extraction: left on the chopper (true), or died with the haul and lost this many brains. */
+  extracted?: boolean;
+  haulLost?: number;
 }
 
 export interface MissionDef {

@@ -1348,3 +1348,16 @@ a.util {
 .reroll-btn.hidden {
   display: none;
 }
+
+/* Extraction choice: two big cards. */
+.extract-cards .card {
+  min-height: 150px;
+}
+.card.extract-go {
+  border-top-color: #5dff7a;
+  box-shadow: inset 0 0 22px rgba(93, 255, 122, 0.14);
+}
+.card.extract-stay {
+  border-top-color: #e0483e;
+  box-shadow: inset 0 0 22px rgba(224, 72, 62, 0.14);
+}
