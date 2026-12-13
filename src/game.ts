@@ -272,8 +272,8 @@ interface Pickup {
   y: number;
   vx: number;
   vy: number;
-  kind: 'cash' | 'health' | 'crate';
-  value: number; // for crates: loot luck
+  kind: 'cash' | 'health' | 'crate' | 'xp';
+  value: number; // for crates: loot luck; for xp gems: run XP
   pulled: boolean;
 }
 
@@ -573,6 +573,10 @@ export interface RunSave {
   gear: GearBonus;
   loot: GearItem[];
   kit: DeployKind[];
+  /** Flow runs: run XP, level and level-up picks still owed (missing in older saves). */
+  xp?: number;
+  lv?: number;
+  lq?: number;
 }
 
 export interface Hooks {
@@ -587,6 +591,8 @@ export interface Hooks {
   onOpEnd?: (r: OpResult) => void;
   /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
   onRescue?: () => void;
+  /** Flow runs: the XP bar filled mid-wave. Offer a perk pick, then set state back to 'playing'. */
+  onLevelUp?: (level: number) => void;
 }
 
 /** Hot Drop: the civilian fleeing the horde when your chopper arrives. */
@@ -810,6 +816,14 @@ export class Game {
   // Run state
   stats: Stats = baseStats();
   perkCounts = new Map<string, number>();
+  /** Flow runs: XP gems fill a bar and every level is a perk pick on the spot (see gainXp). */
+  xp = 0;
+  xpLevel = 0;
+  /** Level-up picks earned but not taken yet (several can land from one big blast). */
+  levelsQueued = 0;
+  private xpPulse = 0;
+  /** Auto-fire's current target, kept while it stays valid so the aim doesn't flicker between zombies. */
+  private autoTarget: Zombie | null = null;
   weapons: OwnedWeapon[] = [];
   wi = 0;
   cash = 0;
@@ -1090,6 +1104,10 @@ export class Game {
     this.stats.crit += 0.02 * t('crit');
     this.stats.cash += 0.08 * t('greed');
     this.perkCounts.clear();
+    this.xp = 0;
+    this.xpLevel = 0;
+    this.levelsQueued = 0;
+    this.autoTarget = null;
     // Equipped gear from the base screen.
     const g = (this.gear = meta.gearBonus());
     this.stats.maxHp += g.hp;
@@ -1218,6 +1236,40 @@ export class Game {
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
+  /**
+   * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
+   * wave, and the shop only opens by itself every 5th wave. Co-op keeps the old between-wave picks
+   * because the host can't pause everyone's game for one player's level-up.
+   */
+  get flowRun() {
+    return !this.net && !this.op;
+  }
+  /** XP for the next level: the first comes fast (wave 1), then roughly one level per wave. */
+  xpNeed(level = this.xpLevel) {
+    return level === 0 ? 12 : 14 + 5 * level;
+  }
+  /** The shop opens by itself after this wave (flow runs; between other waves it's a button). */
+  shopWave() {
+    return this.wave % 5 === 0;
+  }
+  /** A level-up with nothing left to pick: cash and a heal instead. */
+  maxedLevel() {
+    const cash = 40 + 10 * this.wave;
+    this.gainCash(cash);
+    this.heal(this.stats.maxHp * 0.2);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +$${cash}`, '#5ae6ff', 14);
+    this.sfx.play('levelup');
+  }
+  private gainXp(v: number) {
+    this.xp += v;
+    this.xpPulse = 0.25;
+    while (this.xp >= this.xpNeed()) {
+      this.xp -= this.xpNeed();
+      this.xpLevel++;
+      this.levelsQueued++;
+    }
+  }
+
   /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
   canSave() {
     return !this.net && !this.op && this.mode !== 'daily' && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
@@ -1230,7 +1282,7 @@ export class Game {
         v: 1, at: Date.now(), mode: this.mode, label: this.modeLabel, challenge: this.challenge, map: this.map.id, muts: [...this.mutators],
         wave: this.wave, perkPending, stats: this.stats, perks: [...this.perkCounts], guns: this.weapons.map((w) => ({ id: w.def.id, level: w.level })),
         wi: this.wi, cash: this.cash, armor: this.armor, nadesMax: this.grenadesMax, hp: this.p.hp, reviveLeft: this.reviveLeft, reviveOffered: this.reviveOffered,
-        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit,
+        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit, xp: this.xp, lv: this.xpLevel, lq: this.levelsQueued,
       } satisfies RunSave),
     );
   }
@@ -1270,6 +1322,9 @@ export class Game {
     this.loot = s.loot;
     this.kit = s.kit;
     this.wave = s.wave;
+    this.xp = s.xp ?? 0;
+    this.xpLevel = s.lv ?? 0;
+    this.levelsQueued = s.lq ?? 0;
     this.waveSave = null;
     this.state = 'between';
     this.input.reset();
@@ -2410,6 +2465,20 @@ export class Game {
       return;
     }
 
+    if (this.levelsQueued > 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
+      this.levelsQueued--;
+      // Every perk maxed out: no screen to show, so the level pays out on the spot instead.
+      if (!this.rollPerks(1).length) {
+        this.maxedLevel();
+        return;
+      }
+      this.state = 'paused';
+      this.input.reset();
+      this.sfx.play('levelup');
+      this.buzz([30, 40, 60]);
+      this.hooks.onLevelUp(this.xpLevel - this.levelsQueued);
+      return;
+    }
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
       this.clearT = 1.6;
       this.showBanner('WAVE CLEARED', `+$${this.clearBonus()} ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
@@ -2424,6 +2493,7 @@ export class Game {
         for (const pk of this.pickups) {
           if (pk.kind === 'cash') left += pk.value;
           else if (pk.kind === 'crate') this.openCrate(pk);
+          else if (pk.kind === 'xp') this.gainXp(pk.value);
         }
         // Everyone gets the full clear bonus on top of their share of the floor cash.
         const share = left / (1 + this.allies.length) + this.clearBonus();
@@ -2463,6 +2533,8 @@ export class Game {
     this.combo = 0;
     this.comboT = 0;
     this.returnBorrowed();
+    // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
+    if (this.flowRun && !this.shopWave() && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
     this.state = 'between';
     if (this.tut.step === TUTORIAL.length - 1) this.finishTutorial();
     this.input.reset();
@@ -2587,7 +2659,15 @@ export class Game {
         firing = m > 0.35;
       }
     } else if (inp.touchMode) {
-      if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
+      // Auto-fire: with the aim thumb free, the gun turns to the nearest zombie in sight and shoots.
+      const t = settings.autoFire ? this.pickAutoTarget() : null;
+      if (t) {
+        const want = Math.atan2(t.y - p.y, t.x - p.x);
+        let diff = want - p.angle;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        p.angle += clamp(diff, -dt * 14, dt * 14);
+        firing = Math.abs(diff) < 0.3;
+      } else if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
     } else {
       const s = this.toScreen(p.x, p.y);
       p.angle = Math.atan2(inp.mouse.y - s.y, inp.mouse.x - s.x);
@@ -5422,6 +5502,31 @@ export class Game {
     return best ? raw + bestDiff * 0.8 : raw;
   }
 
+  /** Auto-fire target: the closest zombie in range and in sight, sticking with the last one while it stays valid. */
+  private pickAutoTarget(): Zombie | null {
+    const p = this.p;
+    const def = this.weapons[this.wi].def;
+    const range = Math.min(560, def.speed > 0 ? def.speed * def.life * 0.9 : 420);
+    const ok = (z: Zombie, r: number) => {
+      if (z.dead || offLimits(z) || z.lurk || intangible(z)) return false;
+      const d = Math.hypot(z.x - p.x, z.y - p.y);
+      return d <= r + z.r && this.rayWall(p.x, p.y, Math.atan2(z.y - p.y, z.x - p.x), d) >= d - z.r;
+    };
+    const cur = this.autoTarget;
+    if (cur && this.zombies.includes(cur) && ok(cur, range * 1.1)) return cur;
+    // Nearest first; only the few closest pay for a wall check.
+    const near = this.zombies
+      .filter((z) => !z.dead && !z.lurk && Math.hypot(z.x - p.x, z.y - p.y) <= range + z.r)
+      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+    this.autoTarget = null;
+    for (let i = 0; i < Math.min(6, near.length); i++)
+      if (ok(near[i], range)) {
+        this.autoTarget = near[i];
+        break;
+      }
+    return this.autoTarget;
+  }
+
   private nearestZombie(x: number, y: number, range: number, exclude: number[] = []): Zombie | null {
     let best: Zombie | null = null;
     let bd = range;
@@ -5531,6 +5636,15 @@ export class Game {
       const a = rand(0, Math.PI * 2);
       const s = coins > 1 ? rand(60, 220) : rand(20, 60);
       this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'cash', value: value / coins, pulled: false });
+    }
+    if (this.flowRun && kind !== 'egg') {
+      const xp = boss ? (z.mini ? 15 : 30) : z.mini ? 1 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 3 : 1;
+      const gems = boss ? 6 : 1;
+      for (let i = 0; i < gems; i++) {
+        const a = rand(0, Math.PI * 2);
+        const s = gems > 1 ? rand(80, 200) : rand(10, 40);
+        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: xp / gems, pulled: false });
+      }
     }
     const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : 0.025;
     if (Math.random() < healthChance) this.pickups.push({ x: z.x, y: z.y, vx: rand(-40, 40), vy: rand(-40, 40), kind: 'health', value: 25, pulled: false });
@@ -5818,7 +5932,9 @@ export class Game {
       const dx = p.x - pk.x;
       const dy = p.y - pk.y;
       const d = Math.hypot(dx, dy) || 1;
-      if (pk.pulled || d < (p === this.p ? range : 110)) {
+      // XP gems reach a little further than cash: walking near the fight should be enough.
+      const reach = pk.kind === 'xp' ? 1.4 : 1;
+      if (pk.pulled || d < (p === this.p ? range : 110) * reach) {
         pk.pulled = true;
         const s = 700;
         pk.vx += (dx / d) * s * dt * 6;
@@ -5843,6 +5959,9 @@ export class Game {
           this.sfx.play('coin');
         } else if (pk.kind === 'crate') {
           this.openCrate(pk);
+        } else if (pk.kind === 'xp') {
+          this.gainXp(pk.value);
+          this.sfx.play('coin', 0.5);
         } else this.heal(pk.value);
         continue;
       }
@@ -6091,6 +6210,7 @@ export class Game {
     if (this.banner.t > 0) this.banner.t -= rawDt;
     if (this.shout.t > 0) this.shout.t -= rawDt;
     if (this.cashPulse > 0) this.cashPulse -= rawDt;
+    if (this.xpPulse > 0) this.xpPulse -= rawDt;
     if (this.brainsPulse > 0) this.brainsPulse -= rawDt;
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
@@ -8384,6 +8504,24 @@ export class Game {
         ctx.fill();
         ctx.fillStyle = '#fff3b0';
         ctx.fillRect(pk.x - 2, pk.y - 3, 2, 4);
+      } else if (pk.kind === 'xp') {
+        // XP gem: a small spinning cyan diamond, bigger for boss shards.
+        const r = pk.value >= 3 ? 7 : 5;
+        const sq = Math.abs(Math.cos(this.clock * 5 + pk.x * 0.05));
+        ctx.fillStyle = 'rgba(90,230,255,0.25)';
+        ctx.beginPath();
+        ctx.arc(pk.x, pk.y, r + 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#5ae6ff';
+        ctx.beginPath();
+        ctx.moveTo(pk.x, pk.y - r - 2);
+        ctx.lineTo(pk.x + r * sq, pk.y);
+        ctx.lineTo(pk.x, pk.y + r + 2);
+        ctx.lineTo(pk.x - r * sq, pk.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#e8fbff';
+        ctx.fillRect(pk.x - 1, pk.y - r + 1, 2, 3);
       } else if (pk.kind === 'crate') {
         const bob = Math.sin(this.clock * 4) * 2;
         ctx.fillStyle = 'rgba(255,210,63,0.25)';
@@ -9623,18 +9761,31 @@ export class Game {
     ctx.fillText(`${Math.ceil(Math.max(0, this.p.hp))}/${this.stats.maxHp}`, pad + hw - 5, pad + 11);
     ctx.textAlign = 'left';
     if (this.armor > 0) ctx.fillText(`🛡️ ${Math.round(this.armor * 100)}%`, pad + hw + 8, pad + 11);
+    // Flow runs: the XP bar sits right under health; a full bar is a perk pick.
+    if (this.flowRun) {
+      const xf = clamp(this.xp / this.xpNeed(), 0, 1);
+      const yb = pad + 22;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(pad, yb, hw, this.xpPulse > 0 ? 6 : 5);
+      ctx.fillStyle = '#5ae6ff';
+      ctx.fillRect(pad, yb, hw * xf, this.xpPulse > 0 ? 6 : 5);
+      ctx.font = `10px ${MONO}`;
+      ctx.fillStyle = '#5ae6ff';
+      ctx.textAlign = 'left';
+      ctx.fillText(`LV ${this.xpLevel + 1}`, pad + hw + 6, yb + 3);
+    }
 
     // Cash + grenades
     ctx.font = `${this.cashPulse > 0 ? 24 : 21}px ${FONT}`;
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText(`$${Math.floor(this.cash)}`, pad, pad + 40);
+    ctx.fillText(`$${Math.floor(this.cash)}`, pad, pad + 46);
     const cashW = ctx.measureText(`$${Math.floor(this.cash)}`).width;
     ctx.font = `15px ${MONO}`;
     ctx.fillStyle = '#fff';
-    ctx.fillText(`💣 ${this.grenadeCount}`, pad + cashW + 16, pad + 40);
+    ctx.fillText(`💣 ${this.grenadeCount}`, pad + cashW + 16, pad + 46);
     ctx.font = `${this.brainsPulse > 0 ? 17 : 15}px ${MONO}`;
     ctx.fillStyle = '#ff8ad8';
-    ctx.fillText(`🧠 ${this.report.brains}${this.reviveLeft ? '  ✚' : ''}`, pad + cashW + 62, pad + 40);
+    ctx.fillText(`🧠 ${this.report.brains}${this.reviveLeft ? '  ✚' : ''}`, pad + cashW + 62, pad + 46);
 
     // Perks
     let px = pad;
@@ -9642,11 +9793,11 @@ export class Game {
       const c = this.perkCounts.get(perk.id);
       if (!c) continue;
       ctx.font = '15px system-ui, sans-serif';
-      ctx.fillText(perk.icon, px, pad + 64);
+      ctx.fillText(perk.icon, px, pad + 70);
       if (c > 1) {
         ctx.font = '700 10px system-ui, sans-serif';
         ctx.fillStyle = '#fff';
-        ctx.fillText(String(c), px + 16, pad + 70);
+        ctx.fillText(String(c), px + 16, pad + 76);
       }
       px += c > 1 ? 30 : 24;
     }

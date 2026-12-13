@@ -1,0 +1,183 @@
+// Flow runs test: auto-fire on touch, XP gems and mid-wave level-ups, the short breather between
+// waves and the shop every 5th wave. Usage: npm run test:flow (starts its own Vite dev server).
+// SHOTS=dir also saves phone-sized screenshots.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
+await page.goto(url);
+await page.waitForFunction(() => window.game);
+
+const fails = [];
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) fails.push(what);
+};
+const shot = async (name) => {
+  if (!SHOTS) return;
+  await page.evaluate(() => window.game.render(0.5));
+  await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+// A returning player (quick drop, no tutorial) starts an Endless run on the Parking Lot.
+await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  meta.data.totals.runs = 5;
+  meta.data.tutorial = 99;
+  const g = window.game;
+  g.configure('endless');
+  g.setMap('lot');
+  g.newRun();
+  g.startWave();
+  g.drop.t = g.drop.dur;
+  g.state = 'playing';
+});
+
+/**
+ * Plays fixed steps as a thumb-on-the-move-stick-only phone player: touch mode, no aim stick, so
+ * any shot is auto-fire. Takes the first card of any level-up. Stops at the end of the wave.
+ */
+const play = (s, opts = {}) =>
+  page.evaluate(
+    ({ s, opts }) => {
+      const g = window.game;
+      g.input.touchMode = true;
+      g.input.aim = null;
+      const out = { shots: 0, levelUps: [], kills0: g.kills };
+      for (let i = 0; i < s * 60; i++) {
+        if (opts.god) g.p.hp = g.stats.maxHp;
+        // Late in a long wave, thin out the stragglers so the test checks flow, not the bot.
+        if (opts.finish && i > opts.finish * 60 && i % 60 === 0) for (const z of g.zombies) if (!z.dead) g.damageZombie(z, 1e6, 0, false, 0, true);
+        if (g.drop.survivor && g.drop.survivor.state === 'run') g.drop.survivor.hp = 9999;
+        // Walk toward the nearest XP gem, like a player sweeping up after a fight.
+        let gem = null;
+        for (const pk of g.pickups) if (pk.kind === 'xp' && (!gem || Math.hypot(pk.x - g.p.x, pk.y - g.p.y) < Math.hypot(gem.x - g.p.x, gem.y - g.p.y))) gem = pk;
+        if (gem && opts.collect) {
+          const dx = gem.x - g.p.x;
+          const dy = gem.y - g.p.y;
+          const d = Math.hypot(dx, dy) || 1;
+          g.input.move = { id: 1, ox: 0, oy: 0, x: (dx / d) * 60, y: (dy / d) * 60 };
+        } else g.input.move = null;
+        const ammo = g.weapons[g.wi].ammo;
+        g.update(1 / 60);
+        if (g.weapons[g.wi].ammo < ammo) out.shots++;
+        if (g.state === 'paused') {
+          const title = document.querySelector('#perks-title')?.textContent ?? '';
+          if (/^Level/.test(title)) out.levelUps.push({ title, wave: g.wave, alive: g.zombies.filter((z) => !z.dead).length + g.toSpawn });
+          if (opts.stopAtLevel && /^Level/.test(title)) break;
+          document.querySelector('#perk-cards .card')?.click();
+        }
+        if (g.state === 'between') break;
+      }
+      return { ...out, kills: g.kills - out.kills0, state: g.state, wave: g.wave, xp: g.xp, lv: g.xpLevel, t: g.runTime };
+    },
+    { s, opts },
+  );
+
+// 1. Auto-fire: with only the move thumb down, the gun finds zombies and shoots them.
+let r = await play(6, { god: true, stopAtLevel: true, collect: true });
+const early = r.levelUps;
+check(r.shots > 5 && r.kills > 0, `auto-fire shoots with the aim thumb free (${r.shots} shots, ${r.kills} kills in 6s)`);
+await shot('01-auto-fire');
+
+// 2. XP gems: kills fill the bar, and a full bar is a perk pick in the middle of the wave.
+if (!early.length) r = await play(40, { god: true, stopAtLevel: true, collect: true });
+else r.levelUps = early;
+check(r.levelUps.length > 0 && r.levelUps[0].alive > 0, `level-up perk pick mid-wave (${JSON.stringify(r.levelUps[0] ?? null)})`);
+await shot('02-level-up');
+if (r.state === 'paused') await page.click('#perk-cards .card');
+r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
+check(r.state === 'playing' && r.perks >= 1, 'picking it goes straight back into the wave');
+
+// 3. Wave clear: breather with a countdown, no perk or shop screen.
+r = await play(120, { god: true, finish: 40 });
+check(r.state === 'between' && r.wave === 1, `wave 1 cleared (${r.state}, wave ${r.wave})`);
+for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+check(await page.isVisible('#breather'), 'breather shows after a normal wave');
+await shot('03-breather');
+// Its Shop button opens the shop, and Next Wave from there carries on.
+await page.click('#breather-shop');
+check(await page.isVisible('#shop'), 'the breather Shop button opens the shop');
+await page.click('#next-wave');
+r = await page.evaluate(() => ({ state: window.game.state, wave: window.game.wave }));
+check(r.state === 'playing' && r.wave === 2, 'next wave starts from the shop');
+
+// 4. Wave 5 (the mini-boss) ends in the full shop, not the breather.
+await page.evaluate(() => {
+  const g = window.game;
+  g.wave = 4;
+  g.zombies = [];
+  g.toSpawn = 0;
+  g.state = 'between';
+  g.startWave();
+});
+r = await play(120, { god: true, finish: 5 });
+for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+check(r.wave === 5 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 5 clear opens the shop (${r.state}, wave ${r.wave})`);
+
+// 5. Saves keep the XP bar.
+r = await page.evaluate(() => {
+  const g = window.game;
+  const s = g.runSave();
+  const want = { xp: g.xp, lv: g.xpLevel };
+  g.loadRun(JSON.parse(JSON.stringify(s)));
+  return { want, got: { xp: g.xp, lv: g.xpLevel } };
+});
+check(r.want.lv === r.got.lv && Math.abs(r.want.xp - r.got.xp) < 1e-6 && r.got.lv > 0, `save keeps XP and level (${JSON.stringify(r.got)})`);
+
+// 6. Auto-fire off: an idle aim thumb means no shooting.
+r = await page.evaluate(async () => {
+  const { settings } = await import('/src/settings.ts');
+  const g = window.game;
+  settings.autoFire = false;
+  g.state = 'between';
+  g.startWave();
+  g.drop.t = g.drop.dur;
+  g.input.touchMode = true;
+  let shots = 0;
+  for (let i = 0; i < 60 * 8; i++) {
+    g.p.hp = g.stats.maxHp;
+    const ammo = g.weapons[g.wi].ammo;
+    g.update(1 / 60);
+    if (g.weapons[g.wi].ammo < ammo) shots++;
+    if (g.state === 'paused') document.querySelector('#perk-cards .card')?.click();
+  }
+  settings.autoFire = true;
+  return { shots };
+});
+check(r.shots === 0, `auto-fire off: no shots without the aim thumb (${r.shots})`);
+
+// 7. Every perk maxed: a level-up pays out cash instead of opening an empty perk screen.
+r = await page.evaluate(async () => {
+  const { PERKS } = await import('/src/data.ts');
+  const g = window.game;
+  g.state = 'between';
+  g.startWave();
+  g.drop.t = g.drop.dur;
+  for (const p of PERKS) g.perkCounts.set(p.id, p.max);
+  const cash = g.cash;
+  g.xp = g.xpNeed() - 0.5;
+  g['gainXp'](1);
+  for (let i = 0; i < 3; i++) g.update(1 / 60);
+  return { state: g.state, paid: g.cash > cash, lq: g.levelsQueued };
+});
+check(r.state === 'playing' && r.paid && r.lq === 0, `all perks maxed: level-up pays cash, no stall (${JSON.stringify(r)})`);
+
+check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
+await browser.close();
+await server.close();
+if (fails.length) {
+  console.log(`FLOW FAILED (${fails.length})`);
+  process.exit(1);
+}
+console.log('FLOW PASSED');
