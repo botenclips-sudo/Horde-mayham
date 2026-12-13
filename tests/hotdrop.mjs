@@ -73,6 +73,11 @@ const play = (s, opts = {}) =>
         if (opts.finish && i > opts.finish * 60 && i % 60 === 0) for (const z of g.zombies) if (!z.dead) g.damageZombie(z, 1e6, 0, false, 0, true);
         const k0 = g.kills;
         g.update(1 / 60);
+        // Flow runs: XP level-ups pause for a perk pick mid-wave. Take one and keep going.
+        if (g.state === 'paused' && /^Level/.test(document.querySelector('#perks-title')?.textContent ?? '')) {
+          document.querySelector('#perk-cards .card')?.click();
+          out.levelUps = (out.levelUps ?? 0) + 1;
+        }
         if (out.firstKillAt < 0 && g.kills > k0) out.firstKillAt = g.runTime;
         if (opts.until === 'paused' && g.state === 'paused') break;
         if (opts.until === 'between' && g.state === 'between') break;
@@ -128,9 +133,10 @@ if (r.state === 'paused') {
   const title = await page.textContent('#perks-title');
   check(/Survivor rescued/.test(title), `rescue opens the perk pick ("${title}")`);
   await shot('05-rescue-perk');
+  const before = r.perks;
   await page.click('#perk-cards .card');
   r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
-  check(r.state === 'playing' && r.perks === 1, 'picking the perk resumes the wave');
+  check(r.state === 'playing' && r.perks === before + 1, 'picking the perk resumes the wave');
   await play(1.2, { bot: true });
   await shot('06-extraction');
   if (SHOTS) {
@@ -150,8 +156,12 @@ if (r.state === 'paused') {
 r = await play(90, { bot: true, god: true, until: 'between', finish: 30 });
 check(r.state === "between" && r.wave === 1, `wave 1 cleared at ${r.t.toFixed(0)}s${r.state === "between" ? "" : " " + JSON.stringify(r)}`);
 check(!r.guns.includes('Borrowed Minigun') && r.guns[0] === 'Pistol', `own guns back after wave 1 (${r.guns.join(', ')})`);
-const title = await page.textContent('#perks-title');
-check(/Wave 1 cleared/.test(title), 'wave-clear perk pick still shows');
+// Flow run: no perk + shop screens after wave 1, just any level-ups owed and then the short breather.
+for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+check(await page.isVisible('#breather'), 'wave 1 clear shows the breather, not the perk and shop screens');
+check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens every 5th wave or from the breather)');
+await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 2, null, { timeout: 8000 });
+check(true, 'the next wave starts by itself after the breather');
 
 // 4. Skip: any touch during the fly-in jumps straight to touchdown. After 3 runs the drop is short.
 r = await page.evaluate(async () => {
@@ -189,10 +199,12 @@ r = await page.evaluate(() => {
     g.p.hp = 9999;
     for (const z of g.zombies) if (!z.dead && i % 30 === 0) g.damageZombie(z, 1e6, 0, false, 0, true);
     g.update(1 / 60);
+    if (g.state === 'paused') document.querySelector('#perk-cards .card')?.click(); // XP level-ups
   }
-  return { state: g.state, sv: g.drop.survivor.state, perks: g.perkCounts.size };
+  const perks = [...g.perkCounts.values()].reduce((a, b) => a + b, 0);
+  return { state: g.state, sv: g.drop.survivor.state, perks, levels: g.xpLevel - g.levelsQueued };
 });
-check(r.sv === 'dead' && r.state === 'between' && r.perks === 0, 'a lost survivor gives no perk and the wave still ends');
+check(r.sv === 'dead' && r.state === 'between' && r.perks === r.levels, `a lost survivor gives no perk and the wave still ends (${r.perks} perks, ${r.levels} level-ups)`);
 
 // 4c. A survivor stuck somewhere never holds the wave open.
 r = await page.evaluate(() => {

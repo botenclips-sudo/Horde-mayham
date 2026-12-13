@@ -32,6 +32,7 @@ const sfx = new Sfx();
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings'];
 function show(id: string | null) {
   if (id === 'pause') syncSaveButton();
+  hideBreather();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
 }
@@ -41,7 +42,8 @@ const clips = new ClipRecorder(canvas, () => sfx.recordStream());
 const game = new Game(canvas, input, sfx, {
   onWaveCleared: () => {
     clips.pause(true);
-    showPerks();
+    if (game.flowRun) afterClear();
+    else showPerks();
   },
   onGameOver: (s) => (clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
   onOpEnd: (r) => setTimeout(() => showOpOver(r), 400),
@@ -57,11 +59,12 @@ const game = new Game(canvas, input, sfx, {
   // Hot Drop: saving the survivor earns a perk pick right there, mid-wave.
   onRescue: () => {
     clips.pause(true);
-    showPerks('Survivor rescued!', () => {
-      show(null);
-      game.state = 'playing';
-      clips.pause(false);
-    });
+    showPerks('Survivor rescued!', resumeWave);
+  },
+  // Flow runs: the XP bar filled mid-wave. Pick a perk and straight back into it.
+  onLevelUp: (lv) => {
+    clips.pause(true);
+    showPerks(`Level ${lv}!`, resumeWave);
   },
 });
 
@@ -157,7 +160,58 @@ function continueRun() {
   clips.start();
   clips.pause(true);
   if (s.perkPending) showPerks();
+  else if (game.levelsQueued > 0) afterClear();
   else showShop();
+}
+
+function resumeWave() {
+  show(null);
+  game.state = 'playing';
+  clips.pause(false);
+}
+
+/**
+ * Flow runs, after a wave: any level-ups still owed, then the shop every 5th wave, otherwise a few
+ * seconds' breather with a Shop button before the next wave rolls in by itself.
+ */
+function afterClear() {
+  if (game.levelsQueued > 0) {
+    showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
+      game.levelsQueued--;
+      afterClear();
+    });
+    return;
+  }
+  if (game.shopWave()) showShop();
+  else showBreather();
+}
+
+const BREATHER_S = 4;
+let breatherT = 0;
+let breatherTimer = 0;
+function showBreather() {
+  show(null);
+  $('breather').classList.remove('hidden');
+  $('breather-title').textContent = `WAVE ${game.wave} CLEARED`;
+  const next = 5 - (game.wave % 5);
+  $('breather-shop-note').textContent = next === 1 ? 'Supply drop next wave' : `Supply drop in ${next} waves`;
+  $('breather-cash').textContent = `$${Math.floor(game.cash)}`;
+  breatherT = BREATHER_S;
+  clearInterval(breatherTimer);
+  tickBreather();
+  breatherTimer = window.setInterval(tickBreather, 1000);
+}
+function tickBreather() {
+  if (game.state !== 'between' || $('breather').classList.contains('hidden')) return hideBreather();
+  $('breather-count').textContent = String(breatherT);
+  if (breatherT-- <= 0) {
+    hideBreather();
+    $('next-wave').click();
+  }
+}
+function hideBreather() {
+  clearInterval(breatherTimer);
+  $('breather').classList.add('hidden');
 }
 
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
@@ -1590,6 +1644,15 @@ $('again').addEventListener('click', () => {
   }
   startRun();
 });
+$('breather-go').addEventListener('click', () => {
+  sfx.play('ui');
+  hideBreather();
+  $('next-wave').click();
+});
+$('breather-shop').addEventListener('click', () => {
+  sfx.play('ui');
+  showShop();
+});
 $('next-wave').addEventListener('click', () => {
   sfx.unlock();
   if (room && game.net) {
@@ -1806,6 +1869,7 @@ function renderSettings() {
   const size = (v: ButtonSize, label: string): Choice => ({ label, on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
   body.appendChild(
     section('Controls', [
+      segRow('Auto-fire', 'Shoots the nearest zombie while your aim thumb is free', onOff(settings.autoFire, (v) => setSetting('autoFire', v))),
       segRow('Aim assist', 'Bends touch aim toward zombies', onOff(game.aimAssist, setAimAssist)),
       segRow('Button size', 'Dash, grenade, swap, reload', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
       segRow('Hand', settings.leftHanded ? 'Move right, aim + buttons left' : 'Move left, aim + buttons right', [

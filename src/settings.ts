@@ -18,10 +18,12 @@ export interface Settings {
   buttonSize: ButtonSize;
   /** Mirrors the touch controls: move with the right thumb, aim and buttons on the left. */
   leftHanded: boolean;
+  /** Touch: with the aim thumb free, the gun turns to the nearest zombie and fires by itself. */
+  autoFire: boolean;
 }
 
 const KEY = 'horde-settings';
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false };
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -36,6 +38,7 @@ function load(): Settings {
     if (typeof raw.shake === 'boolean') s.shake = raw.shake;
     if (raw.buttonSize === 'small' || raw.buttonSize === 'normal' || raw.buttonSize === 'large') s.buttonSize = raw.buttonSize;
     if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
+    if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
   } catch {
     /* storage blocked or bad JSON: defaults */
   }
