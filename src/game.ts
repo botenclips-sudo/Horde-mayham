@@ -1256,6 +1256,14 @@ export class Game {
   shopWave() {
     return this.wave % 5 === 0;
   }
+  /** A level-up with nothing left to pick: cash and a heal instead. */
+  maxedLevel() {
+    const cash = 40 + 10 * this.wave;
+    this.gainCash(cash);
+    this.heal(this.stats.maxHp * 0.2);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +$${cash}`, '#5ae6ff', 14);
+    this.sfx.play('levelup');
+  }
   private gainXp(v: number) {
     this.xp += v;
     this.xpPulse = 0.25;
@@ -2473,6 +2481,11 @@ export class Game {
 
     if (this.levelsQueued > 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
       this.levelsQueued--;
+      // Every perk maxed out: no screen to show, so the level pays out on the spot instead.
+      if (!this.rollPerks(1).length) {
+        this.maxedLevel();
+        return;
+      }
       this.state = 'paused';
       this.input.reset();
       this.sfx.play('levelup');
