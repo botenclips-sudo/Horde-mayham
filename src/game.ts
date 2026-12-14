@@ -585,6 +585,8 @@ export interface RunSave {
 }
 
 export interface Hooks {
+  /** A wave just began (solo, or co-op host). For analytics. */
+  onWaveStart?: (wave: number) => void;
   onWaveCleared: (wave: number) => void;
   onGameOver: (s: RunSummary) => void;
   onPause: () => void;
@@ -894,6 +896,8 @@ export class Game {
   private subtitle = { who: '', text: '', t: 0 };
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
+  /** What last hurt the player (zombie kind, or 'hazard'), for the death analytics. */
+  lastHitBy = '';
   private opS: OpState = Game.emptyOp();
   private barrels: Barrel[] = [];
   private toSpawn = 0;
@@ -1104,6 +1108,7 @@ export class Game {
   }
 
   newRun() {
+    this.lastHitBy = '';
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
     this.drop = Game.emptyDrop();
     this.tossed = [];
@@ -1433,6 +1438,7 @@ export class Game {
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
     else this.waveIntro(kind, miniBoss);
     if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0 });
+    this.hooks.onWaveStart?.(this.wave);
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
@@ -4800,6 +4806,8 @@ export class Game {
     }
     const dmg = amount * (1 - this.armor);
     this.p.hp -= dmg;
+    const z = from as Partial<Zombie> | null;
+    this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : 'hazard';
     this.report.hitsTaken++;
     this.hitThisWave = true;
     this.hurtFlash = 0.25;
