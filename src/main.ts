@@ -180,6 +180,7 @@ function afterClear() {
     game.maxedLevel();
   }
   if (game.levelsQueued > 0) {
+    sfx.play('xplevel');
     showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
       game.levelsQueued--;
       afterClear();
@@ -200,7 +201,15 @@ function showExtract() {
   $('extract-go-sub').textContent = `Bank 🧠 ${Math.round(haul * now)}${now > 1 ? ` (${haul} ×${now})` : ''} and end the run as a win.`;
   $('extract-stay-sub').textContent = `Next chopper after wave ${game.wave + 5} pays ×${next}. Die before then and you lose half (🧠 ${Math.ceil(haul / 2)}).`;
   show('extract');
+  // The chopper hovers overhead while you decide.
+  sfx.play('radio');
+  clearInterval(rotorTimer);
+  rotorTimer = window.setInterval(() => {
+    if ($('extract').classList.contains('hidden')) clearInterval(rotorTimer);
+    else sfx.loop('rotor', 0.45);
+  }, 50);
 }
+let rotorTimer = 0;
 
 const BREATHER_S = 4;
 let breatherT = 0;
@@ -220,6 +229,7 @@ function showBreather() {
 function tickBreather() {
   if (game.state !== 'between' || $('breather').classList.contains('hidden')) return hideBreather();
   $('breather-count').textContent = String(breatherT);
+  if (breatherT > 0 && breatherT <= 3) sfx.play('tick', 0.6 + (3 - breatherT) * 0.2);
   if (breatherT-- <= 0) {
     hideBreather();
     $('next-wave').click();
