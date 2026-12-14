@@ -1315,6 +1315,8 @@ a.util {
   from {
     opacity: 0;
     transform: translate(-50%, 12px);
+  }
+}
 
 /* Landscape phones: the three daily missions side by side, so all of them fit on one screen. */
 @media (orientation: landscape) and (min-width: 600px) {
