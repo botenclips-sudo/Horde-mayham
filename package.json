@@ -17,7 +17,8 @@
     "test:evolutions": "node tests/evolutions.mjs",
     "test:feel": "node tests/feel.mjs",
     "test:extract": "node tests/extract.mjs",
-    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:extract && npm run test:bosses && npm run test:coop",
+    "test:progress": "node tests/progress.mjs",
+    "test": "npm run typecheck && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:extract && npm run test:progress && npm run test:bosses && npm run test:coop",
     "test:bosses": "node tests/bosses.mjs"
   },
   "devDependencies": {

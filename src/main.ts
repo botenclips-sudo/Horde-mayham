@@ -14,7 +14,7 @@ import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseC
 import { BadgeDef, BADGES } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
-import { CRATE_COST } from './meta';
+import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
 import { NetMsg, Room } from './net';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
@@ -476,6 +476,8 @@ function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
   for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span> <span class="cyan">+${mi.diamonds} 💎</span></div>`);
   const d = meta.data;
+  const g = meta.nextGoal();
+  lines.push(`<div class="next-line">${g.icon} Next: <b>${esc(g.text)}</b> <span class="dim">${esc(g.sub)}</span></div>`);
   lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
   return lines.join('');
 }
@@ -495,6 +497,17 @@ function refreshMenu() {
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
   syncContinue();
+  // One clear thing to aim for, right under PLAY.
+  const g = meta.nextGoal();
+  $('ng-icon').textContent = g.icon;
+  $('ng-text').textContent = g.text;
+  $('ng-sub').textContent = g.sub;
+  $('ng-bar').style.width = `${Math.round(g.frac * 100)}%`;
+  $('next-goal').dataset.tab = g.tab ?? '';
+  $('next-goal').classList.toggle('ready', g.frac >= 1);
+  // First-time players see only the basics; Gear, Shop, Badges, Ranks and Save show up at level 3.
+  const adv = d.level >= ADVANCED_TILES_LEVEL || d.totals.runs >= 5;
+  for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv || (el.dataset.tab === 'ranks' && !leaderboardsOn()));
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
@@ -1023,6 +1036,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
+$('next-goal').addEventListener('click', () => {
+  sfx.unlock();
+  sfx.play('ui');
+  const t = $('next-goal').dataset.tab;
+  if (t) openBase(t);
+  else $('play').click();
+});
 $('base-back').addEventListener('click', () => {
   // Inside a gun's upgrade tree, back returns to the gun grid first.
   if (tab === 'armory' && armGun) {
