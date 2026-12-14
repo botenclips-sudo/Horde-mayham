@@ -580,6 +580,8 @@ export interface RunSave {
   lv?: number;
   lq?: number;
   rr?: number;
+  xs?: number;
+  xw?: number;
 }
 
 export interface Hooks {
@@ -822,6 +824,8 @@ export class Game {
   /** Flow runs: XP gems fill a bar and every level is a perk pick on the spot (see gainXp). */
   xp = 0;
   xpLevel = 0;
+  /** Extraction: choppers you waved off this run (each adds +25% to the haul if you get out). */
+  choppersPassed = 0;
   /** Perk rerolls left this run. */
   rerolls = 2;
   private payloadN = 0;
@@ -1120,6 +1124,8 @@ export class Game {
     this.autoTarget = null;
     this.rerolls = 2;
     this.payloadN = 0;
+    this.choppersPassed = 0;
+    this.chopperAt = 0;
     // Equipped gear from the base screen.
     const g = (this.gear = meta.gearBonus());
     this.stats.maxHp += g.hp;
@@ -1264,6 +1270,52 @@ export class Game {
   shopWave() {
     return this.wave % 5 === 0;
   }
+  /**
+   * Extraction runs (solo Endless / Hardcore): every 5th wave the chopper comes back. Get on and
+   * bank the haul (brains) with a bonus, or wave it off for a bigger bonus next time; die first
+   * and half the haul is lost.
+   */
+  extractable() {
+    return this.flowRun && (this.mode === 'endless' || this.mode === 'hardcore') && !this.challenge;
+  }
+  /** Haul multiplier if you extract now. */
+  haulMult() {
+    return 1 + 0.25 * this.choppersPassed;
+  }
+  /** Brains carried right now (the HUD 🧠 number). */
+  haul() {
+    return this.report.brains;
+  }
+  /** Wave the chopper off: the next one pays more. */
+  passChopper() {
+    this.choppersPassed++;
+    this.chopperAt = this.wave;
+  }
+  /** The wave whose chopper was already answered (so a continued save doesn't ask twice). */
+  chopperAt = 0;
+  /** The chopper still waits for an answer after this wave. */
+  chopperWaiting() {
+    return this.extractable() && this.shopWave() && this.chopperAt !== this.wave;
+  }
+  /** Leaving without the chopper (quit): half the haul stays behind, like dying. */
+  forfeitHaul() {
+    if (!this.extractable() || this.report.brains <= 0 || this.report.haulLost) return;
+    const lost = Math.ceil(this.report.brains / 2);
+    this.report.brains -= lost;
+    this.report.haulLost = lost;
+  }
+  /** Get on the chopper: the run ends as a win with the haul multiplied. */
+  extract() {
+    if (this.state !== 'between') return;
+    this.report.brains = Math.round(this.report.brains * this.haulMult());
+    this.report.extracted = true;
+    this.state = 'over';
+    this.input.reset();
+    this.returnBorrowed();
+    this.sfx.play('levelup');
+    this.hooks.onGameOver(this.summary());
+  }
+
   /** A level-up with nothing left to pick: cash and a heal instead. */
   maxedLevel() {
     const cash = 40 + 10 * this.wave;
@@ -1294,7 +1346,7 @@ export class Game {
         v: 1, at: Date.now(), mode: this.mode, label: this.modeLabel, challenge: this.challenge, map: this.map.id, muts: [...this.mutators],
         wave: this.wave, perkPending, stats: this.stats, perks: [...this.perkCounts], guns: this.weapons.map((w) => ({ id: w.def.id, level: w.level })),
         wi: this.wi, cash: this.cash, armor: this.armor, nadesMax: this.grenadesMax, hp: this.p.hp, reviveLeft: this.reviveLeft, reviveOffered: this.reviveOffered,
-        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit, xp: this.xp, lv: this.xpLevel, lq: this.levelsQueued, rr: this.rerolls,
+        report: this.summary().report, kills: this.kills, earned: this.earned, time: this.runTime, bestCombo: this.bestCombo, gear: this.gear, loot: this.loot, kit: this.kit, xp: this.xp, lv: this.xpLevel, lq: this.levelsQueued, rr: this.rerolls, xs: this.choppersPassed, xw: this.chopperAt,
       } satisfies RunSave),
     );
   }
@@ -1338,6 +1390,8 @@ export class Game {
     this.xpLevel = s.lv ?? 0;
     this.levelsQueued = s.lq ?? 0;
     this.rerolls = s.rr ?? 2;
+    this.choppersPassed = s.xs ?? 0;
+    this.chopperAt = s.xw ?? 0;
     this.waveSave = null;
     this.state = 'between';
     this.input.reset();
@@ -4843,6 +4897,8 @@ export class Game {
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);
     this.input.reset();
     this.returnBorrowed();
+    // Died before the chopper: half the haul stays behind.
+    this.forfeitHaul();
     this.hooks.onGameOver(this.summary());
   }
 
@@ -9870,7 +9926,7 @@ export class Game {
     ctx.fillText(`💣 ${this.grenadeCount}`, pad + cashW + 16, pad + 46);
     ctx.font = `${this.brainsPulse > 0 ? 17 : 15}px ${MONO}`;
     ctx.fillStyle = '#ff8ad8';
-    ctx.fillText(`🧠 ${this.report.brains}${this.reviveLeft ? '  ✚' : ''}`, pad + cashW + 62, pad + 46);
+    ctx.fillText(`🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? '  ✚' : ''}`, pad + cashW + 62, pad + 46);
 
     // Perks
     let px = pad;

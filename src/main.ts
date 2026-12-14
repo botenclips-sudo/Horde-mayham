@@ -29,7 +29,7 @@ const input = new Input(canvas);
 input.touchMode = window.matchMedia('(pointer: coarse)').matches;
 const sfx = new Sfx();
 
-const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings'];
+const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
   if (id === 'pause') syncSaveButton();
   hideBreather();
@@ -160,7 +160,7 @@ function continueRun() {
   clips.start();
   clips.pause(true);
   if (s.perkPending) showPerks();
-  else if (game.levelsQueued > 0) afterClear();
+  else if (game.levelsQueued > 0 || game.chopperWaiting()) afterClear();
   else showShop();
 }
 
@@ -186,8 +186,20 @@ function afterClear() {
     });
     return;
   }
-  if (game.shopWave()) showShop();
+  if (game.chopperWaiting()) showExtract();
+  else if (game.shopWave()) showShop();
   else showBreather();
+}
+
+/** Every 5th wave of an extraction run: the chopper is back. Bank the haul or stay for more. */
+function showExtract() {
+  const haul = game.haul();
+  const now = game.haulMult();
+  const next = now + 0.25;
+  $('extract-title').textContent = `Wave ${game.wave} · The chopper is back`;
+  $('extract-go-sub').textContent = `Bank 🧠 ${Math.round(haul * now)}${now > 1 ? ` (${haul} ×${now})` : ''} and end the run as a win.`;
+  $('extract-stay-sub').textContent = `Next chopper after wave ${game.wave + 5} pays ×${next}. Die before then and you lose half (🧠 ${Math.ceil(haul / 2)}).`;
+  show('extract');
 }
 
 const BREATHER_S = 4;
@@ -303,8 +315,14 @@ let lastRun: RunSummary | null = null;
 
 function showGameOver(s: RunSummary) {
   overMode(null);
+  (document.querySelector('#over .topbar-title') as HTMLElement).innerHTML = `<b>${s.report.extracted ? 'EXFIL' : 'KIA'}</b> // After action report`;
+  if (s.report.extracted) {
+    const h = document.querySelector('#over h2') as HTMLElement;
+    h.textContent = 'Extracted!';
+    h.className = 'green';
+  }
   const scene = game.snapshot();
-  clips.finish('Last stand');
+  clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
   const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge);
   const badges = [...runBadges, ...res.badges];
   lastRes = res;
@@ -323,6 +341,8 @@ function showGameOver(s: RunSummary) {
     `<b>${s.kills}</b> zombies killed<br>Best combo <b>x${s.bestCombo}</b><br><b>$${s.cash}</b> earned · survived <b>${m}:${sec}</b>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
   renderDoubleAd();
+  if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
+  else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
   shareCanvas = makeShareCard(s, scene, meta.data.level, res.newBest, runLabel().toUpperCase(), badges);
   $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
   $('share-msg').textContent = '';
@@ -1704,7 +1724,18 @@ $('next-wave').addEventListener('click', () => {
 });
 /** Screen the pause menu was opened from between waves (perks or shop), so Resume goes back there. */
 let pausedFrom: string | null = null;
-for (const id of ['perks', 'shop'])
+$('extract-go').addEventListener('click', () => {
+  sfx.play('ui');
+  show(null);
+  game.extract();
+});
+$('extract-stay').addEventListener('click', () => {
+  sfx.play('ui');
+  game.passChopper();
+  game.toast(`🚁 Chopper waved off · haul ×${game.haulMult()} next time`);
+  showShop();
+});
+for (const id of ['perks', 'shop', 'extract'])
   $(`${id}-back`).addEventListener('click', () => {
     pausedFrom = id;
     show('pause');
@@ -1754,7 +1785,8 @@ $('quit').addEventListener('click', () => {
   clearSave();
   pausedFrom = null;
   clips.stop();
-  // Quitting still banks XP, brains and mission progress.
+  // Quitting still banks XP, brains and mission progress (but walking out without the chopper costs half the haul).
+  game.forfeitHaul();
   if (game.wave > 0) meta.finishRun(game.summary().report, game.mode, game.map.id, game.challenge);
   leaveCoop();
   refreshMenu();
