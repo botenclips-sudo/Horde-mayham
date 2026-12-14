@@ -123,7 +123,7 @@ await page.evaluate(() => {
 });
 r = await play(120, { god: true, finish: 5 });
 for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
-check(r.wave === 5 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 5 clear opens the shop (${r.state}, wave ${r.wave})`);
+check(r.wave === 5 && (await page.isVisible('#extract')) && !(await page.isVisible('#breather')), `wave 5 clear brings the chopper (extract or stay, then shop) (${r.state}, wave ${r.wave})`);
 
 // 5. Saves keep the XP bar.
 r = await page.evaluate(() => {
