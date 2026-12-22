@@ -45,9 +45,12 @@ const ids = await page.evaluate(async () => {
 /** Puts the gun in your hands, lines zombies up in front and fires for `frames` steps. */
 const fight = (id, frames) =>
   page.evaluate(
-    async ({ id, frames }) => {
+    async ({ id, frames, hold, full }) => {
       const { WEAPONS } = await import('/src/data.ts');
       const g = window.game;
+      delete g.update;
+      delete g.render;
+      g.dctx.clearRect(0, 0, 1e4, 1e4);
       g.input.touchMode = false;
       g.toSpawn = 0;
       for (const z of g.zombies) z.dead = true;
@@ -78,8 +81,11 @@ const fight = (id, frames) =>
         z.speed = 0;
       }
       let peak = 0;
-      const fresh = () => (g.flashes ?? []).some((f) => f.life > f.max * 0.5 && f.style !== 'glint' && Math.hypot(f.x - g.p.x, f.y - g.p.y) < 80);
-      for (let i = 0; i < frames + 60 && (i < frames || !fresh()); i++) {
+      // Stop on the frame a shot leaves the barrel (HOLD=n keeps going n frames after it).
+      let shot = false;
+      let after = 0;
+      for (let i = 0; i < frames + 90 && !(i >= frames && shot && after++ >= hold); i++) {
+        const cd = g.fireCd;
         g.p.hp = 9999;
         g.p.x = 900;
         g.p.y = 900;
@@ -91,15 +97,18 @@ const fight = (id, frames) =>
         g.input.mouse.x = sc.x;
         g.input.mouse.y = sc.y;
         g.input.mouse.down = true;
+        if (i >= frames && shot) g.input.mouse.down = !!full;
         g.update(1 / 60);
+        if (i >= frames - 1 && g.fireCd > cd) shot = true;
         peak = Math.max(peak, g.particles.length);
       }
       g.texts = [];
       g.banner.t = 0;
       g.render(0.5);
+      g.update = g.render = () => {}; // hold this frame for the screenshot
       return { peak, flashes: (g.flashes ?? []).length, booms: (g.booms ?? []).length };
     },
-    { id, frames },
+    { id, frames, hold: Number(process.env.HOLD || 0), full: process.env.AUTO },
   );
 
 const list = ONLY ?? ids;

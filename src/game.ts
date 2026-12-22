@@ -10,7 +10,7 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, PRISM, tracerSprite } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
 import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, MONO, topShade, warningStrip } from './hud';
@@ -269,6 +269,8 @@ interface Particle {
   glow: boolean;
   /** Drawn as a motion streak this many seconds of travel long (sparks). */
   streak?: number;
+  /** A spent casing: tumbles, then stays on the floor. */
+  casing?: { w: number; h: number; a: number; spin: number };
 }
 
 /** A muzzle flash or impact flare: a cached sprite drawn for a few frames. */
@@ -973,6 +975,12 @@ export class Game {
   private strides = new Map<number, { x: number; y: number; d: number; moving: number }>();
   /** Recoil kick on the player's arms, set on each shot and eased back. */
   private kick = 0;
+  private kickTwist = 0;
+  /** Where recoil has knocked the view, in world units. Springs back to 0. */
+  private recoilX = 0;
+  private recoilY = 0;
+  /** A pump or bolt gun's casing, waiting for the action to cycle. */
+  private eject: { t: number; def: WeaponDef } | null = null;
   private flow = new Int32Array(FLOW_W * FLOW_H);
   private flowT = 0;
   /** Seconds since the last kill; drives the straggler rescue. */
@@ -1291,6 +1299,8 @@ export class Game {
     this.droneT = [];
     this.slowT = 0;
     this.trauma = 0;
+    this.kick = this.recoilX = this.recoilY = 0;
+    this.eject = null;
     this.combo = 0;
     this.comboT = 0;
     this.bestCombo = 0;
@@ -3034,6 +3044,7 @@ export class Game {
     const mx = p.x + Math.cos(p.angle) * (w.def.length + 4);
     const my = p.y + Math.sin(p.angle) * (w.def.length + 4);
     const rage = this.active.rage > 0;
+    this.kickGun(w.def);
     if (w.def.charge) {
       this.railShot(mx, my, p.angle, dmg * (1 + 0.5 * Math.floor(this.stats.extraShots / 2)));
       p.vx -= Math.cos(p.angle) * 260;
@@ -3048,7 +3059,7 @@ export class Game {
     }
     if (kind === 'tesla') {
       for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, w.def.ricochet ?? 0);
-      this.muzzleFx(mx, my, p.angle, w.def);
+      this.muzzleFx(mx, my, p.angle, w.def, rage, p);
       this.sfx.play('tesla');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
       return;
@@ -3105,7 +3116,6 @@ export class Game {
     this.muzzleFx(mx, my, p.angle, w.def, rage, p);
     if (w.def.id === 'sniper') this.vaporTrail(mx, my, p.angle, w.def);
     this.addShake(w.def.shake * 0.5);
-    this.kick = 1;
     // Recoil
     p.vx -= Math.cos(p.angle) * 40 * w.def.shake;
     p.vy -= Math.sin(p.angle) * 40 * w.def.shake;
@@ -6134,13 +6144,12 @@ export class Game {
         const d = rand(0, radius * 0.7);
         this.spark(x + Math.cos(a) * d, y + Math.sin(a) * d, rand(0, Math.PI * 2), rand(20, 70), rand(0.8, 1.5), rand(1.5, 2.5), toxic ? '#b6ff3a' : Math.random() < 0.5 ? '#ffb347' : '#ff6a1f', 1.5, 0.08);
       }
-    // Scorch mark: a dark core with burnt streaks splayed out.
+    // Scorch mark: a soft burnt patch with streaks splayed out.
     const d = this.dctx;
-    d.fillStyle = toxic ? 'rgba(70,110,10,0.45)' : 'rgba(0,0,0,0.45)';
-    d.beginPath();
-    d.arc(x / 2, y / 2, radius / 3.2, 0, Math.PI * 2);
-    d.fill();
-    d.strokeStyle = toxic ? 'rgba(60,100,10,0.3)' : 'rgba(0,0,0,0.3)';
+    d.globalAlpha = 0.4;
+    d.drawImage(glowSprite(toxic ? '#466e0a' : '#0a0806'), x / 2 - radius / 2.6, y / 2 - radius / 2.6, radius / 1.3, radius / 1.3);
+    d.globalAlpha = 1;
+    d.strokeStyle = toxic ? 'rgba(60,100,10,0.2)' : 'rgba(0,0,0,0.2)';
     d.lineCap = 'round';
     for (let i = 0; i < 9; i++) {
       const a = rand(0, Math.PI * 2);
@@ -6477,7 +6486,14 @@ export class Game {
     for (const q of this.particles) {
       q.life -= dt;
       if (q.life <= 0) {
-        if (q.decal) {
+        if (q.casing) {
+          // Only some stay, dulled, so a long fight doesn't turn the floor into confetti.
+          if (Math.random() < 0.3) {
+            this.dctx.globalAlpha = 0.45;
+            this.drawCasing(this.dctx, q, 0.5);
+            this.dctx.globalAlpha = 1;
+          }
+        } else if (q.decal) {
           this.dctx.fillStyle = q.color;
           this.dctx.globalAlpha = 0.6;
           this.dctx.beginPath();
@@ -6493,6 +6509,7 @@ export class Game {
       q.x += q.vx * dt;
       q.y += q.vy * dt;
       q.size = Math.max(0.5, q.size + q.grow * dt);
+      if (q.casing) q.casing.a += q.casing.spin * k * dt;
       ps.push(q);
     }
     this.particles = ps.length > 1100 ? ps.slice(ps.length - 1100) : ps;
@@ -6514,6 +6531,14 @@ export class Game {
     this.booms = this.booms.filter((b) => (b.life -= dt) > 0);
     if (this.subtitle.t > 0) this.subtitle.t -= rawDt;
     this.trauma = Math.max(0, this.trauma - rawDt * 1.8);
+    this.kick = Math.max(0, this.kick - rawDt * fxFor(this.weapons[this.wi]?.def.id).recoil.rec);
+    const settle = Math.exp(-rawDt * 13);
+    this.recoilX *= settle;
+    this.recoilY *= settle;
+    if (this.eject && (this.eject.t -= dt) <= 0) {
+      if (this.weapons[this.wi]?.def === this.eject.def) this.dropCasing(this.p, this.p.angle, this.eject.def);
+      this.eject = null;
+    }
     this.zoomKick = Math.max(0, this.zoomKick - rawDt * 0.4);
     if (this.banner.t > 0) this.banner.t -= rawDt;
     if (this.shout.t > 0) this.shout.t -= rawDt;
@@ -6548,13 +6573,19 @@ export class Game {
     const fx = fxFor(def.id);
     const lite = this.liteZombies;
     const glow = rage ? '#ff4a3a' : fx.glow;
-    this.addFlash(x, y, a + rand(-0.05, 0.05), fx.flash, glow, fx.size * rand(0.85, 1.15), fx.flash === 'blast' || fx.flash === 'long' ? 0.08 : 0.055);
-    this.addLight(x, y, 130 + 80 * fx.size, 0.07, glow);
+    if (from) {
+      // The soldier is drawn bigger than their hitbox: put the flash on the barrel you see.
+      x = from.x + Math.cos(a) * (6 + def.length) * HERO_SCALE;
+      y = from.y + Math.sin(a) * (6 + def.length) * HERO_SCALE;
+    }
+    const heavy = fx.flash === 'blast' || fx.flash === 'long' || fx.flash === 'cone';
+    this.addFlash(x, y, a + rand(-0.05, 0.05), fx.flash, glow, fx.size * rand(0.85, 1.15), heavy ? 0.11 : 0.065);
+    if (fx.flash !== 'snap') this.addLight(x, y, 130 + 80 * fx.size, 0.07, glow);
     // A few hot sparks thrown out of the barrel.
-    const sparks = fx.flash === 'cone' ? 6 : fx.flash === 'energy' ? 4 : fx.flash === 'none' ? 0 : 3;
+    const sparks = fx.flash === 'cone' ? 6 : fx.flash === 'energy' ? 4 : fx.flash === 'none' || fx.flash === 'snap' ? 0 : 3;
     for (let i = 0; i < (lite ? sparks >> 1 : sparks); i++) this.spark(x, y, a + rand(-0.5, 0.5), rand(220, 520), rand(0.06, 0.14), rand(1.2, 2.2), fx.flash === 'energy' ? fx.spark : '#fff2b0', 7, 0.025);
     // Gun smoke drifting off the muzzle.
-    if (fx.flash !== 'energy' && fx.flash !== 'none' && (!lite || Math.random() < 0.4)) {
+    if (fx.flash !== 'energy' && fx.flash !== 'none' && fx.flash !== 'snap' && (!lite || Math.random() < 0.4)) {
       this.spawnParticle(x, y, Math.cos(a) * rand(30, 70) + rand(-15, 15), Math.sin(a) * rand(30, 70) + rand(-15, 15), rand(0.5, 0.8), 6, `rgba(170,170,170,${fx.flash === 'cone' || fx.flash === 'blast' ? 0.3 : 0.2})`, 3, false, false, 16 * fx.size);
     }
     if (fx.flash === 'blast') {
@@ -6572,24 +6603,91 @@ export class Game {
       this.rings.push({ x, y, r: 4, max: 34, life: 0.16, color: 'rgba(255,240,200,' });
     }
     if (fx.casing && from && (!lite || Math.random() < 0.3) && (def.fireRate < 15 || Math.random() < 0.5)) {
-      // Brass flies out to the right and stays on the floor.
-      const side = a + Math.PI / 2 + rand(-0.35, 0.25);
-      const sp = rand(110, 190);
-      const shell = fx.casing === 'shell';
-      this.spawnParticle(from.x + Math.cos(a) * 8, from.y + Math.sin(a) * 8, Math.cos(side) * sp - Math.cos(a) * 30, Math.sin(side) * sp - Math.sin(a) * 30, rand(0.35, 0.55), shell ? 3.4 : 2.2, shell ? '#c8302a' : Math.random() < 0.5 ? '#e0b050' : '#b8862e', 5.5, true, false);
+      if (fx.ejectT && from === this.p) this.eject = { t: fx.ejectT, def };
+      else this.dropCasing(from, a, def);
     }
+  }
+
+  /** Brass (or a fat red shell) flies out to the right, tumbles and stays on the floor. */
+  private dropCasing(from: { x: number; y: number }, a: number, def: WeaponDef) {
+    const shell = fxFor(def.id).casing === 'shell';
+    const side = a + Math.PI / 2 + rand(-0.4, 0.3);
+    const sp = rand(260, 420);
+    const life = rand(0.45, 0.7);
+    const size = def.id === 'sniper' ? 1.9 : 1.35;
+    this.particles.push({
+      x: from.x + Math.cos(a) * 14, y: from.y + Math.sin(a) * 14, vx: Math.cos(side) * sp - Math.cos(a) * 40, vy: Math.sin(side) * sp - Math.sin(a) * 40,
+      life, max: life, size: 1, grow: 0, color: shell ? '#d8352c' : '#e6b84e', drag: 5, decal: false, glow: false,
+      casing: { w: (shell ? 8 : 5) * size, h: (shell ? 4 : 2) * size, a: rand(0, 6), spin: rand(12, 30) * (Math.random() < 0.5 ? -1 : 1) },
+    });
+  }
+
+  private drawCasing(c: CanvasRenderingContext2D, q: Particle, scale: number) {
+    const { w, h, a } = q.casing!;
+    c.save();
+    c.translate(q.x * scale, q.y * scale);
+    c.rotate(a);
+    c.scale(scale, scale);
+    c.fillStyle = q.color;
+    c.fillRect(-w / 2, -h / 2, w, h);
+    c.fillStyle = '#ffe9a8'; // the brass rim
+    c.fillRect(-w / 2, -h / 2, w * 0.28, h);
+    c.restore();
+  }
+
+  /** The gun jumps in your hands and the view is knocked back, each gun its own way. */
+  private kickGun(def: WeaponDef) {
+    const { twist, cam } = fxFor(def.id).recoil;
+    this.kick = 1;
+    this.kickTwist = rand(-twist, twist);
+    if (!settings.shake) return;
+    this.recoilX += Math.cos(this.p.angle) * cam;
+    this.recoilY += Math.sin(this.p.angle) * cam;
   }
 
   /** A shot landed on a zombie: a hot flare and sparks thrown back at the shooter. */
   private hitFx(x: number, y: number, a: number, fxId: string | undefined, crit: boolean) {
     const fx = fxFor(fxId);
     const lite = this.liteZombies;
+    const back = a + Math.PI;
     if (crit) {
       this.addFlash(x, y, Math.random() * 6, 'glint', '#ffd23f', 1.1, 0.12);
       this.rings.push({ x, y, r: 4, max: 30, life: 0.18, color: 'rgba(255,230,140,' });
-    } else if (!lite || Math.random() < 0.4) this.addFlash(x, y, a + Math.PI, 'star', fx.spark, 0.32, 0.05);
-    const n = crit ? 6 : lite ? 1 : 2;
-    for (let i = 0; i < n; i++) this.spark(x, y, a + Math.PI + rand(-0.9, 0.9), rand(160, 380), rand(0.08, 0.18), rand(1.2, 2), fx.spark, 7);
+    }
+    const sparks = (n: number, dir: number, spread: number, lo: number, hi: number, size: number) => {
+      for (let i = 0; i < (lite ? Math.ceil(n / 3) : n); i++) this.spark(x, y, dir + rand(-spread, spread), rand(lo, hi), rand(0.08, 0.18), size, fx.spark, 7);
+    };
+    const flare = (style: FlashStyle | 'glint', size: number, life: number) => {
+      if (!crit && !lite) this.addFlash(x, y, back, style, fx.spark, size, life);
+    };
+    switch (fx.hit) {
+      case 'tick':
+        flare('star', 0.2, 0.04);
+        sparks(crit ? 4 : 1, back, 0.9, 160, 340, 1.3);
+        break;
+      case 'punch':
+        flare('star', 0.4, 0.06);
+        sparks(crit ? 7 : 3, back, 0.8, 180, 420, 1.8);
+        break;
+      case 'shred':
+        // Every pellet tears a chunk out of the far side.
+        for (let i = 0; i < (lite ? 1 : 3); i++) this.spawnBlood(x, y, a + rand(-0.7, 0.7), '#a01810', 1.8);
+        sparks(crit ? 4 : 1, back, 1.2, 120, 300, 1.6);
+        break;
+      case 'pierce':
+        // In small, out big: a tight jet along the shot.
+        flare('star', 0.28, 0.05);
+        sparks(crit ? 8 : 4, a, 0.22, 320, 640, 1.8);
+        for (let i = 0; i < (lite ? 1 : 2); i++) this.spawnBlood(x, y, a + rand(-0.2, 0.2), '#a01810', 1.7);
+        break;
+      case 'cut':
+        for (const side of [1, -1]) sparks(crit ? 4 : 2, a + side * 1.45, 0.25, 220, 460, 1.7);
+        break;
+      case 'zap':
+        flare('glint', 0.6, 0.09);
+        sparks(crit ? 7 : 3, back, 3.1, 140, 300, 1.6);
+        break;
+    }
   }
 
   /** Sniper: the round leaves a thin streak of vapor hanging in the air along its path. */
@@ -7246,8 +7344,8 @@ export class Game {
     }
     const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85) * this.dropZoom();
     const sh = this.trauma * this.trauma * 16;
-    const sx = rand(-sh, sh);
-    const sy = rand(-sh, sh);
+    const sx = rand(-sh, sh) + this.recoilX;
+    const sy = rand(-sh, sh) + this.recoilY;
     const world = (c: CanvasRenderingContext2D, scale: number) => {
       c.setTransform(scale, 0, 0, scale, 0, 0);
       c.translate(this.w / 2 + sx, this.h / 2 + sy);
@@ -7281,6 +7379,17 @@ export class Game {
     this.drawGrenades();
     for (const q of this.particles) {
       if (q.glow) continue;
+      if (q.casing) {
+        ctx.globalAlpha = 1;
+        this.drawCasing(ctx, q, 1);
+        continue;
+      }
+      if (q.grow > 0) {
+        // Smoke and dust: soft round puffs that thin out.
+        ctx.globalAlpha = Math.min(1, (q.life / q.max) * 1.4);
+        ctx.drawImage(glowSprite(q.color), q.x - q.size * 0.8, q.y - q.size * 0.8, q.size * 1.6, q.size * 1.6);
+        continue;
+      }
       ctx.globalAlpha = Math.min(1, q.life / q.max + 0.3);
       ctx.fillStyle = q.color;
       ctx.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
@@ -7480,7 +7589,7 @@ export class Game {
     ctx.globalAlpha = fade;
     ctx.drawImage(tracerSprite(b.color), -len, -h, len + h * 0.4, h * 2);
     ctx.restore();
-    glowDot(b.x, b.y, b.width * (slug ? 4.5 : 3.2), b.color, 0.55 * fade);
+    if (!this.liteZombies) glowDot(b.x, b.y, b.width * (slug ? 4.5 : 3.2), b.color, 0.55 * fade);
   }
 
   /** Muzzle flashes, impact flares, glints and explosion fireballs. */
@@ -7496,7 +7605,7 @@ export class Game {
         ctx.rotate(f.a + (1 - k) * 0.7);
         ctx.drawImage(glintSprite(f.color), -r, -r, r * 2, r * 2);
       } else {
-        const sc = 0.4 * f.size * (0.7 + 0.3 * k);
+        const sc = 0.62 * f.size * (0.7 + 0.3 * k);
         ctx.rotate(f.a);
         ctx.drawImage(flashSprite(f.style, f.color, f.variant), -FLASH_OX * sc, (-FLASH_H / 2) * sc, FLASH_W * sc, FLASH_H * sc);
       }
@@ -7531,7 +7640,11 @@ export class Game {
       ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
     };
     // Colored light tints
-    for (const lt of this.lights) glowDot(lt.x, lt.y, lt.r * 0.7, lt.color, 0.35 * (lt.life / lt.max));
+    for (const lt of this.lights) {
+      const R = lt.r * (this.liteZombies ? 0.6 : 0.8);
+      ctx.globalAlpha = 0.5 * (lt.life / lt.max);
+      ctx.drawImage(lightSprite(lt.color), lt.x - R, lt.y - R, R * 2, R * 2);
+    }
     for (const lamp of this.map.lamps) {
       if (this.power.out > 0) glowDot(lamp.x + Math.cos(this.clock * 3 + lamp.x) * 40, lamp.y + Math.sin(this.clock * 3 + lamp.x) * 40, 140, '#ff2020', 0.2);
       else glowDot(lamp.x, lamp.y, 120, '#ffcf7a', 0.12);
@@ -9892,7 +10005,6 @@ export class Game {
     const draw = this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1;
     const heat = w.loaner && this.drop.borrowed ? this.drop.heat : 0;
     this.drawSoldier(p.x, p.y, p.angle, w.def, this.spin, hurt, this.slot, this.down, this.reviveProg, -1, this.kick, draw, heat);
-    this.kick = Math.max(0, this.kick - 0.12);
     if (!this.down) this.drawOrbitals();
   }
 
@@ -9998,6 +10110,11 @@ export class Game {
     }
     const gl = def.length;
     const kind = def.id;
+    const jump = kick * kick * fxFor(kind).recoil.back;
+    if (kick > 0) {
+      ctx.translate(-jump, 0);
+      ctx.rotate(this.kickTwist * kick);
+    }
     ctx.fillStyle = '#1c1c1c';
     ctx.fillRect(6, kind === 'minigun' || kind === 'rocket' ? -5 : -3.5, gl, kind === 'minigun' || kind === 'rocket' ? 10 : 7);
     if (kind === 'minigun') {
@@ -10113,7 +10230,7 @@ export class Game {
     ctx.restore();
     if (upper) {
       // Arms, gloves and head on top of the gun; a shot kicks them back a touch.
-      const k = -kick * 2.2;
+      const k = -jump * 0.45;
       ctx.drawImage(upper, -half + k, -half, CELL_UNITS, CELL_UNITS);
       ctx.restore();
       return;

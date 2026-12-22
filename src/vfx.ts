@@ -2,7 +2,7 @@
 // cached sprites those effects are drawn with. Sprites are painted once per color and reused, so the
 // glow pass stays a handful of drawImage calls even with a minigun going.
 
-export type FlashStyle = 'star' | 'cross' | 'cone' | 'long' | 'energy' | 'blast' | 'puff' | 'none';
+export type FlashStyle = 'star' | 'cross' | 'cone' | 'long' | 'energy' | 'blast' | 'puff' | 'snap' | 'none';
 export type TrailStyle = 'tracer' | 'slug' | 'pellet' | 'bolt' | 'none';
 
 export interface WeaponFx {
@@ -18,36 +18,60 @@ export interface WeaponFx {
   trail: TrailStyle;
   /** Spent brass or shotgun shells kicked out to the side. */
   casing?: 'brass' | 'shell';
+  /** Seconds after the shot before the casing comes out (pump and bolt actions). */
+  ejectT?: number;
+  /** What a hit looks like. */
+  hit: HitStyle;
+  recoil: Recoil;
 }
+
+/**
+ * tick: a pinprick. punch: a flare and sparks thrown back. shred: a wide spray of gore.
+ * pierce: goes clean through and out the back. cut: sparks off both sides of a blade. zap: a colored glint.
+ */
+export type HitStyle = 'tick' | 'punch' | 'shred' | 'pierce' | 'cut' | 'zap';
+
+/** How the gun moves in your hands. Looks only: it never moves you or your aim. */
+export interface Recoil {
+  /** How far the gun jumps back. */
+  back: number;
+  /** Muzzle jerk to a random side, in radians. */
+  twist: number;
+  /** Recovery per second: high = snappy, low = heavy. */
+  rec: number;
+  /** How far the whole view is knocked back. */
+  cam: number;
+}
+const R = (back: number, twist: number, rec: number, cam: number): Recoil => ({ back, twist, rec, cam });
 
 const BRASS = 'brass' as const;
 const SHELL = 'shell' as const;
 
 export const WEAPON_FX: Record<string, WeaponFx> = {
-  pistol: { flash: 'star', size: 0.85, glow: '#ffc060', spark: '#ffe08a', trail: 'tracer', casing: BRASS },
-  smg: { flash: 'star', size: 0.8, glow: '#ffb050', spark: '#ffd166', trail: 'tracer', casing: BRASS },
-  shotgun: { flash: 'cone', size: 1.45, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL },
-  rifle: { flash: 'cross', size: 1.1, glow: '#ffb050', spark: '#c8f6ff', trail: 'tracer', casing: BRASS },
-  flamer: { flash: 'none', size: 1, glow: '#ff7a20', spark: '#ffb347', trail: 'none' },
-  rocket: { flash: 'blast', size: 1.5, glow: '#ffb347', spark: '#ffcf5a', trail: 'none' },
-  launcher: { flash: 'puff', size: 1.1, glow: '#b0ff7a', spark: '#d0ff9a', trail: 'none' },
-  sniper: { flash: 'long', size: 1.6, glow: '#fff0c0', spark: '#ffffff', trail: 'slug', casing: BRASS },
-  freeze: { flash: 'none', size: 1, glow: '#7fd8ff', spark: '#dff6ff', trail: 'none' },
-  tesla: { flash: 'energy', size: 1.1, glow: '#8ad8ff', spark: '#d8f4ff', trail: 'none' },
-  minigun: { flash: 'star', size: 1.05, glow: '#ffb050', spark: '#ffe9a0', trail: 'tracer', casing: BRASS },
-  crossbow: { flash: 'puff', size: 0.55, glow: '#e8f4d0', spark: '#e8ffc0', trail: 'bolt' },
-  autoshotgun: { flash: 'cone', size: 1.2, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL },
-  ripper: { flash: 'puff', size: 0.7, glow: '#dfe6ee', spark: '#fff2b0', trail: 'none' },
-  acid: { flash: 'energy', size: 0.9, glow: '#9aff3a', spark: '#c8ff6a', trail: 'none' },
-  swarm: { flash: 'blast', size: 1, glow: '#ff9a5a', spark: '#ffcf5a', trail: 'none' },
-  glaive: { flash: 'none', size: 1, glow: '#bfe8ff', spark: '#e0f4ff', trail: 'none' },
-  harpoon: { flash: 'puff', size: 0.8, glow: '#e0e8f0', spark: '#ffffff', trail: 'none' },
-  cluster: { flash: 'puff', size: 1.2, glow: '#ffcf5a', spark: '#ffe08a', trail: 'none' },
-  railgun: { flash: 'energy', size: 1.9, glow: '#7ae8ff', spark: '#bff6ff', trail: 'none' },
-  plasma: { flash: 'energy', size: 0.6, glow: '#ff5adc', spark: '#ff9aee', trail: 'none' },
-  mindray: { flash: 'energy', size: 0.9, glow: '#c77dff', spark: '#e0b0ff', trail: 'none' },
-  singularity: { flash: 'puff', size: 1.2, glow: '#c08aff', spark: '#e0c8ff', trail: 'none' },
-  prism: { flash: 'energy', size: 0.95, glow: '#7af0ff', spark: '#ffffff', trail: 'tracer' },
+  pistol: { flash: 'star', size: 0.85, glow: '#ffc060', spark: '#ffe08a', trail: 'tracer', casing: BRASS, hit: 'punch', recoil: R(4, 0.1, 9, 1.5) },
+  smg: { flash: 'star', size: 0.62, glow: '#ffb050', spark: '#ffd166', trail: 'tracer', casing: BRASS, hit: 'tick', recoil: R(2.4, 0.09, 16, 0.7) },
+  shotgun: { flash: 'cone', size: 1.75, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, ejectT: 0.3, hit: 'shred', recoil: R(12, 0.16, 3, 11) },
+  rifle: { flash: 'cross', size: 1.1, glow: '#ffb050', spark: '#c8f6ff', trail: 'tracer', casing: BRASS, hit: 'pierce', recoil: R(4.5, 0.04, 12, 1.8) },
+  flamer: { flash: 'none', size: 1, glow: '#ff7a20', spark: '#ffb347', trail: 'none', hit: 'zap', recoil: R(1, 0.03, 20, 0) },
+  rocket: { flash: 'blast', size: 1.5, glow: '#ffb347', spark: '#ffcf5a', trail: 'none', hit: 'punch', recoil: R(10, 0.08, 2.5, 9) },
+  launcher: { flash: 'puff', size: 1.1, glow: '#b0ff7a', spark: '#d0ff9a', trail: 'none', hit: 'punch', recoil: R(8, 0.06, 4, 5) },
+  sniper: { flash: 'long', size: 1.6, glow: '#fff0c0', spark: '#ffffff', trail: 'slug', casing: BRASS, ejectT: 0.38, hit: 'pierce', recoil: R(13, 0.05, 2.2, 13) },
+  freeze: { flash: 'none', size: 1, glow: '#7fd8ff', spark: '#dff6ff', trail: 'none', hit: 'zap', recoil: R(0.8, 0.02, 20, 0) },
+  tesla: { flash: 'energy', size: 1.1, glow: '#8ad8ff', spark: '#d8f4ff', trail: 'none', hit: 'zap', recoil: R(3, 0.08, 9, 1.5) },
+  minigun: { flash: 'star', size: 1.05, glow: '#ffb050', spark: '#ffe9a0', trail: 'tracer', casing: BRASS, hit: 'tick', recoil: R(2, 0.025, 26, 0.9) },
+  crossbow: { flash: 'snap', size: 0.55, glow: '#e8f4d0', spark: '#e8ffc0', trail: 'bolt', hit: 'pierce', recoil: R(5, 0.02, 5, 2.5) },
+  autoshotgun: { flash: 'cone', size: 1.2, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, hit: 'shred', recoil: R(8, 0.12, 6, 5) },
+  ripper: { flash: 'snap', size: 0.7, glow: '#dfe6ee', spark: '#fff2b0', trail: 'none', hit: 'cut', recoil: R(5, 0.05, 6, 2) },
+  acid: { flash: 'energy', size: 0.9, glow: '#9aff3a', spark: '#c8ff6a', trail: 'none', hit: 'zap', recoil: R(4, 0.05, 7, 1) },
+  swarm: { flash: 'blast', size: 1, glow: '#ff9a5a', spark: '#ffcf5a', trail: 'none', hit: 'punch', recoil: R(5, 0.06, 5, 3) },
+  glaive: { flash: 'none', size: 1, glow: '#bfe8ff', spark: '#e0f4ff', trail: 'none', hit: 'cut', recoil: R(3, 0.2, 5, 0) },
+  harpoon: { flash: 'snap', size: 0.8, glow: '#e0e8f0', spark: '#ffffff', trail: 'none', hit: 'pierce', recoil: R(9, 0.04, 3, 7) },
+  cluster: { flash: 'puff', size: 1.2, glow: '#ffcf5a', spark: '#ffe08a', trail: 'none', hit: 'punch', recoil: R(9, 0.07, 3, 6) },
+  railgun: { flash: 'energy', size: 1.9, glow: '#7ae8ff', spark: '#bff6ff', trail: 'none', hit: 'pierce', recoil: R(14, 0.03, 1.8, 14) },
+  plasma: { flash: 'energy', size: 0.6, glow: '#ff5adc', spark: '#ff9aee', trail: 'none', hit: 'zap', recoil: R(0.8, 0.015, 20, 0) },
+  mindray: { flash: 'energy', size: 0.9, glow: '#c77dff', spark: '#e0b0ff', trail: 'none', hit: 'zap', recoil: R(2, 0.05, 9, 0.5) },
+  singularity: { flash: 'puff', size: 1.2, glow: '#c08aff', spark: '#e0c8ff', trail: 'none', hit: 'zap', recoil: R(10, 0.05, 2.5, 7) },
+  prism: { flash: 'energy', size: 0.95, glow: '#7af0ff', spark: '#ffffff', trail: 'tracer', hit: 'zap', recoil: R(2, 0.02, 12, 0.6) },
 };
 
 export const fxFor = (id?: string): WeaponFx => WEAPON_FX[id ?? ''] ?? WEAPON_FX.pistol;
@@ -146,7 +170,7 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
       }
       break;
     case 'long':
-      blob(x, ox + 14, oy, 24, '#ffffff', color, 1.6);
+      blob(x, ox + 6, oy, 15, '#ffffff', color, 1.6);
       spike(x, ox, oy, 0, 112, 7, color);
       spike(x, ox + 8, oy, -Math.PI / 2, 30, 4, color);
       spike(x, ox + 8, oy, Math.PI / 2, 30, 4, color);
@@ -171,8 +195,31 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
       }
       break;
     case 'puff':
-      blob(x, ox + 18, oy, 26, '#ffffff', color, 1.5);
-      blob(x, ox + 40, oy, 18, color, color, 1.4);
+      // A launcher's thump: a stubby hot tongue inside a wide, soft pressure cone.
+      blob(x, ox + 6, oy, 12, '#ffffff', color, 1.4);
+      for (let i = 0; i < 5; i++) {
+        const a = -0.75 + (i / 4) * 1.5 + j(0.08, 1);
+        spike(x, ox, oy, a, j(40), j(8), color);
+      }
+      for (const [d, half, al] of [[34, 0.7, 0.7], [52, 0.6, 0.35]]) {
+        x.strokeStyle = withAlpha(color, al);
+        x.lineWidth = 4;
+        x.beginPath();
+        x.arc(ox - 6, oy, d, -half, half);
+        x.stroke();
+      }
+      break;
+    case 'snap':
+      // Strings, springs and compressed air: no fire, only a thin crescent of pushed air.
+      x.lineCap = 'round';
+      for (const [d, half, al, lw] of [[26, 0.75, 0.9, 3], [42, 0.5, 0.45, 2]]) {
+        x.strokeStyle = withAlpha(color, al);
+        x.lineWidth = lw;
+        x.beginPath();
+        x.arc(ox - 8, oy, d, -half, half);
+        x.stroke();
+      }
+      for (const s of [-1, 1]) spike(x, ox, oy, s * j(0.5), j(46), 2, color);
       break;
     case 'none':
       break;
@@ -221,6 +268,21 @@ export function glintSprite(color: string): HTMLCanvasElement {
   blob(x, 32, 32, 14, '#ffffff', color);
   for (let i = 0; i < 4; i++) spike(x, 32, 32, (i * Math.PI) / 2, 31, 3.2, color);
   for (let i = 0; i < 4; i++) spike(x, 32, 32, (i * Math.PI) / 2 + Math.PI / 4, 15, 2, color);
+  cache.set(key, c);
+  return c;
+}
+
+/** Light thrown on the ground: brightest at the source with a long, soft falloff (no visible edge). */
+export function lightSprite(color: string): HTMLCanvasElement {
+  const key = `l|${color}`;
+  let c = cache.get(key);
+  if (c) return c;
+  c = canvas(96, 96);
+  const x = c.getContext('2d')!;
+  const g = x.createRadialGradient(48, 48, 0, 48, 48, 48);
+  for (const [at, a] of [[0, 1], [0.2, 0.55], [0.45, 0.22], [0.7, 0.07], [1, 0]]) g.addColorStop(at, withAlpha(color, a));
+  x.fillStyle = g;
+  x.fillRect(0, 0, 96, 96);
   cache.set(key, c);
   return c;
 }
