@@ -149,6 +149,39 @@ r = await page.evaluate(() => {
 });
 check(r.brush === 0 && r.stand > 5, `a pool burns only when you stay in it (0.3s: -${r.brush}, 1.4s: -${r.stand})`);
 
+// Auto graphics: a phone that can't keep up gets fewer pixels, step by step; High never does.
+r = await page.evaluate(async () => {
+  const { settings } = await import('/src/settings.ts');
+  const g = window.game;
+  const was = settings.quality;
+  const ratio = window.devicePixelRatio;
+  const density = (v) => Object.defineProperty(window, 'devicePixelRatio', { value: v, configurable: true });
+  density(3); // a phone screen
+  const lag = (quality) => {
+    settings.quality = quality;
+    g.autoRes = 1.5;
+    g.resize();
+    g.state = 'playing';
+    g.zombies = [];
+    for (let i = 0; i < 30; i++) g.spawnZombie('walker', g.p.x + 300 + i, g.p.y);
+    const seen = [g.dpr];
+    for (let i = 0; i < 400; i++) {
+      g.render(1 / 20);
+      if (g.dpr !== seen.at(-1)) seen.push(g.dpr);
+    }
+    return seen;
+  };
+  const out = { auto: lag('auto'), high: lag('high') };
+  settings.quality = was;
+  density(ratio);
+  g.autoRes = 1.5;
+  g.liteZombies = false;
+  g.zombies = [];
+  g.resize();
+  return out;
+});
+check(r.auto.at(-1) === 1 && r.auto.length === 3 && r.high.length === 1, `slow phones step down in resolution, High stays sharp (${JSON.stringify(r)})`);
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();

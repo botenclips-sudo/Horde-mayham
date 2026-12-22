@@ -29,10 +29,10 @@ judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 | Visuals | 6 | 6 | Not touched here: the visual thread owns it |
 | Sound | 6 | 6 | Only a poison hiss added. Nobody has judged it by ear |
 | Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. The HUD itself was cleaned up by PR #39, not here |
-| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 is still a wall: 9 of 28 runs that reach it die there |
+| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 still kills 23% of the runs that reach it (30% before cycle 14) |
 | Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde. No proof over weeks of play |
-| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder. No player data, no weekly event, leaderboard broken until the SQL is re-run |
-| Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but there are 2 to 3 times more zombies now. Needs a real phone |
+| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder, and today's run is on the title screen. No player data, no weekly event, leaderboard broken until the SQL is re-run |
+| Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but 2 to 3 times more zombies. Auto now lowers the resolution when a phone lags. Needs a real phone |
 
 PR #39 (clean-screen HUD) went live during the loop and is merged into this branch. All 13 suites pass on the merge, but the 58-run
 replay above was done just before it.
@@ -74,7 +74,7 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 ## Backlog
 
-1. Wave 10 boss is the biggest wall (9 of 28 runs)
+1. Explosions are the biggest damage source in waves 7 to 10 (about a quarter), mostly single blasts: check they read clearly
 2. Reasons to return: weekly event or working leaderboard (needs the SQL re-run)
 3. End of a wave still has 6% empty time while the last few zombies walk in
 4. Boss waves are thinner than normal waves (about 4 on screen in wave 5, 7 in wave 10)
@@ -82,6 +82,33 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 ## Cycles
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
+
+### Cycle 15: today's run on the title screen (reasons to return)
+- The daily run (+50 brains) sat inside the mode picker. Meanwhile the title screen spent its best corner on "Status: Ready" and
+  "Threat: Extreme", which never change.
+- Options: weekly event, daily streak, today's run on the title screen, danger ladder on the title screen, comeback bonus.
+- Picked today's run: it improves something that exists and needs no save change. It names the map and twists, and once played says when
+  the next one comes. Hidden for a brand-new player. GameRefinery lists refresh timing and task-based rewards as what makes such
+  loops work ([GameRefinery](https://www.gamerefinery.com/keep-your-players-in-game-with-appointment-mechanics/)).
+- Not proven: whether anyone comes back for it. That needs analytics keys and real players.
+
+### Cycle 14: the wave 10 boss
+- Two of my own ideas were wrong. Healing to full before the boss: 30% to 27% of runs that reach it die there (448 runs), dropped. Healing 45%
+  between waves instead of 25%: deaths in waves 7 to 10 stayed at 60%, dropped. Chain explosions are only 10% of blast damage.
+- Picked a weaker first boss: 65% health, hits for 70% (`FIRST_BOSS` in src/pacing.ts), only in normal runs at wave 10.
+- Result: 29 of 97 die there before, 20 of 87 after (30% to 23%). The right direction, but a gap this size can still be luck.
+- Lesson: the same build scored 62% and 50% in two batches of 64 runs. Earlier balance results in this log that come from one batch are
+  rough. Compare at least three batches (`SEED=101`, `201`, `301`) before believing a small change.
+- Brains: per minute 68 now against 66 in the old game. Per run they are lower only because runs are shorter, so payouts stay as they are.
+
+### Cycle 13: smoothness on phones that lag (performance)
+- After the merge with the gun effects, frames in real waves took 30 to 60% longer than the live game before it, from about twice the
+  zombies on screen. The cost per zombie had not changed.
+- Options: skip what is off screen, pre-paint pickups, merge full-screen passes, fewer pixels, smaller crowds.
+- Skipping off-screen zombies, coins and particles: 27.9 against 28.1 ms in a paired test. Reverted.
+- Picked fewer pixels: filling the screen is most of a frame. Auto graphics now steps down 1.5, 1.2, 1.0 pixels when a phone stays under
+  45 fps for two seconds. Same scene: 18.5 ms at full, 15.4 with the old "lighter zombies" fallback, 10.4 at the lowest step.
+- High never steps down, Low is unchanged. Test added to test:feel. A real phone still has to confirm it.
 
 ### Cycle 12: poison pools that play fair (difficulty)
 - Poison pools killed 18 of 58 bot runs. They landed under your feet and burned at once.

@@ -619,6 +619,7 @@ function refreshMenu() {
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
   syncContinue();
+  renderToday();
   // One clear thing to aim for, right under PLAY.
   const g = meta.nextGoal();
   $('ng-icon').textContent = g.icon;
@@ -632,6 +633,21 @@ function refreshMenu() {
   for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv || (el.dataset.tab === 'ranks' && !leaderboardsOn()));
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
+}
+
+/** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
+function renderToday() {
+  const d = meta.data;
+  // A first-time player has one button to press.
+  $('today-run').classList.toggle('hidden', d.totals.runs < 1);
+  const ds = dailySetup();
+  const played = d.daily.day === today() && d.daily.runs > 0;
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
+  $('today-name').textContent = mapById(ds.map).name;
+  $('today-sub').textContent = played ? `Best: wave ${d.daily.best} · new run in ${hours}h` : `${ds.mutators.map((id) => MUTATORS.find((m) => m.id === id)!.name).join(' + ')} · +50 🧠`;
+  $('today-run').classList.toggle('fresh', !played);
 }
 
 function openBase(t: string) {
@@ -1160,6 +1176,12 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
+$('today-run').addEventListener('click', () => {
+  challenge = null;
+  meta.data.mode = 'daily';
+  meta.save();
+  openModes();
+});
 $('next-goal').addEventListener('click', () => {
   sfx.unlock();
   sfx.play('ui');

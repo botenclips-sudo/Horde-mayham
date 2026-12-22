@@ -71,6 +71,25 @@ if (SHOTS) await page.screenshot({ path: `${SHOTS}/02-level-3.png` });
 r = await title({ level: 30, brains: 10, best: 12 });
 check(/Save up for|Beat wave/.test(r.text), `late-game goal ("${r.text}")`);
 
+// 5. Today's run: hidden for a brand-new player, one tap away for everyone else, and it says when the next one comes.
+const day = (patch) =>
+  page.evaluate(async (patch) => {
+    const { meta, today } = await import('/src/meta.ts');
+    Object.assign(meta.data, { mode: 'endless', totals: { runs: patch.runs, kills: 0, bosses: 0 }, daily: { day: patch.played ? today() : '', best: 9, runs: patch.played ? 1 : 0 } });
+    window.ui.openBase('armory');
+    document.querySelector('#base-back').click();
+    const el = document.querySelector('#today-run');
+    const r = el.getBoundingClientRect();
+    return { shown: r.height > 0, fits: r.bottom <= innerHeight && r.height >= 44, sub: document.querySelector('#today-sub').textContent };
+  }, patch);
+check(!(await day({ runs: 0 })).shown, 'a brand-new player only sees PLAY');
+r = await day({ runs: 3 });
+check(r.shown && r.fits && /\+50/.test(r.sub), `today's run is offered with its prize ("${r.sub}")`);
+r = await day({ runs: 3, played: true });
+check(/wave 9 · new run in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
+await page.tap('#today-run');
+check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();
