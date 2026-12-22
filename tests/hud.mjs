@@ -1,0 +1,208 @@
+// HUD layout check: loads the screen with the busiest moments of a run at several phone sizes, reads the box
+// of every text the game draws, and fails when two overlap or one runs off the screen.
+// SHOTS=dir also saves a screenshot of each scene. REPORT=1 lists problems without failing.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch();
+const errors = [];
+let problems = 0;
+
+const SIZES = [[740, 360], [640, 320], [667, 375], [915, 412], [1280, 720]];
+const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between'];
+
+// One page per screen size, all at once.
+await Promise.all(SIZES.map(async ([width, height]) => {
+  const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
+  page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.waitForFunction(() => window.game);
+  await page.evaluate(() => document.fonts.ready);
+  for (const scene of SCENES) {
+    const found = await page.evaluate(async (scene) => {
+      const { meta } = await import('/src/meta.ts');
+      const { settings } = await import('/src/settings.ts');
+      const { OPS } = await import('/src/campaign.ts');
+      const { PERKS, WEAPONS } = await import('/src/data.ts');
+      meta.data.totals.runs = 5;
+      meta.data.tutorial = 99;
+      settings.leftHanded = scene === 'lefty';
+      const g = window.game;
+      g.gameOver = () => {};
+      g.allies = [];
+      if (scene === 'story') g.configureOp(OPS[OPS.length - 1]);
+      else g.configure('endless');
+      g.setMap('lot');
+      g.newRun();
+      if (scene === 'story') g.startOp?.();
+      else {
+        g.wave = 24;
+        g.state = 'between';
+        g.startWave();
+      }
+      for (const o of document.querySelectorAll('.overlay')) o.classList.add('hidden');
+      document.getElementById('breather').classList.add('hidden');
+      g.state = 'playing';
+      g.input.touchMode = true;
+      g.drop.phase = 'off';
+      g.banner.t = g.shout.t = g.subtitle.t = 0;
+      g.coach = null;
+      g.toasts = [];
+      g.texts = [];
+      g.zombies = [];
+      g.toSpawn = 40;
+      // A rich late-run player: long gun name, two guns, deployables, lots of perks, cash and a combo.
+      const long = [...WEAPONS].sort((a, b) => b.name.length - a.name.length)[0];
+      const gun = g.makeWeapon(long);
+      if (gun?.def) {
+        gun.level = 3;
+        g.weapons.push(gun);
+        g.wi = g.weapons.length - 1;
+      }
+      g.cash = 12840;
+      g.report.brains = 1240;
+      g.stats.maxHp = 240;
+      g.p.hp = 188;
+      g.armor = 0.32;
+      g.combo = 128;
+      g.comboT = 2;
+      g.kit = ['turret', 'mine'];
+      for (const p of PERKS.slice(0, 14)) g.perkCounts.set(p.id, 2);
+      const boss = (kind) => {
+        const z = g.spawnZombie(kind, g.p.x + 110, g.p.y - 60);
+        z.hp = z.maxHp * 0.6;
+        z.mini = true;
+        return z;
+      };
+      const pow = () => Object.keys(g.active).slice(0, 4).forEach((k) => (g.active[k] = 5));
+      if (scene === 'boss' || scene === 'shout' || scene === 'warning') {
+        const z = boss(scene === 'boss' ? 'zero' : 'brood');
+        g.spawnZombie('egg', g.p.x + 40, g.p.y - 80);
+        pow();
+        for (let i = 0; i < 8; i++) g.addText(z.x + (i % 3) * 6, g.p.y - 60 - i * 18, i % 3 ? '22' : 'WEAK SPOT!', '#ffd23f', 14);
+      }
+      if (scene === 'shout' || scene === 'lefty') g.showShout('BLIZZARD: THE WIND WILL PUSH YOU', '#e8f4ff', false, scene === 'shout');
+      if (scene === 'warning') {
+        g.showShout('LASER GRID! DASH THROUGH THE BEAM', '#ff3a5a', false, true);
+        const z = g.spawnZombie('parasite', g.p.x, g.p.y);
+        z.latch = 6;
+        z.latchA = 0;
+      }
+      if (scene === 'banner') {
+        g.showBanner('IT EVOLVES', 'PATIENT ZERO TEARS OFF ITS RESTRAINTS', '#ff5adc');
+        g.showShout('GENOCIDE!!!', '#ff3bd0');
+        for (const t of ['🏅 Warm-Up Lap  +15 🧠', '🎬 Clip saved', '📦 Epic Tactical Vest: +20% armor and a very long description']) g.toast(t);
+      }
+      if (scene === 'hotdrop') {
+        g.weapons[g.wi].loaner = true;
+        g.drop.borrowed = { weapons: g.weapons, wi: g.wi };
+        g.drop.heat = 0.9;
+        g.toast('🔫 Borrowed Minigun: wave 1 only');
+      }
+      if (scene === 'story') {
+        g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4 };
+        g.showShout('THE GENERATOR IS FAILING!', '#ff5a4a', false, true);
+        g.map = { ...g.map, powercut: true };
+        g.power.out = 8;
+      }
+      if (scene === 'coop') {
+        ['Maximilian', 'Rook', 'Bee'].forEach((name, i) =>
+          g.allies.push({ id: `a${i}`, slot: i + 1, name, x: g.p.x + 90 * (i - 1), y: g.p.y + 70, nx: 0, ny: 0, vx: 0, vy: 0, angle: 0, hp: 60, maxHp: 100, down: i === 1, revive: 0.4, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0 }));
+      }
+      if (scene.startsWith('tutorial')) {
+        const tip = scene.split('-')[1] ?? 'fire';
+        const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
+        g.coach = { tip, text, t: 1, finished: false, learned() {}, update() {} };
+      }
+      if (scene === 'between') {
+        window.game.state = 'between';
+        g.toast('🏅 Warm-Up Lap  +15 🧠');
+        g.toast('🎬 Clip saved');
+        window.ui.showBreather();
+      }
+      // Past the pop-in, when the text has its reading size.
+      if (g.banner.t > 0) g.banner.t = 2;
+      if (g.shout.t > 0) g.shout.t = 1.2;
+      for (const a of document.getAnimations()) a.finish?.();
+      // Watch what gets drawn.
+      const ctx = g.ctx;
+      const seen = [];
+      let hud = false;
+      const real = ctx.fillText;
+      const world = new Set(g.texts.map((t) => t.text));
+      ctx.fillText = function (text, x, y, max) {
+        real.apply(ctx, max === undefined ? [text, x, y] : [text, x, y, max]);
+        const s = String(text);
+        if (ctx.globalAlpha < 0.08 || !s.trim() || (!hud && !world.has(s))) return;
+        const m = ctx.measureText(s);
+        const f = max && m.width > max ? max / m.width : 1;
+        const T = ctx.getTransform();
+        const a = T.transformPoint(new DOMPoint(x - m.actualBoundingBoxLeft * f, y - m.actualBoundingBoxAscent));
+        const b = T.transformPoint(new DOMPoint(x + m.actualBoundingBoxRight * f, y + m.actualBoundingBoxDescent));
+        const k = g.canvas.width / g.w;
+        const r = { s, hud, x0: Math.min(a.x, b.x) / k, y0: Math.min(a.y, b.y) / k, x1: Math.max(a.x, b.x) / k, y1: Math.max(a.y, b.y) / k };
+        // A drop shadow is the same text again, a few pixels away.
+        const twin = seen.find((q) => q.s === s && Math.abs(q.x0 - r.x0) < 5 && Math.abs(q.y0 - r.y0) < 5);
+        if (!twin) seen.push(r);
+      };
+      const wrap = (k) => {
+        const f = g[k];
+        g[k] = (...a) => {
+          hud = true;
+          f.apply(g, a);
+          hud = false;
+        };
+      };
+      wrap('drawHud');
+      wrap('drawCoach');
+      g.clock = 1;
+      g.updateButtons();
+      g.render(1 / 60);
+      g.updateButtons(); // the gun label's size is known after one frame
+      seen.length = 0;
+      g.render(1 / 60);
+      delete g.drawHud;
+      delete g.drawCoach;
+      delete ctx.fillText;
+      for (const el of document.querySelectorAll('#breather:not(.hidden) button, #breather:not(.hidden) .breather-title')) {
+        const q = el.getBoundingClientRect();
+        seen.push({ s: `<${el.textContent.trim().replace(/\s+/g, ' ')}>`, hud: true, x0: q.left, y0: q.top, x1: q.right, y1: q.bottom });
+      }
+      const out = [];
+      for (const r of seen) if (r.hud && (r.x0 < 0 || r.y0 < 0 || r.x1 > g.w || r.y1 > g.h)) out.push(`off screen: "${r.s}"`);
+      for (let i = 0; i < seen.length; i++)
+        for (let j = i + 1; j < seen.length; j++) {
+          const a = seen[i];
+          const b = seen[j];
+          const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+          const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+          if (ox > 1.5 && oy > 1.5) out.push(`overlap: "${a.s}" / "${b.s}"`);
+        }
+      // Text under a thumb button.
+      for (const r of seen)
+        for (const b of g.input.buttons) {
+          if (b.hidden || !r.hud) continue;
+          const dx = Math.max(r.x0 - b.x, 0, b.x - r.x1);
+          const dy = Math.max(r.y0 - b.y, 0, b.y - r.y1);
+          const inside = r.x0 > b.x - b.r - 14 && r.x1 < b.x + b.r + 14 && r.y0 > b.y - b.r - 14 && r.y1 < b.y + b.r + 14;
+          if (!inside && Math.hypot(dx, dy) < b.r - 2) out.push(`under ${b.id} button: "${r.s}"`);
+        }
+      return out;
+    }, scene);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/hud-${width}-${scene}.png` });
+    await page.evaluate(() => document.getElementById('breather').classList.add('hidden'));
+    problems += found.length;
+    for (const f of found) console.log(`${width}x${height} ${scene}: ${f}`);
+  }
+  await page.close();
+}));
+console.log(`${problems} HUD problems, ${errors.length} errors`);
+errors.slice(0, 5).forEach((e) => console.log(e));
+await browser.close();
+await server.close();
+process.exit(!process.env.REPORT && (problems || errors.length) ? 1 : 0);

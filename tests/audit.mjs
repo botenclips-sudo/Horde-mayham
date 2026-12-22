@@ -36,6 +36,7 @@ await page.evaluate(async () => {
     g.wave = wave - 1;
     g.state = 'between';
     g.startWave();
+    document.getElementById('breather').classList.add('hidden');
     for (const o of document.querySelectorAll('.overlay')) o.classList.add('hidden');
   };
   // A god-mode bot: aims at the nearest zombie, strafes a little, finishes stragglers after `finish` s.
@@ -48,6 +49,7 @@ await page.evaluate(async () => {
       if (g.state === 'between') {
         if (opts.stopAt && g.wave >= opts.stopAt) break;
         g.startWave();
+        document.getElementById('breather').classList.add('hidden');
         for (const o of document.querySelectorAll('.overlay')) o.classList.add('hidden');
         waveT = 0;
       }

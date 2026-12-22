@@ -15,6 +15,7 @@ import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
+import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, MONO, topShade, warningStrip } from './hud';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -768,10 +769,7 @@ function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2:
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1);
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
-const FONT = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
-const MONO = "'Share Tech Mono', ui-monospace, 'Roboto Mono', monospace";
-const HUD_AMBER = '#f0b429';
-const HUD_PLATE = 'rgba(8,10,7,0.72)';
+const RADIO_FONT = 'system-ui, sans-serif';
 
 /** Tactical corner brackets around a HUD box. */
 function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, len = 7, color = HUD_AMBER) {
@@ -921,7 +919,11 @@ export class Game {
   private bladeAngle = 0;
   private droneT: number[] = [];
   private banner = { text: '', sub: '', t: 0, color: '#fff', subColor: '#e0483e' };
-  private shout = { text: '', t: 0, color: '#ffd23f' };
+  private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
+  /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
+  private hudTop = 32;
+  /** The same, plus the message that is showing: damage numbers fade out under this line. */
+  private textTop = 32;
   private cashPulse = 0;
   private combo = 0;
   private comboT = 0;
@@ -2347,8 +2349,10 @@ export class Game {
     if (share) this.netEvent('b', text, sub, color);
   }
 
-  private showShout(text: string, color: string, share = false) {
-    this.shout = { text, t: 1.6, color };
+  /** `warn` = you must react to it. A warning is never replaced by praise. */
+  private showShout(text: string, color: string, share = false, warn = share) {
+    if (!warn && this.shout.warn && this.shout.t > 0) return;
+    this.shout = { text, t: 1.6, color, warn };
     if (share) this.netEvent('h', text, color);
   }
 
@@ -2727,11 +2731,12 @@ export class Game {
         btns.push({ id, x: settings.leftHanded ? dx * k : this.w - dx * k, y: cy + dy * k, r: r * k, label });
       add('dash', 58, 18, 36, 'DASH');
       add('nade', 142, 34, 31, 'NADE');
-      if (this.kit.length) add('deploy', 218, 52, 28, DEPLOYS[this.kit[0]].icon);
+      // Deployables sit alone on the other edge, under the combo, so the thumb side only ever has two buttons.
+      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 17, r: 26, label: DEPLOYS[this.kit[0]].icon });
       // Two thumb buttons only: reloads happen by themselves, and the weapon plate (top right) is the
       // swap button (or a manual reload when you carry one gun).
       const plateW = this.plateW || 120;
-      btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: this.w - 64 - plateW / 2, y: 33, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
+      btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: this.w - 58 - plateW / 2, y: 30, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
     }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
@@ -3775,7 +3780,7 @@ export class Game {
         this.sfx.play('latch');
         if (!this.latchWarned) {
           this.latchWarned = true;
-          this.showShout('PARASITE! DASH TO SHAKE IT OFF', '#ff4a6a');
+          this.showShout('PARASITE! DASH TO SHAKE IT OFF', '#ff4a6a', false, true);
         }
         continue;
       }
@@ -4699,7 +4704,7 @@ export class Game {
     G.hp -= amount * 0.45; // armored casing
     G.hurt = 0.2;
     if (Math.random() < 0.5) this.spawnParticle(G.x + rand(-30, 30), G.y + rand(-20, 20), rand(-140, 140), rand(-200, -60), 0.35, 3, '#ffd23f', 4, false, true);
-    if (G.hp < G.max * 0.3 && Math.random() < 0.05) this.showShout('THE GENERATOR IS FAILING!', '#ff5a4a');
+    if (G.hp < G.max * 0.3 && Math.random() < 0.05) this.showShout('THE GENERATOR IS FAILING!', '#ff5a4a', false, true);
   }
 
   private dirt(x: number, y: number, n: number) {
@@ -4812,7 +4817,7 @@ export class Game {
       B.t = 3;
       B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
       this.wsfx('wind', 0.4);
-      this.showShout(this.blizzardWarned ? 'BLIZZARD!' : 'BLIZZARD INCOMING: THE WIND WILL PUSH YOU', '#e8f4ff', true);
+      this.showShout(this.blizzardWarned ? 'BLIZZARD!' : 'BLIZZARD: THE WIND WILL PUSH YOU', '#e8f4ff', true);
       this.blizzardWarned = true;
     } else if (B.phase === 'warn' && B.t <= 0) {
       B.phase = 'blow';
@@ -5721,7 +5726,8 @@ export class Game {
 
   private drawCoach() {
     const C = this.coach;
-    if (!C?.tip || this.state !== 'playing' || this.banner.t > 0) return;
+    // The message lane under the wave plate holds one thing at a time.
+    if (!C?.tip || this.state !== 'playing' || this.banner.t > 0 || this.shout.t > 0) return;
     const ctx = this.ctx;
     const btn = this.input.touchMode ? this.input.buttons.find((b) => b.id === C.tip) : undefined;
     ctx.save();
@@ -5731,7 +5737,7 @@ export class Game {
     const h = 28;
     // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
     const x = btn ? clamp(btn.x - w / 2, 8, this.w - 8 - w) : this.w / 2 - w / 2;
-    const y = btn ? btn.y - btn.r - 44 : 88;
+    const y = btn ? btn.y - btn.r - 44 : Math.max(this.hudTop, 54) + 8;
     ctx.fillStyle = HUD_PLATE;
     ctx.fillRect(x, y, w, h);
     brackets(ctx, x, y, w, h, 6, HUD_AMBER);
@@ -6555,6 +6561,18 @@ export class Game {
   }
 
   private addText(x: number, y: number, text: string, color: string, size: number) {
+    // Words ("WEAK SPOT!") show once per spot; a number that would land on another one steps aside.
+    const word = !/\d/.test(text);
+    const half = text.length * size * 0.32;
+    if (word && this.texts.some((t) => t.text === text && Math.hypot(t.x - x, t.y - y) < 160)) return;
+    const touching = (t: FloatText) => Math.abs(t.y - y) < Math.max(size, t.size) && Math.abs(t.x - x) < half + t.text.length * t.size * 0.32;
+    for (let tries = 0; tries < 4; tries++) {
+      const hit = this.texts.find(touching);
+      if (!hit) break;
+      y = hit.y - Math.max(size, hit.size) - 1;
+    }
+    // Still crowded: the new number takes the old one's place.
+    this.texts = this.texts.filter((t) => t.hurt !== undefined || !touching(t));
     if (this.texts.length > 50) this.texts.shift();
     this.texts.push({ x, y, text, color, size, life: 0.6 });
   }
@@ -6879,7 +6897,7 @@ export class Game {
     else if (k === 'r') this.rings.push({ x: n[0], y: n[1], r: n[2], max: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'z') this.bolts.push({ x1: n[0], y1: n[1], x2: n[2], y2: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'b') this.showBanner(String(a[0]), String(a[1]), String(a[2]));
-    else if (k === 'h') this.showShout(String(a[0]), String(a[1]));
+    else if (k === 'h') this.showShout(String(a[0]), String(a[1]), false, true);
     else if (k === 'ib') this.iceBurst(n[0], n[1]);
     else if (k === 'down') {
       const who = this.allies.find((q) => q.id === a[0]);
@@ -7227,7 +7245,12 @@ export class Game {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     for (const t of this.texts) {
-      ctx.globalAlpha = Math.min(1, t.life * 3);
+      // Never over the readouts: numbers fade out as they reach the top of the screen.
+      const s = this.toScreen(t.x, t.y);
+      const clear = Math.abs(s.x - this.w / 2) < this.w * 0.24 + 40 ? this.textTop : 84;
+      const a = Math.min(1, t.life * 3, (s.y - t.size - clear) / 14);
+      if (a <= 0) continue;
+      ctx.globalAlpha = a;
       ctx.font = `800 ${t.size}px system-ui, sans-serif`;
       ctx.fillStyle = '#000';
       ctx.fillText(t.text, t.x + 1, t.y + 1);
@@ -9957,20 +9980,16 @@ export class Game {
   }
 
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */
-  private drawSquadHud(pad: number) {
+  private drawSquadHud(pad: number, y: number) {
     const ctx = this.ctx;
     ctx.textAlign = 'left';
-    let y = pad + 86;
     for (const a of this.allies) {
-      ctx.font = '700 11px system-ui, sans-serif';
-      ctx.fillStyle = a.down ? '#ff5a4a' : SUITS[a.slot][2];
-      ctx.fillText(a.down ? `${a.name} DOWN` : a.name, pad, y);
       const f = a.down ? a.revive : clamp(a.hp / a.maxHp, 0, 1);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(pad, y + 7, 90, 5);
-      ctx.fillStyle = a.down ? '#5dff7a' : f > 0.3 ? '#4fbf4a' : '#e0483e';
-      ctx.fillRect(pad, y + 7, 90 * f, 5);
-      y += 24;
+      bar(ctx, pad, y - 2, 40, 4, f, a.down ? '#5dff7a' : f > 0.3 ? '#4fbf4a' : '#e0483e');
+      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 47, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 96);
+      ctx.fillStyle = SUITS[a.slot][2];
+      ctx.fillRect(pad - 5, y - 6, 3, 12);
+      y += 17;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
       const m = 28;
@@ -9980,7 +9999,7 @@ export class Game {
         const ang = Math.atan2(sp.y - cy, sp.x - cx);
         const t = Math.min(Math.abs((cx - m) / (Math.cos(ang) || 1e-6)), Math.abs((cy - m) / (Math.sin(ang) || 1e-6)));
         ctx.save();
-        ctx.translate(cx + Math.cos(ang) * t, cy + Math.sin(ang) * t);
+        ctx.translate(cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t));
         ctx.rotate(ang);
         ctx.fillStyle = a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : SUITS[a.slot][2];
         ctx.beginPath();
@@ -10033,8 +10052,8 @@ export class Game {
     }
   }
 
-  /** Radio subtitles, the DASH warning, power status and objective arrows. */
-  private drawLabHud(pad: number) {
+  /** Arrows at the screen edge pointing to off-screen objectives. */
+  private drawObjectiveArrows() {
     const ctx = this.ctx;
     // Off-screen arrows to objectives
     const marks: { x: number; y: number; color: string }[] = [];
@@ -10072,362 +10091,276 @@ export class Game {
       ctx.fill();
       ctx.restore();
     }
-    // Power status on maps with power cuts
-    if (this.map.powercut && this.power.out > 0) {
-      ctx.textAlign = 'right';
-      ctx.font = `12px ${FONT}`;
-      ctx.fillStyle = Math.sin(this.clock * 8) > 0 ? '#ff4a3a' : '#7a2a24';
-      ctx.fillText(`⚡ POWER OUT  ${Math.ceil(this.power.out)}s`, this.w - 62, pad + 50);
-    }
-    // Parasites on you: flashing DASH prompt
-    if (this.latchedCount() > 0 && this.state === 'playing') {
-      const a = 0.6 + 0.4 * Math.sin(this.clock * 14);
-      ctx.globalAlpha = a;
-      ctx.textAlign = 'center';
-      ctx.font = `${Math.round(Math.min(34, this.w / 16))}px ${FONT}`;
-      ctx.fillStyle = '#000';
-      ctx.fillText('DASH TO SHAKE IT OFF!', this.w / 2 + 2, this.h * 0.72 + 2);
-      ctx.fillStyle = '#ff5a4a';
-      ctx.fillText('DASH TO SHAKE IT OFF!', this.w / 2, this.h * 0.72);
-      ctx.globalAlpha = 1;
-    }
-    // Radio subtitles
+  }
+
+  /** Radio lines: two short rows under the mission line. Returns where the next thing may start. */
+  private drawRadio(top: number): number {
     const sb = this.subtitle;
-    if (sb.t > 0 && this.state === 'playing') {
-      ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
-      ctx.font = '600 14px system-ui, sans-serif';
-      // Top of the screen, between the health and weapon panels, clear of the fight.
-      const maxW = clamp(this.w - 440, 300, 560);
-      const words = sb.text.split(' ');
-      const lines: string[] = [];
-      let cur = '';
-      for (const wd of words) {
-        const t = cur ? `${cur} ${wd}` : wd;
-        if (ctx.measureText(t).width > maxW - 90 && cur) {
-          lines.push(cur);
-          cur = wd;
-        } else cur = t;
-      }
-      if (cur) lines.push(cur);
-      const bh = 26 + lines.length * 18;
-      const bx = this.w / 2 - maxW / 2;
-      const by = pad + 50 + (this.zombies.some(isBoss) ? 36 : 0);
-      ctx.fillStyle = 'rgba(8,12,10,0.84)';
-      ctx.fillRect(bx, by, maxW, bh);
-      ctx.fillStyle = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
-      ctx.fillRect(bx, by, 4, bh);
-      // Static-y portrait square
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(bx + 12, by + 10, 50, bh - 20);
-      ctx.font = '22px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fff';
-      ctx.fillText(sb.who === OKAFOR ? '🔬' : '🎖️', bx + 37, by + bh / 2 + 1);
-      ctx.textAlign = 'left';
-      ctx.font = `11px ${FONT}`;
-      ctx.fillStyle = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
-      ctx.fillText(`📻 ${sb.who}`, bx + 74, by + 14);
-      ctx.font = '600 14px system-ui, sans-serif';
-      ctx.fillStyle = '#eef2e6';
-      lines.forEach((l, i) => ctx.fillText(l, bx + 74, by + 33 + i * 18));
-      ctx.globalAlpha = 1;
+    if (sb.t <= 0) return top;
+    const ctx = this.ctx;
+    const maxW = Math.min(400, this.w * 0.56);
+    top = Math.max(top, 54); // clear of the gun label
+    ctx.font = `600 13px ${RADIO_FONT}`;
+    const lines: string[] = [];
+    let cur = '';
+    for (const word of sb.text.split(' ')) {
+      const t = cur ? `${cur} ${word}` : word;
+      if (cur && ctx.measureText(t).width > maxW - 24) {
+        lines.push(cur);
+        cur = word;
+      } else cur = t;
     }
+    if (cur) lines.push(cur);
+    const color = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
+    const bh = 22 + lines.length * 16;
+    const x = this.w / 2 - maxW / 2;
+    ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
+    ctx.fillStyle = 'rgba(8,12,10,0.6)';
+    ctx.fillRect(x, top + 2, maxW, bh);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, top + 2, 3, bh);
+    ctx.textAlign = 'left';
+    label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
+    ctx.font = `600 13px ${RADIO_FONT}`;
+    ctx.fillStyle = '#eef2e6';
+    lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
+    ctx.globalAlpha = 1;
+    return top + bh + 4;
   }
 
   private drawHud() {
     const ctx = this.ctx;
-    const pad = 14;
+    const pad = 12;
+    const mid = this.w / 2;
+    const touch = this.input.touchMode;
     ctx.textBaseline = 'middle';
+    topShade(ctx, this.w);
 
-    // Health
-    const hw = Math.min(220, this.w * 0.36);
-    ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(pad, pad, hw, 20);
+    // Top left: health, XP under it, then what you are carrying.
+    const hw = Math.min(170, this.w * 0.22);
     const frac = clamp(this.p.hp / this.stats.maxHp, 0, 1);
-    const barX = pad + 26;
-    const barW = hw - 92;
-    // Segmented health bar
-    const segs = 20;
-    const segW = barW / segs;
-    const lit = Math.ceil(frac * segs - 0.001);
-    for (let i = 0; i < segs; i++) {
-      ctx.fillStyle = i < lit ? (frac > 0.3 ? '#a6e05a' : '#e0483e') : 'rgba(255,255,255,0.08)';
-      ctx.fillRect(barX + i * segW, pad + 4, segW - 1.5, 12);
+    const low = frac <= 0.3;
+    bar(ctx, pad, pad, hw, 9, frac, low ? (Math.sin(this.clock * 9) > 0 ? '#ff5a4a' : '#b3261e') : '#a6e05a');
+    ctx.textAlign = 'left';
+    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), pad + hw + 7, pad + 5, 14, low ? '#ff6a5a' : '#fff');
+    // A full XP bar is a perk pick.
+    if (this.flowRun) bar(ctx, pad, pad + 12, hw, this.xpPulse > 0 ? 4 : 3, this.xp / this.xpNeed(), '#5ae6ff');
+    let lx = pad;
+    const ly = pad + 28;
+    lx += label(ctx, `$${Math.floor(this.cash)}`, lx, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
+    lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' ✚' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
+    if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
+
+    // Squad, then the combo, stacked down the left edge.
+    let leftY = pad + 50;
+    if (this.allies.length) {
+      this.drawSquadHud(pad, leftY);
+      leftY += this.allies.length * 17;
     }
-    brackets(ctx, pad, pad, hw, 20, 6, frac > 0.3 ? HUD_AMBER : '#e0483e');
-    ctx.textAlign = 'left';
-    ctx.fillStyle = HUD_AMBER;
-    ctx.font = `13px ${MONO}`;
-    ctx.fillText('HP', pad + 5, pad + 11);
-    ctx.fillStyle = '#fff';
-    ctx.font = `12px ${MONO}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(`${Math.ceil(Math.max(0, this.p.hp))}/${this.stats.maxHp}`, pad + hw - 5, pad + 11);
-    ctx.textAlign = 'left';
-    if (this.armor > 0) ctx.fillText(`🛡️ ${Math.round(this.armor * 100)}%`, pad + hw + 8, pad + 11);
-    // Flow runs: the XP bar sits right under health; a full bar is a perk pick.
-    if (this.flowRun) {
-      const xf = clamp(this.xp / this.xpNeed(), 0, 1);
-      const yb = pad + 22;
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(pad, yb, hw, this.xpPulse > 0 ? 6 : 5);
-      ctx.fillStyle = '#5ae6ff';
-      ctx.fillRect(pad, yb, hw * xf, this.xpPulse > 0 ? 6 : 5);
-      ctx.font = `10px ${MONO}`;
-      ctx.fillStyle = '#5ae6ff';
+    if (this.combo >= 3) {
+      const pop = 1 + Math.max(0, this.comboPop) * 1.6;
       ctx.textAlign = 'left';
-      ctx.fillText(`LV ${this.xpLevel + 1}`, pad + hw + 6, yb + 3);
+      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f', FONT);
+      label(ctx, `+${Math.min(this.combo, 100)}% $`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
+      bar(ctx, pad, leftY + 20, 64, 2, this.comboT / COMBO_TIME, '#ffd23f');
     }
 
-    // Cash + grenades
-    ctx.font = `${this.cashPulse > 0 ? 24 : 21}px ${FONT}`;
-    ctx.fillStyle = '#ffd23f';
-    ctx.fillText(`$${Math.floor(this.cash)}`, pad, pad + 46);
-    const cashW = ctx.measureText(`$${Math.floor(this.cash)}`).width;
-    ctx.font = `15px ${MONO}`;
-    ctx.fillStyle = '#fff';
-    ctx.fillText(`💣 ${this.grenadeCount}`, pad + cashW + 16, pad + 46);
-    ctx.font = `${this.brainsPulse > 0 ? 17 : 15}px ${MONO}`;
-    ctx.fillStyle = '#ff8ad8';
-    ctx.fillText(`🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? '  ✚' : ''}`, pad + cashW + 62, pad + 46);
-
-    // Perks
-    let px = pad;
-    for (const perk of PERKS) {
-      const c = this.perkCounts.get(perk.id);
-      if (!c) continue;
-      ctx.font = '15px system-ui, sans-serif';
-      ctx.fillText(perk.icon, px, pad + 70);
-      if (c > 1) {
-        ctx.font = '700 10px system-ui, sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(String(c), px + 16, pad + 76);
-      }
-      px += c > 1 ? 30 : 24;
-    }
-
-    // Wave
+    // Top middle: one line for the wave or the mission, the boss under it, then power-ups.
     ctx.textAlign = 'center';
-    const waveSub = `${this.toSpawn + this.zombies.length} HOSTILES${this.modeLabel ? `  //  ${this.modeLabel.toUpperCase()}` : ''}`;
-    ctx.font = `12px ${MONO}`;
-    const plateW = Math.max(130, ctx.measureText(waveSub).width + 24);
-    ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(this.w / 2 - plateW / 2, pad - 6, plateW, 46);
-    brackets(ctx, this.w / 2 - plateW / 2, pad - 6, plateW, 46);
-    ctx.fillStyle = '#fff';
-    if (this.op) {
-      ctx.font = `20px ${FONT}`;
-      ctx.fillText(this.op.name.toUpperCase(), this.w / 2, pad + 9);
-      ctx.font = `12px ${MONO}`;
-      ctx.fillStyle = '#ffd23f';
-      ctx.fillText(this.opHudLine(), this.w / 2, pad + 29);
-    } else {
-      ctx.font = `22px ${FONT}`;
-      ctx.fillText(`WAVE ${this.wave}`, this.w / 2, pad + 9);
-      ctx.font = `12px ${MONO}`;
-      ctx.fillStyle = '#c9d1b8';
-      ctx.fillText(waveSub, this.w / 2, pad + 29);
+    // Whatever is free between the health bar and the gun label (its size is from the last frame).
+    const room = 2 * Math.min(mid - pad - hw - 44, mid - 70 - this.plateW);
+    if (this.op) label(ctx, this.opHudLine(), mid, pad + 6, 15, '#ffd23f', FONT, room);
+    else {
+      const left = `${this.toSpawn + this.zombies.length} LEFT`;
+      const goal = this.challenge ? (this.wave > this.challenge.wave ? '  ✓ BEATEN' : `  BEAT ${this.challenge.wave}`) : '';
+      const wave = `WAVE ${this.wave}`;
+      ctx.font = `17px ${FONT}`;
+      const w1 = ctx.measureText(wave).width;
+      ctx.font = `13px ${MONO}`;
+      const w2 = ctx.measureText(left).width;
+      const w3 = goal ? ctx.measureText(goal).width : 0;
+      ctx.textAlign = 'left';
+      const x = mid - (w1 + 10 + w2 + w3) / 2;
+      label(ctx, wave, x, pad + 6, 17, '#fff', FONT);
+      label(ctx, left, x + w1 + 10, pad + 7, 13, '#c9d1b8');
+      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 7, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
     }
-
-    let rowY = pad + 50;
-    if (this.challenge) {
-      const beat = this.wave > this.challenge.wave;
-      ctx.font = `13px ${FONT}`;
-      ctx.fillStyle = beat ? '#5dff7a' : '#ffd23f';
-      ctx.fillText(beat ? `⚔ CHALLENGE BEATEN (WAVE ${this.challenge.wave})` : `⚔ BEAT WAVE ${this.challenge.wave}`, this.w / 2, rowY - 2);
-      rowY += 16;
-    }
+    let top = pad + 20;
     const boss = this.zombies.find(isBoss);
     if (boss) {
-      const bw = Math.min(360, this.w * 0.5);
-      const bx = this.w / 2 - bw / 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(bx, rowY - 6, bw, 12);
-      const shielded = boss.def.kind === 'brood' && this.countKind('egg') > 0;
-      ctx.fillStyle = BOSS_COLORS[boss.def.kind] ?? '#b05bd6';
-      ctx.fillRect(bx + 2, rowY - 4, (bw - 4) * Math.max(0, boss.hp / boss.maxHp), 8);
-      if (boss.def.kind === 'zero') {
+      const bw = Math.min(300, room);
+      const bx = mid - bw / 2;
+      const color = BOSS_COLORS[boss.def.kind] ?? '#b05bd6';
+      const zero = boss.zero;
+      const state = boss.def.kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : '';
+      ctx.textAlign = 'left';
+      label(ctx, BOSS_NAMES[boss.def.kind]!, bx, top + 9, 12, color, FONT, state ? bw * 0.66 : bw);
+      ctx.textAlign = 'right';
+      if (state) label(ctx, state, bx + bw, top + 9, 12, '#fff', MONO, bw * 0.3);
+      bar(ctx, bx, top + 18, bw, 6, boss.hp / boss.maxHp, color);
+      if (zero) {
         // Phase ticks at 2/3 and 1/3, and a white flicker while it transforms.
         ctx.fillStyle = '#fff';
-        for (const f of [2 / 3, 1 / 3]) ctx.fillRect(bx + 2 + (bw - 4) * f - 1, rowY - 7, 2, 14);
-        if (boss.zero && boss.zero.trans > 0) {
+        for (const f of [2 / 3, 1 / 3]) ctx.fillRect(bx + bw * f - 1, top + 16, 2, 10);
+        if (zero.trans > 0) {
           ctx.fillStyle = `rgba(255,255,255,${0.3 + 0.3 * Math.sin(this.clock * 30)})`;
-          ctx.fillRect(bx + 2, rowY - 4, bw - 4, 8);
+          ctx.fillRect(bx, top + 18, bw, 6);
         }
       }
-      ctx.fillStyle = '#fff';
-      ctx.font = `11px ${FONT}`;
-      const zp = boss.zero ? `  ·  FORM ${boss.zero.phase}/3${boss.zero.trans > 0 ? '  (MUTATING!)' : ''}` : '';
-      ctx.fillText(`${BOSS_NAMES[boss.def.kind]}${boss.mini ? ' (MINI)' : ''}${shielded ? '  (SHIELDED BY EGGS)' : ''}${zp}`, this.w / 2, rowY + 15);
-      rowY += 34;
+      top += 30;
     }
-    // Active power-ups
+    // Power-ups: the icon and its time left. The name was on the banner when you grabbed it.
     const act = (Object.keys(this.active) as PowerKind[]).filter((k) => this.active[k] > 0);
-    act.forEach((k, i) => {
-      const def = POWERUPS[k];
-      const x = this.w / 2 + (i - (act.length - 1) / 2) * 120;
-      ctx.fillStyle = def.color;
-      ctx.font = `12px ${FONT}`;
-      ctx.fillText(`${def.icon} ${def.name}`, x, rowY);
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
-      ctx.fillRect(x - 45, rowY + 9, 90, 3);
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - 45, rowY + 9, 90 * (this.active[k] / def.duration), 3);
-    });
-
-    // Weapon + ammo (top right, left of the pause button)
-    const w = this.weapons[this.wi];
-    ctx.textAlign = 'right';
-    const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
-    ctx.font = `15px ${FONT}`;
-    // On touch screens the plate is the swap button: a ⇄ strip on its left says so.
-    const swapHint = this.input.touchMode && this.weapons.length > 1;
-    const wBoxW = Math.max(100, ctx.measureText(wName).width + 20) + (swapHint ? 24 : 0);
-    this.plateW = wBoxW;
-    ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(this.w - 64 - wBoxW, pad - 6, wBoxW, 50);
-    brackets(ctx, this.w - 64 - wBoxW, pad - 6, wBoxW, 50);
-    ctx.fillStyle = '#fff';
-    ctx.fillText(wName, this.w - 74, pad + 8);
-    // The plate is the swap button on touch screens.
-    if (swapHint) {
-      ctx.fillStyle = 'rgba(240,180,41,0.16)';
-      ctx.fillRect(this.w - 64 - wBoxW, pad - 6, 22, 50);
-      ctx.font = `18px ${MONO}`;
-      ctx.fillStyle = HUD_AMBER;
+    if (act.length) {
       ctx.textAlign = 'center';
-      ctx.fillText('⇄', this.w - 64 - wBoxW + 11, pad + 19);
-      ctx.textAlign = 'right';
-      ctx.font = `15px ${FONT}`;
-    }
-    ctx.font = `16px ${MONO}`;
-    if (w.reloadT > 0) {
-      const tot = w.def.reload * this.stats.reload;
-      ctx.fillStyle = '#ffb347';
-      ctx.fillText('RELOADING', this.w - 74, pad + 28);
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
-      ctx.fillRect(this.w - 154, pad + 38, 80, 4);
-      ctx.fillStyle = '#ffb347';
-      ctx.fillRect(this.w - 154, pad + 38, 80 * (1 - w.reloadT / tot), 4);
-    } else if (this.active.ammo > 0) {
-      ctx.fillStyle = '#ffd23f';
-      ctx.fillText('∞ BOTTOMLESS', this.w - 74, pad + 28);
-    } else {
-      ctx.fillStyle = w.ammo === 0 ? '#e0483e' : '#c9d1b8';
-      ctx.fillText(`${w.ammo} / ${this.weaponMag(w)}`, this.w - 74, pad + 28);
-    }
-    if (w.loaner && this.drop.borrowed) {
-      // Heat bar under the gun box: amber, then red and flashing near the top.
-      const ht = this.drop.heat;
-      const bx = this.w - 64 - wBoxW;
-      const by = pad + 48;
-      const danger = ht > 0.75;
-      const blink = danger && Math.floor(this.clock * 6) % 2 === 0;
-      ctx.fillStyle = HUD_PLATE;
-      ctx.fillRect(bx, by, wBoxW, 20);
-      ctx.fillStyle = 'rgba(255,255,255,0.15)';
-      ctx.fillRect(bx + 8, by + 13, wBoxW - 16, 4);
-      ctx.fillStyle = danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f';
-      ctx.fillRect(bx + 8, by + 13, (wBoxW - 16) * ht, 4);
-      ctx.font = `10px ${MONO}`;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = blink ? '#fff' : danger ? '#ff6a4a' : '#c9d1b8';
-      ctx.fillText(danger ? 'OVERHEATING!' : 'HEAT', bx + 8, by + 10);
-      ctx.textAlign = 'right';
-      ctx.fillText(`${Math.round(ht * 100)}%`, bx + wBoxW - 8, by + 10);
+      act.forEach((k, i) => {
+        const def = POWERUPS[k];
+        const x = mid + (i - (act.length - 1) / 2) * 42;
+        label(ctx, def.icon, x, top + 11, 16, def.color, 'system-ui, sans-serif');
+        bar(ctx, x - 14, top + 22, 28, 3, this.active[k] / def.duration, def.color);
+      });
+      top += 30;
     }
 
-    // Combo meter (left side, clear of the touch buttons; right side when they are mirrored)
-    if (this.combo >= 3) {
-      const cx = settings.leftHanded && this.input.touchMode ? this.w - pad - 160 : pad;
-      const cy = Math.max(pad + 100, Math.min(this.h * 0.4, 170)) + this.allies.length * 24;
-      const pop = 1 + Math.max(0, this.comboPop) * 2;
-      ctx.textAlign = 'left';
-      ctx.font = `${Math.round(30 * pop)}px ${FONT}`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(`x${this.combo}`, cx + 2, cy + 2);
-      ctx.fillStyle = this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f';
-      ctx.fillText(`x${this.combo}`, cx, cy);
-      ctx.font = `12px ${MONO}`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText(`COMBO  +${Math.min(this.combo, 100)}% CASH`, cx, cy + 22);
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
-      ctx.fillRect(cx, cy + 32, 90, 3);
-      ctx.fillStyle = '#ffd23f';
-      ctx.fillRect(cx, cy + 32, 90 * (this.comboT / COMBO_TIME), 3);
-    }
-
-    if (this.allies.length) this.drawSquadHud(pad);
-    this.drawLabHud(pad);
-
-    // Buttons
-    for (const b of this.input.buttons) {
-      if (b.hidden) continue;
-      const held = this.input.heldButtons.has(b.id);
-      ctx.fillStyle = held ? 'rgba(240,180,41,0.35)' : 'rgba(8,10,7,0.6)';
-      ctx.strokeStyle = held ? HUD_AMBER : 'rgba(166,180,140,0.55)';
-      ctx.lineWidth = 1.5;
+    // Top right: the gun. On touch it is also the swap button, so it gets a faint outline there.
+    const w = this.weapons[this.wi];
+    const right = this.w - 66;
+    const canSwap = this.weapons.length > 1;
+    const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
+    ctx.font = `13px ${FONT}`;
+    const nameW = Math.min(ctx.measureText(wName).width, this.w * 0.2);
+    const boxW = Math.max(92, nameW) + 16;
+    this.plateW = boxW;
+    if (touch && canSwap) {
+      ctx.fillStyle = 'rgba(8,10,7,0.3)';
+      ctx.strokeStyle = 'rgba(240,180,41,0.45)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.roundRect(this.w - 58 - boxW, 6, boxW, 46, 6);
       ctx.fill();
       ctx.stroke();
-      // Four tick marks, like a scope ring
-      ctx.strokeStyle = HUD_AMBER;
-      ctx.lineWidth = 2;
+      ctx.textAlign = 'left';
+      label(ctx, '⇄', this.w - 50 - boxW, 32, 17, HUD_AMBER);
+    }
+    ctx.textAlign = 'right';
+    label(ctx, wName, right, 17, 13, '#fff', FONT, nameW);
+    const mag = this.weaponMag(w);
+    const barW = boxW - 16;
+    if (w.loaner && this.drop.borrowed) {
+      // The borrowed minigun has heat instead of ammo: amber, then red and flashing near the top.
+      const ht = this.drop.heat;
+      const danger = ht > 0.75;
+      label(ctx, danger ? 'TOO HOT!' : `HEAT ${Math.round(ht * 100)}%`, right, 34, 14, danger ? (Math.floor(this.clock * 6) % 2 ? '#ff6a4a' : '#fff') : '#e8e4d0');
+      bar(ctx, right - barW, 45, barW, 3, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
+    } else if (w.reloadT > 0) {
+      label(ctx, 'RELOAD', right, 34, 15, '#ffb347');
+      bar(ctx, right - barW, 45, barW, 3, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
+    } else if (this.active.ammo > 0) {
+      label(ctx, '∞', right, 34, 20, '#ffd23f');
+      bar(ctx, right - barW, 45, barW, 3, 1, '#ffd23f');
+    } else {
+      const few = w.ammo <= mag * 0.25;
+      const rest = `/${mag}`;
+      label(ctx, rest, right, 35, 12, '#aab29c');
+      ctx.font = `12px ${MONO}`;
+      label(ctx, String(w.ammo), right - ctx.measureText(rest).width - 1, 34, 18, few ? '#ff6a5a' : '#fff');
+      bar(ctx, right - barW, 45, barW, 3, w.ammo / mag, few ? '#ff5a4a' : '#d9dfc9');
+    }
+
+    this.drawObjectiveArrows();
+    if (this.map.powercut && this.power.out > 0) {
+      ctx.textAlign = 'right';
+      label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - pad, 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
+    }
+    if (this.state === 'playing') top = this.drawRadio(top);
+    this.hudTop = top;
+
+    this.drawTouchControls();
+    this.drawMessages(Math.max(top, 54));
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  /** This run's build in short lines, for the pause screen. */
+  buildSummary(): string[] {
+    const out: string[] = [];
+    if (this.modeLabel) out.push(this.modeLabel);
+    if (this.flowRun) out.push(`Level ${this.xpLevel + 1}`);
+    if (this.armor > 0) out.push(`🛡️ Armor ${Math.round(this.armor * 100)}%`);
+    for (const p of PERKS) {
+      const n = this.perkCounts.get(p.id);
+      if (n) out.push(`${p.icon} ${p.name}${n > 1 ? ` ×${n}` : ''}`);
+    }
+    return out;
+  }
+
+  /** Thumb buttons, sticks, or the crosshair with a mouse. */
+  private drawTouchControls() {
+    const ctx = this.ctx;
+    const inp = this.input;
+    const latched = this.latchedCount() > 0;
+    for (const b of inp.buttons) {
+      if (b.hidden) continue;
+      const held = inp.heldButtons.has(b.id);
+      const empty = b.id === 'nade' && this.grenadeCount === 0;
+      // Parasite on you: the way out flashes.
+      const urge = b.id === 'dash' && latched && this.dashCd <= 0 && Math.sin(this.clock * 14) > 0;
+      const r = b.id === 'pause' ? 16 : b.r;
+      ctx.fillStyle = held ? 'rgba(240,180,41,0.35)' : urge ? 'rgba(255,74,106,0.6)' : 'rgba(8,10,7,0.38)';
+      ctx.strokeStyle = held ? HUD_AMBER : urge ? '#fff' : `rgba(235,238,225,${empty ? 0.15 : 0.38})`;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      for (let k = 0; k < 4; k++) {
-        const a = (k * Math.PI) / 2;
-        ctx.moveTo(b.x + Math.cos(a) * (b.r - 4), b.y + Math.sin(a) * (b.r - 4));
-        ctx.lineTo(b.x + Math.cos(a) * (b.r + 2), b.y + Math.sin(a) * (b.r + 2));
-      }
+      ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
-      if (b.id === 'dash' && this.dashCd > 0) {
-        ctx.strokeStyle = '#78aaff';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r - 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - this.dashCd / DASH_COOLDOWN));
-        ctx.stroke();
-      }
-      ctx.fillStyle = b.id === 'nade' && this.grenadeCount === 0 ? 'rgba(255,255,255,0.3)' : '#fff';
+      const ink = empty ? 'rgba(255,255,255,0.3)' : '#fff';
+      ctx.fillStyle = ink;
+      ctx.strokeStyle = ink;
       ctx.textAlign = 'center';
-      ctx.font = `${b.label.length > 2 ? 12 : 16}px ${MONO}`;
-      ctx.fillText(b.label, b.x, b.y + 1);
-      if (b.id === 'nade') {
-        ctx.font = `11px ${MONO}`;
-        ctx.fillText(String(this.grenadeCount), b.x, b.y + 13);
-      }
-      if (b.id === 'deploy' && this.kit.length > 1) {
-        ctx.font = '800 10px system-ui, sans-serif';
-        ctx.fillText(`x${this.kit.length}`, b.x + b.r * 0.7, b.y - b.r * 0.7);
+      if (b.id === 'pause') {
+        ctx.fillRect(b.x - 5, b.y - 6, 3.5, 12);
+        ctx.fillRect(b.x + 1.5, b.y - 6, 3.5, 12);
+      } else if (b.id === 'dash' || b.id === 'nade') {
+        const cooling = b.id === 'dash' && this.dashCd > 0;
+        ctx.save();
+        ctx.globalAlpha = cooling ? 0.4 : 1;
+        ctx.translate(b.x, b.y - b.r * 0.2);
+        (b.id === 'dash' ? dashIcon : grenadeIcon)(ctx, b.r * 0.36);
+        ctx.restore();
+        label(ctx, b.id === 'dash' ? 'DASH' : `NADE ${this.grenadeCount}`, b.x, b.y + b.r * 0.5, 11, ink);
+        if (cooling) {
+          ctx.strokeStyle = '#8fc0ff';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r - 1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - this.dashCd / DASH_COOLDOWN));
+          ctx.stroke();
+        }
+      } else {
+        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', 'system-ui, sans-serif');
+        if (this.kit.length > 1) label(ctx, `x${this.kit.length}`, b.x, b.y + 14, 11, '#fff');
       }
     }
 
-    // Touch sticks
-    const inp = this.input;
     if (inp.touchMode && this.state === 'playing') {
       for (const s of [inp.move, inp.aim]) {
         if (!s) continue;
         const v = stickVec(s);
-        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(s.ox, s.oy, STICK_RADIUS, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = s === inp.aim ? 'rgba(224,72,62,0.55)' : 'rgba(255,255,255,0.4)';
+        ctx.fillStyle = s === inp.aim ? 'rgba(255,214,90,0.35)' : 'rgba(255,255,255,0.28)';
         ctx.beginPath();
-        ctx.arc(s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, 24, 0, Math.PI * 2);
+        ctx.arc(s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, 20, 0, Math.PI * 2);
         ctx.fill();
       }
       if (this.wave === 1 && this.runTime < 8 && !meta.data.tutorial) {
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        ctx.font = `13px ${MONO}`;
         ctx.textAlign = 'center';
         const lh = settings.leftHanded;
-        if (!inp.move) ctx.fillText('drag here to move', this.w * (lh ? 0.78 : 0.22), this.h - 50);
-        if (!inp.aim) ctx.fillText('drag here to aim + shoot', this.w * (lh ? 0.32 : 0.68), this.h - 50);
+        if (!inp.move) label(ctx, 'drag here to move', this.w * (lh ? 0.78 : 0.22), this.h - 50, 13, '#e8e8e0');
+        if (!inp.aim) label(ctx, 'drag here to aim + shoot', this.w * (lh ? 0.32 : 0.68), this.h - 50, 13, '#e8e8e0');
       }
     } else if (this.state === 'playing') {
-      // Crosshair
       const m = inp.mouse;
       ctx.strokeStyle = this.active.rage > 0 ? '#ff5a4a' : '#ffffff';
       ctx.lineWidth = 2;
@@ -10443,68 +10376,65 @@ export class Game {
       ctx.lineTo(m.x, m.y + 15);
       ctx.stroke();
     }
+  }
 
-    // Toasts (badges, clips)
+  /**
+   * The one lane for big messages, between the readouts at the top and the soldier. A warning beats a
+   * banner, a banner beats praise, and only one of them shows. Small news goes to the bottom edge.
+   */
+  private drawMessages(top: number) {
+    const ctx = this.ctx;
+    const mid = this.w / 2;
+    const maxW = this.w * 0.6;
+    const { banner, shout } = this;
+    const showing = this.state === 'playing' && (shout.t > 0 || banner.t > 0);
+    this.textTop = showing ? top + (shout.t > 0 && shout.warn ? 40 : banner.t > 0 && banner.sub ? 66 : 46) : this.hudTop;
+    ctx.textAlign = 'center';
+    if (this.state === 'playing') {
+      if (shout.t > 0 && shout.warn) {
+        const age = 1.6 - shout.t;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, shout.t * 3);
+        ctx.translate(mid, top + 22);
+        if (age < 0.12) ctx.scale(1.25 - age * 2, 1.25 - age * 2);
+        warningStrip(ctx, shout.text, 0, 0, shout.color, maxW);
+        ctx.restore();
+      } else if (banner.t > 0) {
+        const age = 2.4 - banner.t;
+        const scale = age < 0.2 ? 1.4 - age * 2 : 1;
+        const size = clamp(this.h * 0.1, 30, 52);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, banner.t * 2);
+        ctx.translate(mid, top + 8 + size / 2);
+        ctx.scale(scale, scale);
+        label(ctx, banner.text, 0, 0, size, banner.color, FONT, maxW);
+        if (banner.sub) label(ctx, banner.sub, 0, size / 2 + 11, 14, banner.subColor, FONT, maxW);
+        ctx.restore();
+      } else if (shout.t > 0) {
+        const age = 1.6 - shout.t;
+        const scale = age < 0.15 ? 1.4 - age * 2.7 : 1;
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, shout.t * 2);
+        ctx.translate(mid, top + 26);
+        ctx.rotate(-0.04);
+        ctx.scale(scale, scale);
+        label(ctx, shout.text, 0, 0, clamp(this.h * 0.08, 26, 44), shout.color, FONT, maxW);
+        ctx.restore();
+      }
+      if (this.latchedCount() > 0) {
+        const s = this.toScreen(this.p.x, this.p.y);
+        label(ctx, 'DASH!', s.x, s.y + 52, 17, Math.sin(this.clock * 14) > 0 ? '#fff' : '#ff4a6a', FONT);
+      }
+    }
     if (this.state === 'playing' || this.state === 'between') {
-      ctx.textAlign = 'center';
-      ctx.font = `13px ${MONO}`;
-      // Stacked from the bottom edge (newest lowest), between the two thumbs, so they never cover the fight around the player.
-      const n = this.toasts.length;
-      this.toasts.forEach((t, i) => {
-        const y = this.h - 22 - (n - 1 - i) * 30;
-        const tw = ctx.measureText(t.text).width + 28;
+      // Newest lowest, above the bottom bar between waves.
+      const base = this.h - (this.state === 'between' ? 76 : 16);
+      const shown = this.toasts.slice(-2);
+      shown.forEach((t, i) => {
         ctx.globalAlpha = Math.min(1, t.t * 2, (2.6 - t.t) * 6);
-        ctx.fillStyle = 'rgba(8,10,7,0.86)';
-        ctx.fillRect(this.w / 2 - tw / 2, y - 13, tw, 26);
-        ctx.fillStyle = HUD_AMBER;
-        ctx.fillRect(this.w / 2 - tw / 2, y - 13, 3, 26);
-        brackets(ctx, this.w / 2 - tw / 2, y - 13, tw, 26, 6);
-        ctx.fillStyle = HUD_AMBER;
-        ctx.fillText(t.text, this.w / 2, y + 1);
+        label(ctx, t.text, mid, base - (shown.length - 1 - i) * 19, 13, HUD_AMBER, MONO, this.w * 0.6);
       });
       ctx.globalAlpha = 1;
     }
-    // Banner
-    if (this.banner.t > 0 && this.state === 'playing') {
-      const age = 2.4 - this.banner.t;
-      const a = Math.min(1, this.banner.t * 2);
-      const scale = age < 0.2 ? 1.6 - age * 3 : 1;
-      ctx.globalAlpha = a;
-      ctx.textAlign = 'center';
-      ctx.save();
-      ctx.translate(this.w / 2, this.h * 0.3);
-      ctx.scale(scale, scale);
-      ctx.font = `${Math.round(Math.min(60, this.w / 9))}px ${FONT}`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(this.banner.text, 3, 3);
-      ctx.fillStyle = this.banner.color;
-      ctx.fillText(this.banner.text, 0, 0);
-      if (this.banner.sub) {
-        ctx.font = `16px ${FONT}`;
-        ctx.fillStyle = this.banner.subColor;
-        ctx.fillText(this.banner.sub, 0, 40);
-      }
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-    // Combo shout
-    if (this.shout.t > 0 && this.state === 'playing') {
-      const age = 1.6 - this.shout.t;
-      const scale = age < 0.15 ? 2 - age * 6.6 : 1 + (age - 0.15) * 0.08;
-      ctx.globalAlpha = Math.min(1, this.shout.t * 2);
-      ctx.save();
-      ctx.translate(this.w / 2, this.h * 0.62);
-      ctx.rotate(-0.06);
-      ctx.scale(scale, scale);
-      ctx.textAlign = 'center';
-      ctx.font = `${Math.round(Math.min(44, this.w / 12))}px ${FONT}`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(this.shout.text, 3, 3);
-      ctx.fillStyle = this.shout.color;
-      ctx.fillText(this.shout.text, 0, 0);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-    ctx.textBaseline = 'alphabetic';
   }
 }
