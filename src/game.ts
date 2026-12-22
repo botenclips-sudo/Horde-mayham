@@ -6732,11 +6732,12 @@ export class Game {
 
   private explodeFx(x: number, y: number, radius: number, toxic: boolean) {
     const film = boomReady(toxic);
-    if (!film) this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
+    // Every blast has its own shockwave already; the heavy ring is for one at a time.
+    if (!film && this.booms.length < 2) this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
     this.addLight(x, y, radius * 2.6, 0.45, toxic ? '#9aff3a' : '#ff9a3a');
     // The fire goes on lighting up the ground around it, wider and redder.
     if (film) this.addLight(x, y, radius * 3.8, 0.7, toxic ? '#5ac81e' : '#ff6a20');
-    const n = Math.round(radius / 5);
+    const n = Math.round(radius / 5 / (1 + this.booms.length * 0.35));
     for (let i = 0; i < (film ? n / 3 : n); i++) {
       const a = rand(0, Math.PI * 2);
       const s = rand(60, radius * 3.2);
@@ -8465,31 +8466,35 @@ export class Game {
         this.bolts.push({ x1: x + Math.cos(a) * w.r, y1: y + Math.sin(a) * w.r, x2: x + Math.cos(b) * w.r, y2: y + Math.sin(b) * w.r, life: 0.05, color: '#b8ecff' });
       } else if (w.how === 'void') glowDot(x, y, w.r * 2 * (1 - t), '#b060ff', 0.7);
     }
+    // In a chain the newest blast stays bright and the rest dim, and anything burning over you is thinned out,
+    // so you never lose yourself or what is next to you.
     const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
     this.booms.forEach((b, i) => {
       const t = 1 - b.life / b.max;
+      const over = this.overYou(b.x, b.y, b.r);
+      const dim = Math.max(0.25, 0.72 ** (this.booms.length - 1 - i)) * over;
       const film = b.max === BOOM_LIFE;
       if (film) {
         // Solid, not added on top: a chain of blasts stays fire instead of turning white.
         this.unturn();
         ctx.globalCompositeOperation = 'source-over';
-        drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies);
+        drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies, over);
         ctx.globalCompositeOperation = 'lighter';
         const q = (b.max - b.life) / 0.14;
-        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i]);
+        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i] * over);
       } else {
         const e = 1 - (1 - t) ** 3;
         const R = b.r * (0.4 + 0.6 * e);
         const [hot, mid, edge] = b.toxic ? ['#f0ffc0', '#9aff3a', '#3a8a10'] : ['#fff6d8', '#ffb347', '#ff4a1a'];
-        glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t));
-        glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5);
-        glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2);
+        glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t) * dim);
+        glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5 * dim);
+        glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2 * dim);
       }
       const reach = film ? 0.2 : 0.4;
       if (t < reach) {
         // Shockwave: a thin bright ring that outruns the fireball.
         const q = t / reach;
-        ctx.globalAlpha = (1 - q) * (film ? 0.5 : 0.75);
+        ctx.globalAlpha = (1 - q) * (film ? 0.5 : 0.75) * dim;
         ctx.strokeStyle = b.toxic ? '#e0ffb0' : '#fff2d0';
         ctx.lineWidth = 1 + 4 * (1 - q);
         ctx.beginPath();
@@ -8498,6 +8503,11 @@ export class Game {
       }
     });
     ctx.globalAlpha = 1;
+  }
+
+  /** How strongly to draw an effect of this size: less when it covers you. */
+  private overYou(x: number, y: number, r: number) {
+    return 0.45 + 0.55 * clamp(Math.hypot(this.p.x - x, this.p.y - y) / (r + 40), 0, 1);
   }
 
   /** Rockets, blades and spears in flight. They are solid, so they go down before the light is added on top. */

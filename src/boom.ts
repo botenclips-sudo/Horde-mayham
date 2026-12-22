@@ -24,8 +24,8 @@ const imgs = boomSheets.map((url, i) => picture(url, RUN, () => (ready[i] = true
 
 export const boomReady = (poison: boolean) => ready[+poison];
 
-/** One moment of a blast with radius `r`: `t` runs from 0 to 1, `turn` and `flip` make it its own. */
-export function drawBoom(c: CanvasRenderingContext2D, x: number, y: number, r: number, t: number, poison: boolean, turn: number, flip: boolean, lite: boolean) {
+/** One moment of a blast with radius `r`: `t` runs from 0 to 1, `turn` and `flip` make it its own, `fade` thins it. */
+export function drawBoom(c: CanvasRenderingContext2D, x: number, y: number, r: number, t: number, poison: boolean, turn: number, flip: boolean, lite: boolean, fade = 1) {
   const img = imgs[+poison];
   const px = img.naturalWidth / COLS;
   const h = r * HALF;
@@ -34,7 +34,7 @@ export function drawBoom(c: CanvasRenderingContext2D, x: number, y: number, r: n
   const k = f - i;
   const put = (n: number, a: number) => {
     if (a <= 0.01 || n >= FRAMES) return;
-    c.globalAlpha = a;
+    c.globalAlpha = a * fade;
     c.drawImage(img, (n % COLS) * px + 0.5, Math.floor(n / COLS) * px + 0.5, px - 1, px - 1, -h, -h, h * 2, h * 2);
   };
   c.save();
