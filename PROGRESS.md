@@ -18,7 +18,7 @@ measure, judge harshly, revert what isn't clearly better. Stop at 8+ everywhere 
 
 ## Scores
 
-Re-scored after cycle 12 from a fresh-save replay (40 average runs, 18 novice runs, one filmed run). Anything only a person can
+Re-scored after cycle 20 from a fresh-save replay (40 average runs, 24 novice runs, 5 filmed runs). Anything only a person can
 judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 
 | Area | Start | Now | Evidence for the new score, and what holds it back |
@@ -29,9 +29,9 @@ judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 | Visuals | 6 | 6 | Not touched here: the visual thread owns it |
 | Sound | 6 | 6 | Only a poison hiss added. Nobody has judged it by ear |
 | Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. The HUD itself was cleaned up by PR #39, not here |
-| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 still kills 23% of the runs that reach it (30% before cycle 14) |
-| Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde. No proof over weeks of play |
-| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder, and today's run is on the title screen. No player data, no weekly event, leaderboard broken until the SQL is re-run |
+| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 still kills 23% of the runs that reach it (30% before cycle 14). Your own launcher no longer hurts you |
+| Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde and never used up (runs with none left: 21 of 40 to 0). No proof over weeks of play |
+| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder, today's run is on the title screen, the end screen shows the 3 closest goals, badges show progress. No player data, no weekly event, leaderboard broken until the SQL is re-run |
 | Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but 2 to 3 times more zombies. Auto now lowers the resolution when a phone lags. Needs a real phone |
 
 PR #39 (clean-screen HUD) went live during the loop and is merged into this branch. All 13 suites pass on the merge, but the 58-run
@@ -82,6 +82,14 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 ## Cycles
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
+
+### Cycle 20: fresh-save replay and re-score
+- Played: one filmed career of 5 runs (waves 5, 5, 10, 11, 15), 8 average careers x 5 runs, 8 novice careers x 3 runs. No page errors.
+- The end screens offered real near misses in the filmed runs: barrels 14 of 15, 21 of 25 zombies at once, 4 of 5 flawless waves.
+- Something affordable on 98% of average and 96% of novice end screens; a goal at least 70% done on 65% and 63%.
+- Harsh look at my own work: the tiles cut off the word that mattered ("Clear 5 waves without a s..."). They now wrap, and a test tries every mission and badge text at 640x320.
+- Seen but not mine: from wave 12 on, big blasts, rings and "MASSACRE" text pile up over the player. The visuals thread owns that.
+- **No score moved.** What is left at 6 and 7 can't be proven without real players or a real phone.
 
 ### Cycle 19: missions that don't run out (reasons to return, progression)
 - Found with the bot: 21 of 40 runs started with all three daily missions already done, usually from the third run on. The bigger horde clears them faster.

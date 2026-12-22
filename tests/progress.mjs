@@ -135,12 +135,21 @@ r = await page.evaluate(async () => {
   g.endRun();
   for (let i = 0; i < 40 && document.querySelector('#over').classList.contains('hidden'); i++) await new Promise((ok) => setTimeout(ok, 100));
   const end = [...document.querySelectorAll('#over-goals .next-goal')].map((t) => t.textContent);
+  // The longest text any mission or badge can put there still has to be readable.
+  const { MISSIONS } = await import('/src/meta.ts');
+  const name = document.querySelector('#over-goals .ng-name');
+  const cut = [...MISSIONS.map((m) => m.text), ...BADGES.filter((b) => b.goal).map((b) => b.desc)].filter((t) => {
+    name.textContent = t;
+    const tile = name.closest('.next-goal');
+    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight - 60;
+  });
   window.ui.openBase('badges');
   const list = [...document.querySelectorAll('.badge')];
-  return { end, first: list.slice(0, 4).map((b) => b.textContent.replace(/\s+/g, ' ')), earnedLast: list.slice(4).every((b) => b.classList.contains('got')), n: list.length, all: BADGES.length, wide: document.documentElement.scrollWidth <= innerWidth };
+  return { end, cut, first: list.slice(0, 4).map((b) => b.textContent.replace(/\s+/g, ' ')), earnedLast: list.slice(4).every((b) => b.classList.contains('got')), n: list.length, all: BADGES.length, wide: document.documentElement.scrollWidth <= innerWidth };
 });
 check(r.end.some((t) => /12 rollers.*11 of 12/.test(t)), `one roller short of a badge: the end screen says so (${r.end.join(' | ')})`);
 check(/11 of 12/.test(r.first[0]) && /Best: 14 of 20/.test(r.first[1]) && /1 of 4/.test(r.first[2]) && !/ of \d/.test(r.first[3]), `badges in reach come first (${r.first.join(' | ')})`);
+check(r.cut.length === 0, `every mission and badge text fits its tile on a small phone (${r.cut.join(' | ') || 'none cut off'})`);
 check(r.earnedLast && r.n === r.all && r.wide, `earned ones last, all ${r.n} listed, no sideways scroll`);
 
 // 8. Clearing all three missions deals a new set at once: brains only, no repeats, and it survives a reload.

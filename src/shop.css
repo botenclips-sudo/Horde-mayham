@@ -130,10 +130,8 @@
 }
 
 .over-goals .ng-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13px;
+  line-height: 1.15;
 }
 
 /* Let both halves shrink, or the share card pushes past the edge on small phones. */
