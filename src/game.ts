@@ -10,7 +10,7 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flameSprite, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
 import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, MONO, topShade, warningStrip } from './hud';
@@ -228,6 +228,8 @@ interface Beam {
   width: number;
   /** Sniper vapor trail: a faint line that hangs in the air instead of a hot beam. */
   soft?: boolean;
+  /** Plasma Cutter: 0 (cold) to 1 (melting through). Drawn as twisting strands around a core. */
+  plasma?: number;
 }
 
 /** Story mode: where an op stands. */
@@ -3109,6 +3111,7 @@ export class Game {
     }
     if (kind === 'flame' || kind === 'frost') {
       if (Math.random() < 0.4) this.addLight(mx, my, 150, 0.12, kind === 'flame' ? '#ff7a20' : '#7fd8ff');
+      this.nozzleFx(p, p.angle, w.def);
       this.sfx.loop(kind === 'flame' ? 'flame' : 'frost', 1);
       return;
     }
@@ -4549,13 +4552,14 @@ export class Game {
     const x2 = x + c * len;
     const y2 = y + s * len;
     const heat = hit && hit.id === this.heat.id ? this.heat.n : 0;
-    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.075, max: 0.075, color: heat > 20 ? '#fff0ff' : heat > 10 ? '#ff9aee' : '#ff5adc', width: 4 + heat * 0.12 });
+    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.075, max: 0.075, color: '#ff5adc', width: 4 + heat * 0.12, plasma: heat / 30 });
     // Molten sparks spraying off the cut, a hot spot where it bites and a flare at the emitter.
     const lite = this.liteZombies;
     for (let i = 0; i < (lite ? 1 : 2); i++) this.spark(x2, y2, a + Math.PI + rand(-1.3, 1.3), rand(150, 380), rand(0.1, 0.22), rand(1.3, 2.2), heat > 15 ? '#ffffff' : Math.random() < 0.5 ? '#ff9aee' : '#ffd0f4', 5);
     if (Math.random() < 0.5) this.addFlash(x2, y2, a + Math.PI, 'star', heat > 15 ? '#fff0ff' : '#ff5adc', 0.4 + Math.min(heat, 30) * 0.015, 0.06);
     if (Math.random() < 0.5) this.addFlash(x, y, a, 'energy', '#ff5adc', 0.5, 0.05);
-    if (hit && !lite && Math.random() < 0.15) this.spawnParticle(x2, y2, rand(-40, 40), rand(-40, 40), 0.2, rand(2, 3), '#3a0a2a', 6, true, false);
+    // Molten drops that stay on the floor, more of them the hotter the cut.
+    if (hit && Math.random() < (lite ? 0.1 : 0.2 + heat * 0.012)) this.spawnParticle(x2, y2, rand(-110, 110), rand(-110, 110), rand(0.25, 0.45), rand(2, 4), heat > 15 ? '#ff8ae8' : '#7a1a5a', 5, true, heat > 15);
     if (Math.random() < 0.3) this.addLight(x2, y2, 120, 0.08, '#ff5adc');
     if (ghost) return;
     this.sfx.play('plasma', 0.6);
@@ -6568,6 +6572,13 @@ export class Game {
     this.flashes.push({ x, y, a, life, max: life, size, style, color, variant: Math.floor(Math.random() * 3) });
   }
 
+  /** Flamethrower and freeze ray: the steady jet at the nozzle. */
+  private nozzleFx(from: { x: number; y: number }, a: number, def: WeaponDef) {
+    const fx = fxFor(def.id);
+    const d = (6 + def.length) * HERO_SCALE;
+    this.addFlash(from.x + Math.cos(a) * d, from.y + Math.sin(a) * d, a, fx.flash, fx.glow, fx.size * rand(0.8, 1.2), 0.07);
+  }
+
   /** Muzzle flash, light, smoke and brass for one shot of a gun (yours or a teammate's). */
   private muzzleFx(x: number, y: number, a: number, def: WeaponDef, rage = false, from?: { x: number; y: number }) {
     const fx = fxFor(def.id);
@@ -6580,12 +6591,15 @@ export class Game {
     }
     const heavy = fx.flash === 'blast' || fx.flash === 'long' || fx.flash === 'cone';
     this.addFlash(x, y, a + rand(-0.05, 0.05), fx.flash, glow, fx.size * rand(0.85, 1.15), heavy ? 0.11 : 0.065);
-    if (fx.flash !== 'snap') this.addLight(x, y, 130 + 80 * fx.size, 0.07, glow);
+    // Guns this fast would stack lights and smoke on top of each other: every third shot carries them.
+    const rapid = def.fireRate >= 15;
+    const third = !rapid || Math.random() < 0.34;
+    if (fx.flash !== 'snap' && third) this.addLight(x, y, 130 + 80 * fx.size, rapid ? 0.12 : 0.07, glow);
     // A few hot sparks thrown out of the barrel.
     const sparks = fx.flash === 'cone' ? 6 : fx.flash === 'energy' ? 4 : fx.flash === 'none' || fx.flash === 'snap' ? 0 : 3;
-    for (let i = 0; i < (lite ? sparks >> 1 : sparks); i++) this.spark(x, y, a + rand(-0.5, 0.5), rand(220, 520), rand(0.06, 0.14), rand(1.2, 2.2), fx.flash === 'energy' ? fx.spark : '#fff2b0', 7, 0.025);
+    for (let i = 0; i < (lite || rapid ? sparks >> 1 : sparks); i++) this.spark(x, y, a + rand(-0.5, 0.5), rand(220, 520), rand(0.06, 0.14), rand(1.2, 2.2), fx.flash === 'energy' ? fx.spark : '#fff2b0', 7, 0.025);
     // Gun smoke drifting off the muzzle.
-    if (fx.flash !== 'energy' && fx.flash !== 'none' && fx.flash !== 'snap' && (!lite || Math.random() < 0.4)) {
+    if (fx.flash !== 'energy' && fx.flash !== 'none' && fx.flash !== 'snap' && third && (!lite || Math.random() < 0.4)) {
       this.spawnParticle(x, y, Math.cos(a) * rand(30, 70) + rand(-15, 15), Math.sin(a) * rand(30, 70) + rand(-15, 15), rand(0.5, 0.8), 6, `rgba(170,170,170,${fx.flash === 'cone' || fx.flash === 'blast' ? 0.3 : 0.2})`, 3, false, false, 16 * fx.size);
     }
     if (fx.flash === 'blast') {
@@ -7254,7 +7268,7 @@ export class Game {
       }
       const x2 = mx + Math.cos(a.angle) * len;
       const y2 = my + Math.sin(a.angle) * len;
-      this.beams.push(def.beam ? { x1: mx, y1: my, x2, y2, life: 0.075, max: 0.075, color: def.color, width: 5 } : { x1: mx, y1: my, x2, y2, life: 0.35, max: 0.35, color: def.color, width: 9 });
+      this.beams.push(def.beam ? { x1: mx, y1: my, x2, y2, life: 0.075, max: 0.075, color: def.color, width: 5, plasma: 0.2 } : { x1: mx, y1: my, x2, y2, life: 0.35, max: 0.35, color: def.color, width: 9 });
       this.addLight(mx, my, def.beam ? 120 : 220, 0.08, def.color);
       this.sfx.play(def.id as SfxKind, 0.3);
       return;
@@ -7273,6 +7287,7 @@ export class Game {
     }
     if (kind === 'flame' || kind === 'frost') {
       if (Math.random() < 0.3) this.addLight(mx, my, 130, 0.12, kind === 'flame' ? '#ff7a20' : '#7fd8ff');
+      this.nozzleFx(a, a.angle, def);
       this.sfx.play(kind === 'flame' ? 'flamer' : 'freeze', 0.3);
       return;
     }
@@ -7633,6 +7648,45 @@ export class Game {
     ctx.globalAlpha = 1;
   }
 
+  /** Plasma Cutter: a white core with two strands twisting around it. Heat makes it fat, fast and white. */
+  private drawPlasma(bm: Beam, k: number, glowDot: GlowDot) {
+    const ctx = this.ctx;
+    const heat = bm.plasma!;
+    const a = Math.atan2(bm.y2 - bm.y1, bm.x2 - bm.x1);
+    const len = Math.hypot(bm.x2 - bm.x1, bm.y2 - bm.y1);
+    const outer = heat > 0.6 ? '#ff8ae8' : '#ff3acb';
+    ctx.save();
+    ctx.translate(bm.x1, bm.y1);
+    ctx.rotate(a);
+    const line = (w: number, color: string, alpha: number) => {
+      ctx.globalAlpha = alpha * k;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.stroke();
+    };
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, 0);
+    line(16 + heat * 20, outer, 0.16 + heat * 0.1);
+    line(7 + heat * 8, outer, 0.55);
+    line(2.2 + heat * 4, '#ffffff', 1);
+    const step = this.liteZombies ? 16 : 9;
+    for (const sgn of [1, -1]) {
+      ctx.beginPath();
+      for (let d = 0; d <= len; d += step) {
+        // Pinched at both ends, widest in the middle.
+        const w = Math.sin(d * 0.075 - this.clock * (38 + heat * 40)) * (5 + heat * 7) * Math.min(1, d / 30, (len - d) / 20) * sgn;
+        if (d) ctx.lineTo(d, w);
+        else ctx.moveTo(0, 0);
+      }
+      line(1.6 + heat, sgn > 0 ? '#ffd0f4' : '#a45aff', 0.95);
+    }
+    ctx.restore();
+    // Where it bites: a molten spot that swells as the target heats up.
+    glowDot(bm.x2, bm.y2, 16 + heat * 34, outer, 0.8 * k);
+    glowDot(bm.x2, bm.y2, 7 + heat * 14, '#ffffff', k);
+  }
+
   private drawGlow() {
     const ctx = this.ctx;
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
@@ -7733,9 +7787,16 @@ export class Game {
         const t = 1 - b.life / b.max;
         const r = 6 + t * 22;
         if (b.kind === 'flame') {
-          // A licking tongue of fire: hot core that cools to red smoke-edged flame.
-          glowDot(b.x, b.y, r * 1.25, t < 0.5 ? '#ff6a1a' : '#a0200a', 0.4 * (1 - t * 0.7));
-          glowDot(b.x - b.vx * 0.02, b.y - b.vy * 0.02, r * 0.75, t < 0.3 ? '#fff0b0' : t < 0.6 ? '#ffb347' : '#ff5a1f', 0.6 * (1 - t));
+          // Tongues of fire that swell, roll and cool from white to dark red.
+          const v = Math.abs(Math.floor(b.vx + b.vy)) % 3;
+          const len = 30 + t * 74;
+          ctx.globalAlpha = Math.min(1, (1 - t) * 2.2) * (t < 0.2 ? 0.5 : 0.7); // they overlap and add up
+          ctx.save();
+          ctx.translate(b.x, b.y);
+          ctx.rotate(Math.atan2(b.vy, b.vx) + Math.sin(this.clock * 21 + v * 2 + b.max * 40) * 0.22);
+          ctx.drawImage(flameSprite(t < 0.18 ? 0 : t < 0.62 ? 1 : 2, v), -len * 0.5, -len * 0.45, len * 1.2, len * 0.9);
+          ctx.restore();
+          if (!this.liteZombies) glowDot(b.x, b.y, r * 1.8, '#ff6a1a', 0.22 * (1 - t));
         } else {
           glowDot(b.x, b.y, r * 1.2, '#4ab8ff', 0.3 * (1 - t * 0.6));
           glowDot(b.x, b.y, r * 0.7, t < 0.4 ? '#ffffff' : '#bfefff', 0.5 * (1 - t * 0.7));
@@ -7922,6 +7983,10 @@ export class Game {
         ctx.globalAlpha = 0.35 * k * k;
         ctx.lineWidth = 1.2;
         ctx.stroke();
+        continue;
+      }
+      if (bm.plasma !== undefined) {
+        this.drawPlasma(bm, k, glowDot);
         continue;
       }
       ctx.globalAlpha = k;
