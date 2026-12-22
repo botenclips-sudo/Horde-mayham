@@ -273,6 +273,8 @@ interface FloatText {
   life: number;
   /** Running total of damage you took (the one number that keeps counting). */
   hurt?: number;
+  /** The running total of a poison pool you're standing in. */
+  pool?: boolean;
 }
 
 interface Pickup {
@@ -4247,6 +4249,7 @@ export class Game {
     p.hp -= dps * dt;
     this.hurtFlash = Math.max(this.hurtFlash, 0.1);
     if (Math.random() < dt * 8) this.spawnBlood(p.x, p.y, rand(0, Math.PI * 2), '#b0201a');
+    this.lastHitBy = 'parasite';
     if (p.hp <= 0) this.gameOver();
   }
 
@@ -4316,7 +4319,7 @@ export class Game {
         const td = Math.hypot(t.x - z.x, t.y - z.y);
         if (td < 300) {
           const a = Math.atan2(t.y - z.y, t.x - z.x);
-          this.hurtPlayer(10, null, t, { x: Math.cos(a) * 700, y: Math.sin(a) * 700 });
+          this.hurtPlayer(10, null, t, { x: Math.cos(a) * 700, y: Math.sin(a) * 700 }, 'slam');
         }
       }
       // The lights die when it changes.
@@ -4415,7 +4418,7 @@ export class Game {
         for (const t of this.targets()) {
           if (s.hit.includes(t) || segDist(t.x, t.y, s.x1, s.y1, s.x2, s.y2) > SPIKE_W + PLAYER_R * 0.6) continue;
           s.hit.push(t);
-          this.hurtPlayer(26 * (1 + 0.03 * this.wave), { x: s.x1, y: s.y1 }, t);
+          this.hurtPlayer(26 * (1 + 0.03 * this.wave), { x: s.x1, y: s.y1 }, t, undefined, 'spikes');
         }
       }
       if (s.t > -SPIKE_LIFE) keep.push(s);
@@ -4451,7 +4454,7 @@ export class Game {
     for (const t of this.targets()) {
       if (Z.laserHit.includes(t) || segDist(t.x, t.y, ex, ey, x2, y2) > 14 + PLAYER_R * 0.6) continue;
       Z.laserHit.push(t);
-      this.hurtPlayer(34 * (1 + 0.03 * this.wave), null, t);
+      this.hurtPlayer(34 * (1 + 0.03 * this.wave), null, t, undefined, 'laser');
     }
     // It doesn't care what else is in the way.
     for (const o of this.zombies) {
@@ -4618,7 +4621,7 @@ export class Game {
         for (const t of this.targets()) {
           if (c.hit.includes(t) || Math.abs(at(t) - c.pos) > 10 + PLAYER_R) continue;
           c.hit.push(t);
-          this.hurtPlayer(30, null, t);
+          this.hurtPlayer(30, null, t, undefined, 'laser');
         }
       }
     }
@@ -4838,7 +4841,7 @@ export class Game {
   }
 
   /** Hurts the local player, or (on the co-op host) tells a guest it got hurt. */
-  private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }) {
+  private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }, cause = 'hazard') {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
     // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
     if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
@@ -4864,7 +4867,7 @@ export class Game {
     const dmg = amount * (1 - this.armor);
     this.p.hp -= dmg;
     const z = from as Partial<Zombie> | null;
-    this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : 'hazard';
+    this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : cause;
     this.report.hitsTaken++;
     this.hitThisWave = true;
     this.hurtFlash = 0.25;
@@ -4907,6 +4910,32 @@ export class Game {
       }
     }
     if (this.p.hp <= 0) this.gameOver();
+  }
+
+  /** Seconds until the next "you're standing in poison" tick, and the damage since the last one. */
+  private poolT = 0;
+  private poolDmg = 0;
+
+  /** Standing in poison used to drain you in silence. Now it hisses, buzzes and counts up over your head. */
+  private poolHurt(dmg: number, dt: number) {
+    if (this.poolT <= 0) this.poolDmg = 0;
+    this.poolDmg += dmg;
+    const before = Math.ceil(this.poolT / 0.35);
+    this.poolT += dt;
+    if (Math.ceil(this.poolT / 0.35) === before) return;
+    this.sfx.play('sizzle');
+    this.buzz(18);
+    const text = `-${Math.max(1, Math.round(this.poolDmg))}`;
+    const tally = this.texts.find((t) => t.pool && t.life > 0);
+    if (tally) {
+      tally.text = text;
+      tally.x = this.p.x;
+      tally.y = this.p.y - 50;
+      tally.life = 0.6;
+    } else {
+      this.addText(this.p.x, this.p.y - 50, text, `rgb(${DANGER.poison})`, 16);
+      this.texts[this.texts.length - 1].pool = true;
+    }
   }
 
   /** Blast Dash / Thunder Dash: a shockwave where you dash from. */
@@ -5282,16 +5311,16 @@ export class Game {
       const hit = ts.find((t) => Math.hypot(s.x - t.x, s.y - t.y) < PLAYER_R + 8);
       if (hit) {
         if (s.web) {
-          this.hurtPlayer(4 * (1 + 0.04 * this.wave), null, hit);
+          this.hurtPlayer(4 * (1 + 0.04 * this.wave), null, hit, undefined, 'web');
           this.webPlayer(hit);
           continue;
         }
         if (s.shard) {
-          this.hurtPlayer(7 * (1 + 0.04 * this.wave), s, hit);
+          this.hurtPlayer(7 * (1 + 0.04 * this.wave), s, hit, undefined, 'shard');
           this.chillPlayer(hit, 1.2, 0.6);
           continue;
         }
-        this.hurtPlayer(10 * (1 + 0.04 * this.wave), s, hit);
+        this.hurtPlayer(10 * (1 + 0.04 * this.wave), s, hit, undefined, 'spit');
         if (!s.soul) this.puddles.push({ x: s.x, y: s.y, r: 34, life: 2.5, max: 2.5, kind: 'acid' });
         continue;
       }
@@ -5314,10 +5343,13 @@ export class Game {
       return pd.life > 0;
     });
     if (dps > 0 && this.dashT <= 0 && this.invT <= 0 && !this.down) {
-      p.hp -= dps * dt * (1 - this.armor);
-      this.hurtFlash = Math.max(this.hurtFlash, 0.08);
+      const burn = dps * dt * (1 - this.armor);
+      p.hp -= burn;
+      this.hurtFlash = Math.max(this.hurtFlash, 0.12);
+      this.lastHitBy = 'pool';
+      this.poolHurt(burn, dt);
       if (p.hp <= 0) this.gameOver();
-    }
+    } else this.poolT = 0;
     this.updateGoo(dt);
     this.updateVortexes(dt);
     this.updateNovas(dt, client);
@@ -5416,7 +5448,7 @@ export class Game {
       for (const t of ts) {
         if (n.hit.includes(t) || Math.abs(Math.hypot(t.x - n.x, t.y - n.y) - n.r) > NOVA_W + PLAYER_R * 0.5) continue;
         n.hit.push(t);
-        this.hurtPlayer(16 * (1 + 0.03 * this.wave) * (n.mini ? MINI_DMG : 1), null, t);
+        this.hurtPlayer(16 * (1 + 0.03 * this.wave) * (n.mini ? MINI_DMG : 1), null, t, undefined, 'nova');
         this.chillPlayer(t, 2.4, 0.45);
       }
       return n.r < n.max;
@@ -5438,7 +5470,7 @@ export class Game {
         this.ring({ x: m.x, y: m.y, r: 10, max: BOULDER_R, life: 0.35, color: 'rgba(200,236,255,' });
         for (const t of this.targets())
           if (Math.hypot(t.x - m.x, t.y - m.y) < BOULDER_R + PLAYER_R * 0.5) {
-            this.hurtPlayer(22 * (1 + 0.03 * this.wave), m, t);
+            this.hurtPlayer(22 * (1 + 0.03 * this.wave), m, t, undefined, 'mortar');
             this.chillPlayer(t, 1.2, 0.6);
           }
         this.wsfx('boulder', 0.7);
@@ -5449,7 +5481,7 @@ export class Game {
       }
       this.puddles.push({ x: m.x, y: m.y, r: 56, life: 4, max: 4, kind: 'sludge' });
       this.ring({ x: m.x, y: m.y, r: 10, max: MORTAR_R, life: 0.3, color: 'rgba(200,255,60,' });
-      for (const t of this.targets()) if (Math.hypot(t.x - m.x, t.y - m.y) < MORTAR_R + PLAYER_R * 0.5) this.hurtPlayer(18 * (1 + 0.03 * this.wave), m, t);
+      for (const t of this.targets()) if (Math.hypot(t.x - m.x, t.y - m.y) < MORTAR_R + PLAYER_R * 0.5) this.hurtPlayer(18 * (1 + 0.03 * this.wave), m, t, undefined, 'mortar');
       this.wsfx('splat', 0.5);
     }
     this.mortars = keep;
@@ -5504,7 +5536,7 @@ export class Game {
           if (v.hit.includes(t) || Math.hypot(t.x - v.x, t.y - v.y) > VENT_R + PLAYER_R * 0.5) continue;
           v.hit.push(t);
           const a = Math.atan2(t.y - v.y, t.x - v.x);
-          this.hurtPlayer(28 * (1 + 0.02 * this.wave), null, t, { x: Math.cos(a) * 600, y: Math.sin(a) * 600 });
+          this.hurtPlayer(28 * (1 + 0.02 * this.wave), null, t, { x: Math.cos(a) * 600, y: Math.sin(a) * 600 }, 'steam');
         }
         if (v.t <= 0) {
           v.phase = 'idle';
@@ -5570,7 +5602,7 @@ export class Game {
             if (tr.hitBoss.includes(-1 - this.allies.indexOf(a))) continue;
             tr.hitBoss.push(-1 - this.allies.indexOf(a));
           }
-          this.hurtPlayer(55, null, p, { x: tr.dir * 500, y: (p.y < tr.y ? -1 : 1) * 900 });
+          this.hurtPlayer(55, null, p, { x: tr.dir * 500, y: (p.y < tr.y ? -1 : 1) * 900 }, 'train');
         }
       }
     }
@@ -6033,7 +6065,7 @@ export class Game {
       // Your own grenades only hurt you; barrels and bursting zombies hurt the whole squad.
       for (const t of this.nadeBlast || client ? [this.p] : this.targets()) {
         const d = Math.hypot(t.x - x, t.y - y);
-        if (d < radius) this.hurtPlayer(playerDmg * (1 - d / radius / 2), { x, y }, t);
+        if (d < radius) this.hurtPlayer(playerDmg * (1 - d / radius / 2), { x, y }, t, undefined, toxic ? 'toxic' : this.nadeBlast ? 'nade' : 'blast');
       }
     }
     if (client) {

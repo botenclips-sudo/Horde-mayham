@@ -202,7 +202,7 @@
       </header>
       <div class="panel revive" data-code="MED-08 // REVIVE">
         <h2 class="red">You're going down!</h2>
-        <p class="tag">One more chance this run</p>
+        <p id="rv-by" class="tag">One more chance this run</p>
         <div class="rv-bar"><div id="rv-bar"></div></div>
         <button id="rv-ad" class="big">📺 WATCH AD TO REVIVE</button>
         <div class="row2">
@@ -218,10 +218,11 @@
       <header class="topbar">
         <button id="over-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>KIA</b> // After action report</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="to-base" class="ghost">Upgrades</button><button id="again" class="big">PLAY AGAIN</button></div>
       </header>
       <div class="panel wide over" data-code="AAR-07 // DEBRIEF">
         <h2 class="red">You got eaten</h2>
+        <p id="over-tip" class="death-tip"></p>
         <div class="over-cols">
           <div>
             <p id="over-stats" class="stats"></p>
@@ -241,8 +242,6 @@
             <div id="challenge-out" class="hidden"><input id="challenge-code" readonly onclick="this.select()" /></div>
           </div>
         </div>
-        <button id="again" class="big">PLAY AGAIN</button>
-        <button id="to-base" class="ghost">Upgrades</button>
       </div>
     </div>
 

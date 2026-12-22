@@ -1,4 +1,5 @@
-/* Field shop: upgrades, new guns and supplies side by side, NEXT WAVE in the top bar so it covers nothing. */
+/* Field shop: upgrades, new guns and supplies side by side. Here and on the game over screen the main buttons
+   sit in the top bar, so they cover nothing. */
 
 .shop-items {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -70,7 +71,8 @@
   padding-top: 12px;
 }
 
-#shop #next-wave {
+#shop #next-wave,
+#over #again {
   position: static;
   width: auto;
   height: 42px;
@@ -83,4 +85,37 @@
 
 #wait-msg:empty {
   display: none;
+}
+
+#over #to-base {
+  width: auto;
+  height: 42px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 14px;
+}
+
+#over .topbar-right {
+  gap: 8px;
+}
+
+.death-tip {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.death-tip:empty {
+  display: none;
+}
+
+/* Let both halves shrink, or the share card pushes past the edge on small phones. */
+.over-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+@media (max-width: 560px) {
+  .over-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

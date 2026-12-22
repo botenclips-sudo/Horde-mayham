@@ -1,0 +1,81 @@
+/**
+ * First-run coach. Each tip waits for the moment it helps (dash when you're being swarmed, a grenade when
+ * there's a crowd), points at the real button, and gets out of the way by itself. Never a checklist.
+ */
+export type TipId = 'fire' | 'dash' | 'nade' | 'gems';
+
+export interface CoachSight {
+  touch: boolean;
+  autoFire: boolean;
+  /** Zombies close enough to grab you. */
+  close: number;
+  /** Zombies on screen. */
+  crowd: number;
+  dashReady: boolean;
+  nades: number;
+  /** An XP gem is lying on screen. */
+  gem: boolean;
+}
+
+/** Seconds a tip stays up when nobody follows it, and how often it may come back. */
+const SHOW_T = 5;
+const GAP_T = 6;
+const MAX_SHOWS = 2;
+
+const TEXT: Record<TipId, (s: CoachSight) => string> = {
+  fire: (s) => (!s.touch ? 'WASD TO MOVE · MOUSE TO SHOOT' : s.autoFire ? 'YOUR GUN FIRES BY ITSELF: JUST MOVE' : 'DRAG ON THE OTHER SIDE TO SHOOT'),
+  dash: (s) => (s.touch ? 'SWARMED? TAP DASH' : 'SWARMED? PRESS SPACE TO DASH'),
+  nade: (s) => (s.touch ? 'BIG CROWD: TAP NADE' : 'BIG CROWD: PRESS G FOR A GRENADE'),
+  gems: () => 'BLUE GEMS FILL YOUR NEXT PERK',
+};
+
+export class Coach {
+  tip: TipId | null = null;
+  text = '';
+  /** Seconds the current tip has been up. */
+  t = 0;
+  private gap = 1;
+  private shows: Record<TipId, number> = { fire: 0, dash: 0, nade: 0, gems: 0 };
+  private done = new Set<TipId>();
+
+  /** You did the thing: that tip is learned for good. */
+  learned(id: TipId) {
+    this.done.add(id);
+    if (this.tip === id && this.t > 0.6) this.hide();
+  }
+
+  private hide() {
+    this.tip = null;
+    this.gap = GAP_T;
+  }
+
+  /** Every tip was followed, or shown as often as it is allowed to be. */
+  get finished() {
+    return (Object.keys(this.shows) as TipId[]).every((id) => this.done.has(id) || this.shows[id] >= (id === 'dash' || id === 'nade' ? MAX_SHOWS : 1)) && !this.tip;
+  }
+
+  update(dt: number, see: CoachSight) {
+    if (this.tip) {
+      this.t += dt;
+      if (this.t > SHOW_T || (this.done.has(this.tip) && this.t > 0.6)) this.hide();
+      return;
+    }
+    this.gap -= dt;
+    if (this.gap > 0) return;
+    const want = (id: TipId, now: boolean, max = 1) => now && !this.done.has(id) && this.shows[id] < max;
+    const id: TipId | null = want('fire', true)
+      ? 'fire'
+      : want('dash', see.close >= 4 && see.dashReady, MAX_SHOWS)
+        ? 'dash'
+        : want('nade', see.crowd >= 7 && see.nades > 0, MAX_SHOWS)
+          ? 'nade'
+          : want('gems', see.gem)
+            ? 'gems'
+            : null;
+    if (!id) return;
+    this.tip = id;
+    this.text = TEXT[id](see);
+    this.t = 0;
+    this.shows[id]++;
+  }
+}

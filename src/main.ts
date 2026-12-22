@@ -3,6 +3,7 @@ import './style.css';
 import './tactical.css';
 import './shop.css';
 import { Sfx } from './audio';
+import { deathCause } from './deaths';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
@@ -394,6 +395,10 @@ function showGameOver(s: RunSummary) {
     h.textContent = 'Extracted!';
     h.className = 'green';
   }
+  // Say what did it and how to beat it: a death you understand is one you want to put right.
+  const cause = s.report.extracted ? null : deathCause(game.lastHitBy);
+  if (cause) (document.querySelector('#over h2') as HTMLElement).textContent = `Killed by ${cause.by}`;
+  $('over-tip').textContent = cause ? cause.tip : '';
   const scene = game.snapshot();
   clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
   const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge);
@@ -484,11 +489,13 @@ function startOp(i: number) {
 }
 
 /** Switches the game over screen between a normal run and a story op. */
-function overMode(r: { won: boolean; next: boolean } | null) {
+function overMode(r: { won: boolean; next: boolean; died: boolean } | null) {
   const h = document.querySelector('#over h2') as HTMLElement;
   h.textContent = r ? (r.won ? 'Mission complete' : 'Mission failed') : 'You got eaten';
   h.className = r?.won ? 'green' : 'red';
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
+  // A lost op can also be a broken generator; only talk about your death if you died.
+  $('over-tip').textContent = r?.died ? (deathCause(game.lastHitBy)?.tip ?? '') : '';
   if (!r) opAfter = null;
 }
 
@@ -528,7 +535,7 @@ function showOpOver(r: OpResult) {
   $('lb-box').classList.add('hidden');
   $('challenge-btn').classList.add('hidden');
   const hasNext = i + 1 < OPS.length && meta.opUnlocked(i + 1);
-  overMode({ won: r.won, next: hasNext });
+  overMode({ won: r.won, next: hasNext, died: !r.won && r.hpFrac <= 0 });
   opAfter = { retry: i, next: r.won && hasNext ? i + 1 : i };
   showing = null;
   renderClips();
@@ -819,6 +826,8 @@ let rvTimer = 0;
 function offerRevive() {
   rvLeft = REVIVE_SECONDS;
   $('rv-msg').textContent = ads.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
+  const cause = deathCause(game.lastHitBy);
+  $('rv-by').textContent = cause ? `${cause.by[0].toUpperCase()}${cause.by.slice(1)} got you. One more chance this run` : 'One more chance this run';
   renderRevive();
   show('revive');
   clearInterval(rvTimer);
