@@ -3,13 +3,13 @@
 
 /** Zombies in a normal wave (boss and mini-boss waves bring a share of this). */
 export function waveSize(wave: number) {
-  if (wave <= 3) return [0, 28, 40, 52][wave];
-  return Math.round(Math.min(420, 26 + 10 * wave + 5 * Math.max(0, wave - 6)));
+  if (wave <= 3) return [0, 28, 42, 56][wave];
+  return Math.round(Math.min(520, 26 + 11 * wave + 7 * Math.max(0, wave - 6)));
 }
 
 /** How many should be alive at once. Spawning tops the crowd up to this, so there's always someone coming. */
 export function crowdSize(wave: number) {
-  return Math.min(92, 15 + 4 * wave);
+  return Math.min(95, 15 + 4 * wave + 2 * Math.max(0, wave - 5));
 }
 
 /** The crowd swells and thins every nine seconds or so: a surge, a moment to breathe, another surge. */
@@ -26,20 +26,20 @@ export const hpScale = (wave: number) => 1 + 0.16 * (wave - 1) + 0.006 * (wave -
 export const fodderHp = (wave: number) => 1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2;
 
 /** Share of the old special-zombie odds: with far more bodies per wave, the same number of specials stand out in a crowd of fodder. */
-export const SPECIAL_SHARE = 0.55;
+export const SPECIAL_SHARE = 0.48;
 
 /** Bigger crowds pay less per head, so a wave still earns about what it should. */
-export const KILL_CASH = 0.5;
+export const KILL_CASH = 0.45;
 /** Account XP per kill. */
-export const KILL_XP = 0.55;
+export const KILL_XP = 0.5;
 /** Kills per brain dropped. */
-export const KILLS_PER_BRAIN = 20;
+export const KILLS_PER_BRAIN = 22;
 /** XP for the next run level: the first comes in seconds, then a bit more than one a wave. */
-export const xpForLevel = (level: number) => (level === 0 ? 12 : 28 + 10 * level);
+export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level);
 
 /** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
-export const HEALTH_DROP = 0.013;
-export const POWER_DROP = 0.014;
+export const HEALTH_DROP = 0.012;
+export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
 
@@ -47,4 +47,4 @@ export const LIFESTEAL_BANK = 6;
 export const PERK_SLOTS = 8;
 
 /** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
-export const bossAdds = (wave: number) => Math.min(26, 7 + 0.6 * wave);
+export const bossAdds = (wave: number) => Math.min(30, 7 + 0.65 * wave);

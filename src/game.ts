@@ -3153,8 +3153,8 @@ export class Game {
       const dx = Math.cos(a);
       const dy = Math.sin(a);
       const z = this.zoom || 1;
-      const edge = Math.min((this.w / 2 / z + 90) / Math.max(0.01, Math.abs(dx)), (this.h / 2 / z + 90) / Math.max(0.01, Math.abs(dy)));
-      const d = edge + rand(20, 130);
+      const edge = Math.min((this.w / 2 / z + 45) / Math.max(0.01, Math.abs(dx)), (this.h / 2 / z + 45) / Math.max(0.01, Math.abs(dy)));
+      const d = edge + rand(0, 80);
       const x = t.x + dx * d;
       const y = t.y + dy * d;
       if (x < m || y < m || x > WORLD_W - m || y > WORLD_H - m || this.onScreen(x, y, 34) || this.pointInWall(x, y)) continue;
@@ -3180,7 +3180,7 @@ export class Game {
     const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.wave) * surge(this.runTime)) - alive);
     if (n <= 0) return;
     const at = this.spawnPoint();
-    for (let i = 0; i < n; i++) this.spawnZombie(this.wave > 5 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
+    for (let i = 0; i < n; i++) this.spawnZombie(this.wave > 10 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
     this.addsLeft -= n;
   }
 
