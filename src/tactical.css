@@ -1480,14 +1480,6 @@ a.util {
 .next-goal.ready .ng-bar b {
   background: #5dff7a;
 }
-.next-line {
-  margin: 6px 0;
-  font-size: 14px;
-}
-.next-line .dim {
-  opacity: 0.7;
-  font-size: 12px;
-}
 /* Title tiles kept back until level 3 (the tiles' own display rules would otherwise win over .hidden). */
 #menu .adv.hidden {
   display: none;

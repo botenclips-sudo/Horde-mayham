@@ -421,6 +421,9 @@ function botScript({ seed, skill }) {
             build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             missions: m.data.missions.filter((x) => x.done).length,
+            missionSet: m.missionSet ?? 1,
+            // How close the nearest thing on the end screen is (1 = can be bought right now).
+            close: m.closeGoals?.(g.wave, m.data.mode).map((x) => +x.frac.toFixed(2)) ?? [],
           });
           B.capped = false;
         };
@@ -487,6 +490,10 @@ const flat = all.flat();
     for (const [k, v] of Object.entries(r.why)) sum[k] = (sum[k] ?? 0) + v;
   }
   console.log('\nnobody on screen:', Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round((v / played) * 100)}%`).join(', '));
+}
+{
+  const near = flat.filter((r) => r.close?.length);
+  if (near.length) console.log('end screen: something affordable', `${Math.round((near.filter((r) => r.close[0] >= 1).length / near.length) * 100)}%,`, 'a goal at least 70% done', `${Math.round((near.filter((r) => r.close.some((f) => f >= 0.7 && f < 1)).length / near.length) * 100)}%`);
 }
 console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));

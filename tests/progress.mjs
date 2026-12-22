@@ -90,6 +90,114 @@ check(/wave 9 · new run in \d+h/.test(r.sub), `once played it says when the nex
 await page.tap('#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 
+// 6. The end screen leads with what is almost yours, on the first screenful, and a tile puts the run away before opening HQ.
+for (const [w, h] of [[740, 360], [640, 320]]) {
+  await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+  await page.setViewportSize({ width: w, height: h });
+  r = await page.evaluate(async () => {
+    const { meta, today } = await import('/src/meta.ts');
+    const g = window.game;
+    Object.assign(meta.data, { mode: 'endless', level: 5, xp: 100, brains: 0, best: 14, unlocked: ['pistol'], totals: { runs: 6, kills: 0, bosses: 0 }, missionDay: today() });
+    meta.data.bests.endless = 14;
+    meta.data.missions = [{ id: 'kill500', progress: 400, done: false }, { id: 'tanks', progress: 0, done: false }, { id: 'dogs', progress: 60, done: true }];
+    window.ui.openModes();
+    document.querySelector('#start').click();
+    g.drop.phase = 'off';
+    g.wave = 13;
+    g.report.kills = g.kills = 540;
+    g.reviveUsed = true;
+    g.endRun();
+    for (let i = 0; i < 40 && document.querySelector('#over').classList.contains('hidden'); i++) await new Promise((ok) => setTimeout(ok, 100));
+    const tiles = [...document.querySelectorAll('#over-goals .next-goal')];
+    return { over: !document.querySelector('#over').classList.contains('hidden'), n: tiles.length, text: tiles.map((t) => t.textContent), fits: tiles.every((t) => t.getBoundingClientRect().bottom <= innerHeight), wide: document.documentElement.scrollWidth <= innerWidth };
+  });
+  check(r.over && r.n >= 2 && r.n <= 3 && r.fits && r.wide, `${w}x${h}: ${r.n} close goals fit without scrolling`);
+  check(r.text.some((t) => /60 to go/.test(t)) && !r.text.some((t) => /tanks|dogs/.test(t)), `they are real progress, closest first (${r.text.join(' | ')})`);
+}
+r = await page.evaluate(() => {
+  document.querySelector('#over-goals button').click();
+  return { hq: !document.querySelector('#base').classList.contains('hidden'), state: window.game.state };
+});
+check(r.hq && r.state === 'menu', `a tile opens HQ with the run put away (${JSON.stringify(r)})`);
+
+// 7. A badge you just missed is offered on the end screen, and the badge list puts what is in reach first.
+r = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const { BADGES } = await import('/src/achievements.ts');
+  const g = window.game;
+  Object.assign(meta.data, { mode: 'endless', level: 5, xp: 0, brains: 0, best: 14, badges: BADGES.map((b) => b.id).filter((id) => !['roller', 'w20', 'mimic', 'necro'].includes(id)) });
+  window.ui.openModes();
+  document.querySelector('#start').click();
+  g.drop.phase = 'off';
+  g.wave = 8;
+  g.report.killsByKind = { roller: 11, mimic: 1 };
+  g.reviveUsed = true;
+  g.endRun();
+  for (let i = 0; i < 40 && document.querySelector('#over').classList.contains('hidden'); i++) await new Promise((ok) => setTimeout(ok, 100));
+  const end = [...document.querySelectorAll('#over-goals .next-goal')].map((t) => t.textContent);
+  // The longest text any mission or badge can put there still has to be readable.
+  const { MISSIONS } = await import('/src/meta.ts');
+  const name = document.querySelector('#over-goals .ng-name');
+  const cut = [...MISSIONS.map((m) => m.text), ...BADGES.filter((b) => b.goal).map((b) => b.desc)].filter((t) => {
+    name.textContent = t;
+    const tile = name.closest('.next-goal');
+    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight - 60;
+  });
+  window.ui.openBase('badges');
+  const list = [...document.querySelectorAll('.badge')];
+  return { end, cut, first: list.slice(0, 4).map((b) => b.textContent.replace(/\s+/g, ' ')), earnedLast: list.slice(4).every((b) => b.classList.contains('got')), n: list.length, all: BADGES.length, wide: document.documentElement.scrollWidth <= innerWidth };
+});
+check(r.end.some((t) => /12 rollers.*11 of 12/.test(t)), `one roller short of a badge: the end screen says so (${r.end.join(' | ')})`);
+check(/11 of 12/.test(r.first[0]) && /Best: 14 of 20/.test(r.first[1]) && /1 of 4/.test(r.first[2]) && !/ of \d/.test(r.first[3]), `badges in reach come first (${r.first.join(' | ')})`);
+check(r.cut.length === 0, `every mission and badge text fits its tile on a small phone (${r.cut.join(' | ') || 'none cut off'})`);
+check(r.earnedLast && r.n === r.all && r.wide, `earned ones last, all ${r.n} listed, no sideways scroll`);
+
+// 8. Clearing all three missions deals a new set at once: brains only, no repeats, and it survives a reload.
+r = await page.evaluate(async () => {
+  const { meta, today, MISSIONS } = await import('/src/meta.ts');
+  localStorage.removeItem('horde-mission-set');
+  Object.assign(meta.data, { best: 14, level: 5, missionDay: today() });
+  const report = (over) => ({ wave: 3, kills: 0, killsByKind: {}, killsByWeapon: {}, bosses: 0, elites: 0, bestCombo: 0, grenadeKills: 0, brains: 0, trainKills: 0, ventKills: 0, pinKills: 0, barrelKills: 0, laserKills: 0, turned: 0, shaken: 0, hitsTaken: 1, revives: 0, bestBurst: 0, flawlessWaves: 0, time: 60, teamRevives: 0, coop: false, ...over });
+  const clear = () => {
+    const ids = meta.data.missions.map((m) => m.id);
+    meta.data.missions.forEach((m) => (m.progress = MISSIONS.find((x) => x.id === m.id).goal));
+    const res = meta.finishRun(report({}));
+    return { ids, dia: res.missionsDone.map((m) => m.diamonds), brains: res.missionsDone.map((m) => m.reward), told: res.rewards.some((t) => /3 new ones/.test(t)) };
+  };
+  meta.data.missions = ['kill500', 'tanks', 'dogs'].map((id) => ({ id, progress: 0, done: false }));
+  const one = clear();
+  const next = meta.data.missions.map((m) => ({ ...m }));
+  const two = clear();
+  window.ui.openBase('missions');
+  return { one, two, next, set: meta.missionSet, n: meta.data.missions.length, keys: Object.keys(meta.data.missions[0]).join(), text: document.querySelector('#base').textContent };
+});
+check(r.one.told && r.one.dia.every((d) => d > 0) && r.next.length === 3 && r.next.every((m) => !m.done && m.progress === 0 && !r.one.ids.includes(m.id)), `cleared missions make way for 3 different ones (${r.one.ids} then ${r.next.map((m) => m.id)})`);
+check(r.two.dia.length === 3 && r.two.dia.every((d) => d === 0) && r.two.brains.every((b) => b > 0) && r.set === 3, `later sets pay brains, not diamonds (${JSON.stringify(r.two)})`);
+check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions tab says so, and the saved missions look the same as before');
+{
+  const before = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.map((m) => m.id).join());
+  await page.reload();
+  await page.waitForFunction(() => window.game);
+  const after = await page.evaluate(async () => {
+    const { meta } = await import('/src/meta.ts');
+    return { ids: meta.data.missions.map((m) => m.id).join(), set: meta.missionSet };
+  });
+  check(after.ids === before && after.set === 3, `the set survives a reload (${after.ids}, set ${after.set})`);
+}
+// An older save that already cleared the day gets a new set on load instead of three ticks.
+{
+  await page.evaluate(async () => {
+    const { meta } = await import('/src/meta.ts');
+    localStorage.removeItem('horde-mission-set');
+    meta.data.missions.forEach((m) => (m.done = true));
+    meta.save();
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.game);
+  const open = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.filter((m) => !m.done).length);
+  check(open === 3, `a save with everything ticked off gets ${open} new missions`);
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();

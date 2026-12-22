@@ -5435,7 +5435,8 @@ export class Game {
           continue;
         }
         this.nadeBlast = true;
-        this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, g.bomblet ? 3 : g.impact ? 8 : 18);
+        // Only a grenade you threw yourself can hurt you: auto-fire picks when launchers shoot.
+        this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, g.bomblet || g.impact ? 0 : 18);
         this.nadeBlast = false;
         if (g.cluster) {
           // Six bomblets scatter and go off a moment later.
