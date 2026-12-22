@@ -3,7 +3,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -4953,6 +4953,8 @@ export class Game {
 
   /** Seconds until the next "you're standing in poison" tick, and the damage since the last one. */
   private poolT = 0;
+  /** How long you've stood in poison; it only hurts from POOL_GRACE on, and runs down at the same speed outside. */
+  private poolGrace = 0;
   private poolDmg = 0;
 
   /** Standing in poison used to drain you in silence. Now it hisses, buzzes and counts up over your head. */
@@ -5381,7 +5383,11 @@ export class Game {
       if (pd.kind !== 'ice' && Math.hypot(pd.x - p.x, pd.y - p.y) < pd.r + PLAYER_R * 0.5) dps = Math.max(dps, pd.kind === 'acid' ? 14 : pd.kind === 'sludge' ? 11 + 0.25 * this.wave : 12);
       return pd.life > 0;
     });
-    if (dps > 0 && this.dashT <= 0 && this.invT <= 0 && !this.down) {
+    const inPool = dps > 0 && this.dashT <= 0 && this.invT <= 0 && !this.down;
+    // Brushing through a pool, or one landing under your feet, only hisses. Staying in it burns.
+    if (inPool && this.poolGrace <= 0) this.sfx.play('sizzle');
+    this.poolGrace = inPool ? Math.min(POOL_GRACE, this.poolGrace + dt) : Math.max(0, this.poolGrace - dt);
+    if (inPool && this.poolGrace >= POOL_GRACE) {
       const burn = dps * dt * (1 - this.armor);
       p.hp -= burn;
       this.hurtFlash = Math.max(this.hurtFlash, 0.12);

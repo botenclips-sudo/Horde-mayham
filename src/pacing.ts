@@ -48,3 +48,6 @@ export const PERK_SLOTS = 8;
 
 /** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
 export const bossAdds = (wave: number) => Math.min(30, 7 + 0.65 * wave);
+
+/** Seconds in a poison pool before it starts to burn: walking through one is free, standing in it is not. */
+export const POOL_GRACE = 0.4;

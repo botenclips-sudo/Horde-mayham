@@ -18,18 +18,26 @@ measure, judge harshly, revert what isn't clearly better. Stop at 8+ everywhere 
 
 ## Scores
 
-| Area | Baseline | Evidence for the baseline |
-|---|---|---|
-| First 3 minutes | 6 | One tap to play, chopper drop, first perk at 8 s. But 10 of wave 1's 16 seconds have nobody on screen and the tip box sits over the fight |
-| Core fun | 4 | It's a horde game without a horde: 1-3 zombies on screen on average in waves 1-5, 4-8 by wave 25 |
-| Controls | 6 | Auto-fire works and two buttons is right, but it shoots things you can't see: 40% of wave 1 kills and 35-43% of late kills happen off screen |
-| Visuals | 6 | Readability pass landed. Floor clutter, plain maps. Owned by the visual thread |
-| Sound | 6 | Rebuilt engine passes its loudness/clipping test. Nobody has judged it by ear |
-| Clarity | 5 | Shop opens on armor and sandbags with every gun hidden under the NEXT WAVE button; tips stay up for whole waves |
-| Difficulty | 3 | Upside down: deaths cluster in waves 5-10, then an average player almost can't die from wave 13 to 25+ (lowest health 80-90%) |
-| Progression | 6 | Clear NEXT goal, guns and training every run or two. Runs 2-4 hit the wave 30 test cap, so nothing is left to climb |
-| Reasons to return | 5 | Missions, daily, badges exist. The extraction gamble is hollow because staying is never risky |
-| Performance | 6 | About 46 ms a frame with 100 zombies in software rendering (21 ms on Low). No phone measurement |
+Re-scored after cycle 12 from a fresh-save replay (40 average runs, 18 novice runs, one filmed run). Anything only a person can
+judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
+
+| Area | Start | Now | Evidence for the new score, and what holds it back |
+|---|---|---|---|
+| First 3 minutes | 6 | 7 | Wave 1 has nobody on screen for 4 s instead of 10. Four short tips replace a box over the fight. Not watched with a new player |
+| Core fun | 4 | 7 | About 2 to 3 times the zombies on screen in waves 1 to 12. A bot can't tell if it's fun |
+| Controls | 6 | 7 | Kills off screen in wave 1: 40% to 3%. Thumb comfort untested |
+| Visuals | 6 | 6 | Not touched here: the visual thread owns it (PR #39) |
+| Sound | 6 | 6 | Only a poison hiss added. Nobody has judged it by ear |
+| Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. HUD still crowded (PR #39) |
+| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 is still a wall: 9 of 28 runs that reach it die there |
+| Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde. No proof over weeks of play |
+| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder. No player data, no weekly event, leaderboard broken until the SQL is re-run |
+| Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but there are 2 to 3 times more zombies now. Needs a real phone |
+
+### What it costs
+
+Returning players feel the change most. Average player, median wave by run: 10/31/31/31 (31 was the test cap) -> 7/10/14/12/16.
+A typical run went from 15 to 7 minutes, and brains per run from about 890 to 640. First runs are harder too (10 -> 7).
 
 ### Baseline numbers (average player, 8 fresh saves x 4 runs)
 
@@ -63,15 +71,44 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 ## Backlog
 
-1. Boss waves are the thinnest on screen (2 to 5 zombies): the boss has to fill that gap, or the crowd has to grow with it
-2. First-run deaths at waves 6 to 10: check that they read as fair, not cheap (poison and rollers lead the killers)
-3. Dead air is still 20 to 25%, most of it at the start and end of a wave
-4. Mission goals are easy now that runs have twice the kills (Kill 500 is one run)
-5. Mode cards cut their descriptions off after two lines
+1. Wave 10 boss is the biggest wall (9 of 28 runs)
+2. Reasons to return: weekly event or working leaderboard (needs the SQL re-run)
+3. End of a wave still has 6% empty time while the last few zombies walk in
+4. Boss waves are thinner than normal waves (about 4 on screen in wave 5, 7 in wave 10)
+5. Merge with PR #39: it edits drawTutorial and the HUD, which this branch replaced with src/coach.ts
 
 ## Cycles
 
-(newest first)
+(newest first; the options weighed in cycles 6 to 11 were not written down at the time)
+
+### Cycle 12: poison pools that play fair (difficulty)
+- Poison pools killed 18 of 58 bot runs. They landed under your feet and burned at once.
+- Options: less damage, a slow fade-in, pools that can't kill, no pool after a direct hit, a short grace time.
+- Picked grace: a pool hisses at once and burns only after 0.4 s in it. Crossing is nearly free, standing is not. Applies in every mode.
+- Success = poison no longer the clear top killer. Result: 18 -> 10 of 58 runs, average player's damage from poison 9% -> 3%.
+  Still the top single killer for the average bot (8 of 40), partly because the bot never sees some pools at all. Test added to test:feel.
+
+### Cycle 11: denser again (core fun)
+- Picked bigger crowds spawning closer, with weaker walkers and runners and less cash and XP per kill.
+- Two tries failed first: one killed first runs at wave 5, one made wave 10 a wall.
+- Result against the live game: average on screen 4.2 -> 9.6 in wave 8, 3.3 -> 6.7 in wave 10, 5.1 -> 12.4 in wave 12 (2.0 to 2.9 times
+  over waves 8 to 12). The commit title says "3x": that was too generous.
+
+### Cycle 10: missions and XP for the bigger horde (progression)
+- Picked bigger goals and less XP per kill: "Kill 500" was a single run. Old saves from the live build load and continue.
+
+### Cycle 9: wave ends stop dragging (first 3 minutes, core fun)
+- Picked pulling the last few in after 1.8 s of nobody in sight. Empty time inside waves 16% -> 13%.
+
+### Cycle 8: pre-painted enemies (performance) - REVERTED
+- Pre-painting did not help: slow frames went from 7 to 15 of 2,600. Reverted.
+
+### Cycle 7: a crowd around every boss (core fun)
+- Picked a steady trickle. Boss waves are no longer empty, though still thinner than normal ones.
+
+### Cycle 6: builds that differ (progression)
+- Picked 8 perk slots and better odds for evolution partners. Two builds shared 47% of their perks, now 24%.
+  Runs with an evolution: 23% after cycle 5, 45% now. The live game had 56% (18 of 32), but its runs were twice as long.
 
 ### Cycle 5: a ladder to climb, and a horde that can kill you (reasons to return 5, difficulty 3)
 - Options: danger levels, day streak, start at a later wave, weekly goal, better "so close" lines on the end screen.
