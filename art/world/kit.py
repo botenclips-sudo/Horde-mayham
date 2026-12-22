@@ -366,7 +366,15 @@ def _lights():
 
 
 def render_prop(name, layers, out, pad=10, samples=96, ppu=PPU, shadow=True):
-    """Renders each layer on its own (still shaded by the others), plus the shadow the whole prop throws."""
+    """Renders each layer on its own (still shaded by the others), plus the shadow the whole prop throws.
+
+    DRAFT=1 keeps an existing shadow picture, which halves the time while tuning colours.
+    """
+    old = os.path.join(out, name + '.json')
+    if os.environ.get('DRAFT') and shadow and os.path.exists(old) and os.path.exists(os.path.join(out, name + '_sh.png')):
+        keep = json.load(open(old))['shadow']
+    else:
+        keep = None
     os.makedirs(out, exist_ok=True)
     _reset()
     mtl = _material()
@@ -386,7 +394,7 @@ def render_prop(name, layers, out, pad=10, samples=96, ppu=PPU, shadow=True):
             o.visible_diffuse = j <= i
         sc.render.filepath = os.path.join(out, f'{name}_{i}.png')
         bpy.ops.render.render(write_still=True)
-    if shadow:
+    if shadow and not keep:
         for o in obs:
             o.visible_camera = False
             o.visible_shadow = True
@@ -402,6 +410,6 @@ def render_prop(name, layers, out, pad=10, samples=96, ppu=PPU, shadow=True):
         sc.render.filepath = os.path.join(out, f'{name}_sh.png')
         bpy.ops.render.render(write_still=True)
     tops = [float(np.percentile(l.z[l.mask], 92)) for l in layers]
-    json.dump({'w': w, 'h': h, 'tops': tops, 'bases': [l.base for l in layers], 'shadow': [sw / ppu, shh / ppu] if shadow else None},
+    json.dump({'w': w, 'h': h, 'tops': tops, 'bases': [l.base for l in layers], 'shadow': keep or ([sw / ppu, shh / ppu] if shadow else None)},
               open(os.path.join(out, f'{name}.json'), 'w'))
     print('rendered', name, pw, ph, [round(t) for t in tops], flush=True)

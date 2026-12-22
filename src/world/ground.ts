@@ -4,9 +4,12 @@
  */
 import { BORDER, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
 import { canvas, colorBlob, entry, sheet } from './assets';
+import { splat, type Splat } from './blood';
 
 /** World units covered by one 512 px ground tile. */
 const TILE = 512 / 1.5;
+/** Materials laid in a grid, and how many cells one picture is across: patches of them must line up. */
+const GRID: Record<string, number> = { concrete: 4, tiles: 20, clinic: 6, deck: 3 };
 
 export function seeded(seed: number) {
   let s = seed >>> 0;
@@ -21,6 +24,8 @@ export function seeded(seed: number) {
 
 export class Painter {
   readonly rnd: () => number;
+  /** Areas where nothing gets scattered: tracks, grates, open graves. */
+  keep: [x: number, y: number, w: number, h: number][] = [];
 
   constructor(
     readonly c: CanvasRenderingContext2D,
@@ -59,7 +64,7 @@ export class Painter {
     return this.pattern(t, scale, 0);
   }
 
-  /** Fills an area with a material, broken up by soft patches of the same material turned and scaled so the tiling never shows. */
+  /** Fills an area with a material, broken up by soft patches cut from other parts of it so the tiling never shows. */
   floor(name: string, x: number, y: number, w: number, h: number, scale = 1) {
     const { c } = this;
     c.fillStyle = this.mat(name, scale);
@@ -69,17 +74,115 @@ export class Painter {
     c.rect(x, y, w, h);
     c.clip();
     const S = 420;
-    for (let k = 0; k < 3; k++) {
+    const k = (TILE / 512) * scale;
+    const cell = GRID[name] ? (TILE * scale) / GRID[name] : 0;
+    const snap = (v: number) => (cell ? Math.round(v / cell) * cell : v);
+    for (let i = 0; i < 4; i++) {
       const [st, s] = canvas(S, S);
       const p = s.createPattern(sheet('mat-' + name), 'repeat')!;
-      p.setTransform(new DOMMatrix().rotateSelf([97, 211, 318][k]).scaleSelf((TILE / 512) * scale * [1.16, 0.93, 1.05][k]));
+      const m = new DOMMatrix();
+      if (cell) m.translateSelf(-cell * Math.floor(this.rand(1, GRID[name])), -cell * Math.floor(this.rand(1, GRID[name]))).scaleSelf(k);
+      else m.rotateSelf([97, 211, 318, 24][i]).scaleSelf(k * [1.16, 0.93, 1.05, 1.1][i]);
+      p.setTransform(m);
       s.fillStyle = p;
       s.fillRect(0, 0, S, S);
       s.globalCompositeOperation = 'destination-in';
       s.drawImage(colorBlob('0,0,0'), 0, 0, S, S);
-      for (let i = 0; i < (w * h) / 420000 + 1; i++) c.drawImage(st, x + this.rand(-S / 2, w - S / 2), y + this.rand(-S / 2, h - S / 2));
+      for (let j = 0; j < (w * h) / 500000 + 1; j++) c.drawImage(st, snap(x + this.rand(-S / 2, w - S / 2)), snap(y + this.rand(-S / 2, h - S / 2)));
     }
     c.restore();
+  }
+
+  /** Knocks tiles out of a tiled floor, down to the screed: `n` holes of up to `size` tiles. */
+  gaps(name: string, n: number, size: number, x = 0, y = 0, w = WORLD_W, h = WORLD_H) {
+    const { c } = this;
+    const cell = TILE / GRID[name];
+    for (let i = 0, tries = 0; i < n && tries < n * 9; tries++) {
+      let gx = Math.floor(this.rand(x, x + w - cell) / cell);
+      let gy = Math.floor(this.rand(y, y + h - cell) / cell);
+      if (!this.free(gx * cell + cell / 2, gy * cell + cell / 2, cell)) continue;
+      i++;
+      for (let k = 0, m = 1 + Math.floor(this.rnd() * size); k < m; k++) {
+        const px = gx * cell;
+        const py = gy * cell;
+        c.fillStyle = this.mat('concrete', 0.6, 0.4);
+        c.fillRect(px, py, cell + 0.5, cell + 0.5);
+        c.fillStyle = 'rgba(14,12,9,0.42)';
+        c.fillRect(px, py, cell + 0.5, cell + 0.5);
+        // The neighbours stand proud: shadow along the top and left edges, a glint on the other two.
+        const t = Math.min(5, cell * 0.16);
+        c.fillStyle = 'rgba(0,0,0,0.5)';
+        c.fillRect(px, py, cell, t);
+        c.fillRect(px, py, t, cell);
+        if (this.rnd() < 0.5) gx += this.rnd() < 0.5 ? 1 : -1;
+        else gy += this.rnd() < 0.5 ? 1 : -1;
+      }
+    }
+  }
+
+  /** An old stain, in world units. */
+  splat(kind: Splat, x: number, y: number, size: number, angle: number, color: string, alpha: number) {
+    this.c.save();
+    this.c.scale(2, 2);
+    splat(this.c, kind, x, y, size, angle, color, alpha);
+    this.c.restore();
+  }
+
+  /** Fills any shape with a material. */
+  area(name: string, shape: Path2D, box: [x: number, y: number, w: number, h: number], scale = 1) {
+    this.c.save();
+    this.c.clip(shape);
+    this.floor(name, ...box, scale);
+    this.c.restore();
+  }
+
+  /** A closed outline through these points, wandering by up to `amp` units so no edge is ruler straight. */
+  wobbly(pts: [number, number][], amp: number, step = 16): Path2D {
+    const out: [number, number][] = [];
+    pts.forEach(([ax, ay], i) => {
+      const [bx, by] = pts[(i + 1) % pts.length];
+      const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / step));
+      for (let k = 0; k < n; k++) out.push([ax + ((bx - ax) * k) / n + this.rand(-amp, amp), ay + ((by - ay) * k) / n + this.rand(-amp, amp)]);
+    });
+    const p = new Path2D();
+    out.forEach(([x, y], i) => {
+      const [nx, ny] = out[(i + 1) % out.length];
+      if (!i) p.moveTo((x + nx) / 2, (y + ny) / 2);
+      else p.quadraticCurveTo(x, y, (x + nx) / 2, (y + ny) / 2);
+    });
+    p.closePath();
+    return p;
+  }
+
+  /** Soft edge along an outline: a few wide, faint strokes on top of each other. */
+  rim(shape: Path2D, rgb: string, alpha: number, width: number) {
+    const { c } = this;
+    c.lineJoin = 'round';
+    for (let i = 1; i <= 4; i++) {
+      c.strokeStyle = `rgba(${rgb},${alpha / 3})`;
+      c.lineWidth = (width * i) / 4;
+      c.stroke(shape);
+    }
+  }
+
+  /** Lettering in worn paint. */
+  text(str: string, x: number, y: number, size: number, color: string, alpha = 0.7, angle = 0) {
+    const { c } = this;
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.globalAlpha = alpha;
+    c.fillStyle = this.worn(color);
+    c.font = `900 ${size}px "Arial Black", Impact, sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(str, 0, 0);
+    c.restore();
+  }
+
+  /** Repeats a strip across the whole map at height `y`. */
+  strip(name: string, y: number, len: number) {
+    for (let x = len / 2; x < WORLD_W + len / 2; x += len) this.put(name, x, y);
   }
 
   /** Big soft light and dark areas: nothing on a real floor is one even tone. */
@@ -114,8 +217,9 @@ export class Painter {
     c.restore();
   }
 
-  /** True if a circle stays clear of every wall. */
+  /** True if a circle stays clear of every wall and of the areas to keep clean. */
   free(x: number, y: number, r: number) {
+    for (const [kx, ky, kw, kh] of this.keep) if (x > kx - r && x < kx + kw + r && y > ky - r && y < ky + kh + r) return false;
     for (const w of this.map.walls) if (x > w.x - r && x < w.x + w.w + r && y > w.y - r && y < w.y + w.h + r) return false;
     return true;
   }
@@ -132,9 +236,9 @@ export class Painter {
     }
   }
 
-  /** Grime along the foot of a wall. */
-  grime(x: number, y: number, len: number, side: 'top' | 'bottom' | 'left' | 'right', alpha = 1, depth = 1) {
-    const e = entry('edge_dirt');
+  /** Grime (or snow) piled along the foot of a wall. */
+  grime(x: number, y: number, len: number, side: 'top' | 'bottom' | 'left' | 'right', alpha = 1, depth = 1, name = 'edge_dirt') {
+    const e = entry(name);
     if (!e?.f) return;
     const { c } = this;
     const [sx, sy, sw, sh, , , w, h] = e.f;
@@ -149,14 +253,14 @@ export class Painter {
     c.restore();
   }
 
-  /** Grime all around the inside of the map and at the foot of every solid thing. */
-  grimeAll(alpha = 1) {
+  /** Grime all around the inside of the map. */
+  grimeAll(alpha = 1, name = 'edge_dirt', depth = 1) {
     const W = WORLD_W - BORDER * 2;
     const H = WORLD_H - BORDER * 2;
-    this.grime(BORDER, BORDER, W, 'top', alpha);
-    this.grime(WORLD_W - BORDER, WORLD_H - BORDER, W, 'bottom', alpha);
-    this.grime(BORDER, WORLD_H - BORDER, H, 'left', alpha);
-    this.grime(WORLD_W - BORDER, BORDER, H, 'right', alpha);
+    this.grime(BORDER, BORDER, W, 'top', alpha, depth, name);
+    this.grime(WORLD_W - BORDER, WORLD_H - BORDER, W, 'bottom', alpha, depth, name);
+    this.grime(BORDER, WORLD_H - BORDER, H, 'left', alpha, depth, name);
+    this.grime(WORLD_W - BORDER, BORDER, H, 'right', alpha, depth, name);
   }
 
   /** The dark contact shadow that sits something on the floor. */

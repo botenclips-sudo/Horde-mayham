@@ -5816,6 +5816,12 @@ export class Game {
       if (tr.phase !== 'go') continue;
       const cars = 4;
       const carLen = TRAIN_LEN / cars;
+      if (this.world.hd) {
+        this.world.drawTrain(ctx, this.view, tr.x, tr.y, TRAIN_LEN, cars);
+        const nose = tr.dir > 0 ? tr.x + TRAIN_LEN - 12 : tr.x;
+        for (const [d, r] of [[20, 90], [130, 190], [290, 230]]) this.addLight(nose + tr.dir * d, tr.y, r, 0.05, '#ffe9b0');
+        continue;
+      }
       for (let i = 0; i < cars; i++) {
         const x = tr.x + i * carLen;
         ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -7604,7 +7610,10 @@ export class Game {
       ctx.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
     }
     ctx.globalAlpha = 1;
-    if (hd) this.world.drawTall(ctx, v, this.clock);
+    if (hd) {
+      this.world.drawTall(ctx, v, this.clock);
+      this.world.drawSteam(ctx, v, this.vents, this.clock);
+    }
     else {
       this.drawWalls();
       this.drawLampPosts();
@@ -8770,6 +8779,7 @@ export class Game {
 
   private drawVents() {
     const ctx = this.ctx;
+    if (this.world.hd) return this.world.drawVents(ctx, this.view, this.vents, this.clock);
     for (const v of this.vents) {
       // Hazard ring and a round floor grate.
       const warn = v.phase === 'warn' && Math.floor(this.clock * 8) % 2 === 0;
@@ -8833,12 +8843,16 @@ export class Game {
         ctx.fill();
       }
       // The console itself: a little pedestal with a screen.
-      ctx.fillStyle = '#1a1e22';
-      ctx.fillRect(c.x - 16, c.y - 12, 32, 24);
-      ctx.fillStyle = ready ? '#ff3a5a' : this.power.out > 0 ? '#101214' : '#5a2a32';
-      ctx.fillRect(c.x - 12, c.y - 8, 24, 12);
-      ctx.fillStyle = '#c8a020';
-      ctx.fillRect(c.x - 16, c.y + 8, 32, 4);
+      const screen = ready ? '#ff3a5a' : this.power.out > 0 ? '#101214' : '#5a2a32';
+      if (this.world.hd) this.world.drawConsole(ctx, this.view, c.x, c.y, screen);
+      else {
+        ctx.fillStyle = '#1a1e22';
+        ctx.fillRect(c.x - 16, c.y - 12, 32, 24);
+        ctx.fillStyle = screen;
+        ctx.fillRect(c.x - 12, c.y - 8, 24, 12);
+        ctx.fillStyle = '#c8a020';
+        ctx.fillRect(c.x - 16, c.y + 8, 32, 4);
+      }
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
       ctx.font = `10px ${FONT}`;
       ctx.textAlign = 'center';
@@ -8940,7 +8954,9 @@ export class Game {
 
   private drawPuddles() {
     const ctx = this.ctx;
-    for (const g of this.goos) {
+    const goo = this.goos.map((g) => ({ x: g.x, y: g.y, r: g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), a: Math.min(1, g.life / 0.6) * 0.62 }));
+    const liquid = this.world.drawAcid(ctx, goo, this.clock, '#d6ce3c');
+    if (!liquid) for (const g of this.goos) {
       // Your own acid: a flat, unlit yellow. Enemy pools have a dark middle and a bright rim.
       const a = Math.min(1, g.life / 0.6) * 0.4;
       ctx.fillStyle = `rgba(214,206,60,${a})`;
@@ -8973,11 +8989,14 @@ export class Game {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    const burning = this.puddles.filter((q) => q.kind !== 'ice').map((q) => ({ x: q.x, y: q.y, r: q.r - 1.5, a: Math.min(1, q.life / 0.6) }));
+    const churning = this.world.drawAcid(ctx, burning, this.clock);
     for (const pd of this.puddles) {
       const a = Math.min(1, pd.life / 0.6) * 0.55;
       if (pd.kind === 'ice') {
         // A sheet of ice: pale, cracked and slippery.
         const a2 = Math.min(1, pd.life / 0.8);
+        if (this.world.drawFrost(ctx, pd.x, pd.y, pd.r, a2 * 0.85)) continue;
         ctx.fillStyle = `rgba(160,205,235,${0.45 * a2})`;
         ctx.beginPath();
         ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
@@ -8995,6 +9014,7 @@ export class Game {
         }
         continue;
       }
+      if (churning) continue;
       ctx.fillStyle = `rgba(${DANGER.poison},${a * 1.5})`;
       for (let i = 0; i < 3; i++) {
         const bx = pd.x + Math.cos(this.clock * 2 + i * 2) * pd.r * 0.5;
@@ -9384,8 +9404,8 @@ export class Game {
     const ctx = this.ctx;
     for (const b of this.barrels) {
       if (b.dead) continue;
-      if (this.world.hd && !b.big) {
-        this.world.drawBarrel(ctx, this.view, b.x, b.y, b.fuse > 0 && Math.floor(this.clock * 30) % 2 === 0);
+      if (this.world.hd) {
+        this.world.drawBarrel(ctx, this.view, b.x, b.y, b.fuse > 0 && Math.floor(this.clock * 30) % 2 === 0, b.big);
         continue;
       }
       ctx.fillStyle = 'rgba(0,0,0,0.4)';

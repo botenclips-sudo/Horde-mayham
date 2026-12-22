@@ -750,3 +750,9 @@ reg('paper_a', lambda: litter(1, 'paper'))
 reg('paper_b', lambda: litter(5, 'paper'))
 reg('carton', lambda: litter(3, 'box'))
 reg('can', lambda: litter(4, 'can'))
+
+# Pieces the game bakes into the floor: no shadow picture needed.
+FLAT = {'track', 'channel', 'vent', 'drainage', 'manhole', 'drain'}
+
+import props_maps  # noqa: E402  (needs the helpers above)
+props_maps.register(reg)

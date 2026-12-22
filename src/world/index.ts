@@ -3,25 +3,37 @@
  * `hd` stays false until the map's art has loaded (or if the map has none); the game then uses
  * its old painted map instead.
  */
-import { BORDER, isInnerGate, type MapDef, WORLD_H, WORLD_W } from '../maps';
-import { canvas, colorBlob, entry, need, sheet } from './assets';
-import { dressFor, type Dress } from './dress';
-import { carLights, carPools, drawMist, wreckSmoke } from './fx';
+import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
+import { canvas, colorBlob, entry, need, sheet, tinted } from './assets';
+import type { Dress } from './dress';
+import { carLights, carPools, chimney, drawMist, drawSteam, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
 import { bakeGround, Painter } from './ground';
-import { borderRuns, drawBorder, drawLamp, drawPiece, drawShadow, type Lamp, lampFoot, lampHead, type Piece, type View } from './scene';
+import { dressFor } from './places';
+import { borderRuns, drawBorder, drawLamp, drawMasonry, drawPiece, drawShadow, type Lamp, lampFoot, lampHead, type Piece, STREET_LAMP, topOf, type View } from './scene';
 
 /** How far past the walls the world goes on, in world units. */
 const OUT = 420;
+/** Anything higher than this hides what walks behind it. */
+const TALL = 62;
 
 export class World {
   hd = false;
   private map: MapDef | null = null;
   private dress: Dress | undefined;
   private pieces: Piece[] = [];
+  private low: Piece[] = [];
+  private tall: Piece[] = [];
+  /** Walls drawn as masonry instead of a model. */
+  private masonry: Wall[] = [];
   private runs: ReturnType<typeof borderRuns> = [];
   private outside: HTMLCanvasElement | null = null;
   private floorCv: HTMLCanvasElement | null = null;
   private floorOf = '';
+
+  private look(l: Lamp) {
+    const k = this.dress!.lamp ?? STREET_LAMP;
+    return typeof k === 'function' ? k(l) : k;
+  }
 
   /** `changed` runs when art that was still loading is in, so the game can swap the floor. */
   constructor(private changed: () => void) {}
@@ -32,13 +44,18 @@ export class World {
       this.map = map;
       this.dress = dressFor(map);
       this.pieces = [];
+      this.masonry = [];
       this.runs = borderRuns(map);
       if (this.dress) {
         const d = this.dress;
         map.walls.forEach((w, i) => {
-          const p = w.kind === 'border' ? null : d.solid(w, i);
+          if (w.kind === 'border') return;
+          const p = d.solid(w, i);
           if (p) this.pieces.push(p);
+          else this.masonry.push(w);
         });
+        this.tall = this.pieces.filter((q) => topOf(q) > TALL);
+        this.low = [...d.loose, ...this.pieces.filter((q) => topOf(q) <= TALL)];
       }
     }
     const d = this.dress;
@@ -77,15 +94,29 @@ export class World {
     }
     for (const w of map.walls) if (w.kind !== 'border') p.contact(w, 14, 0.55);
     for (const q of [...d.loose, ...this.pieces]) drawShadow(c, q);
+    for (const w of this.masonry) this.masonryShadow(c, w);
     for (const l of map.lamps) {
-      const f = lampFoot(l);
-      p.put('lamp_base', f.x, f.y);
+      const look = this.look(l);
+      const f = lampFoot(l, look);
+      if (look.stand !== 'hung') p.put('lamp_base', f.x, f.y, 0, look.stand === 'post' ? 0.6 : 1);
+    }
+  }
+
+  /** The shadow of a high wall inside the map: its outline dragged down and to the right. */
+  private masonryShadow(c: CanvasRenderingContext2D, w: Wall) {
+    c.fillStyle = 'rgba(0,0,0,0.1)';
+    for (let i = 1; i <= 9; i++) {
+      const d = i * 5;
+      c.beginPath();
+      for (const [x, y] of [[w.x, w.y + w.h], [w.x + d, w.y + w.h + d * 0.9], [w.x + w.w + d, w.y + w.h + d * 0.9], [w.x + w.w + d, w.y + d * 0.9], [w.x + w.w, w.y], [w.x + w.w, w.y + w.h]]) c.lineTo(x, y);
+      c.fill();
     }
   }
 
   /** Broken gaps the horde comes through: churned dirt, rubble on both sides, darkness beyond. */
   private paintGates(p: Painter) {
     const { c, map } = p;
+    const dirt = this.dress!.gate ?? '14,11,9';
     for (const g of map.gates) {
       if (isInnerGate(g)) continue;
       const hor = g.y < BORDER * 2 || g.y > WORLD_H - BORDER * 2;
@@ -97,7 +128,7 @@ export class World {
       c.rotate(inward);
       // y now points into the arena; the gap runs from x -50 to 50.
       c.globalAlpha = 0.8;
-      c.drawImage(colorBlob('14,11,9'), -84, -60, 168, 210);
+      c.drawImage(colorBlob(dirt), -84, -60, 168, 210);
       const dark = c.createLinearGradient(0, 0, 0, 74);
       dark.addColorStop(0, 'rgba(0,0,0,0.95)');
       dark.addColorStop(1, 'rgba(0,0,0,0)');
@@ -152,15 +183,52 @@ export class World {
 
   /** Everything the horde can stand in front of: cars, crates, barriers, clutter. */
   drawLow(c: CanvasRenderingContext2D, v: View) {
-    for (const q of this.dress!.loose) drawPiece(c, v, q);
-    for (const q of this.pieces) drawPiece(c, v, q);
+    for (const q of this.low) drawPiece(c, v, q);
   }
 
-  /** Everything that towers over the fight: the perimeter wall and the street lamps. */
+  /** Everything that towers over the fight: walls, buildings, lamps, trees, smoke. */
   drawTall(c: CanvasRenderingContext2D, v: View, t: number) {
-    drawBorder(c, v, this.runs, this.dress!.wall);
-    for (const l of this.map!.lamps) drawLamp(c, v, l);
-    for (const q of this.pieces) wreckSmoke(c, v, q, t);
+    const d = this.dress!;
+    for (const w of this.masonry) drawMasonry(c, v, w, d.wall);
+    for (const q of this.tall) drawPiece(c, v, q);
+    drawBorder(c, v, this.runs, d.wall);
+    for (const q of d.over ?? []) drawPiece(c, v, q);
+    for (const l of this.map!.lamps) drawLamp(c, v, l, this.look(l));
+    if (!v.lite) for (const q of this.pieces) chimney(c, v, q, t);
+  }
+
+  /** Steam bursting out of the refinery's floor vents. */
+  drawSteam(c: CanvasRenderingContext2D, v: View, vents: Vent[], t: number) {
+    for (const q of vents) drawSteam(c, v, q, t);
+  }
+
+  /** A vent's warning ring. The grate itself is baked into the floor. */
+  drawVents(c: CanvasRenderingContext2D, v: View, vents: Vent[], t: number) {
+    for (const q of vents) ventGlow(c, v, q, t);
+  }
+
+  /** A train of `cars` carriages with its rear end at `x`. */
+  drawTrain(c: CanvasRenderingContext2D, v: View, x: number, y: number, len: number, cars: number) {
+    const l = len / cars;
+    for (let i = 0; i < cars; i++) {
+      const q: Piece = { name: 'metro', x: x + (i + 0.5) * l - 5, y, s: (l - 6) / 264 };
+      drawShadow(c, q);
+      drawPiece(c, v, q);
+    }
+  }
+
+  /** A laser console; `screen` is the color its display glows in. */
+  drawConsole(c: CanvasRenderingContext2D, v: View, x: number, y: number, screen: string) {
+    const q: Piece = { name: 'console', x, y, s: 1.1 };
+    drawShadow(c, q);
+    drawPiece(c, v, q);
+    const k = v.lite ? 1 : 1150 / (1150 - 28);
+    const sx = v.x + (x - v.x) * k;
+    const sy = v.y + (y - 4 - v.y) * k;
+    c.fillStyle = screen;
+    c.globalAlpha = 0.85;
+    for (let i = 0; i < 4; i++) c.fillRect(sx - 13.5, sy - 5.6 + i * 3.1, 27 - ((i * 7) % 11), 1.8);
+    c.globalAlpha = 1;
   }
 
   /**
@@ -169,13 +237,18 @@ export class World {
    */
   drawLightMap(c: CanvasRenderingContext2D, v: View, t: number, lamp: (l: Lamp) => number) {
     c.globalCompositeOperation = 'source-over';
+    let power = 0;
     for (const l of this.map!.lamps) {
       const a = lamp(l);
+      power = Math.max(power, a);
       if (a <= 0 || Math.abs(l.x - v.x) > v.hw + 290 || Math.abs(l.y - v.y) > v.hh + 290) continue;
-      c.globalAlpha = 0.24 * a;
-      c.drawImage(colorBlob('255,166,80'), l.x - 285, l.y - 285, 570, 570);
+      const look = this.look(l);
+      c.globalAlpha = look.a * a;
+      c.drawImage(colorBlob(look.pool), l.x - 285, l.y - 285, 570, 570);
     }
-    for (const q of this.pieces) carPools(c, v, q, t);
+    for (const q of this.low) carPools(c, v, q, t);
+    // A power cut takes the machines down with the lamps.
+    if (power > 0) for (const q of [...this.low, ...this.tall]) sparkPools(c, v, q, t);
     const m = this.dress!.mist;
     if (m && !v.lite) drawMist(c, v, t, m.rgb, m.a);
     c.globalAlpha = 1;
@@ -183,25 +256,69 @@ export class World {
 
   /** Lamps and sparks bright enough to see in the dark, drawn additively at the end. */
   drawLights(c: CanvasRenderingContext2D, v: View, t: number, lamp: (l: Lamp) => number) {
+    let power = 0;
     for (const l of this.map!.lamps) {
       const a = lamp(l);
+      power = Math.max(power, a);
       if (a <= 0 || Math.abs(l.x - v.x) > v.hw + 90 || Math.abs(l.y - v.y) > v.hh + 90) continue;
-      const h = lampHead(l, v);
+      const look = this.look(l);
+      const h = lampHead(l, v, look);
       c.globalAlpha = 0.24 * a;
-      c.drawImage(colorBlob('255,190,110'), h.x - 78, h.y - 78, 156, 156);
+      c.drawImage(colorBlob(look.halo), h.x - 78, h.y - 78, 156, 156);
       // The bulb peeks out under the housing, never over the metal.
       c.globalAlpha = 0.8 * a;
-      c.drawImage(colorBlob('255,226,170'), h.x - 26, h.y - 4, 52, 24);
+      if (look.stand === 'hung') c.drawImage(colorBlob(look.bulb), h.x - 44, h.y + 2, 88, 18);
+      else c.drawImage(colorBlob(look.bulb), h.x - 26, h.y - 4, 52, 24);
     }
-    for (const q of this.pieces) carLights(c, v, q, t);
+    for (const q of this.low) carLights(c, v, q, t);
+    if (power > 0) for (const q of [...this.low, ...this.tall]) sparkLights(c, v, q, t);
     c.globalAlpha = 1;
   }
 
   /** A drum that can blow up. `hot` = flashing just before it does. */
-  drawBarrel(c: CanvasRenderingContext2D, v: View, x: number, y: number, hot: boolean) {
-    const q: Piece = { name: 'barrel', x, y, s: 0.92 };
+  drawBarrel(c: CanvasRenderingContext2D, v: View, x: number, y: number, hot: boolean, big: boolean) {
+    const q: Piece = big ? { name: this.dress!.drum ?? 'barrel', x, y } : { name: 'barrel', x, y, s: 0.92 };
     drawShadow(c, q);
     drawPiece(c, v, q, hot);
+  }
+
+  /**
+   * Fills burning pools with churning acid. The texture is pinned to the world and drifts, so
+   * pools that touch flow into one. Returns false while it is loading.
+   */
+  drawAcid(c: CanvasRenderingContext2D, pools: { x: number; y: number; r: number; a: number }[], t: number, tint?: string): boolean {
+    if (!pools.length || !need(['mat-acid'])) return false;
+    const m = new DOMMatrix();
+    for (const [k, vx, vy, a] of [
+      [0.62, 7, 4, 1],
+      [0.41, -9, 6, 0.5],
+    ]) {
+      const p = c.createPattern(tint ? tinted('mat-acid', [0, 0, 256, 256, 0, 0, 256, 256], tint, 0.62) : sheet('mat-acid'), 'repeat')!;
+      m.a = m.d = k;
+      m.e = (t * vx) % (256 * k);
+      m.f = (t * vy) % (256 * k);
+      p.setTransform(m);
+      c.fillStyle = p;
+      for (const q of pools) {
+        c.globalAlpha = q.a * a;
+        c.beginPath();
+        c.arc(q.x, q.y, q.r, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.globalAlpha = 1;
+    return true;
+  }
+
+  /** A patch of ice left on the floor. */
+  drawFrost(c: CanvasRenderingContext2D, x: number, y: number, r: number, a: number): boolean {
+    const e = entry('frost');
+    if (!e?.f || !need([e.s])) return false;
+    const [sx, sy, sw, sh] = e.f;
+    c.globalAlpha = a;
+    c.drawImage(sheet(e.s), sx, sy, sw, sh, x - r * 1.12, y - r * 1.12, r * 2.24, r * 2.24);
+    c.globalAlpha = 1;
+    return true;
   }
 
   /** Something to pick up, `h` units off the floor. */

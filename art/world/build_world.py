@@ -11,4 +11,4 @@ ONLY = sys.argv[2:]
 for name, f in props.ALL.items():
     if ONLY and name not in ONLY:
         continue
-    kit.render_prop(name, f(), OUT, samples=int(os.environ.get('SMP', 96)), ppu=float(os.environ.get('PPU', kit.PPU)))
+    kit.render_prop(name, f(), OUT, shadow=name not in props.FLAT, samples=int(os.environ.get('SMP', 96)), ppu=float(os.environ.get('PPU', kit.PPU)))

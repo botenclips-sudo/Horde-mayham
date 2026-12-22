@@ -38,6 +38,14 @@ export interface Piece {
   /** Taller or flatter than modeled. */
   h?: number;
   flip?: boolean;
+  /** Branches and the like: no solid sides, each layer just floats at its own height. */
+  thin?: boolean;
+}
+
+/** Height of a piece's highest layer above the floor. */
+export function topOf(p: Piece) {
+  const e = entry(p.name);
+  return e?.l ? e.l[e.l.length - 1].t * (p.h ?? 1) * (p.s ?? 1) : 0;
 }
 
 const seen = (v: View, x: number, y: number, r: number) => Math.abs(x - v.x) < v.hw + r && Math.abs(y - v.y) < v.hh + r;
@@ -68,16 +76,22 @@ export function drawPiece(c: CanvasRenderingContext2D, v: View, p: Piece, white 
   const img = sheet(e.s);
   const hs = (p.h ?? 1) * (p.s ?? 1);
   const d = Math.hypot(p.x - v.x, p.y - v.y);
+  const glass = p.name.startsWith('glass');
   for (const l of e.l) {
     const k0 = lean(l.b * hs);
     const k1 = lean(l.t * hs);
-    if (!v.lite) {
+    if (!v.lite && !p.thin) {
       const n = Math.min(9, Math.ceil(((k1 - k0) * d * v.px) / 2.4));
-      const side = n > 0 ? tinted(e.s, l.r, l.c, 0.82) : null;
+      // The pane of a glass wall is see-through: its sides only tint what is behind them.
+      const pane = glass && l.b > 0;
+      const side = n > 0 ? tinted(e.s, l.r, pane ? '#9fdcd8' : l.c, pane ? 0.6 : 0.82) : null;
+      if (pane) c.globalAlpha = 0.16;
       for (let i = 0; i < n; i++) stamp(c, v, side!, null, l.r, p, k0 + ((k1 - k0) * i) / n);
+      if (pane) c.globalAlpha = 0.92;
     }
     stamp(c, v, white ? tinted(e.s, l.r, '#ffffff', 0.85) : img, white ? null : l.r, l.r, p, v.lite ? 1 : k1);
   }
+  if (glass) c.globalAlpha = 1;
 }
 
 /** The shadow a piece throws, flat on the floor. */
@@ -103,13 +117,15 @@ export interface WallLook {
   /** Height of one course of bricks or panels, and how long each one is. */
   row: number;
   len: number;
+  /** A strip of light under the coping. */
+  strip?: string;
 }
 
 const faces = new Map<string, HTMLCanvasElement>();
 
 /** The inside face of a wall: courses of brick, darker toward the floor, lighter just under the coping. */
 function faceOf(w: WallLook): HTMLCanvasElement {
-  const key = w.face + w.mortar;
+  const key = `${w.face}${w.mortar}${w.row}${w.len}${w.strip}`;
   let f = faces.get(key);
   if (f) return f;
   const S = 1.5;
@@ -133,6 +149,10 @@ function faceOf(w: WallLook): HTMLCanvasElement {
   g.addColorStop(1, 'rgba(0,0,0,0.72)');
   c.fillStyle = g;
   c.fillRect(0, 0, 400, WALL_H);
+  if (w.strip) {
+    c.fillStyle = w.strip;
+    for (let x = 8; x < 400; x += w.len) c.fillRect(x, 12, w.len - 16, 3);
+  }
   faces.set(key, cv);
   return f;
 }
@@ -166,10 +186,55 @@ export function borderRuns(map: MapDef): Run[] {
   return out;
 }
 
-export function drawBorder(c: CanvasRenderingContext2D, v: View, runs: Run[], w: WallLook) {
+/** Zooms the canvas around the middle of the screen: how anything above the floor is placed. */
+function rise(c: CanvasRenderingContext2D, v: View, k: number) {
+  c.translate(v.x, v.y);
+  c.scale(k, k);
+  c.translate(-v.x, -v.y);
+}
+
+/** One upright face of a wall from `a` to `b`, standing on the line `at`: thin slices of masonry from floor to coping. */
+function drawFace(c: CanvasRenderingContext2D, v: View, w: WallLook, hor: boolean, at: number, a: number, b: number) {
   const face = faceOf(w);
   const fs = face.width / 400;
-  const k1 = v.lite ? 1 : lean(WALL_H);
+  const k1 = lean(WALL_H);
+  const d = Math.abs(hor ? at - v.y : at - v.x);
+  const n = Math.min(26, Math.ceil((d * (k1 - 1) * v.px) / 1.6));
+  const thick = Math.max(0.8, ((d * (k1 - 1)) / Math.max(1, n)) * 1.5);
+  for (let j = 0; j < n; j++) {
+    const t = (j + 0.5) / n;
+    const sy = Math.min(face.height - 1, Math.floor((1 - t) * face.height));
+    c.save();
+    rise(c, v, 1 + (k1 - 1) * t);
+    c.translate(hor ? 0 : at, hor ? at : 0);
+    if (!hor) c.rotate(Math.PI / 2);
+    for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
+      const p = Math.max(a, u);
+      const q = Math.min(b, u + 400);
+      c.drawImage(face, (p - u) * fs, sy, (q - p) * fs, 1, p, -thick / 2, q - p + 0.3, thick);
+    }
+    c.restore();
+  }
+}
+
+/** The coping on top of a wall, centred on the line `mid`. */
+function drawCoping(c: CanvasRenderingContext2D, v: View, w: WallLook, hor: boolean, mid: number, a: number, b: number) {
+  const e = entry(hor ? w.h : w.v);
+  if (!e?.l) return;
+  const [sx, sy, sw, sh, , , pw, ph] = e.l[0].r;
+  const img = sheet(e.s);
+  c.save();
+  rise(c, v, v.lite ? 1 : lean(WALL_H));
+  for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
+    const p = Math.max(a, u);
+    const q = Math.min(b, u + 400);
+    if (hor) c.drawImage(img, sx + ((p - u) / 400) * sw, sy, ((q - p) / 400) * sw, sh, p, mid - ph / 2, q - p + 0.4, ph);
+    else c.drawImage(img, sx, sy + ((p - u) / 400) * sh, sw, ((q - p) / 400) * sh, mid - pw / 2, p, pw, q - p + 0.4);
+  }
+  c.restore();
+}
+
+export function drawBorder(c: CanvasRenderingContext2D, v: View, runs: Run[], w: WallLook) {
   for (const r of runs) {
     // Distance from the middle of the screen to the inner edge, and whether it's near enough to see.
     const d = r.hor ? r.i - v.y : r.i - v.x;
@@ -179,49 +244,28 @@ export function drawBorder(c: CanvasRenderingContext2D, v: View, runs: Run[], w:
     const a = Math.max(r.a, c0 - half - 10);
     const b = Math.min(r.b, c0 + half + 10);
     if (b <= a) continue;
-    const at = (k: number) => {
-      c.translate(v.x, v.y);
-      c.scale(k, k);
-      c.translate(-v.x, -v.y);
-    };
-    if (!v.lite) {
-      // Inner face, one thin slice per couple of pixels of lean, floor to coping.
-      const n = Math.min(26, Math.ceil((Math.abs(d) * (k1 - 1) * v.px) / 1.6));
-      const thick = Math.max(0.8, ((Math.abs(d) * (k1 - 1)) / Math.max(1, n)) * 1.5);
-      for (let j = 0; j < n; j++) {
-        const t = (j + 0.5) / n;
-        const sy = Math.min(face.height - 1, Math.floor((1 - t) * face.height));
-        c.save();
-        at(1 + (k1 - 1) * t);
-        c.translate(r.hor ? 0 : r.i, r.hor ? r.i : 0);
-        if (!r.hor) c.rotate(Math.PI / 2);
-        for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
-          const p = Math.max(a, u);
-          const q = Math.min(b, u + 400);
-          c.drawImage(face, (p - u) * fs, sy, (q - p) * fs, 1, p, -thick / 2, q - p + 0.3, thick);
-        }
-        c.restore();
-      }
-    }
-    // The coping on top.
-    const e = entry(r.hor ? w.h : w.v);
-    if (!e?.l) continue;
-    const [sx, sy, sw, sh, , , pw, ph] = e.l[0].r;
-    const img = sheet(e.s);
-    c.save();
-    at(k1);
-    const mid = (r.o + r.i) / 2;
-    for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
-      const p = Math.max(r.a, u);
-      const q = Math.min(r.b, u + 400);
-      if (r.hor) c.drawImage(img, sx + ((p - u) / 400) * sw, sy, ((q - p) / 400) * sw, sh, p, mid - ph / 2, q - p + 0.4, ph);
-      else c.drawImage(img, sx, sy + ((p - u) / 400) * sh, sw, ((q - p) / 400) * sh, mid - pw / 2, p, pw, q - p + 0.4);
-    }
-    c.restore();
+    if (!v.lite) drawFace(c, v, w, r.hor, r.i, a, b);
+    drawCoping(c, v, w, r.hor, (r.o + r.i) / 2, Math.max(r.a, Math.floor(a / 400) * 400), Math.min(r.b, Math.ceil(b / 400) * 400));
   }
 }
 
-// ------------------------------------------------------------------ street lamps
+/** A free-standing masonry wall inside the map: the faces turned to the camera, then the coping. */
+export function drawMasonry(c: CanvasRenderingContext2D, v: View, w: Wall, look: WallLook) {
+  if (!seen(v, w.x + w.w / 2, w.y + w.h / 2, Math.max(w.w, w.h) / 2 + 20)) return;
+  const x1 = w.x + w.w;
+  const y1 = w.y + w.h;
+  if (!v.lite) {
+    if (v.y > y1) drawFace(c, v, look, true, y1, w.x, x1);
+    else if (v.y < w.y) drawFace(c, v, look, true, w.y, w.x, x1);
+    if (v.x > x1) drawFace(c, v, look, false, x1, w.y, y1);
+    else if (v.x < w.x) drawFace(c, v, look, false, w.x, w.y, y1);
+  }
+  const hor = w.w >= w.h;
+  if (hor) drawCoping(c, v, look, true, (w.y + y1) / 2, w.x, x1);
+  else drawCoping(c, v, look, false, (w.x + x1) / 2, w.y, y1);
+}
+
+// ------------------------------------------------------------------ lamps
 
 export interface Lamp {
   x: number;
@@ -229,20 +273,39 @@ export interface Lamp {
   flicker: boolean;
 }
 
-/** Lamps lean over the light they throw: foot on one side, head above the lit spot. */
-export function lampFoot(l: Lamp) {
-  return { x: l.x + (l.x < WORLD_W / 2 ? -34 : 34), y: l.y };
+export interface LampLook {
+  /** Model of the head. */
+  head: string;
+  height: number;
+  /** street = a mast leaning over the light, post = straight up under the head, hung = from a ceiling. */
+  stand: 'street' | 'post' | 'hung';
+  /** Colors: the wide pool on the ground, the halo around the head, the bulb. */
+  pool: string;
+  halo: string;
+  bulb: string;
+  /** How strong the pool is. */
+  a: number;
 }
 
-export function lampHead(l: Lamp, v: View) {
-  const k = v.lite ? 1 : lean(LAMP_H);
+export const STREET_LAMP: LampLook = { head: 'lamp_head', height: LAMP_H, stand: 'street', pool: '255,166,80', halo: '255,190,110', bulb: '255,226,170', a: 0.24 };
+
+/** Where the mast stands: street lamps lean over the light they throw. */
+export function lampFoot(l: Lamp, look: LampLook) {
+  return { x: l.x + (look.stand === 'street' ? (l.x < WORLD_W / 2 ? -34 : 34) : 0), y: l.y };
+}
+
+export function lampHead(l: Lamp, v: View, look: LampLook) {
+  const k = v.lite ? 1 : lean(look.height);
   return { x: v.x + (l.x - v.x) * k, y: v.y + (l.y - v.y) * k, k };
 }
 
-export function drawLamp(c: CanvasRenderingContext2D, v: View, l: Lamp) {
+export function drawLamp(c: CanvasRenderingContext2D, v: View, l: Lamp, look: LampLook) {
   if (!seen(v, l.x, l.y, 90)) return;
-  const f = lampFoot(l);
-  const k = v.lite ? 1 : lean(LAMP_H);
+  const f = lampFoot(l, look);
+  const k = v.lite ? 1 : lean(look.height);
+  const e = entry(look.head);
+  const head = () => e?.l && stamp(c, v, sheet(e.s), e.l[0].r, e.l[0].r, { name: look.head, x: l.x, y: l.y, flip: look.stand === 'street' && l.x > WORLD_W / 2 }, k);
+  if (look.stand === 'hung') return void head();
   const at = (x: number, y: number) => [v.x + (x - v.x) * k, v.y + (y - v.y) * k];
   const [tx, ty] = at(f.x, f.y);
   c.lineCap = 'round';
@@ -261,9 +324,7 @@ export function drawLamp(c: CanvasRenderingContext2D, v: View, l: Lamp) {
     c.lineTo(hx + o, hy + o);
     c.stroke();
   }
-  const flat = v.lite ? { ...v, lite: true } : v;
-  const e = entry('lamp_head');
-  if (e?.l) stamp(c, flat, sheet(e.s), e.l[0].r, e.l[0].r, { name: 'lamp_head', x: l.x, y: l.y, flip: l.x > WORLD_W / 2 }, k);
+  head();
 }
 
 /** The model for a wall, sized so it covers the wall's collision box. */

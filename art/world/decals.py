@@ -274,6 +274,159 @@ def blood(name, seed, size=128, drops=26, spray=0.0, gut=0.0):
     save(name, np.dstack([v, v, v]), alpha * (0.66 + 0.34 * smooth(h, 0.2, 0.7)))
 
 
+# ------------------------------------------------------------------ graveyard, outpost and lab
+def clump(name, seed, n=104, blades=150):
+    """A clump of long dead grass, seen from above: blades arching out from the root."""
+    rng = np.random.default_rng(seed)
+    ss = 3
+    im, al, hi = Image.new('RGB', (n * ss, n * ss), (40, 40, 22)), Image.new('L', (n * ss, n * ss), 0), Image.new('L', (n * ss, n * ss), 0)
+    d, da, dh = ImageDraw.Draw(im), ImageDraw.Draw(al), ImageDraw.Draw(hi)
+    tones = [hexc(c) for c in ('#242b16', '#3b4122', '#5b5832', '#7a6d42')]
+    c0 = n * ss / 2
+    for i in range(blades):
+        a = rng.uniform(0, 6.3)
+        l = rng.uniform(0.35, 1) ** 0.7 * (n / 2 - 4) * ss
+        x, y = c0 + rng.normal(0, 3.5 * ss), c0 + rng.normal(0, 3.5 * ss)
+        t = rng.random() * 2.99
+        c = (tones[int(t)] * (1 - t % 1) + tones[int(t) + 1] * (t % 1)) * rng.uniform(0.7, 1.15) * (0.55 + 0.45 * i / blades)
+        col = tuple(int(v * 255) for v in np.clip(c, 0, 1))
+        pts, b = [(x, y)], a
+        for k in range(4):
+            b += rng.normal(0.08, 0.16)
+            x, y = x + math.cos(b) * l / 4, y + math.sin(b) * l / 4
+            pts.append((x, y))
+        for k in range(4):
+            w = max(1, int((4 - k) * 0.8 * ss * 0.8))
+            d.line([pts[k], pts[k + 1]], fill=col, width=w)
+            da.line([pts[k], pts[k + 1]], fill=255, width=w)
+            dh.line([pts[k], pts[k + 1]], fill=int(90 + 150 * i / blades - k * 18), width=w)
+    f = lambda q: np.asarray(q.resize((n, n), Image.LANCZOS), np.float32) / 255
+    h = f(hi)
+    sh = blur(f(al), 3) * 0.6
+    a = f(al)
+    sha = np.roll(sh, (4, 4), (0, 1)) * (1 - a)
+    rgb = f(im) * (0.5 + 0.5 * lit(h * 6, 0.8))[..., None]
+    out = np.clip(a + sha, 0, 1)
+    save(name, rgb * (a / np.maximum(out, 1e-3))[..., None], out)
+
+
+SNOW = ('#8496a9', '#b4c1cd')
+
+
+def snowy(h, k=0.5):
+    """Colours of the snow ground for a height map, so drifts melt into it."""
+    s = lit(h, k)
+    c = hexc(SNOW[0]) + (hexc(SNOW[1]) - hexc(SNOW[0])) * smooth(s, 0.62, 1.35)[..., None]
+    return c * (0.55 + 0.45 * s[..., None]) * 0.96
+
+
+def drift(name, seed, w=300, h=150):
+    """Wind-blown snow heaped into a long soft hump with a sharp lee edge."""
+    X, Y = grid(w, h)
+    n = noise((h, w), seed, 40, 200, 1.8)
+    q = np.hypot(X / (w * 0.42), (Y + 0.10 * h * np.sin(X / w * 4 + seed)) / (h * 0.34)) + 0.16 * n
+    z = np.sqrt(np.clip(1 - q, 0, 1)) * 24 + 2.0 * noise((h, w), seed + 1, 18, 90, 1.7)
+    save(name, snowy(z), smooth(1 - q, 0.02, 0.34) * fade(X, Y, w, h, 0.12))
+
+
+def snow_edge(name, seed, w=600, h=96):
+    """Snow banked up against a wall. Top edge sits on the wall; tiles left to right."""
+    X, Y = grid(w, h)
+    y = Y + h / 2
+    a = np.zeros((h, w), np.float32)
+    rng = np.random.default_rng(seed)
+    x = np.arange(w)
+    line = sum(rng.uniform(4, 11) / k ** 0.7 * np.sin(x * 2 * math.pi * k / w + rng.uniform(0, 6.3)) for k in range(1, 9)) + h * 0.5
+    d = (line[None, :] - y) / (h * 0.42)
+    z = np.clip(d + 0.25, 0, 1.4) ** 0.7 * 9 + 2.2 * noise((h, w), seed + 1, 16, 90, 1.6)
+    a = smooth(d, -0.18, 0.34) * (1 - smooth(y, h - 6, h - 1))
+    save(name, snowy(z), a)
+
+
+def prints(name, seed, w=300, h=56, n=7):
+    """Boot prints crossing the snow."""
+    rng = np.random.default_rng(seed)
+    X, Y = grid(w, h)
+    z = np.zeros((h, w), np.float32)
+    for i in range(n):
+        cx = -w / 2 + 24 + i * (w - 48) / (n - 1)
+        cy = (9 if i % 2 else -9) + rng.normal(0, 1.4)
+        t = (0.14 if i % 2 else -0.14) + rng.normal(0, 0.08)
+        U, V = (X - cx) * math.cos(t) + (Y - cy) * math.sin(t), -(X - cx) * math.sin(t) + (Y - cy) * math.cos(t)
+        sole = np.minimum(np.hypot((U - 4) / 8.4, V / 4.6) - 1, np.hypot((U + 7.5) / 4.4, V / 3.7) - 1) * 4
+        k = smooth(-sole, -1.2, 1.2)
+        z = np.minimum(z, -k * (5 + 0.8 * np.sin(U * 2.1)))
+        z = np.maximum(z, np.where(z > -0.3, np.clip(1 - np.abs(sole - 2) / 2, 0, 1) * 1.2, z))
+    m = blur((np.abs(z) > 0.15).astype(np.float32), 1.2)
+    c = snowy(z, 0.55) * (1 + np.clip(z, -5, 0)[..., None] * 0.05)
+    save(name, c, np.clip(m * 1.2, 0, 1) * 0.92)
+
+
+def tread(name, seed, w=380, h=116):
+    """Two tyre tracks pressed into the snow. Tiles left to right."""
+    X, Y = grid(w, h)
+    n = noise((h, w), seed, 3, 20, 1.0)
+    z = np.zeros((h, w), np.float32)
+    P = w / 38
+    for cy in (-38, 38):
+        v = Y - cy
+        inn = smooth(13 - np.abs(v), -1.5, 1.5)
+        ch = np.sin((X + np.abs(v) * 0.9) * 2 * math.pi / P)
+        z += -inn * (4.2 + 1.3 * ch + 0.4 * n) + np.clip(1 - np.abs(np.abs(v) - 15.5) / 3.5, 0, 1) * 1.6
+    m = smooth(blur((np.abs(z) > 0.2).astype(np.float32), 1.6), 0.1, 0.8)
+    c = snowy(z, 0.5) * (1 + np.clip(z, -6, 0)[..., None] * 0.045)
+    save(name, c, m * 0.85)
+
+
+def frost(name, seed, n=150):
+    """A round sheet of ice with a ragged rim, cracked from the middle."""
+    rng = np.random.default_rng(seed)
+    X, Y = grid(n, n)
+    q, a = np.hypot(X, Y) / (n * 0.446), np.arctan2(Y, X)
+    f = noise((n, n), seed, 4, 40, 1.2)
+    edge = q + 0.05 * np.sin(a * 7 + seed) + 0.035 * np.sin(a * 13) + 0.03 * f
+    al = smooth(1 - edge, 0.0, 0.05)
+    c = hexc('#5f8ea8') + (hexc('#a9cbdc') - hexc('#5f8ea8')) * smooth(f + 1.4 * (q - 0.5), -1.2, 1.6)[..., None]
+    ck = np.zeros((n, n), np.float32)
+    for k in range(9):
+        t, x, y = k * 0.7 + rng.normal(0, 0.2), 0.0, 0.0
+        for i in range(9):
+            t += rng.normal(0, 0.3)
+            nx, ny = x + math.cos(t) * n * 0.055, y + math.sin(t) * n * 0.055
+            ck = np.maximum(ck, np.clip(1.1 - kit.seg(X, Y, x, y, nx, ny) / (1.5 - i * 0.12), 0, 1))
+            x, y = nx, ny
+    rim = np.clip(1 - np.abs(1 - edge - 0.035) / 0.045, 0, 1)
+    c = c + (hexc('#eef8fd') - c) * np.maximum(ck * 0.75, rim * 0.85)[..., None]
+    save(name, c, al * (0.62 + 0.3 * np.maximum(ck, rim)))
+
+
+def biohazard(name, seed, n=330):
+    """The biohazard sign in worn floor paint, drawn to its official proportions."""
+    X, Y = grid(n, n)
+    u = n / 58
+    X, Y = X / u, Y / u + 2.2
+    cres = np.full((n, n), 99.0, np.float32)
+    hole = np.full((n, n), 99.0, np.float32)
+    for k in range(3):
+        a = -math.pi / 2 + k * 2 * math.pi / 3
+        ca, sa = math.cos(a), math.sin(a)
+        out = np.hypot(X - 11 * ca, Y - 11 * sa) - 15
+        cut = np.hypot(X - 15 * ca, Y - 15 * sa) - 10.5
+        # The mouth of each crescent.
+        U, V = X * ca + Y * sa, -X * sa + Y * ca
+        gap = np.maximum(np.abs(V) - 2, 15 - U)
+        cres = np.minimum(cres, np.maximum(np.maximum(out, -cut), -gap))
+        slit = np.maximum(np.abs(V) - 0.5, -U)
+        hole = np.minimum(hole, np.maximum(slit, np.hypot(X, Y) - 6.8))
+    core = np.hypot(X, Y) - 3
+    sign = np.maximum(np.maximum(cres, -core), -hole)
+    ring = np.maximum(np.abs(np.hypot(X, Y) - 11.4) - 1.75, -(cres - 1))
+    m = smooth(-np.minimum(sign, ring) * u, -0.8, 0.8)
+    wear = 0.8 * noise((n, n), seed, 1.2, 14, 0.9) + 0.8 * noise((n, n), seed + 1, 14, 120, 1.2)
+    keep = 1 - np.clip(smooth(wear, 0.1, 1.1) * 0.9, 0, 1)
+    save(name, hexc('#c79a2c') * (1 + 0.05 * noise((n, n), seed + 2, 1, 6, 0.6))[..., None], m * keep * 0.9)
+
+
 ALL = {
     'crack_a': lambda n: crack(n, 1, 340, 240, 3), 'crack_b': lambda n: crack(n, 2, 300, 200, 2, 1.3),
     'crack_c': lambda n: crack(n, 6, 240, 240, 4, 1.7), 'crack_d': lambda n: crack(n, 9, 380, 150, 2, 1.2),
@@ -286,6 +439,9 @@ ALL = {
     'gravel_a': lambda n: scatter(n, 4, 130, 100, 110, 'gravel'),
     'tuft_a': lambda n: scatter(n, 5, 58, 58, 44, 'tuft'), 'tuft_b': lambda n: scatter(n, 6, 42, 42, 26, 'tuft'),
     'edge_dirt': lambda n: edge_dirt(n, 1),
+    'clump_a': lambda n: clump(n, 1), 'clump_b': lambda n: clump(n, 2, 78, 100),
+    'drift_a': lambda n: drift(n, 1), 'drift_b': lambda n: drift(n, 5, 200, 120), 'snow_edge': lambda n: snow_edge(n, 1),
+    'prints': lambda n: prints(n, 1), 'tread': lambda n: tread(n, 1), 'biohazard': lambda n: biohazard(n, 1), 'frost': lambda n: frost(n, 3),
     'blood_1': lambda n: blood(n, 1, 112, 16), 'blood_2': lambda n: blood(n, 2, 112, 22), 'blood_3': lambda n: blood(n, 8, 112, 12),
     'blood_4': lambda n: blood(n, 4, spray=1.0, drops=30), 'blood_5': lambda n: blood(n, 5, spray=0.9, drops=40), 'blood_6': lambda n: blood(n, 13, spray=1.0, drops=22),
     'blood_7': lambda n: blood(n, 7, 150, 34, gut=1), 'blood_8': lambda n: blood(n, 16, 150, 44, 0.3, 1),

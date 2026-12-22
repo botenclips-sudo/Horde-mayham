@@ -59,13 +59,116 @@ export function carLights(c: CanvasRenderingContext2D, v: View, p: Piece, t: num
   }
 }
 
-/** Smoke rising toward the camera from the burnt wreck. */
-export function wreckSmoke(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
-  if (p.name !== 'car_burnt' || v.lite || !near(v, p, 200)) return;
+/** A light built into a model: where it sits, its halo, the pool it throws, and how it lives. */
+interface Spark {
+  x: number;
+  y: number;
+  h: number;
+  r: number;
+  a: number;
+  rgb: string;
+  /** Strength over time; `k` differs per piece so nothing beats in step. */
+  f?: (t: number, k: number) => number;
+  pool?: number;
+  pa?: number;
+}
+
+const breathe = (t: number, k: number) => 0.8 + 0.2 * Math.sin(t * 1.6 + k);
+const flame = (t: number, k: number) => 0.74 + 0.16 * Math.sin(t * 9 + k) + 0.1 * Math.sin(t * 15.7 + k * 2);
+const alarm = (t: number, k: number) => ((t * 0.9 + k) % 1 < 0.5 ? 1 : 0.12);
+const failing = (t: number, k: number) => (Math.sin(t * 7 + k) + Math.sin(t * 17.3 + k * 3) > -0.9 ? 1 : 0.25);
+
+const SCREEN = { r: 26, a: 0.42, rgb: '90,215,245', h: 45, pool: 88, pa: 0.13, f: failing };
+const SKYLIGHT = { r: 24, a: 0.34, rgb: '255,176,86', h: 76, pool: 120, pa: 0.12, f: breathe };
+const SPARKS: Record<string, Spark[]> = {
+  tube_a: [
+    { x: 0, y: 0, h: 70, r: 38, a: 0.42, rgb: '70,255,176', f: breathe, pool: 150, pa: 0.17 },
+    { x: 0, y: 25, h: 16, r: 9, a: 0.7, rgb: '120,255,190' },
+  ],
+  tube_b: [{ x: 0, y: 25, h: 16, r: 15, a: 0.9, rgb: '255,70,44', f: alarm, pool: 70, pa: 0.14 }],
+  bench_h: [{ x: -62, y: -9, ...SCREEN }],
+  bench_v: [{ x: -9, y: 50, ...SCREEN }],
+  bench_s: [{ x: -9, y: 41, ...SCREEN }],
+  cabinet: [
+    { x: 11, y: -11, h: 54, r: 10, a: 0.9, rgb: '255,60,36', f: alarm, pool: 80, pa: 0.12 },
+    { x: 16, y: -3, h: 53, r: 15, a: 0.4, rgb: '90,255,170', f: failing },
+  ],
+  hut: [
+    { x: -58, y: 32, ...SKYLIGHT },
+    { x: 46, y: 33, ...SKYLIGHT },
+    { x: -20, y: -34, ...SKYLIGHT },
+  ],
+  crypt: [{ x: 58, y: -28, h: 60, r: 30, a: 0.3, rgb: '120,230,190', f: breathe }],
+  crypt_b: [{ x: 58, y: -28, h: 60, r: 30, a: 0.3, rgb: '120,230,190', f: breathe }],
+  candles: [{ x: 0, y: -1, h: 8, r: 22, a: 0.6, rgb: '255,176,80', f: flame, pool: 96, pa: 0.22 }],
+};
+
+/** Pools of light around lit models, for the small darkness layer. */
+export function sparkPools(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
+  const list = SPARKS[p.name];
+  if (!list || !near(v, p, 260)) return;
+  for (const q of list) if (q.pool) glow(c, q.rgb, p.x + (p.flip ? -q.x : q.x), p.y + q.y + 14, q.pool, q.pa! * (q.f?.(t, p.x) ?? 1));
+}
+
+/** The lit parts themselves, drawn additively after the darkness. */
+export function sparkLights(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
+  const list = SPARKS[p.name];
+  if (!list || !near(v, p, 140)) return;
+  for (const q of list) {
+    const s = p.s ?? 1;
+    const [x, y] = v.lite ? [p.x + (p.flip ? -q.x : q.x) * s, p.y + q.y * s] : up(v, p.x + (p.flip ? -q.x : q.x) * s, p.y + q.y * s, q.h);
+    glow(c, q.rgb, x, y, q.r, q.a * (q.f?.(t, p.x) ?? 1));
+  }
+}
+
+/** Smoke rising toward the camera: from the burnt wreck and from the huts' stove pipes. */
+export function chimney(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
+  const wreck = p.name === 'car_burnt';
+  if ((!wreck && p.name !== 'hut') || !near(v, p, 200)) return;
+  const x0 = p.x + (wreck ? 46 : p.flip ? -34 : 34);
+  const y0 = p.y - (wreck ? 0 : 20);
   for (let i = 0; i < 6; i++) {
-    const q = (t * 0.16 + i / 6) % 1;
-    const [x, y] = up(v, p.x + 46 + q * 46 + Math.sin(t * 0.7 + i * 2.1) * 7, p.y - q * 26 + Math.cos(t * 0.5 + i) * 5, 28 + q * 190);
-    glow(c, '34,34,38', x, y, 15 + q * 62, 0.34 * Math.min(1, q * 6) * (1 - q));
+    const q = (t * 0.16 + i / 6 + p.x) % 1;
+    const [x, y] = up(v, x0 + q * 46 + Math.sin(t * 0.7 + i * 2.1) * 7, y0 - q * 26 + Math.cos(t * 0.5 + i) * 5, (wreck ? 28 : 108) + q * (wreck ? 190 : 150));
+    glow(c, wreck ? '34,34,38' : '150,160,172', x, y, (wreck ? 15 : 8) + q * (wreck ? 62 : 44), (wreck ? 0.34 : 0.3) * Math.min(1, q * 6) * (1 - q));
+  }
+  c.globalAlpha = 1;
+}
+
+export interface Vent {
+  x: number;
+  y: number;
+  phase: string;
+}
+const VENT = 56;
+
+/** The ring around a vent: quiet, flashing a warning, or blazing while it blows. */
+export function ventGlow(c: CanvasRenderingContext2D, v: View, q: Vent, t: number) {
+  if (Math.abs(q.x - v.x) > v.hw + 80 || Math.abs(q.y - v.y) > v.hh + 80) return;
+  const idle = q.phase !== 'warn' && q.phase !== 'blast';
+  glow(c, '255,90,30', q.x, q.y, 46, idle ? 0.14 + 0.05 * Math.sin(t * 2 + q.x) : 0.5);
+  c.globalAlpha = 1;
+  if (idle) return;
+  const on = q.phase === 'blast' || Math.floor(t * 8) % 2 === 0;
+  c.strokeStyle = q.phase === 'blast' ? '#ff6a3a' : on ? '#ffd23f' : 'rgba(255,210,63,0.3)';
+  c.lineWidth = 6;
+  c.beginPath();
+  c.arc(q.x, q.y, VENT + 2, 0, Math.PI * 2);
+  c.stroke();
+}
+
+/** Steam: a few wisps while a vent is quiet, a roaring column when it blows. */
+export function drawSteam(c: CanvasRenderingContext2D, v: View, q: Vent, t: number) {
+  if (Math.abs(q.x - v.x) > v.hw + 160 || Math.abs(q.y - v.y) > v.hh + 160) return;
+  const blow = q.phase === 'blast';
+  if (v.lite && !blow) return;
+  const n = blow ? 11 : q.phase === 'warn' ? 6 : 3;
+  for (let i = 0; i < n; i++) {
+    const k = (t * (blow ? 1.7 : 0.32) + i / n) % 1;
+    const a = i * 2.4 + q.x;
+    const o = (blow ? 16 : 24) * (0.3 + 0.7 * ((i * 0.37) % 1));
+    const [x, y] = up(v, q.x + Math.cos(a) * o + k * 10, q.y + Math.sin(a) * o - k * 14, k * (blow ? 330 : 170));
+    glow(c, '226,234,236', x, y, (blow ? 34 : 14) + k * (blow ? 78 : 46), (blow ? 0.5 : 0.13) * Math.min(1, k * 7) * (1 - k));
   }
   c.globalAlpha = 1;
 }
