@@ -12,6 +12,7 @@
 // Coordinates while painting are in "R units": 1 = the zombie's radius, +x is
 // the way it faces, y runs across its shoulders.
 
+import { outline, rimOf, threatOf } from './readability';
 import type { ZombieDef } from './data';
 
 export interface Sprite {
@@ -2344,6 +2345,7 @@ export function bodySprite(def: ZombieDef, variant: number, tint: Tint, hurt = 0
       const L: Look = { v, r: rng(hash(def.kind) + v * 977 + 13), def, skin: def.body, dark: def.dark };
       (BODY[def.kind] ?? humanoid)(ctx, L);
     }, boss ? 0.03 : 0.055);
+    if (threatOf(def.kind)) sp.c.getContext('2d')!.drawImage(outline(sp.c, rimOf(def.kind), Math.max(1.5, sp.c.width / 60), 1), 0, 0, sp.c.width, sp.c.height);
     if (def.kind === 'wraith') return crop(sp);
     return crop(def.kind === 'dog' ? withShadow(sp, 1.6, 0.85, 0.3) : withShadow(sp, Math.min(1.25, -x0), Math.min(1.25, -y0)));
   });

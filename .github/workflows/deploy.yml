@@ -26,6 +26,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          # GameAnalytics keys: GitHub > Settings > Secrets and variables > Actions > Variables.
+          # Unset = the game ships with analytics off.
+          VITE_GA_GAME_KEY: ${{ vars.GA_GAME_KEY }}
+          VITE_GA_SECRET_KEY: ${{ vars.GA_SECRET_KEY }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

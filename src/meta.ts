@@ -91,6 +91,20 @@ export const TRAINING: TrainingDef[] = [
 
 export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * Math.pow(1.5, lv));
 
+/** The title screen's "next goal" (see Meta.nextGoal). */
+export interface NextGoal {
+  icon: string;
+  text: string;
+  sub: string;
+  /** HQ tab that gets you there, when there is one. */
+  tab?: string;
+  /** Progress, 0..1. */
+  frac: number;
+}
+
+/** Level the extra title-screen tiles appear at, so a first-time player sees only the basics. */
+export const ADVANCED_TILES_LEVEL = 3;
+
 // ------------------------------------------------------------------ guns
 
 export const GUN_UNLOCK: Record<string, number> = { pistol: 0, smg: 120, shotgun: 200, rifle: 380, flamer: 600, rocket: 850, launcher: 950, sniper: 1050, freeze: 1150, minigun: 1200, tesla: 1400, crossbow: 700, autoshotgun: 1000, ripper: 1300, acid: 900, swarm: 1350, singularity: 1500, glaive: 1100, harpoon: 1250, cluster: 1450, railgun: 1450, plasma: 1100, mindray: 1250 };
@@ -871,6 +885,35 @@ class Meta {
   }
 
   /** Story mode: an op is open once the one before it is cleared. */
+  /**
+   * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
+   * otherwise the next level that unlocks something, otherwise a new best wave.
+   */
+  nextGoal(): NextGoal {
+    const d = this.data;
+    const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);
+    const gun = lockedGuns[0];
+    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
+    const train = TRAINING.filter((t) => this.train(t.id) < t.max).sort((a, b) => trainingCost(a, this.train(a.id)) - trainingCost(b, this.train(b.id)))[0];
+    if (train && d.brains >= trainingCost(train, this.train(train.id))) return { icon: train.icon, text: `Train ${train.name}`, sub: `You have 🧠 ${d.brains} · next level costs ${trainingCost(train, this.train(train.id))}`, tab: 'training', frac: 1 };
+    // Next level that unlocks something: a perk, a loadout slot or a map.
+    const unlocks: { level: number; what: string }[] = [
+      ...LEVEL_REWARDS.map((r) => ({ level: r.level, what: r.text })),
+      ...MAPS.filter((m) => m.unlock > 1).map((m) => ({ level: m.unlock, what: `${m.name} map unlocked` })),
+    ].filter((u) => u.level > d.level);
+    unlocks.sort((a, b) => a.level - b.level);
+    const next = unlocks[0];
+    if (next) {
+      let total = 0;
+      for (let l = d.level; l < next.level; l++) total += xpToNext(l);
+      const left = total - d.xp;
+      const what = unlocks.filter((u) => u.level === next.level).map((u) => u.what.replace(' unlocked', '')).join(' + ');
+      return { icon: '⭐', text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
+    }
+    if (gun) return { icon: '🔫', text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
+    return { icon: '🏆', text: `Beat wave ${d.best + 1}`, sub: `Your best is wave ${d.best}`, frac: 0 };
+  }
+
   opUnlocked(i: number) {
     return i === 0 || (this.data.campaign[OPS[i - 1]?.id] ?? 0) > 0;
   }

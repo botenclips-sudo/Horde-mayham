@@ -14,15 +14,18 @@ import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseC
 import { BadgeDef, BADGES } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
-import { CRATE_COST } from './meta';
+import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
 import { NetMsg, Room } from './net';
+import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
 import { FORCE_MOCK_PAY } from './monetize/config';
 import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, missionDiamonds, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+initAnalytics();
 
 const canvas = $<HTMLCanvasElement>('game');
 const input = new Input(canvas);
@@ -32,6 +35,7 @@ const sfx = new Sfx();
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
   if (id === 'pause') syncSaveButton();
+  if (id) track('screen', id);
   hideBreather();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
@@ -40,13 +44,21 @@ function show(id: string | null) {
 const clips = new ClipRecorder(canvas, () => sfx.recordStream());
 
 const game = new Game(canvas, input, sfx, {
+  onWaveStart: (w) => {
+    progress('start', game.mode, game.op ? game.op.id : game.map.id, w);
+    if (w === 1) ftue('03 wave 1 start');
+  },
   onWaveCleared: () => {
+    progress('complete', game.mode, game.op ? game.op.id : game.map.id, game.wave);
+    if (game.wave === 1) ftue('05 wave 1 cleared');
+    if (game.wave === 3) ftue('06 wave 3 cleared');
+    if (game.wave === 5) ftue('07 wave 5 cleared');
     clips.pause(true);
     if (game.flowRun) afterClear();
     else showPerks();
   },
-  onGameOver: (s) => (clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
-  onOpEnd: (r) => setTimeout(() => showOpOver(r), 400),
+  onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
+  onOpEnd: (r) => (r.won && trackValue(Math.round(r.time), 'op', 'won', r.op.id), setTimeout(() => showOpOver(r), 400)),
   onPause: () => {
     clips.pause(true);
     show('pause');
@@ -58,6 +70,7 @@ const game = new Game(canvas, input, sfx, {
   },
   // Hot Drop: saving the survivor earns a perk pick right there, mid-wave.
   onRescue: () => {
+    ftue('04 survivor rescued');
     clips.pause(true);
     showPerks('Survivor rescued!', resumeWave);
   },
@@ -157,6 +170,7 @@ function continueRun() {
   pausedFrom = null;
   runBadges = [];
   game.loadRun(s);
+  trackValue(s.wave, 'run', 'continue', s.mode);
   clips.start();
   clips.pause(true);
   if (s.perkPending) showPerks();
@@ -263,6 +277,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
     card.addEventListener('click', () => {
       perkPending = false;
+      track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
       game.pickPerk(perk);
       after();
     });
@@ -275,6 +290,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
   rr.onclick = () => {
     if (game.rerolls <= 0) return;
     game.rerolls--;
+    track('perk', 'reroll');
     sfx.play('ui');
     showPerks(title, after);
   };
@@ -309,7 +325,10 @@ function showShop() {
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
     if (gun) b.firstElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
-      if (game.buy(item.id)) showShop();
+      if (game.buy(item.id)) {
+        track('shop', 'buy', item.id.replace(':', '-'));
+        showShop();
+      }
     });
     wrap.appendChild(b);
   }
@@ -413,6 +432,8 @@ function startOp(i: number) {
   game.modeLabel = 'STORY';
   runBadges = [];
   game.newRun();
+  track('run', 'start', 'campaign', op.id);
+  ftue('02 start run');
   show(null);
   game.startOp();
   clips.start();
@@ -486,6 +507,8 @@ function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
   for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span> <span class="cyan">+${mi.diamonds} 💎</span></div>`);
   const d = meta.data;
+  const g = meta.nextGoal();
+  lines.push(`<div class="next-line">${g.icon} Next: <b>${esc(g.text)}</b> <span class="dim">${esc(g.sub)}</span></div>`);
   lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
   return lines.join('');
 }
@@ -505,6 +528,17 @@ function refreshMenu() {
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
   syncContinue();
+  // One clear thing to aim for, right under PLAY.
+  const g = meta.nextGoal();
+  $('ng-icon').textContent = g.icon;
+  $('ng-text').textContent = g.text;
+  $('ng-sub').textContent = g.sub;
+  $('ng-bar').style.width = `${Math.round(g.frac * 100)}%`;
+  $('next-goal').dataset.tab = g.tab ?? '';
+  $('next-goal').classList.toggle('ready', g.frac >= 1);
+  // First-time players see only the basics; Gear, Shop, Badges, Ranks and Save show up at level 3.
+  const adv = d.level >= ADVANCED_TILES_LEVEL || d.totals.runs >= 5;
+  for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv || (el.dataset.tab === 'ranks' && !leaderboardsOn()));
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
@@ -1033,6 +1067,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
+$('next-goal').addEventListener('click', () => {
+  sfx.unlock();
+  sfx.play('ui');
+  const t = $('next-goal').dataset.tab;
+  if (t) openBase(t);
+  else $('play').click();
+});
 $('base-back').addEventListener('click', () => {
   // Inside a gun's upgrade tree, back returns to the gun grid first.
   if (tab === 'armory' && armGun) {
@@ -1333,9 +1374,24 @@ function startRun() {
   }
   runBadges = [];
   game.newRun();
+  track('run', 'start', game.mode, game.map.id);
+  ftue('02 start run');
   show(null);
   game.startWave();
   clips.start();
+}
+
+/** Analytics for a finished run: how it ended, how far, how long, and what killed them. */
+function trackRunEnd(s: RunSummary) {
+  const where = game.op ? game.op.id : game.map.id;
+  if (s.report.extracted) trackValue(s.wave, 'run', 'extracted', game.mode);
+  else {
+    progress('fail', game.mode, where, Math.max(1, s.wave), s.kills);
+    trackValue(s.wave, 'run', 'death', game.mode, game.lastHitBy || 'unknown');
+  }
+  trackValue(s.wave, 'run', 'wave reached', game.mode);
+  trackValue(Math.round(s.time / 6) / 10, 'run', 'minutes', game.mode);
+  ftue(s.report.extracted ? '08 first run extracted' : '08 first run over');
 }
 
 function acceptChallenge(code: string) {
@@ -1736,11 +1792,13 @@ $('next-wave').addEventListener('click', () => {
 let pausedFrom: string | null = null;
 $('extract-go').addEventListener('click', () => {
   sfx.play('ui');
+  trackValue(game.wave, 'extract', 'bank', game.haulMult());
   show(null);
   game.extract();
 });
 $('extract-stay').addEventListener('click', () => {
   sfx.play('ui');
+  trackValue(game.wave, 'extract', 'stay', game.haulMult());
   game.passChopper();
   game.toast(`🚁 Chopper waved off · haul ×${game.haulMult()} next time`);
   showShop();
@@ -1792,6 +1850,7 @@ $('save-exit').addEventListener('click', () => {
   show('menu');
 });
 $('quit').addEventListener('click', () => {
+  if (game.wave > 0) trackValue(game.wave, 'run', 'quit', game.mode);
   clearSave();
   pausedFrom = null;
   clips.stop();
@@ -1820,6 +1879,7 @@ document.addEventListener('visibilitychange', () => {
     const s = currentSave();
     if (s) writeSave(s);
   }
+  if (document.hidden && game.wave > 0 && (game.state === 'playing' || game.state === 'paused' || game.state === 'between')) trackValue(game.wave, 'run', 'left app', game.mode);
   if (document.hidden && game.state === 'playing') {
     game.state = 'paused';
     input.reset();
@@ -1952,6 +2012,16 @@ function renderSettings() {
       ]),
     ]),
   );
+  body.appendChild(
+    section('Privacy', [
+      segRow('Share play data', 'Anonymous stats (waves, deaths, menu taps) that help improve the game', onOff(settings.analytics, (v) => {
+        // Logged while it's still on: an opt-out is sent before stopping, an opt-in right after starting.
+        if (!v) track('settings', 'analytics', 'off');
+        setSetting('analytics', v);
+        if (v) track('settings', 'analytics', 'on');
+      })),
+    ]),
+  );
 }
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {
@@ -1973,6 +2043,8 @@ syncClipLabel();
 document.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (b && !b.disabled && game.state !== 'playing') sfx.play('ui');
+  // Which menu buttons people actually use (buttons with an id only; perk cards etc. are tracked on their own).
+  if (b && !b.disabled && b.id) track('tap', b.id);
 });
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch') return;

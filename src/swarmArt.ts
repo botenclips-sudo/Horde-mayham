@@ -11,6 +11,7 @@
  * drawing a bug is always a single drawImage.
  */
 import { SWARM_FRAMES, SWARM_META } from './swarmMeta';
+import { outline, rimOf, threatOf } from './readability';
 import { Tint, TINTS } from './zombieArt';
 
 const urls = import.meta.glob('./assets/swarm/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -81,14 +82,39 @@ export function loadSwarm(kind: string) {
  * so the swarm stays readable inside the flashlight darkness. Null if the kind has none.
  */
 export function swarmGlow(kind: string, f: number): HTMLCanvasElement | null {
-  const g = strips.get(kind)?.glow;
-  if (!g || !g.ready) return null;
-  let c = g.frames[f];
-  if (c) return c;
-  const cell = g.img.height;
-  c = canvas(cell);
-  c.getContext('2d')!.drawImage(g.img, f * cell, 0, cell, cell, 0, 0, cell, cell);
-  g.frames[f] = c;
+  const strip = strips.get(kind);
+  if (!strip) return null;
+  const key = `${kind}|${f}`;
+  const done = glows.get(key);
+  if (done) return done;
+  const body = rawFrame(kind, f);
+  const g = strip.glow;
+  if (!body || (g && !g.ready)) return null;
+  // Rim light: baked into the same sprite, so an outline costs no extra draw per enemy.
+  const special = !!threatOf(kind);
+  const c = canvas(body.width);
+  c.getContext('2d')!.globalAlpha = special ? 1 : 0.2;
+  c.getContext('2d')!.drawImage(rimFrame(kind, f, body), 0, 0);
+  c.getContext('2d')!.globalAlpha = 1;
+  if (g) c.getContext('2d')!.drawImage(g.img, f * g.img.height, 0, g.img.height, g.img.height, 0, 0, c.width, c.height);
+  glows.set(key, c);
+  return c;
+}
+
+const glows = new Map<string, HTMLCanvasElement>();
+/** Un-rimmed frames, kept only until their outline has been baked. */
+const sources = new Map<string, HTMLCanvasElement>();
+const rims = new Map<string, HTMLCanvasElement>();
+
+/** The bare outline of one frame, baked once and shared by the body and glow sprites. */
+function rimFrame(kind: string, f: number, body: HTMLCanvasElement) {
+  const key = `${kind}|${f}`;
+  let c = rims.get(key);
+  if (!c) {
+    c = outline(sources.get(key) ?? body, rimOf(kind), Math.max(1.5, body.width / (threatOf(kind) ? 62 : 90)), 1);
+    rims.set(key, c);
+    sources.delete(key);
+  }
   return c;
 }
 
@@ -99,10 +125,11 @@ function canvas(n: number) {
 }
 
 /**
- * A faint cool rim around the body (not the baked shadow), like the player's, so dark shells
+ * A soft rim (the enemy's threat color) around the body (not the baked shadow), like the player's, so dark shells
  * still separate from dark floors under the flashlight darkness.
  */
-export function rimmed(src: HTMLCanvasElement): HTMLCanvasElement {
+export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255'): HTMLCanvasElement {
+  const [cr, cg, cb] = rgb.split(',').map(Number);
   const n = src.width;
   const out = canvas(n);
   out.height = src.height;
@@ -112,15 +139,15 @@ export function rimmed(src: HTMLCanvasElement): HTMLCanvasElement {
     const px = d.data;
     for (let i = 0; i < px.length; i += 4) {
       const solid = px[i + 3] > 175;
-      px[i] = 196;
-      px[i + 1] = 214;
-      px[i + 2] = 255;
+      px[i] = cr;
+      px[i + 1] = cg;
+      px[i + 2] = cb;
       px[i + 3] = solid ? 255 : 0;
     }
     const m = canvas(n);
     m.height = src.height;
     m.getContext('2d')!.putImageData(d, 0, 0);
-    g.globalAlpha = 0.55;
+    g.globalAlpha = 0.8;
     if ('filter' in g) g.filter = `blur(${Math.max(1, n / 110)}px)`;
     g.drawImage(m, 0, 0);
     g.filter = 'none';
@@ -141,7 +168,8 @@ function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
   const src = canvas(cell);
   const sg = src.getContext('2d', { willReadFrequently: true })!;
   sg.drawImage(s.img, f * cell, 0, cell, cell, 0, 0, cell, cell);
-  c = rimmed(src);
+  c = rimmed(src, rimOf(kind));
+  sources.set(`${kind}|${f}`, src);
   s.frames[f] = c;
   return c;
 }
@@ -247,6 +275,10 @@ export function swarmFrame(kind: string, f: number, variant: number, tint: Tint,
     const g = out.getContext('2d')!;
     if ('filter' in g) g.filter = LOOKS[v];
     g.drawImage(base, 0, 0);
+    // Specials keep a hard outline even on low graphics, where the glow pass is skipped. Drawn after
+    // the look filter, which would shift the danger color.
+    if ('filter' in g) g.filter = 'none';
+    if (threatOf(kind)) g.drawImage(rimFrame(kind, f, base), 0, 0);
   }
   cache.set(key, out);
   return out;

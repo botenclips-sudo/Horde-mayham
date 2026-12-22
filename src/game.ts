@@ -11,6 +11,7 @@ const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { BUTTON_SCALE, settings } from './settings';
+import { DANGER, mapLight } from './readability';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -26,7 +27,9 @@ const COMBO_TIME = 2.5;
 const FLASHLIGHT = 560;
 /** Damage multiplier for mini-boss attacks. */
 const MINI_DMG = 0.6;
-const DARKNESS = 0.7; // was 0.86, then 0.8: the horde has to read at a glance on a phone screen
+const DARK_MUTATOR = 0.84; // "Lights out" stays properly dark; every other run uses the map's own level (readability.ts)
+/** The soldier is drawn bigger than the hit circle so your eye finds them first. Hits are unchanged. */
+const HERO_SCALE = 1.28;
 
 interface Bullet {
   kind: 'bullet' | 'flame' | 'rocket' | 'frost';
@@ -267,6 +270,8 @@ interface FloatText {
   color: string;
   size: number;
   life: number;
+  /** Running total of damage you took (the one number that keeps counting). */
+  hurt?: number;
 }
 
 interface Pickup {
@@ -399,6 +404,10 @@ interface Spit {
   /** Icer shards: chill whoever they hit. */
   shard?: boolean;
 }
+
+const spitDanger = (s: Spit) => (s.soul || s.web ? 'mind' : s.shard ? 'ice' : 'poison');
+/** Solid spark and glow colors for enemy shots, matching DANGER. */
+const SPIT_HEX = { mind: '#e15fff', ice: '#78d7ff', poison: '#96ff32' };
 
 interface Puddle {
   x: number;
@@ -585,6 +594,8 @@ export interface RunSave {
 }
 
 export interface Hooks {
+  /** A wave just began (solo, or co-op host). For analytics. */
+  onWaveStart?: (wave: number) => void;
   onWaveCleared: (wave: number) => void;
   onGameOver: (s: RunSummary) => void;
   onPause: () => void;
@@ -894,6 +905,8 @@ export class Game {
   private subtitle = { who: '', text: '', t: 0 };
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
+  /** What last hurt the player (zombie kind, or 'hazard'), for the death analytics. */
+  lastHitBy = '';
   private opS: OpState = Game.emptyOp();
   private barrels: Barrel[] = [];
   private toSpawn = 0;
@@ -1044,6 +1057,11 @@ export class Game {
     const c = g.getContext('2d')!;
     c.scale(0.5, 0.5);
     map.ground(c);
+    const { floor } = mapLight(map.id);
+    c.globalCompositeOperation = floor.op;
+    c.fillStyle = floor.color;
+    c.fillRect(0, 0, WORLD_W, WORLD_H);
+    c.globalCompositeOperation = 'source-over';
     groundCache.set(map.id, g);
     return g;
   }
@@ -1104,6 +1122,7 @@ export class Game {
   }
 
   newRun() {
+    this.lastHitBy = '';
     this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
     this.drop = Game.emptyDrop();
     this.tossed = [];
@@ -1433,6 +1452,7 @@ export class Game {
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
     else this.waveIntro(kind, miniBoss);
     if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0 });
+    this.hooks.onWaveStart?.(this.wave);
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
@@ -4800,6 +4820,8 @@ export class Game {
     }
     const dmg = amount * (1 - this.armor);
     this.p.hp -= dmg;
+    const z = from as Partial<Zombie> | null;
+    this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : 'hazard';
     this.report.hitsTaken++;
     this.hitThisWave = true;
     this.hurtFlash = 0.25;
@@ -4809,7 +4831,18 @@ export class Game {
     }
     this.addShake(0.45);
     this.sfx.play('hurt');
-    this.addText(this.p.x, this.p.y - 24, `-${Math.round(dmg)}`, '#ff5a4e', 16);
+    // One running total above your head instead of a pile of numbers on top of you.
+    const tally = this.texts.find((t) => t.hurt !== undefined && t.life > 0);
+    if (tally) {
+      tally.hurt! += dmg;
+      tally.text = `-${Math.round(tally.hurt!)}`;
+      tally.x = this.p.x;
+      tally.y = this.p.y - 50;
+      tally.life = 0.6;
+    } else {
+      this.addText(this.p.x, this.p.y - 50, `-${Math.round(dmg)}`, '#ff5a4e', 16);
+      this.texts[this.texts.length - 1].hurt = dmg;
+    }
     for (let i = 0; i < 6; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#b0201a');
     this.buzz(35);
     if (from) {
@@ -5199,7 +5232,7 @@ export class Game {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.life -= dt;
-      if (Math.random() < 0.5) this.spawnParticle(s.x, s.y, rand(-20, 20), rand(-20, 20), 0.3, 4, s.soul ? '#7affea' : s.web ? '#e0e0ff' : s.shard ? '#dff6ff' : '#b04aff', 4, false, true);
+      if (Math.random() < 0.5) this.spawnParticle(s.x, s.y, rand(-20, 20), rand(-20, 20), 0.3, 4, SPIT_HEX[spitDanger(s)], 4, false, true);
       const hit = ts.find((t) => Math.hypot(s.x - t.x, s.y - t.y) < PLAYER_R + 8);
       if (hit) {
         if (s.web) {
@@ -7031,10 +7064,7 @@ export class Game {
     if (this.state !== 'over' && playing) {
       this.drawAllies();
       if (this.drop.phase === 'heli') this.drawRappel();
-      else this.drawPlayer();
     }
-    // Parasites riding you sit on top of you.
-    for (const z of this.zombies) if (z.latch) this.drawZombie(z);
     this.drawTrains();
     this.drawGrenades();
     for (const q of this.particles) {
@@ -7058,6 +7088,7 @@ export class Game {
     this.drawGlow();
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
+    this.drawSpits();
     this.drawDropChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -7070,6 +7101,13 @@ export class Game {
       ctx.fillText(t.text, t.x, t.y);
     }
     ctx.globalAlpha = 1;
+    // You, on top of the horde, the dark, the glow and the damage numbers: nothing in the fight may cover the soldier.
+    if (playing && this.state !== 'over' && this.drop.phase !== 'heli') {
+      this.drawPlayer();
+      this.drawHitMarks();
+      // Parasites riding you sit on top of you.
+      for (const z of this.zombies) if (z.latch) this.drawZombie(z);
+    }
     if (playing && this.state !== 'over') this.drawAllyTags();
 
     // 4. Screen-space overlays and HUD
@@ -7102,8 +7140,10 @@ export class Game {
     l.setTransform(1, 0, 0, 1, 0, 0);
     l.globalCompositeOperation = 'source-over';
     l.clearRect(0, 0, this.light.width, this.light.height);
-    const tint = this.active.freeze > 0 ? '6,14,26' : this.active.rage > 0 ? '22,4,4' : this.power.out > 0 ? '14,2,4' : '3,5,10';
-    l.fillStyle = `rgba(${tint},${DARKNESS})`;
+    const env = mapLight(this.map.id);
+    const tint = this.active.freeze > 0 ? '6,18,40' : this.active.rage > 0 ? '30,6,8' : this.power.out > 0 ? '18,3,6' : env.night;
+    const dark = this.has('dark') ? DARK_MUTATOR : this.power.out > 0 ? 0.68 : env.dark;
+    l.fillStyle = `rgba(${tint},${dark})`;
     l.fillRect(0, 0, this.light.width, this.light.height);
     l.globalCompositeOperation = 'destination-out';
     world(l, 0.5);
@@ -7172,7 +7212,7 @@ export class Game {
         hole(a.x, a.y, 120, 0.7);
         if (!a.down) cone(a.x, a.y, a.angle, fl * 0.9, 0.42, 0.75);
       }
-      hole(p.x, p.y, 150, 0.85);
+      hole(p.x, p.y, 190, 0.8);
       if (!this.down) {
         cone(p.x, p.y, p.angle, fl * 1.1, 0.75, 0.4);
         cone(p.x, p.y, p.angle, fl, 0.42, 0.95);
@@ -7253,7 +7293,7 @@ export class Game {
       if (z.def.kind === 'reaper') glowDot(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
       if (z.def.kind === 'medic') glowDot(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
       if (z.def.kind === 'icer') glowDot(z.x, z.y, r * 2, '#bfe8ff', 0.16);
-      if (z.def.kind === 'titan') glowDot(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.4 + 0.15 * Math.sin(this.clock * 30) : 0.16);
+      if (z.def.kind === 'titan') glowDot(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
       if (z.def.kind === 'sludger' || z.def.kind === 'sludge') glowDot(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
       if (z.def.kind === 'juggernaut') glowDot(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
       if (z.frozenT > 0) glowDot(z.x, z.y, r * 2, '#9fe8ff', 0.25);
@@ -7489,7 +7529,7 @@ export class Game {
     }
 
     // Spit
-    for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 18 : s.shard ? 11 : 14, s.soul ? '#7affea' : s.web ? '#e8e8ff' : s.shard ? '#dff6ff' : '#c060ff', 0.9);
+    for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 26 : s.shard ? 18 : 22, SPIT_HEX[spitDanger(s)], 0.75);
     for (const n of this.novas) {
       // Frost nova: a bright ring of cold rolling outward.
       const fade = 1 - n.r / n.max;
@@ -7590,43 +7630,55 @@ export class Game {
     }
   }
 
+  /** "It is about to come down this line": a see-through lane with hard edges and arrows running along it. */
+  private drawLane(x: number, y: number, a: number, len: number, half: number) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a);
+    ctx.fillStyle = `rgba(${DANGER.impact},${0.14 + 0.07 * Math.sin(this.clock * 30)})`;
+    ctx.fillRect(0, -half, len, half * 2);
+    ctx.strokeStyle = `rgba(${DANGER.impact},0.85)`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -half);
+    ctx.lineTo(len, -half);
+    ctx.moveTo(0, half);
+    ctx.lineTo(len, half);
+    for (let k = (this.clock * 260) % 70; k < len - 8; k += 70) {
+      ctx.moveTo(k, -half * 0.6);
+      ctx.lineTo(k + half * 0.6, 0);
+      ctx.lineTo(k, half * 0.6);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawTelegraphs() {
     const ctx = this.ctx;
     for (const z of this.zombies) {
       if (z.boss?.state !== 'windup') continue;
-      const a = z.face;
-      ctx.strokeStyle = `rgba(255,40,40,${0.3 + 0.3 * Math.sin(this.clock * 30)})`;
-      ctx.lineWidth = z.r * 1.6;
-      ctx.beginPath();
-      ctx.moveTo(z.x, z.y);
-      ctx.lineTo(z.x + Math.cos(a) * 430, z.y + Math.sin(a) * 430);
-      ctx.stroke();
+      this.drawLane(z.x, z.y, z.face, 430, z.r * 0.8);
     }
     for (const z of this.zombies) {
       if (z.leap?.state !== 'crouch') continue;
-      ctx.strokeStyle = `rgba(255,220,60,${0.25 + 0.25 * Math.sin(this.clock * 30)})`;
-      ctx.lineWidth = z.r * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(z.x, z.y);
-      const len = z.def.kind === 'roller' ? 560 : 300;
-      ctx.lineTo(z.x + z.leap.dx * len, z.y + z.leap.dy * len);
-      ctx.stroke();
+      this.drawLane(z.x, z.y, Math.atan2(z.leap.dy, z.leap.dx), z.def.kind === 'roller' ? 560 : 300, z.r * 0.7);
     }
     for (const z of this.zombies) {
       if (!z.jug || z.jug.windup <= 0) continue;
-      ctx.strokeStyle = `rgba(255,120,60,${0.35 + 0.3 * Math.sin(this.clock * 30)})`;
+      ctx.strokeStyle = `rgba(${DANGER.impact},${0.6 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(z.x, z.y, 240 * (1 - z.jug.windup / 0.9 * 0.3), 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,90,40,0.08)';
+      ctx.fillStyle = `rgba(${DANGER.impact},0.12)`;
       ctx.fill();
     }
     for (const z of this.zombies) {
       if (z.reap && z.reap.windup > 0) {
         const a = z.reap.aim;
-        ctx.fillStyle = `rgba(122,255,234,${0.12 + 0.1 * Math.sin(this.clock * 30)})`;
-        ctx.strokeStyle = 'rgba(122,255,234,0.6)';
+        ctx.fillStyle = `rgba(${DANGER.impact},${0.2 + 0.1 * Math.sin(this.clock * 30)})`;
+        ctx.strokeStyle = `rgba(${DANGER.impact},0.85)`;
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(z.x, z.y);
@@ -7637,7 +7689,7 @@ export class Game {
       }
       if (z.dig?.state === 'rise' || z.fuse > 0) {
         const R = z.fuse > 0 ? 125 : 80;
-        ctx.strokeStyle = `rgba(255,${z.fuse > 0 ? 60 : 170},40,${0.4 + 0.3 * Math.sin(this.clock * 30)})`;
+        ctx.strokeStyle = `rgba(${z.fuse > 0 ? DANGER.blast : DANGER.impact},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(z.x, z.y, R, 0, Math.PI * 2);
@@ -7647,7 +7699,7 @@ export class Game {
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
       const R = m.ice ? BOULDER_R : MORTAR_R;
-      const rgb = m.ice ? '200,236,255' : '200,255,60';
+      const rgb = m.ice ? DANGER.ice : DANGER.poison;
       ctx.fillStyle = `rgba(${rgb},${0.08 + 0.2 * q})`;
       ctx.strokeStyle = `rgba(${rgb},${0.5 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 3;
@@ -7675,7 +7727,7 @@ export class Game {
     for (const z of this.zombies) {
       if (!z.titan || z.titan.windup <= 0) continue;
       // Frost gathering before a nova: the ring that's about to roll out.
-      ctx.strokeStyle = `rgba(200,236,255,${0.35 + 0.3 * Math.sin(this.clock * 30)})`;
+      ctx.strokeStyle = `rgba(${DANGER.ice},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.r * 1.5 + 10 * Math.sin(this.clock * 20), 0, Math.PI * 2);
@@ -7783,7 +7835,7 @@ export class Game {
       if (w < 0) continue;
       const to = z.yank && this.net !== 'client' ? [{ x: z.yank.tx, y: z.yank.ty }] : this.targets().filter((t) => Math.hypot(t.x - z.x, t.y - z.y) < 650);
       for (const t of to) {
-        ctx.strokeStyle = `rgba(224,138,255,${0.35 + 0.4 * (1 - w)})`;
+        ctx.strokeStyle = `rgba(${DANGER.mind},${0.45 + 0.45 * (1 - w)})`;
         ctx.lineWidth = 2 + 3 * (1 - w);
         ctx.setLineDash([8, 8]);
         ctx.lineDashOffset = this.clock * 60;
@@ -7793,7 +7845,7 @@ export class Game {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.lineDashOffset = 0;
-        ctx.strokeStyle = 'rgba(224,138,255,0.7)';
+        ctx.strokeStyle = `rgba(${DANGER.mind},0.85)`;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(t.x, t.y, 22 + 10 * w, 0, Math.PI * 2);
@@ -7804,14 +7856,14 @@ export class Game {
     for (const z of this.zombies) {
       const Z = z.zero;
       if (!Z || Z.laserW <= 0) continue;
-      ctx.strokeStyle = `rgba(255,58,208,${0.3 + 0.3 * Math.sin(this.clock * 30)})`;
+      ctx.strokeStyle = `rgba(${DANGER.impact},${0.55 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(z.x, z.y);
       ctx.lineTo(z.x + Math.cos(Z.laserA) * 760, z.y + Math.sin(Z.laserA) * 760);
       ctx.stroke();
       // Show which way it will sweep.
-      ctx.fillStyle = 'rgba(255,58,208,0.1)';
+      ctx.fillStyle = `rgba(${DANGER.impact},0.14)`;
       ctx.beginPath();
       ctx.moveTo(z.x, z.y);
       ctx.arc(z.x, z.y, 700, Math.min(Z.laserA, Z.laserA + Z.laserDir * 1.95), Math.max(Z.laserA, Z.laserA + Z.laserDir * 1.95));
@@ -7855,7 +7907,7 @@ export class Game {
     // Grenade danger circles
     for (const g of this.grenades) {
       if (g.fuse > 0.5) continue;
-      ctx.strokeStyle = `rgba(255,80,40,${0.5 * (1 - g.fuse * 2)})`;
+      ctx.strokeStyle = `rgba(${DANGER.blast},${0.75 * (1 - g.fuse * 2)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(g.x, g.y, g.radius ?? 135, 0, Math.PI * 2);
@@ -7905,6 +7957,55 @@ export class Game {
     ctx.globalAlpha = 1;
   }
 
+  /** Where a hit came from: a small wedge just outside your ring, pointing at the biter. */
+  private drawHitMarks() {
+    const ctx = this.ctx;
+    for (const m of this.hitMarks) {
+      const f = clamp(m.t / 0.7, 0, 1);
+      ctx.save();
+      ctx.translate(this.p.x, this.p.y);
+      ctx.rotate(m.a);
+      ctx.globalAlpha = Math.min(1, f * 1.6);
+      ctx.fillStyle = `rgb(${DANGER.impact})`;
+      ctx.strokeStyle = 'rgba(20,0,0,0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const r = 38 + 5 * f;
+      ctx.moveTo(r + 13, 0);
+      ctx.lineTo(r, -9);
+      ctx.lineTo(r + 3.5, 0);
+      ctx.lineTo(r, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * Enemy shots: a dark ball with a thick rim in its danger color. Your own shots are thin, bright
+   * streaks, so the two never read alike.
+   */
+  private drawSpits() {
+    const ctx = this.ctx;
+    for (const s of this.spits) {
+      const rgb = DANGER[spitDanger(s)];
+      const r = (s.soul ? 9 : s.shard ? 6.5 : 8) + Math.sin(this.clock * 22 + s.x * 0.05) * 0.8;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(12,8,16,0.92)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgb(${rgb})`;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r * 0.32, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+  }
+
   private drawScreenFx() {
     const ctx = this.ctx;
     const R = Math.max(this.w, this.h);
@@ -7916,22 +8017,6 @@ export class Game {
       rg.addColorStop(1, `rgba(180,0,0,${clamp(a, 0, 0.6).toFixed(2)})`);
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
-    }
-    // Where the hit came from: a red arc on the ring around your soldier, so a bite from the dark has a direction.
-    if (this.hitMarks.length) {
-      const c = this.toScreen(this.p.x, this.p.y);
-      const rr = Math.min(this.w, this.h) * 0.3;
-      ctx.save();
-      ctx.lineCap = 'round';
-      for (const m of this.hitMarks) {
-        const f = clamp(m.t / 0.7, 0, 1);
-        ctx.strokeStyle = `rgba(255,50,40,${(0.85 * f).toFixed(2)})`;
-        ctx.lineWidth = 7 + 5 * f;
-        ctx.beginPath();
-        ctx.arc(c.x, c.y, rr + (1 - f) * 14, m.a - 0.35, m.a + 0.35);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
     const tint = this.active.rage > 0 ? '255,30,30' : this.active.freeze > 0 ? '120,210,255' : this.active.cash > 0 ? '90,255,120' : '';
     if (tint && this.state === 'playing') {
@@ -7956,7 +8041,7 @@ export class Game {
       const c = v.getContext('2d')!;
       const vg = c.createRadialGradient(v.width / 2, v.height / 2, (R / 4) * 0.25, v.width / 2, v.height / 2, (R / 4) * 0.72);
       vg.addColorStop(0, 'rgba(0,0,0,0)');
-      vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+      vg.addColorStop(1, 'rgba(0,0,0,0.34)');
       c.fillStyle = vg;
       c.fillRect(0, 0, v.width, v.height);
       this.vignette = v;
@@ -8160,18 +8245,38 @@ export class Game {
   private drawPuddles() {
     const ctx = this.ctx;
     for (const g of this.goos) {
-      const a = Math.min(1, g.life / 0.6) * 0.5;
-      ctx.fillStyle = `rgba(110,220,30,${a})`;
+      // Your own acid: a flat, unlit yellow. Enemy pools have a dark middle and a bright rim.
+      const a = Math.min(1, g.life / 0.6) * 0.4;
+      ctx.fillStyle = `rgba(214,206,60,${a})`;
       ctx.beginPath();
       ctx.arc(g.x, g.y, g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = `rgba(210,255,120,${a})`;
+      ctx.fillStyle = `rgba(255,248,170,${a})`;
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
         ctx.arc(g.x + Math.cos(this.clock * 3 + i * 1.6) * g.r * 0.5, g.y + Math.sin(this.clock * 2.4 + i * 1.6) * g.r * 0.5, 3 + Math.sin(this.clock * 9 + i) * 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    // Pools that burn you share one look: a bright poison-green rim around a dark middle. All rims go
+    // down first, so overlapping pools (the Sludge King's trail) merge into one outline.
+    ctx.fillStyle = `rgb(${DANGER.poison})`;
+    for (const pd of this.puddles) {
+      if (pd.kind === 'ice') continue;
+      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
+      ctx.beginPath();
+      ctx.arc(pd.x, pd.y, pd.r + 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#1f3d0c';
+    for (const pd of this.puddles) {
+      if (pd.kind === 'ice') continue;
+      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
+      ctx.beginPath();
+      ctx.arc(pd.x, pd.y, pd.r - 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     for (const pd of this.puddles) {
       const a = Math.min(1, pd.life / 0.6) * 0.55;
       if (pd.kind === 'ice') {
@@ -8194,12 +8299,7 @@ export class Game {
         }
         continue;
       }
-      const sludge = pd.kind === 'sludge';
-      ctx.fillStyle = pd.kind === 'acid' ? `rgba(150,60,220,${a})` : sludge ? `rgba(90,110,20,${a * 1.2})` : `rgba(120,190,30,${a})`;
-      ctx.beginPath();
-      ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pd.kind === 'acid' ? `rgba(220,150,255,${a})` : sludge ? `rgba(200,220,60,${a})` : `rgba(200,255,90,${a})`;
+      ctx.fillStyle = `rgba(${DANGER.poison},${a * 1.5})`;
       for (let i = 0; i < 3; i++) {
         const bx = pd.x + Math.cos(this.clock * 2 + i * 2) * pd.r * 0.5;
         const by = pd.y + Math.sin(this.clock * 2.5 + i * 2) * pd.r * 0.5;
@@ -9413,16 +9513,21 @@ export class Game {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // Ground ring: find yourself in the middle of a horde at a glance.
+    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance.
     if (!this.down) {
       const low = p.hp < this.stats.maxHp * 0.3;
-      ctx.strokeStyle = low ? `rgba(255,80,70,${0.55 + 0.3 * Math.sin(this.clock * 8)})` : 'rgba(120,220,255,0.55)';
-      ctx.lineWidth = 2;
+      // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
+      const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
+      ctx.fillStyle = 'rgba(4,8,16,0.42)';
       ctx.beginPath();
-      ctx.ellipse(p.x, p.y + 4, 24, 20, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = low ? 'rgba(255,80,70,0.08)' : 'rgba(120,220,255,0.08)';
+      ctx.arc(p.x, p.y, 31, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = `rgba(${rgb},0.28)`;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(${rgb},0.95)`;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
     }
     const hurt = this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0;
     const draw = this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1;
@@ -9459,7 +9564,7 @@ export class Game {
     const ctx = this.ctx;
     const suit = (slot === this.slot && this.skin) || SUITS[slot] || SUITS[0];
     // Blender-rendered operator sprites (falls back to the flat shapes until the atlas loads).
-    const jacket = hurt ? '#ff5a4a' : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
+    const jacket = hurt ? '#ffe4de' : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
     let st = this.strides.get(who);
     if (!st) this.strides.set(who, (st = { x, y, d: 0, moving: 0 }));
     const step = Math.hypot(x - st.x, y - st.y);
@@ -9516,6 +9621,7 @@ export class Game {
       ctx.globalAlpha = 1;
       return;
     }
+    ctx.scale(HERO_SCALE, HERO_SCALE);
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.beginPath();
     ctx.ellipse(3, 5, 17, 15, 0, 0, Math.PI * 2);
