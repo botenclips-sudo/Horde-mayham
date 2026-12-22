@@ -85,7 +85,7 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 - Poison pools killed 18 of 58 bot runs. They landed under your feet and burned at once.
 - Options: less damage, a slow fade-in, pools that can't kill, no pool after a direct hit, a short grace time.
 - Picked grace: a pool hisses at once and burns only after 0.4 s in it. Crossing is nearly free, standing is not. Applies in every mode.
-- Success = poison no longer the clear top killer. Result: 18 -> 10 of 58 runs, average player's damage from poison 9% -> 3%.
+- Result: 18 -> 10 of 58 runs, average player's damage from poison 9% -> 3%.
   Still the top single killer for the average bot (8 of 40), partly because the bot never sees some pools at all. Test added to test:feel.
 
 ### Cycle 11: denser again (core fun)
