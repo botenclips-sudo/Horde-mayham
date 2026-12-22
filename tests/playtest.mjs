@@ -342,7 +342,7 @@ function botScript({ seed, skill }) {
       // Around walls the horde's own path map knows the way; people see it too.
       B.dir = dir;
       const near = see.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 85 + z.r).length;
-      const told = !g.tut.dashed && g.tut.step === 2 && see.length > 0 && rnd() < 0.15; // the coach tip says so
+      const told = g.coach?.tip === 'dash' && see.length > 0 && rnd() < 0.15; // the coach tip says so
       if ((near >= 3 || bestS < -4 || told) && g.dashCd <= 0 && (told || rnd() < S.dash)) {
         g.input.pressed.add('dash');
         B.R.dashes++;

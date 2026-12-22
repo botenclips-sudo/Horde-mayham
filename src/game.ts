@@ -1,5 +1,6 @@
 import { MusicMood, Sfx, SfxKind } from './audio';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
+import { Coach, type CoachSight } from './coach';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
 import { BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, KILLS_PER_BRAIN, MINI_CROWD, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
@@ -722,15 +723,6 @@ const WEAPON_BLURB: Record<string, string> = {
   cluster: 'Bursts into a ring of bomblets',
 };
 
-/** First-run coach tips, shown one at a time until each is done. */
-const TUTORIAL = [
-  { id: 'move', touch: 'LEFT THUMB ANYWHERE: MOVE', pc: 'W A S D: MOVE' },
-  { id: 'aim', touch: 'YOUR GUN AUTO-FIRES · RIGHT THUMB TO AIM IT YOURSELF', pc: 'MOUSE: AIM · HOLD CLICK: FIRE' },
-  { id: 'dash', touch: 'TAP DASH TO DODGE THROUGH THEM', pc: 'SPACE: DASH THROUGH THEM' },
-  { id: 'nade', touch: 'TAP NADE TO BLOW UP A CROWD', pc: 'G: THROW A GRENADE INTO A CROWD' },
-  { id: 'clear', touch: 'GRAB BLUE GEMS · A FULL BAR = NEW PERK', pc: 'GRAB BLUE GEMS · A FULL BAR = NEW PERK' },
-] as const;
-
 const BOSS_COLORS: Partial<Record<ZombieKind, string>> = { boss: '#c065ff', brood: '#ffcf5a', juggernaut: '#ff6a3a', reaper: '#7affea', sludge: '#c8ff3a', titan: '#bfe8ff', zero: '#ff5adc' };
 
 const ELITE_KINDS = Object.keys(ELITES) as EliteKind[];
@@ -859,7 +851,8 @@ export class Game {
   /** Touch aim assist (see assistAim). Saved per device by the pause menu toggle. */
   aimAssist = true;
   /** First-run coach tips: which step is showing (-1 = off) and progress toward finishing it. */
-  private tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
+  /** First solo run only: tips that show up when they help. */
+  private coach: Coach | null = null;
   private drop: HotDrop = Game.emptyDrop();
   private fireCd = 0;
   private spin = 0;
@@ -1126,7 +1119,7 @@ export class Game {
 
   newRun() {
     this.lastHitBy = '';
-    this.tut = { step: -1, t: 0, moved: 0, kills: 0, dashed: false, nade: false, fade: 0 };
+    this.coach = null;
     this.drop = Game.emptyDrop();
     this.tossed = [];
     this.swapT = 0;
@@ -2650,7 +2643,7 @@ export class Game {
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
     if (this.flowRun && !this.shopWave() && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
     this.state = 'between';
-    if (this.tut.step === TUTORIAL.length - 1) this.finishTutorial();
+    if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
     this.hooks.onWaveCleared(this.wave);
   }
@@ -2753,7 +2746,7 @@ export class Game {
       return;
     }
     this.grenadeCount--;
-    this.tut.nade = true;
+    this.coach?.learned('nade');
     const a = this.p.angle;
     this.grenades.push({ x: this.p.x + Math.cos(a) * 20, y: this.p.y + Math.sin(a) * 20, vx: Math.cos(a) * 560 + this.p.vx * 0.5, vy: Math.sin(a) * 560 + this.p.vy * 0.5, z: 10, vz: 260, fuse: 1.05 });
     this.sfx.play('throw');
@@ -2763,7 +2756,7 @@ export class Game {
     const p = this.p;
     const inp = this.input;
     const mv = inp.moveVec();
-    this.updateTutorial(dt, mv);
+    this.updateCoach(dt);
 
     // Aim
     let firing = false;
@@ -2800,7 +2793,7 @@ export class Game {
       this.dashDir = m > 0.1 ? { x: mv.x / m, y: mv.y / m } : { x: Math.cos(p.angle), y: Math.sin(p.angle) };
       this.dashT = DASH_TIME;
       if (this.stats.dashNova) this.dashBlast();
-      this.tut.dashed = true;
+      this.coach?.learned('dash');
       this.dashCd = DASH_COOLDOWN;
       this.sfx.play('dash');
       this.pull.t = 0;
@@ -5647,67 +5640,66 @@ export class Game {
     }
   }
 
-  /** First solo run only: walk a new player through the controls with one tip at a time. */
-  private updateTutorial(dt: number, mv: { x: number; y: number }) {
-    const T = this.tut;
-    if (T.step === -1) {
+  private updateCoach(dt: number) {
+    if (!this.coach) {
       if (meta.data.tutorial || this.net !== '' || this.mode === 'campaign' || this.wave !== 1) return;
-      T.step = 0;
-      T.t = 0;
-      T.kills = this.kills;
+      this.coach = new Coach();
     }
-    if (T.step >= TUTORIAL.length) return;
-    T.t += dt;
-    if (T.fade > 0) T.fade -= dt;
-    if (Math.hypot(mv.x, mv.y) > 0.2) T.moved += dt;
-    const step = TUTORIAL[T.step];
-    const done =
-      step.id === 'move' ? T.moved > 1.2 : step.id === 'aim' ? this.kills - T.kills >= 4 : step.id === 'dash' ? T.dashed : step.id === 'nade' ? T.nade || T.t > 14 : false;
-    if (done && T.t > 1) {
-      T.step++;
-      T.t = 0;
-      T.fade = 0.5;
-      this.sfx.play('coin');
-    }
+    // Banners, shouts and the chopper get the screen to themselves.
+    if (this.banner.t > 0 || this.drop.phase === 'heli') return;
+    const p = this.p;
+    const near = this.zombies.filter((z) => !z.dead && !z.lurk && this.inView(z));
+    const see: CoachSight = {
+      touch: this.input.touchMode,
+      autoFire: settings.autoFire,
+      close: near.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 150).length,
+      crowd: near.length,
+      dashReady: this.dashCd <= 0,
+      nades: this.grenadeCount,
+      gem: this.pickups.some((q) => q.kind === 'xp' && this.onScreen(q.x, q.y, -40)),
+    };
+    this.coach.update(dt, see);
   }
 
   private finishTutorial() {
-    this.tut.step = TUTORIAL.length;
+    this.coach = null;
     meta.data.tutorial = true;
     meta.save();
   }
 
-  private drawTutorial() {
-    const T = this.tut;
-    // Wait for the wave banner to clear so the two never overlap.
-    if (T.step < 0 || T.step >= TUTORIAL.length || this.state !== 'playing' || this.banner.t > 0 || this.drop.phase === 'heli') return;
+  private drawCoach() {
+    const C = this.coach;
+    if (!C?.tip || this.state !== 'playing' || this.banner.t > 0) return;
     const ctx = this.ctx;
-    const tip = TUTORIAL[T.step];
-    // Left-handed players move with the right thumb and aim with the left.
-    const swapHands = (t: string) => t.replace(/LEFT|RIGHT/g, (m) => (m === 'LEFT' ? 'RIGHT' : 'LEFT'));
-    const text = this.input.touchMode ? (settings.leftHanded ? swapHands(tip.touch) : tip.touch) : tip.pc;
-    const y = Math.min(this.h * 0.3, 150);
+    const btn = this.input.touchMode ? this.input.buttons.find((b) => b.id === C.tip) : undefined;
     ctx.save();
-    ctx.font = `600 15px ${MONO}`;
-    const w = Math.min(this.w - 40, ctx.measureText(text).width + 44);
-    const x = this.w / 2 - w / 2;
-    const pop = T.t < 0.25 ? 0.9 + (T.t / 0.25) * 0.1 : 1;
-    ctx.translate(this.w / 2, y);
-    ctx.scale(pop, pop);
-    ctx.translate(-this.w / 2, -y);
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha = Math.min(1, C.t / 0.2);
+    ctx.font = `600 13px ${MONO}`;
+    const w = ctx.measureText(C.text).width + 24;
+    const h = 28;
+    // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
+    const x = btn ? clamp(btn.x - w / 2, 8, this.w - 8 - w) : this.w / 2 - w / 2;
+    const y = btn ? btn.y - btn.r - 44 : 88;
     ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(x, y - 24, w, 48);
-    ctx.globalAlpha = 1;
-    brackets(ctx, x, y - 24, w, 48, 8, '#ffd23f');
+    ctx.fillRect(x, y, w, h);
+    brackets(ctx, x, y, w, h, 6, HUD_AMBER);
+    ctx.fillStyle = '#f2f2e8';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffd23f';
-    ctx.font = `11px ${MONO}`;
-    ctx.fillText(`TRAINING ${T.step + 1}/${TUTORIAL.length}`, this.w / 2, y - 11);
-    ctx.fillStyle = '#f2f2e8';
-    ctx.font = `600 15px ${MONO}`;
-    ctx.fillText(text, this.w / 2, y + 9, this.w - 60);
+    ctx.fillText(C.text, x + w / 2, y + h / 2 + 1);
+    if (btn) {
+      // Pulse on the button itself: "this one".
+      const k = (C.t * 1.6) % 1;
+      ctx.strokeStyle = HUD_AMBER;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(btn.x, btn.y, btn.r + 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha *= 1 - k;
+      ctx.beginPath();
+      ctx.arc(btn.x, btn.y, btn.r + 2 + k * 16, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -7201,7 +7193,7 @@ export class Game {
     else if (playing) {
       this.drawHud();
       this.drawSurvivorMarker();
-      this.drawTutorial();
+      this.drawCoach();
     }
   }
 
@@ -10367,7 +10359,7 @@ export class Game {
         ctx.arc(s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, 24, 0, Math.PI * 2);
         ctx.fill();
       }
-      if (this.wave === 1 && this.runTime < 8) {
+      if (this.wave === 1 && this.runTime < 8 && !meta.data.tutorial) {
         ctx.fillStyle = 'rgba(255,255,255,0.55)';
         ctx.font = `13px ${MONO}`;
         ctx.textAlign = 'center';

@@ -77,6 +77,7 @@ r = await page.evaluate(() => {
   for (const z of g.zombies) z.dead = true;
   g.zombies = [];
   g.toSpawn = 99;
+  g['spawnT'] = 99; // nobody walks in: auto-fire would spend the last bullet and reload for its own reasons
   let started = -1;
   for (let i = 0; i < 60 * 3 && started < 0; i++) {
     g.p.hp = 9999;
