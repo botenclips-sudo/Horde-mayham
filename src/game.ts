@@ -3,7 +3,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -3348,6 +3348,7 @@ export class Game {
     let hp = def.hp * (fodder ? fodderHp(wv) : hpScale(wv)) * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
+    else if (BOSS_KINDS.has(kind) && this.flowRun && wv === FIRST_BOSS.wave) hp *= FIRST_BOSS.hp;
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
     if (gen) hp *= [1, 0.45, 0.22][gen];
@@ -4962,6 +4963,7 @@ export class Game {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
     // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
     if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
+    else if (this.flowRun && this.wave === FIRST_BOSS.wave && from && BOSS_KINDS.has((from as Partial<Zombie>).def?.kind as ZombieKind)) amount *= FIRST_BOSS.damage;
     if (who === this.drop.survivor) {
       this.hurtSurvivor(amount, from);
       return;

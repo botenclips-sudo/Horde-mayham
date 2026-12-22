@@ -46,6 +46,9 @@ export const LIFESTEAL_BANK = 6;
 /** Different perks one build can hold. Once full, level-ups deepen what you have, so no two builds end up the same. */
 export const PERK_SLOTS = 8;
 
+/** The first full boss is a lesson, not a wall: less health and softer hits than the ones after it. */
+export const FIRST_BOSS = { wave: 10, hp: 0.65, damage: 0.7 };
+
 /** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
 export const bossAdds = (wave: number) => Math.min(30, 7 + 0.65 * wave);
 
