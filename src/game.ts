@@ -5,6 +5,10 @@ import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
+import { World } from './world';
+import { drawTorches, type Torch } from './world/light';
+import type { View } from './world/scene';
+import { dried, GORE, splat } from './world/blood';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
 export { WORLD_H, WORLD_W };
@@ -854,6 +858,14 @@ export class Game {
   private autoRes = AUTO_RES[0];
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
+  /** The HD map: floor, props, walls and lamps. */
+  private world = new World(() => {
+    this.ground = this.buildGround(this.map);
+  });
+  private view: View = { x: 0, y: 0, hw: 0, hh: 0, px: 1, lite: false };
+  /** The flashlight beam with the shadows walls cut out of it. */
+  private beam: HTMLCanvasElement;
+  private bctx: CanvasRenderingContext2D;
   map: MapDef = mapById('lot');
   private blocked: Uint8Array = new Uint8Array(0);
   private decals: HTMLCanvasElement;
@@ -1054,11 +1066,16 @@ export class Game {
   ) {
     this.ctx = canvas.getContext('2d')!;
     this.decals = document.createElement('canvas');
-    this.decals.width = WORLD_W / 2;
-    this.decals.height = WORLD_H / 2;
+    // Everything paints on it in half world units; on normal and high graphics it holds twice the detail.
+    const dk = settings.quality === 'low' ? 1 : 2;
+    this.decals.width = (WORLD_W / 2) * dk;
+    this.decals.height = (WORLD_H / 2) * dk;
     this.dctx = this.decals.getContext('2d')!;
+    this.dctx.scale(dk, dk);
     this.light = document.createElement('canvas');
     this.lctx = this.light.getContext('2d')!;
+    this.beam = document.createElement('canvas');
+    this.bctx = this.beam.getContext('2d')!;
     this.setMap(meta.data.map);
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -1090,12 +1107,16 @@ export class Game {
     this.canvas.height = Math.round(this.h * this.dpr);
     this.light.width = Math.ceil(this.w / 2);
     this.light.height = Math.ceil(this.h / 2);
+    this.beam.width = this.light.width;
+    this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
     this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
   }
 
   /** Bakes the map's ground into one big canvas (once per map). */
   private buildGround(map: MapDef): HTMLCanvasElement {
+    const hd = this.world.floor(map, settings.quality === 'low' ? 1 : 1.5);
+    if (hd) return hd;
     let g = groundCache.get(map.id);
     if (g) return g;
     g = document.createElement('canvas');
@@ -1567,11 +1588,19 @@ export class Game {
     this.input.reset();
     this.zombies = [];
     // Fade old blood so the floor doesn't turn solid red.
-    this.dctx.globalCompositeOperation = 'destination-out';
-    this.dctx.fillStyle = 'rgba(0,0,0,0.35)';
-    this.dctx.fillRect(0, 0, this.decals.width, this.decals.height);
-    this.dctx.globalCompositeOperation = 'source-over';
+    this.fadeDecals(0.35);
     this.resetBarrels();
+  }
+
+  private dryT = 0;
+
+  /** Wipes a share of everything on the floor's decal layer. */
+  private fadeDecals(a: number) {
+    const d = this.dctx;
+    d.globalCompositeOperation = 'destination-out';
+    d.fillStyle = `rgba(0,0,0,${a})`;
+    d.fillRect(0, 0, WORLD_W / 2, WORLD_H / 2);
+    d.globalCompositeOperation = 'source-over';
   }
 
   private waveIntro(boss: ZombieKind | '', mini = false) {
@@ -6185,12 +6214,20 @@ export class Game {
       const s = rand(120, 380);
       this.spawnParticle(z.x, z.y, Math.cos(a) * s, Math.sin(a) * s, rand(0.3, 0.6), rand(4, big ? 11 : 8), i % 2 ? z.def.body : z.def.dark, 5, true, false);
     }
-    // A big splat on the floor.
-    this.dctx.fillStyle = kind === 'bloater' ? 'rgba(80,110,10,0.5)' : kind === 'blob' ? 'rgba(60,170,130,0.45)' : 'rgba(90,10,10,0.55)';
-    for (let i = 0; i < (boss ? 14 : 5); i++) {
-      this.dctx.beginPath();
-      this.dctx.arc((z.x + rand(-z.r, z.r)) / 2, (z.y + rand(-z.r, z.r)) / 2, rand(2, z.r / 2.5), 0, Math.PI * 2);
-      this.dctx.fill();
+    // A big splat on the floor, thrown the way the shot went.
+    const gore = kind === 'bloater' || kind === 'spitter' || kind === 'sludger' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red;
+    const d = this.dctx;
+    const wide = z.r * (boss ? 5 : big ? 5.2 : 4.6);
+    if (splat(d, big ? 'guts' : 'drop', z.x, z.y, wide * rand(0.8, 1.1), 0, gore, 0.9)) {
+      splat(d, 'spray', z.x + Math.cos(angle) * z.r * 1.7, z.y + Math.sin(angle) * z.r * 1.7, wide * rand(0.9, 1.35), angle + rand(-0.2, 0.2), gore, 0.85);
+      if (boss) for (let i = 0; i < 6; i++) splat(d, 'guts', z.x + rand(-z.r, z.r) * 1.6, z.y + rand(-z.r, z.r) * 1.6, wide * rand(0.5, 0.9), 0, gore, 0.9);
+    } else {
+      d.fillStyle = dried(gore);
+      for (let i = 0; i < (boss ? 14 : 5); i++) {
+        d.beginPath();
+        d.arc((z.x + rand(-z.r, z.r)) / 2, (z.y + rand(-z.r, z.r)) / 2, rand(2, z.r / 2.5), 0, Math.PI * 2);
+        d.fill();
+      }
     }
     this.sfxAt('death', z.x, z.y, boss ? 2 : 1);
     this.addShake(boss ? 1 : big ? 0.3 : 0.06);
@@ -6627,6 +6664,12 @@ export class Game {
   }
 
   private updateEffects(dt: number, rawDt: number) {
+    // Blood dries out and fades. In steps: tiny amounts would round away to nothing on an 8 bit canvas.
+    this.dryT += dt;
+    if (this.dryT > 5) {
+      this.dryT = 0;
+      this.fadeDecals(0.07);
+    }
     const ps: Particle[] = [];
     for (const q of this.particles) {
       q.life -= dt;
@@ -6638,11 +6681,12 @@ export class Game {
             this.drawCasing(this.dctx, q, 0.5);
             this.dctx.globalAlpha = 1;
           }
-        } else if (q.decal) {
-          this.dctx.fillStyle = q.color;
-          this.dctx.globalAlpha = 0.6;
+        } else if (q.decal && Math.random() < 0.6) {
+          // A droplet, stretched the way it was flying.
+          this.dctx.fillStyle = dried(q.color);
+          this.dctx.globalAlpha = 0.75;
           this.dctx.beginPath();
-          this.dctx.arc(q.x / 2, q.y / 2, q.size / 2.2, 0, Math.PI * 2);
+          this.dctx.ellipse(q.x / 2, q.y / 2, q.size / 2.6, q.size / 4.4, Math.atan2(q.vy, q.vx), 0, Math.PI * 2);
           this.dctx.fill();
           this.dctx.globalAlpha = 1;
         }
@@ -7513,12 +7557,22 @@ export class Game {
     ctx.fillStyle = '#07080a';
     ctx.fillRect(0, 0, this.w, this.h);
     world(ctx, this.dpr);
+    const hd = this.world.hd;
+    const v = this.view;
+    v.x = this.cam.x;
+    v.y = this.cam.y;
+    v.hw = this.w / 2 / zoom + 20;
+    v.hh = this.h / 2 / zoom + 20;
+    v.px = zoom * this.dpr;
+    v.lite = settings.quality === 'low';
+    if (hd) this.world.drawOutside(ctx, v);
     ctx.drawImage(this.ground, 0, 0, WORLD_W, WORLD_H);
     ctx.drawImage(this.decals, 0, 0, WORLD_W, WORLD_H);
-    this.drawGates();
+    if (!hd) this.drawGates();
     this.drawVents();
     this.drawLabFloor();
     this.drawPuddles();
+    if (hd) this.world.drawLow(ctx, v);
     this.drawPickups();
     this.drawBarrels();
     this.drawDeploys();
@@ -7550,8 +7604,11 @@ export class Game {
       ctx.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
     }
     ctx.globalAlpha = 1;
-    this.drawWalls();
-    this.drawLampPosts();
+    if (hd) this.world.drawTall(ctx, v, this.clock);
+    else {
+      this.drawWalls();
+      this.drawLampPosts();
+    }
 
     // 2. Darkness with holes cut out for every light source
     this.drawDarkness(world, zoom);
@@ -7561,6 +7618,7 @@ export class Game {
     // 3. Additive glow pass: tracers, fire, eyes, explosions
     world(ctx, this.dpr);
     ctx.globalCompositeOperation = 'lighter';
+    if (hd) this.world.drawLights(ctx, v, this.clock, this.lampLevel);
     this.drawGlow();
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
@@ -7615,6 +7673,13 @@ export class Game {
     return c;
   }
 
+  /** How bright a street lamp burns right now: some stutter. */
+  private lampLevel = (l: { x: number; y: number; flicker: boolean }) => {
+    if (this.power.out > 0) return 0;
+    if (!l.flicker) return 1;
+    return Math.sin(this.clock * 23 + l.x) + Math.sin(this.clock * 7.3 + l.y) > 1.6 ? 0.16 : 0.94;
+  };
+
   private drawDarkness(world: (c: CanvasRenderingContext2D, s: number) => void, zoom: number) {
     const l = this.lctx;
     const p = this.p;
@@ -7640,12 +7705,7 @@ export class Game {
         hole(lamp.x + Math.cos(this.clock * 3 + lamp.x) * 40, lamp.y + Math.sin(this.clock * 3 + lamp.x) * 40, 150, 0.35);
         continue;
       }
-      let a = 0.9;
-      if (lamp.flicker) {
-        const f = Math.sin(this.clock * 23 + lamp.x) + Math.sin(this.clock * 7.3 + lamp.y);
-        a = f > 1.6 ? 0.15 : 0.85;
-      }
-      hole(lamp.x, lamp.y, 260, a);
+      hole(lamp.x, lamp.y, 260, 0.9 * this.lampLevel(lamp));
     }
     for (const lt of this.lights) hole(lt.x, lt.y, lt.r * (0.6 + 0.4 * (lt.life / lt.max)), Math.min(1, (lt.life / lt.max) * 1.4));
     // Hot Drop: the survivor carries a torch, and each chopper sweeps a spotlight below it.
@@ -7669,35 +7729,38 @@ export class Game {
     for (const z of this.zombies) {
       if (z.zero && z.zero.laserT > 0) hole(z.x + Math.cos(z.zero.laserA) * 300, z.y + Math.sin(z.zero.laserA) * 300, 260, 0.6);
     }
-    const cone = (x: number, y: number, ang: number, len: number, half: number, a: number) => {
-      const g = l.createRadialGradient(x, y, 10, x, y, len);
-      g.addColorStop(0, `rgba(0,0,0,${a})`);
-      g.addColorStop(0.65, `rgba(0,0,0,${a * 0.75})`);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      l.fillStyle = g;
-      l.beginPath();
-      l.moveTo(x, y);
-      l.arc(x, y, len, ang - half, ang + half);
-      l.closePath();
-      l.fill();
-    };
+    const torches: Torch[] = [];
     if (this.state === 'menu') {
       // Sweeping searchlight on the title screen
       const sa = this.clock * 0.6;
-      cone(WORLD_W / 2, WORLD_H / 2, sa, 900, 0.3, 0.95);
-      cone(WORLD_W / 2, WORLD_H / 2, sa + Math.PI, 900, 0.3, 0.95);
+      for (const a of [sa, sa + Math.PI]) torches.push({ x: WORLD_W / 2, y: WORLD_H / 2, a, len: 900, power: 1 });
     } else if (this.state !== 'over') {
       const fl = FLASHLIGHT * (this.has('dark') ? 0.55 : 1);
       // Teammates carry lights too, so you can see them (and what they're fighting).
       for (const a of this.allies) {
         hole(a.x, a.y, 120, 0.7);
-        if (!a.down) cone(a.x, a.y, a.angle, fl * 0.9, 0.42, 0.75);
+        if (!a.down) torches.push({ x: a.x, y: a.y, a: a.angle, len: fl, power: 0.8 });
       }
       hole(p.x, p.y, 190, 0.8);
-      if (!this.down) {
-        cone(p.x, p.y, p.angle, fl * 1.1, 0.75, 0.4);
-        cone(p.x, p.y, p.angle, fl, 0.42, 0.95);
-      }
+      if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
+    }
+    const b = this.bctx;
+    b.setTransform(1, 0, 0, 1, 0, 0);
+    b.clearRect(0, 0, this.beam.width, this.beam.height);
+    if (torches.length) {
+      world(b, 0.5);
+      drawTorches(b, torches, this.map.walls, settings.quality !== 'low');
+      l.setTransform(1, 0, 0, 1, 0, 0);
+      l.drawImage(this.beam, 0, 0);
+      // The torch doesn't just lift the dark, it lights what it hits.
+      l.globalCompositeOperation = 'source-over';
+      l.globalAlpha = 0.09;
+      l.drawImage(this.beam, 0, 0);
+      l.globalAlpha = 1;
+    }
+    if (this.world.hd) {
+      world(l, 0.5);
+      this.world.drawLightMap(l, this.view, this.clock, this.lampLevel);
     }
     void zoom;
   }
@@ -7790,6 +7853,7 @@ export class Game {
 
   private drawGlow() {
     const ctx = this.ctx;
+    const hd = this.world.hd;
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
@@ -7802,7 +7866,7 @@ export class Game {
     }
     for (const lamp of this.map.lamps) {
       if (this.power.out > 0) glowDot(lamp.x + Math.cos(this.clock * 3 + lamp.x) * 40, lamp.y + Math.sin(this.clock * 3 + lamp.x) * 40, 140, '#ff2020', 0.2);
-      else glowDot(lamp.x, lamp.y, 120, '#ffcf7a', 0.12);
+      else if (!this.world.hd) glowDot(lamp.x, lamp.y, 120, '#ffcf7a', 0.12);
     }
     for (const c of this.consoles) if (c.phase === 'idle' && c.cd <= 0 && this.power.out <= 0) glowDot(c.x, c.y, 70, '#ff3a5a', 0.2 + 0.1 * Math.sin(this.clock * 5));
     for (const dv of this.opS.drives) glowDot(dv.x, dv.y, 40, '#5dff7a', 0.3 + 0.2 * (Math.floor(this.clock * 4) % 2));
@@ -8194,7 +8258,12 @@ export class Game {
     this.drawFlashes(glowDot);
 
     // Coins glint
-    for (const pk of this.pickups) if (pk.kind === 'cash') glowDot(pk.x, pk.y, 14, '#ffd23f', 0.35);
+    for (const pk of this.pickups) {
+      if (pk.kind === 'cash') glowDot(pk.x, pk.y, hd ? 20 : 14, '#ffd23f', hd ? 0.22 : 0.35);
+      else if (hd && pk.kind === 'xp') glowDot(pk.x, pk.y, pk.value >= 3 ? 26 : 19, '#35d8ff', 0.4);
+      else if (hd && pk.kind === 'health') glowDot(pk.x, pk.y, 34, '#4dff9a', 0.16 + 0.06 * Math.sin(this.clock * 5));
+      else if (hd) glowDot(pk.x, pk.y, 46, '#ffc13a', 0.24 + 0.08 * Math.sin(this.clock * 6));
+    }
 
     // Power-ups
     for (const pw of this.powers) {
@@ -9315,6 +9384,10 @@ export class Game {
     const ctx = this.ctx;
     for (const b of this.barrels) {
       if (b.dead) continue;
+      if (this.world.hd && !b.big) {
+        this.world.drawBarrel(ctx, this.view, b.x, b.y, b.fuse > 0 && Math.floor(this.clock * 30) % 2 === 0);
+        continue;
+      }
       ctx.fillStyle = 'rgba(0,0,0,0.4)';
       ctx.beginPath();
       ctx.arc(b.x + 3, b.y + 5, 15, 0, Math.PI * 2);
@@ -9372,7 +9445,15 @@ export class Game {
 
   private drawPickups() {
     const ctx = this.ctx;
+    const hd = this.world.hd;
     for (const pk of this.pickups) {
+      if (hd) {
+        const bob = pk.pulled ? 4 : 2.5 + Math.sin(this.clock * 4 + pk.x) * 1.5;
+        const name = pk.kind === 'cash' ? 'coin' : pk.kind === 'xp' ? (pk.value >= 3 ? 'gem_big' : 'gem') : pk.kind === 'crate' ? 'lootbox' : 'medkit';
+        this.world.drawItem(ctx, this.view, name, pk.x, pk.y, pk.kind === 'cash' ? 0.78 : pk.kind === 'health' ? 0.86 : 1, bob);
+        if (pk.kind === 'crate' && Math.random() < 0.1) this.addLight(pk.x, pk.y, 120, 0.3, '#ffd23f');
+        continue;
+      }
       if (pk.kind === 'cash') {
         ctx.fillStyle = '#7a5d10';
         ctx.beginPath();

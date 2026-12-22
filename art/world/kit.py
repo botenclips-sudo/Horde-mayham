@@ -118,6 +118,7 @@ class Relief:
     def __init__(self, w, h, base=0.0, grid=GRID):
         nx, ny = int(round(w * grid)) + 1, int(round(h * grid)) + 1
         self.w, self.h, self.base, self.grid = w, h, base, grid
+        self.off = (0.0, 0.0)       # where this layer sits on the prop
         x = np.linspace(-w / 2, w / 2, nx, dtype=np.float32)
         y = np.linspace(-h / 2, h / 2, ny, dtype=np.float32)
         self.X, self.Y = np.meshgrid(x, y)
@@ -171,7 +172,7 @@ class Relief:
             m, core, halo = m * area, core * area, halo * area
         speck = self.n(seed + 9, 0.5, 3, 0.6)[..., None]
         self.paint(halo, '#5a3a24', 0.8, None, 0.1)
-        c = mix(lin('#7d431f') + 0 * self.col, lin('#2f1a11'), core) * (1 + 0.22 * speck)
+        c = mix(lin('#6d3b20') + 0 * self.col, lin('#2c1a13'), core) * (1 + 0.22 * speck)
         self.paint(m, np.clip(c, 0, 1), 0.93, 0.0, 0.0)
         self.z += (m * 0.2 - core * 0.4) * self.mask
         return m
@@ -213,6 +214,18 @@ class Relief:
             m = np.maximum(m, inside(disc(self.X, self.Y, cx + math.cos(a) * q, cy + math.sin(a) * q, s), 0.5))
         self.paint(m * 0.92, '#3d0808', 0.28, 0.0, 0.35)
         return m
+
+
+def turn(layers):
+    """The same prop turned a quarter to the left, before lighting, so the light stays put."""
+    out = []
+    for l in layers:
+        r = Relief(l.h, l.w, l.base, l.grid)
+        for k in ('z', 'mask', 'col', 'rough', 'metal', 'coat', 'emit'):
+            setattr(r, k, np.rot90(getattr(l, k)).copy())
+        r.off = (l.off[1], -l.off[0])
+        out.append(r)
+    return out
 
 
 # ------------------------------------------------------------------ blender
@@ -275,6 +288,7 @@ def _mesh(name, r, material):
     me.validate()
     me.materials.append(material)
     ob = bpy.data.objects.new(name, me)
+    ob.location = (r.off[0] * S, -r.off[1] * S, 0)
     bpy.context.scene.collection.objects.link(ob)
     return ob
 
@@ -356,8 +370,8 @@ def render_prop(name, layers, out, pad=10, samples=96, ppu=PPU, shadow=True):
     os.makedirs(out, exist_ok=True)
     _reset()
     mtl = _material()
-    w = max(l.w for l in layers) + pad * 2
-    h = max(l.h for l in layers) + pad * 2
+    w = max(l.w + abs(l.off[0]) * 2 for l in layers) + pad * 2
+    h = max(l.h + abs(l.off[1]) * 2 for l in layers) + pad * 2
     # Even pixel sizes keep the sprite centred.
     pw, ph = int(round(w * ppu / 2)) * 2, int(round(h * ppu / 2)) * 2
     w, h = pw / ppu, ph / ppu

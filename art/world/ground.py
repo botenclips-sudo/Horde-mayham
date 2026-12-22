@@ -128,33 +128,60 @@ def aggregate(n, cells, seed):
 
 # ------------------------------------------------------------------ materials
 def asphalt():
+    """Old tarmac: fine grit, a few pale stones, hairline cracks. The big stains and cracks are separate decals."""
     n = N
-    dome, tone, gap = aggregate(n, 170, 2)
-    grain = spectrum(n, 1, 0.5, 3, 0.1)
-    mid = spectrum(n, 3, 8, 70, 1.2)
-    big = spectrum(n, 4, 70, 420, 1.3)
-    cr = crack_map(n, 3, 11, 30, 1.25, 0.62)
-    fine = crack_map(n, 7, 31, 16, 0.75, 0.42)
-    crack = np.maximum(cr, fine * 0.7)
-    lip = np.clip(blur(crack, 2.2) * 2.2, 0, 1)
-    h = dome * 0.55 + grain * 0.12 + mid * 0.5 - lip * 1.4 - crack * 3
-    s = lit(h, 0.5)
-    base = mix(hexc('#34383f'), hexc('#464a51'), smooth(big, -1.5, 1.5))
-    # Each stone has its own grey; a few are pale, the worn patches show more of them.
-    worn = smooth(mid + big * 0.5, -0.6, 1.6)
-    base = base * (0.8 + 0.42 * tone[..., None])
-    pale = smooth(tone, 0.86, 0.95) * (0.25 + 0.75 * worn) * dome
-    base = mix(base, hexc('#8d8e8b'), pale * 0.62)
-    base = mix(base, hexc('#1f2226'), gap * 0.5)
-    rgb = base * (0.45 + 0.55 * s[..., None])
-    rgb = rgb * (1 - crack[..., None] * 0.8)
-    # Pale dust along the cracks.
-    dust = np.clip(blur(crack, 4) * 1.5 - crack * 1.2, 0, 1)
-    rgb = mix(rgb, hexc('#6a675e'), dust * 0.3)
+    grit = spectrum(n, 1, 0.5, 2.2, 0.2)
+    grain = spectrum(n, 2, 0.9, 5, 0.6)
+    mid = spectrum(n, 3, 6, 60, 1.0)
+    fine = crack_map(n, 6, 31, 18, 0.7, 0.36)
+    lip = np.clip(blur(fine, 1.6) * 2, 0, 1)
+    s = lit(grit * 0.75 + grain * 0.45 + mid * 0.22 - fine * 2.4 - lip * 0.6, 0.5)
+    base = mix(hexc('#34373d'), hexc('#42454b'), smooth(mid, -1.8, 1.8))
+    base = base * (1 + 0.09 * grit + 0.05 * grain)[..., None]
+    stone = spectrum(n, 7, 0.8, 2.8, 0.0)
+    base = mix(base, hexc('#92938f'), smooth(stone, 1.45, 2.3) * 0.5)
+    base = mix(base, hexc('#121417'), smooth(-stone, 1.4, 2.4) * 0.55)
+    rgb = base * (0.5 + 0.5 * s[..., None])
+    rgb = rgb * (1 - fine[..., None] * 0.6)
     save('asphalt', rgb)
 
 
-ALL = {'asphalt': asphalt}
+def concrete():
+    """Poured slabs, 64 units (96 px... eight to a tile would be too busy) apart, with worn edges and stains."""
+    n = N
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
+    size = n / 4
+    u, v = x % size, y % size
+    edge = np.minimum(np.minimum(u, size - u), np.minimum(v, size - v))
+    wob = spectrum(n, 9, 3, 30, 1.0)
+    joint = 1 - smooth(edge + wob * 0.35, 0.6, 1.9)
+    rng = np.random.default_rng(5)
+    ident = rng.random((4, 4)).astype(np.float32)[(y // size).astype(int), (x // size).astype(int)]
+    grit = spectrum(n, 11, 0.5, 2.5, 0.2)
+    mid = spectrum(n, 13, 5, 60, 1.1)
+    big = spectrum(n, 14, 40, 260, 1.4)
+    cr = crack_map(n, 4, 41, 22, 0.8, 0.34)
+    pit = smooth(spectrum(n, 15, 0.9, 5, 0.4), 2.0, 2.8)
+    h = grit * 0.22 + mid * 0.5 + smooth(edge, 0, 4) * 1.6 - joint * 3 - cr * 2.6 - pit * 1.4
+    s = lit(h, 0.5)
+    base = mix(hexc('#54565a'), hexc('#686a6b'), smooth(big, -1.6, 1.6)) * (0.93 + 0.14 * ident[..., None])
+    base = base * (1 + 0.035 * grit + 0.04 * mid)[..., None]
+    base = mix(base, hexc('#33342f'), smooth(big + 0.6 * mid, 0.9, 2.6) * 0.5)
+    rgb = base * (0.45 + 0.55 * s[..., None]) * (1 - np.maximum(joint * 0.72, cr * 0.65))[..., None]
+    rgb = mix(rgb, hexc('#2c3226'), blur(joint, 3) * 0.35 * smooth(mid, -0.4, 1.4))
+    save('concrete', rgb)
+
+
+def wear():
+    """How much paint has rubbed off: a tileable alpha used to erase road markings."""
+    n = N
+    a = 0.8 * spectrum(n, 21, 1.2, 14, 0.9) + 0.8 * spectrum(n, 22, 14, 120, 1.2)
+    cr = crack_map(n, 9, 51, 12, 0.9, 0.7)
+    m = np.clip(smooth(a, 0.0, 1.0) * 0.92 + 0.16 + cr, 0, 1)
+    save('wear', np.ones((n, n, 3), np.float32), m)
+
+
+ALL = {'asphalt': asphalt, 'concrete': concrete, 'wear': wear}
 if __name__ == '__main__':
     for k, f in ALL.items():
         if not ONLY or k in ONLY:
