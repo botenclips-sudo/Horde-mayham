@@ -40,3 +40,9 @@ export const HEALTH_DROP = 0.013;
 export const POWER_DROP = 0.014;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
+
+/** Different perks one build can hold. Once full, level-ups deepen what you have, so no two builds end up the same. */
+export const PERK_SLOTS = 8;
+
+/** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
+export const bossAdds = (wave: number) => Math.min(26, 7 + 0.6 * wave);

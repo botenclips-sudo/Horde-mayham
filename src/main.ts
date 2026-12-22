@@ -5,6 +5,7 @@ import './shop.css';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
+import { PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
@@ -279,7 +280,9 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     card.className = `card ${perk.rarity}`;
     card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="evo-hint"></div><div class="rarity"></div>`;
     (card.children[0] as HTMLElement).textContent = perk.icon;
-    (card.children[1] as HTMLElement).textContent = perk.name + (have ? ` ${have + 1}` : '');
+    (card.children[1] as HTMLElement).textContent = perk.name;
+    // How deep this perk goes, with the pick on offer lit up.
+    if (perk.max > 1) card.children[1].insertAdjacentHTML('beforeend', `<span class="pk-pips">${Array.from({ length: perk.max }, (_, i) => `<i class="${i < have ? 'on' : i === have ? 'next' : ''}"></i>`).join('')}</span>`);
     (card.children[2] as HTMLElement).textContent = perk.desc;
     (card.children[3] as HTMLElement).textContent = evoHint(perk.id);
     (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
@@ -291,6 +294,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     });
     wrap.appendChild(card);
   }
+  renderBuild();
   // Reroll: a couple per run, to chase a build.
   const rr = $<HTMLButtonElement>('perk-reroll');
   rr.classList.toggle('hidden', game.rerolls <= 0);
@@ -304,6 +308,21 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
   };
   perkPending = after === showShop; // a Hot Drop rescue pick is mid-wave, not a wave-clear pick
   show('perks');
+}
+
+/** The strip over the perk cards: what this run is made of, and how much room is left. */
+function renderBuild() {
+  const el = $('perk-build');
+  if (!game.flowRun) {
+    el.textContent = 'Pick a perk';
+    return;
+  }
+  const build = game.build();
+  const slots = Array.from({ length: Math.max(PERK_SLOTS, build.length) }, (_, i) => {
+    const p = build[i];
+    return p ? `<i class="on">${p.icon}<b>${game.perkCounts.get(p.id)! >= p.max ? 'MAX' : game.perkCounts.get(p.id)}</b></i>` : '<i></i>';
+  });
+  el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
 }
 
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */

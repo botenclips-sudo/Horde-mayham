@@ -63,14 +63,52 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 ## Backlog
 
-1. Horde density: bring the crowd on screen, cut dead air (core fun, first minutes)
-2. Difficulty curve: soften 5-8, make 12+ dangerous; the extraction choice has to hurt
-3. Auto-fire only at what you can see (controls)
-4. Shop: guns first, readable at phone height (clarity)
-5. Waves that rarely never end (seen twice in about 100 runs: 5,461 s and roughly 6 min)
-6. Tutorial box covers the fight for whole waves (first minutes, clarity)
-7. Cash piles up unspent ($12,000 by wave 17)
+1. Boss waves are the thinnest on screen (2 to 5 zombies): the boss has to fill that gap, or the crowd has to grow with it
+2. First-run deaths at waves 6 to 10: check that they read as fair, not cheap (poison and rollers lead the killers)
+3. Dead air is still 20 to 25%, most of it at the start and end of a wave
+4. Mission goals are easy now that runs have twice the kills (Kill 500 is one run)
+5. Mode cards cut their descriptions off after two lines
 
 ## Cycles
 
 (newest first)
+
+### Cycle 5: a ladder to climb, and a horde that can kill you (reasons to return 5, difficulty 3)
+- Options: danger levels, day streak, start at a later wave, weekly goal, better "so close" lines on the end screen.
+- Picked danger levels (Brotato and Slay the Spire keep winners playing this way): five rungs, each adds a twist and 20% brains,
+  beat wave 10 to open the next. No save format change: the level rides on the run's mutators.
+- Measuring it showed that runs past wave 14 never ended. Every run that got to wave 30 had Vampire (14 of 14), no run without it
+  passed wave 12: it healed per kill with no limit. It now heals at a rate per second; medkit and power-up drops are rarer per kill.
+- Result, average player, 40 runs: median wave by run 10/18/12/21/36 -> 9/12/10/13/17, runs that hit the wave 35 test cap 12 -> 4 of 40,
+  run length 6-20 min -> 5-14 min, deaths now spread from wave 5 to 25.
+- `npm run test:danger` added.
+
+### Cycle 4: tips that help instead of cover (first 3 minutes 6, clarity 5)
+- Options: time limits on the old box, smaller box, contextual tips, a separate tutorial level, no tips.
+- Picked contextual tips (src/coach.ts): each waits for its moment, points at the real button, leaves after 5 seconds.
+- Result: the old box covered the middle of the screen for up to 3 waves; the new one shows 4 short lines in total.
+
+### Cycle 3: fair deaths (clarity 5, difficulty 3)
+- Options: weaker poison, poison feedback, killer and tip on the end screen, brief invulnerability after a hit, louder hit effects.
+- Picked feedback plus killer and tip. Poison was the top killer and made no sound and no number.
+- PLAY AGAIN and Upgrades moved to the top bar: they covered the rewards.
+
+### Cycle 2: the shop (clarity 5)
+- Options: guns first in the same grid, tabs, three columns, a "best buy" row, smaller cards.
+- Picked three columns (upgrade, new guns, supplies) with NEXT WAVE in the top bar.
+- Result: guns on the first screen at 740x360 went from 0 to 3, upgrades from 0 to all.
+
+### Cycle 1: an actual horde (core fun 4, first 3 minutes 6)
+- Options: more zombies per wave, zoom out, spawn just off screen, faster zombies, smaller maps.
+- Picked spawning just off screen up to a target crowd (src/pacing.ts), with more and weaker fodder. Shots end at the screen edge.
+- Result: zombies on screen (average) wave 1 1.0 -> 3.1, wave 3 6.8, wave 10 3.3 -> 4.9, wave 24 about 5 -> 11.
+  Nobody on screen 27-37% -> 20-24% of the time. Kills off screen in wave 1 40% -> 6%. Waves that never end: none in 200 runs.
+- Failed on the way: raising wave size alone left the crowd dying at the screen edge; paying full cash per kill flooded the shop.
+
+## For Tomer (not touched, needs you)
+
+- Payments and ads are still test adapters: real packs and ads need your accounts.
+- Leaderboard: the SQL has to be re-run in Supabase before scores post.
+- Analytics is built but off until the GameAnalytics keys are added.
+- Danger levels are remembered per device, outside the save code. Moving them into the save is a one-line format change: your call.
+- Only a real phone can tell: frame rate with 60+ zombies, thumb comfort, vibration, sound by ear, co-op over the internet.

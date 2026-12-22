@@ -3,7 +3,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -1500,6 +1500,7 @@ export class Game {
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
     this.spawnT = this.op ? 1.2 : 0.3;
+    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.wave) : 0;
     this.quietT = 0;
     this.mortars = [];
     this.spikes = [];
@@ -2402,16 +2403,26 @@ export class Game {
     });
   }
 
+  /** The perks this run is built from, in the order they were picked (evolutions ride on top of these). */
+  build(): PerkDef[] {
+    return [...this.perkCounts.keys()].map((id) => PERKS.find((p) => p.id === id)!).filter((p) => p && !p.recipe);
+  }
+
   rollPerks(n = 3): PerkDef[] {
-    const pool = PERKS.filter((p) => !p.recipe && (this.perkCounts.get(p.id) ?? 0) < p.max && meta.perkUnlocked(p.id));
+    const own = (id: string) => this.perkCounts.get(id) ?? 0;
+    const full = this.flowRun && this.build().length >= PERK_SLOTS;
+    const pool = PERKS.filter((p) => !p.recipe && own(p.id) < p.max && meta.perkUnlocked(p.id) && (!full || own(p.id) > 0));
+    // The missing half of an evolution you've started turns up three times as often: chasing one should pay off.
+    const partner = (p: PerkDef) => PERKS.some((e) => e.recipe && e.recipe.includes(p.id) && e.recipe.some((r) => r !== p.id && own(r) > 0));
+    const weight = (p: PerkDef) => RARITY_WEIGHT[p.rarity] * (this.flowRun && partner(p) ? 3 : 1);
     // A ready evolution always takes the first slot: that's the moment the build comes together.
     const out: PerkDef[] = this.evolutionsReady().slice(0, 1);
     while (out.length < n && pool.length) {
-      const total = pool.reduce((s, p) => s + RARITY_WEIGHT[p.rarity], 0);
+      const total = pool.reduce((s, p) => s + weight(p), 0);
       let r = Math.random() * total;
       let idx = 0;
       for (; idx < pool.length; idx++) {
-        r -= RARITY_WEIGHT[pool[idx].rarity];
+        r -= weight(pool[idx]);
         if (r <= 0) break;
       }
       out.push(pool.splice(Math.min(idx, pool.length - 1), 1)[0]);
@@ -3156,8 +3167,28 @@ export class Game {
     return far.length ? far[Math.floor(Math.random() * far.length)] : this.farthestGate();
   }
 
+  /** Extra fodder this boss wave may still send in (a cap, so a boss can't be farmed forever). */
+  private addsLeft = 0;
+
+  private trickleAdds(dt: number) {
+    if (!this.flowRun || this.addsLeft <= 0) return;
+    this.spawnT -= dt;
+    if (this.spawnT > 0 || !this.zombies.some((z) => !z.dead && isBoss(z))) return;
+    this.spawnT = 0.7;
+    let alive = 0;
+    for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
+    const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.wave) * surge(this.runTime)) - alive);
+    if (n <= 0) return;
+    const at = this.spawnPoint();
+    for (let i = 0; i < n; i++) this.spawnZombie(this.wave > 5 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
+    this.addsLeft -= n;
+  }
+
   private updateSpawning(dt: number) {
-    if (this.toSpawn <= 0) return;
+    if (this.toSpawn <= 0) {
+      this.trickleAdds(dt);
+      return;
+    }
     this.spawnT -= dt;
     if (this.spawnT > 0) return;
     const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
