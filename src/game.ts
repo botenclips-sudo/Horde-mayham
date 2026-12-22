@@ -3,7 +3,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -849,6 +849,9 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
+/** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
+const AUTO_RES = [1.5, 1.2, 1];
+
 export class Game {
   state: State = 'menu';
   private ctx: CanvasRenderingContext2D;
@@ -861,6 +864,8 @@ export class Game {
   liteZombies = false;
   private frameAvg = 1 / 60;
   private lagT = 0;
+  /** Auto graphics: the sharpest this device has kept up with since the game was opened (see render). */
+  private autoRes = AUTO_RES[0];
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
   map: MapDef = mapById('lot');
@@ -1094,7 +1099,7 @@ export class Game {
 
   resize() {
     // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
-    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : 1.5);
+    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : settings.quality === 'auto' ? this.autoRes : 1.5);
     this.vignette = null;
     this.w = window.innerWidth;
     this.h = window.innerHeight;
@@ -3362,6 +3367,7 @@ export class Game {
     let hp = def.hp * (fodder ? fodderHp(wv) : hpScale(wv)) * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
+    else if (BOSS_KINDS.has(kind) && this.flowRun && wv === FIRST_BOSS.wave) hp *= FIRST_BOSS.hp;
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
     if (gen) hp *= [1, 0.45, 0.22][gen];
@@ -4984,6 +4990,7 @@ export class Game {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
     // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
     if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
+    else if (this.flowRun && this.wave === FIRST_BOSS.wave && from && BOSS_KINDS.has((from as Partial<Zombie>).def?.kind as ZombieKind)) amount *= FIRST_BOSS.damage;
     if (who === this.drop.survivor) {
       this.hurtSurvivor(amount, from);
       return;
@@ -5459,7 +5466,8 @@ export class Game {
           continue;
         }
         this.nadeBlast = true;
-        this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, g.bomblet ? 3 : g.impact ? 8 : 18);
+        // Only a grenade you threw yourself can hurt you: auto-fire picks when launchers shoot.
+        this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, g.bomblet || g.impact ? 0 : 18);
         this.nadeBlast = false;
         if (g.cluster) {
           // Six bomblets scatter and go off a moment later.
@@ -7648,11 +7656,21 @@ export class Game {
   render(dt: number) {
     const ctx = this.ctx;
     if (this.state === 'playing' && dt > 0) {
-      // Watch the frame rate; if the horde is dragging it down for a couple of
-      // seconds, switch to lighter zombies for the rest of the run.
+      // Watch the frame rate; if the horde is dragging it down for a couple of seconds, switch to lighter
+      // zombies for the rest of the run and draw fewer pixels. Filling the screen is most of a frame's cost.
       this.frameAvg += (dt - this.frameAvg) * 0.05;
       this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2 && settings.quality === 'auto') this.liteZombies = true;
+      if (this.lagT > 2 && settings.quality === 'auto') {
+        this.liteZombies = true;
+        const lower = AUTO_RES.find((v) => v < this.dpr);
+        if (lower) {
+          this.autoRes = lower;
+          this.resize();
+        }
+        // Give the new setting a fair try before stepping down again.
+        this.frameAvg = 1 / 60;
+        this.lagT = 0;
+      }
     }
     const p = this.p;
     const playing = this.state !== 'menu';

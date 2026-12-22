@@ -139,12 +139,17 @@ function botScript({ seed, skill }) {
         if (this.kills > n && B.waveStart && (Math.abs(z.x - this.cam.x) > hw + z.r || Math.abs(z.y - this.cam.y) > hh + z.r)) B.waveStart.off++;
       };
       const hurt = (g.__hurt ??= g.hurtPlayer);
-      g.hurtPlayer = function (amount, from, who, knock) {
+      g.hurtPlayer = function (amount, from, who, knock, cause) {
         const hp = this.p.hp;
-        hurt.call(this, amount, from, who ?? this.p, knock);
+        hurt.call(this, amount, from, who ?? this.p, knock, cause);
         const lost = hp - this.p.hp;
         if ((who ?? this.p) === this.p && lost > 0) {
-          const kind = from?.def?.kind ?? B.hazard();
+          let kind = from?.def?.kind ?? B.hazard();
+          // Explosions: a bursting Bloater, a Bomber or barrel, or your own grenade; and when, to spot chains.
+          if (kind === 'explode') {
+            kind = cause ?? 'blast';
+            (B.R.booms ??= []).push([+B.t.toFixed(2), Math.round(lost), g.wave]);
+          }
           B.lastHit = kind;
           B.hitNow += lost;
           B.R.hits[kind] = (B.R.hits[kind] ?? 0) + lost;
@@ -413,9 +418,12 @@ function botScript({ seed, skill }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             missions: m.data.missions.filter((x) => x.done).length,
+            missionSet: m.missionSet ?? 1,
+            // How close the nearest thing on the end screen is (1 = can be bought right now).
+            close: m.closeGoals?.(g.wave, m.data.mode).map((x) => +x.frac.toFixed(2)) ?? [],
           });
           B.capped = false;
         };
@@ -482,6 +490,10 @@ const flat = all.flat();
     for (const [k, v] of Object.entries(r.why)) sum[k] = (sum[k] ?? 0) + v;
   }
   console.log('\nnobody on screen:', Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round((v / played) * 100)}%`).join(', '));
+}
+{
+  const near = flat.filter((r) => r.close?.length);
+  if (near.length) console.log('end screen: something affordable', `${Math.round((near.filter((r) => r.close[0] >= 1).length / near.length) * 100)}%,`, 'a goal at least 70% done', `${Math.round((near.filter((r) => r.close.some((f) => f >= 0.7 && f < 1)).length / near.length) * 100)}%`);
 }
 console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));

@@ -898,8 +898,21 @@ button.buy:disabled {
   background: rgba(255, 210, 63, 0.08);
 }
 
+.badge.near {
+  opacity: 1;
+}
+
+.badge .bt {
+  flex: 1;
+  min-width: 0;
+}
+
 .badge .bi {
   font-size: 26px;
+}
+
+.badge:not(.got):not(.near) .bi {
+  filter: grayscale(1);
 }
 
 .badge .name {

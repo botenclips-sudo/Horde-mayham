@@ -723,12 +723,37 @@ a.util {
   color: var(--text);
 }
 
-.dossier b.ok {
-  color: var(--hud);
+.today-run {
+  flex: 2.4;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: rgba(8, 10, 7, 0.88);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  cursor: pointer;
 }
 
-.dossier b.warn {
-  color: var(--red);
+.today-run.hidden {
+  display: none;
+}
+
+.today-run.fresh {
+  border-left-color: var(--accent);
+}
+
+.today-run.fresh .t-label {
+  color: var(--accent);
+}
+
+.today-run .today-sub {
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 100%;
 }
 
 /* Phone landscape: title on the left, controls on the right, nothing to scroll. */
@@ -1454,14 +1479,6 @@ a.util {
 }
 .next-goal.ready .ng-bar b {
   background: #5dff7a;
-}
-.next-line {
-  margin: 6px 0;
-  font-size: 14px;
-}
-.next-line .dim {
-  opacity: 0.7;
-  font-size: 12px;
 }
 /* Title tiles kept back until level 3 (the tiles' own display rules would otherwise win over .hidden). */
 #menu .adv.hidden {

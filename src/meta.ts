@@ -6,7 +6,7 @@ import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
-import { BADGES, BadgeDef } from './achievements';
+import { BADGES, BadgeDef, badgesInReach } from './achievements';
 import { OPS } from './campaign';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
@@ -321,12 +321,37 @@ export function missionFits(m: MissionDef, d: Pick<SaveData, 'best' | 'level' | 
   return true;
 }
 
-/** Deterministic pick of 3 missions per calendar day, from the ones this player can do. */
-function rollMissions(day: string, d: Pick<SaveData, 'best' | 'level' | 'unlocked'>): MissionState[] {
+/**
+ * Which set of missions today is on: clearing all three brings the next set. Kept outside the save, like the
+ * danger levels. Only the first set of a day pays diamonds.
+ */
+const SET_KEY = 'horde-mission-set';
+const missionSet = {
+  get(day: string): number {
+    try {
+      const o = JSON.parse(localStorage.getItem(SET_KEY) ?? '{}') as { day?: unknown; n?: unknown };
+      return o.day === day && typeof o.n === 'number' && o.n >= 1 ? Math.floor(o.n) : 1;
+    } catch {
+      return 1;
+    }
+  },
+  put(day: string, n: number) {
+    try {
+      localStorage.setItem(SET_KEY, JSON.stringify({ day, n }));
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+/** Deterministic pick of 3 missions per calendar day (and set), from the ones this player can do. */
+function rollMissions(day: string, d: Pick<SaveData, 'best' | 'level' | 'unlocked'>, not: string[] = []): MissionState[] {
   let h = 2166136261;
   for (const c of day) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   const fits = MISSIONS.filter((m) => missionFits(m, d));
-  const pool = fits.length >= 4 ? fits : [...MISSIONS];
+  // The set just cleared stays out, unless that leaves too few to pick from.
+  const other = fits.filter((m) => !not.includes(m.id));
+  const pool = other.length >= 4 ? other : fits.length >= 4 ? fits : [...MISSIONS];
   const out: MissionState[] = [];
   while (out.length < 3) {
     h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
@@ -508,6 +533,7 @@ class Meta {
     }
     this.data = sanitize(raw);
     this.refreshMissions();
+    this.nextMissions();
   }
 
   save() {
@@ -526,6 +552,26 @@ class Meta {
       this.data.missions = rollMissions(day, this.data);
       this.save();
     }
+  }
+
+  get missionSet() {
+    return missionSet.get(this.data.missionDay);
+  }
+
+  /** What a mission pays in diamonds right now. */
+  missionDiamonds(reward: number) {
+    return this.missionSet === 1 ? missionDiamonds(reward) : 0;
+  }
+
+  /** All three done: deal the next set, so there is always something to work on. */
+  private nextMissions() {
+    const d = this.data;
+    if (!d.missions.every((m) => m.done)) return false;
+    const n = this.missionSet + 1;
+    missionSet.put(d.missionDay, n);
+    d.missions = rollMissions(`${d.missionDay}#${n}`, d, d.missions.map((m) => m.id));
+    this.save();
+    return true;
   }
 
   train(id: string) {
@@ -856,7 +902,7 @@ class Meta {
         m.progress = def.goal;
         m.done = true;
         res.brainsGained += def.reward;
-        const dia = missionDiamonds(def.reward);
+        const dia = this.missionDiamonds(def.reward);
         res.diamondsGained += dia;
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
@@ -884,6 +930,7 @@ class Meta {
     d.brains += res.brainsGained;
     d.diamonds += res.diamondsGained;
     res.badges = this.unlockBadges(r, mode, challengeBeaten);
+    if (this.nextMissions()) res.rewards.push('Missions cleared: 3 new ones are waiting');
     this.save();
     return res;
   }
@@ -893,6 +940,35 @@ class Meta {
    * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
    * otherwise the next level that unlocks something, otherwise a new best wave.
    */
+  /**
+   * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
+   * `wave` is how far that run got, in `mode`.
+   */
+  closeGoals(wave: number, mode: string, r: RunReport | null = null, n = 3): NextGoal[] {
+    const d = this.data;
+    const out: NextGoal[] = [];
+    for (const m of d.missions) {
+      const def = MISSIONS.find((x) => x.id === m.id);
+      if (!def || m.done || m.progress <= 0) continue;
+      const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
+      out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
+    }
+    const next = LEVEL_REWARDS.find((r) => r.level === d.level + 1)?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
+    out.push({ icon: '⭐', text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
+    const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
+    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
+    // Only a near miss: "nine more waves" is no reason to try again.
+    const best = d.bests[mode] ?? 0;
+    if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
+    // One badge at most, and only a near miss: it starts from zero again next run.
+    const badge = r && badgesInReach(d.badges, { r, mode, totals: d.totals, challengeBeaten: false })[0];
+    if (badge && badge.frac >= 0.6) out.push({ icon: badge.def.icon, text: badge.def.desc, sub: `Badge: ${badge.n.toLocaleString()} of ${badge.def.goal!.toLocaleString()} · +${badge.def.reward} 🧠`, tab: 'badges', frac: badge.frac });
+    out.sort((a, b) => b.frac - a.frac);
+    // Something you can buy right now goes first.
+    const now = this.nextGoal();
+    return (now.frac >= 1 ? [now, ...out] : out).slice(0, n);
+  }
+
   nextGoal(): NextGoal {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);

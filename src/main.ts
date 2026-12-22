@@ -10,12 +10,12 @@ import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { WEAPONS, evolutionFor } from './data';
 import { goalText, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
-import { BadgeDef, BADGES } from './achievements';
+import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
@@ -25,7 +25,7 @@ import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
 import { FORCE_MOCK_PAY } from './monetize/config';
-import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, missionDiamonds, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
+import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -456,8 +456,9 @@ function showGameOver(s: RunSummary) {
   $('over-stats').innerHTML =
     `${esc(runLabel())}<br>` +
     `Reached <b>wave ${s.wave}</b>${res.newBest ? ' 🏆 new best!' : ` (best: wave ${meta.data.bests[game.mode] ?? 0})`}<br>` +
-    `<b>${s.kills}</b> zombies killed<br>Best combo <b>x${s.bestCombo}</b><br><b>$${s.cash}</b> earned · survived <b>${m}:${sec}</b>`;
+    `<b>${s.kills}</b> kills · combo <b>x${s.bestCombo}</b> · <b>${m}:${sec}</b>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  renderCloseGoals(s.wave, game.mode, s.report);
   renderDoubleAd();
   if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
   else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
@@ -568,6 +569,7 @@ function showOpOver(r: OpResult) {
     `${row(r.won, goalText(r.op.goal))}<br>${row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more')}<br>${row(third, star3Text(s3))}<br>` +
     `<span class="dim">${m}:${sec} · ${r.hits} hits taken · ${r.summary.kills} kills</span>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  renderCloseGoals(0, 'campaign');
   shareCanvas = makeShareCard(r.summary, scene, meta.data.level, false, `STORY · ${r.op.name.toUpperCase()} ${stars(got)}`, badges);
   $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
   $('share-msg').textContent = '';
@@ -585,6 +587,31 @@ function showOpOver(r: OpResult) {
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
+/** The top of the end screen: what is almost yours, so there's a reason for one more run. */
+function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null) {
+  $('over-goals').replaceChildren(
+    ...meta.closeGoals(wave, mode, r).map((g) => {
+      const el = document.createElement(g.tab ? 'button' : 'div');
+      el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
+      el.innerHTML = `<span class="ng-icon">${g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      if (g.tab)
+        el.addEventListener('click', () => {
+          sfx.play('ui');
+          leaveResults(g.tab!);
+        });
+      return el;
+    }),
+  );
+}
+
+/** What the badge list measures against: the last run, plus the best wave and career totals from the save. */
+function badgeProgress(): BadgeCtx {
+  const d = meta.data;
+  const none = { killsByKind: {}, killsByWeapon: {} } as unknown as RunReport;
+  const last = lastRun?.report ?? none;
+  return { r: { ...last, wave: Math.max(d.best, last.wave ?? 0) }, mode: '', totals: d.totals, challengeBeaten: false };
+}
+
 function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
   const brains = r.brainsGained * (doubled ? 2 : 1) + badges.reduce((a, b) => a + b.reward, 0);
@@ -596,10 +623,8 @@ function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   for (const b of badges) lines.push(`<div class="badge-got">${b.icon} Badge: <b>${esc(b.name)}</b> <span class="pink">+${b.reward} 🧠</span></div>`);
   for (const lv of r.levelsGained) if (!r.rewards.some((x) => x.startsWith(`Level ${lv}:`))) lines.push(`<div class="lvup">LEVEL ${lv}!</div>`);
   for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
-  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span> <span class="cyan">+${mi.diamonds} 💎</span></div>`);
+  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span>${mi.diamonds ? ` <span class="cyan">+${mi.diamonds} 💎</span>` : ''}</div>`);
   const d = meta.data;
-  const g = meta.nextGoal();
-  lines.push(`<div class="next-line">${g.icon} Next: <b>${esc(g.text)}</b> <span class="dim">${esc(g.sub)}</span></div>`);
   lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
   return lines.join('');
 }
@@ -619,6 +644,7 @@ function refreshMenu() {
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
   syncContinue();
+  renderToday();
   // One clear thing to aim for, right under PLAY.
   const g = meta.nextGoal();
   $('ng-icon').textContent = g.icon;
@@ -632,6 +658,21 @@ function refreshMenu() {
   for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv || (el.dataset.tab === 'ranks' && !leaderboardsOn()));
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
+}
+
+/** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
+function renderToday() {
+  const d = meta.data;
+  // A first-time player has one button to press.
+  $('today-run').classList.toggle('hidden', d.totals.runs < 1);
+  const ds = dailySetup();
+  const played = d.daily.day === today() && d.daily.runs > 0;
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
+  $('today-name').textContent = mapById(ds.map).name;
+  $('today-sub').textContent = played ? `Best: wave ${d.daily.best} · new run in ${hours}h` : `${ds.mutators.map((id) => MUTATORS.find((m) => m.id === id)!.name).join(' + ')} · +50 🧠`;
+  $('today-run').classList.toggle('fresh', !played);
 }
 
 function openBase(t: string) {
@@ -849,6 +890,7 @@ $('over-ad').addEventListener('click', async () => {
   b.disabled = true;
   if (await watchAd('double')) {
     doubled = true;
+    renderCloseGoals(lastRun?.wave ?? 0, game.mode, lastRun?.report);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
     $('over-rewards').innerHTML = rewardsHtml(lastRes, lastBadges);
@@ -1036,8 +1078,9 @@ function renderBase() {
     for (const m of d.missions) {
       const def = MISSIONS.find((x) => x.id === m.id)!;
       const row = document.createElement('div');
+      const dia = meta.missionDiamonds(def.reward);
       row.className = `mission${m.done ? ' done' : ''}`;
-      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span> <span class="cyan">+${missionDiamonds(def.reward)} 💎</span></div>`;
+      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span>${dia ? ` <span class="cyan">+${dia} 💎</span>` : ''}</div>`;
       if (!m.done) row.appendChild(dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(m.id) && sfx.play('buy'), 'reroll'));
       list.appendChild(row);
     }
@@ -1045,7 +1088,7 @@ function renderBase() {
     const p = document.createElement('p');
     p.className = 'tag';
     const next = LEVEL_REWARDS.find((r) => r.level > d.level);
-    p.innerHTML = `New missions every day. Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
+    p.innerHTML = `${meta.missionSet > 1 ? `Set ${meta.missionSet} today: pays brains. Diamonds are back tomorrow.` : 'Clear all three for a new set.'} Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
     body.appendChild(p);
   } else if (tab === 'ranks') {
     void renderRanks(body);
@@ -1101,14 +1144,22 @@ function renderBase() {
     const have = new Set(d.badges);
     const p = document.createElement('p');
     p.className = 'tag';
-    p.textContent = `${have.size} of ${BADGES.length} badges. Each one pays brains once and shows on your share card the run you earn it.`;
+    p.textContent = `${have.size} of ${BADGES.length} badges. Each one pays brains once.`;
     body.appendChild(p);
     const grid = document.createElement('div');
     grid.className = 'badge-grid';
-    for (const b of BADGES) {
+    // What you are closest to comes first, then the rest to earn, then the ones you have.
+    const reach = new Map(badgesInReach(d.badges, badgeProgress()).map((x) => [x.def.id, x]));
+    const order = [...[...reach.values()].map((x) => x.def), ...BADGES.filter((b) => !have.has(b.id) && !reach.has(b.id)), ...BADGES.filter((b) => have.has(b.id))];
+    for (const b of order) {
+      const at = reach.get(b.id);
       const el = document.createElement('div');
-      el.className = `badge${have.has(b.id) ? ' got' : ''}`;
-      el.innerHTML = `<div class="bi">${have.has(b.id) ? b.icon : '🔒'}</div><div><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · <span class="pink">${b.reward} 🧠</span></div></div>`;
+      el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
+      const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
+      el.innerHTML =
+        `<div class="bi">${b.icon}</div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
+        '</div>';
       grid.appendChild(el);
     }
     body.appendChild(grid);
@@ -1160,6 +1211,12 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
+$('today-run').addEventListener('click', () => {
+  challenge = null;
+  meta.data.mode = 'daily';
+  meta.save();
+  openModes();
+});
 $('next-goal').addEventListener('click', () => {
   sfx.unlock();
   sfx.play('ui');
@@ -1177,12 +1234,14 @@ $('base-back').addEventListener('click', () => {
   refreshMenu();
   show('menu');
 });
-$('to-base').addEventListener('click', () => {
+/** From the end screen to an HQ tab: the finished run is put away first. */
+function leaveResults(to: string) {
   leaveCoop();
   game.newRun();
   game.state = 'menu';
-  openBase('armory');
-});
+  openBase(to);
+}
+$('to-base').addEventListener('click', () => leaveResults('armory'));
 $('share').addEventListener('click', async () => {
   if (!shareCanvas || !lastRun) return;
   let r: SaveOutcome;

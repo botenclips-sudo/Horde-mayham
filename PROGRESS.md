@@ -18,7 +18,7 @@ measure, judge harshly, revert what isn't clearly better. Stop at 8+ everywhere 
 
 ## Scores
 
-Re-scored after cycle 12 from a fresh-save replay (40 average runs, 18 novice runs, one filmed run). Anything only a person can
+Re-scored after cycle 20 from a fresh-save replay (40 average runs, 24 novice runs, 5 filmed runs). Anything only a person can
 judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 
 | Area | Start | Now | Evidence for the new score, and what holds it back |
@@ -29,10 +29,10 @@ judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 | Visuals | 6 | 6 | Not touched here: the visual thread owns it |
 | Sound | 6 | 6 | Only a poison hiss added. Nobody has judged it by ear |
 | Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. The HUD itself was cleaned up by PR #39, not here |
-| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 is still a wall: 9 of 28 runs that reach it die there |
-| Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde. No proof over weeks of play |
-| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder. No player data, no weekly event, leaderboard broken until the SQL is re-run |
-| Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but there are 2 to 3 times more zombies now. Needs a real phone |
+| Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 still kills 23% of the runs that reach it (30% before cycle 14). Your own launcher no longer hurts you |
+| Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde and never used up (runs with none left: 21 of 40 to 0). No proof over weeks of play |
+| Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder, today's run is on the title screen, the end screen shows the 3 closest goals, badges show progress. No player data, no weekly event, leaderboard broken until the SQL is re-run |
+| Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but 2 to 3 times more zombies. Auto now lowers the resolution when a phone lags. Needs a real phone |
 
 PR #39 (clean-screen HUD) went live during the loop and is merged into this branch. All 13 suites pass on the merge, but the 58-run
 replay above was done just before it.
@@ -74,7 +74,7 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 ## Backlog
 
-1. Wave 10 boss is the biggest wall (9 of 28 runs)
+1. Explosions are the biggest damage source in waves 7 to 10 (about a quarter), mostly single blasts: check they read clearly
 2. Reasons to return: weekly event or working leaderboard (needs the SQL re-run)
 3. End of a wave still has 6% empty time while the last few zombies walk in
 4. Boss waves are thinner than normal waves (about 4 on screen in wave 5, 7 in wave 10)
@@ -82,6 +82,70 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 ## Cycles
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
+
+### Cycle 20: fresh-save replay and re-score
+- Played: one filmed career of 5 runs (waves 5, 5, 10, 11, 15), 8 average careers x 5 runs, 8 novice careers x 3 runs. No page errors.
+- The end screens offered real near misses in the filmed runs: barrels 14 of 15, 21 of 25 zombies at once, 4 of 5 flawless waves.
+- Something affordable on 98% of average and 96% of novice end screens; a goal at least 70% done on 65% and 63%.
+- Harsh look at my own work: the tiles cut off the word that mattered ("Clear 5 waves without a s..."). They now wrap, and a test tries every mission and badge text at 640x320.
+- Seen but not mine: from wave 12 on, big blasts, rings and "MASSACRE" text pile up over the player. The visuals thread owns that.
+- **No score moved.** What is left at 6 and 7 can't be proven without real players or a real phone.
+
+### Cycle 19: missions that don't run out (reasons to return, progression)
+- Found with the bot: 21 of 40 runs started with all three daily missions already done, usually from the third run on. The bigger horde clears them faster.
+- Options: bigger goals, a new set once a set is cleared, hourly refresh, one endless bounty, chained tiers.
+- Picked a new set once a set is cleared. Bigger goals would only move the hole and punish weaker players.
+- Later sets pay brains only: diamonds are a paid currency, so what a day pays in diamonds stays as it was. The set number lives in its own key ('horde-mission-set'), the save format is unchanged. Clearing the browser's storage key by hand could earn a set of diamonds twice.
+- Result: runs that start with nothing to work on 21 of 40 -> 0 of 40 (8 fresh saves x 5 runs each time). Brains per run were higher in the second batch (650 against 436), but those runs also got further by luck and only 2 extra sets were cleared, so that is not from this change.
+
+### Cycle 18: badges you can see coming (reasons to return)
+- Judged: 46 badges as identical padlocks in a fixed order, no progress anywhere. Being one kill short of one was never mentioned.
+- Options: progress bars closest first, near misses on the end screen, badge of the day, badge tiers, a claim button per badge.
+- Picked the first two together (same data). 39 of 46 badges count something, so they now say how far the last run, best wave or career got. The end screen offers one badge at most, and only from 60% of the way.
+- Nothing new is saved: "Last run" numbers are gone after a reload, best wave and career totals stay.
+- Proof: 20,000 random run reports give exactly the same badges before and after (0 mismatches). tests/progress.mjs covers the near miss, the order and small screens.
+
+### Cycle 17: your own launcher can't hurt you (difficulty)
+- Found with the bot: in the 6 of 40 runs that ended holding a Grenade Launcher or Cluster Bomb, 26% of all damage taken came from the player's own blasts (up to 733 in one run). Auto-fire chooses when those guns shoot, so it was not the player's mistake. Rocket guns never hurt the shooter, so it was also inconsistent.
+- Options: no self damage from guns, half damage, auto-fire holds launchers at close range, a minimum arming distance, a warning tip.
+- Picked no self damage from guns. Holding fire at close range would leave the player defenceless exactly when surrounded. A grenade you throw yourself still costs 18.
+- Proof: tests/danger.mjs, own blast at your feet: launcher 8 -> 0, cluster 8 -> 0, thrown 18 -> 18. Effect on how far runs get: not measured, too few runs use these guns.
+
+### Cycle 16: the end screen leads with what is almost yours (reasons to return)
+- Judged as a new player: with a mission at 942 of 1,000 the end screen never said so, and the one "Next" line was below the fold.
+- Research: Vampire Survivors keeps its unlock list in the open as a checklist ([Loop and Ledger](https://loopandledger.beehiiv.com/p/the-overlooked-but-humble-magic-sauce-of-vampire-survivors)); every run should visibly add lasting progress ([Bugnet](https://bugnet.io/blog/how-to-design-a-roguelite-meta-progression)).
+- Options: closest goals on the end screen, weekly event, progress bars on badges, daily streak, previews of locked perks.
+- Picked the closest goals: up to 3 tiles (something affordable first, then missions, level, next gun, best wave), each opening the right HQ tab. The old "Next" line and a repeated cash line were removed.
+- Measured over 40 bot runs: 83% of end screens now show something the player can buy right away, 60% show a goal at least 70% done.
+- Caught on the way: a tile opened HQ without putting the finished run away or leaving co-op. It now shares the UPGRADES button's path.
+- Score stays 6: only real players can show that they come back more.
+
+### Cycle 15: today's run on the title screen (reasons to return)
+- The daily run (+50 brains) sat inside the mode picker. Meanwhile the title screen spent its best corner on "Status: Ready" and
+  "Threat: Extreme", which never change.
+- Options: weekly event, daily streak, today's run on the title screen, danger ladder on the title screen, comeback bonus.
+- Picked today's run: it improves something that exists and needs no save change. It names the map and twists, and once played says when
+  the next one comes. Hidden for a brand-new player. GameRefinery lists refresh timing and task-based rewards as what makes such
+  loops work ([GameRefinery](https://www.gamerefinery.com/keep-your-players-in-game-with-appointment-mechanics/)).
+- Not proven: whether anyone comes back for it. That needs analytics keys and real players.
+
+### Cycle 14: the wave 10 boss
+- Two of my own ideas were wrong. Healing to full before the boss: 30% to 27% of runs that reach it die there (448 runs), dropped. Healing 45%
+  between waves instead of 25%: deaths in waves 7 to 10 stayed at 60%, dropped. Chain explosions are only 10% of blast damage.
+- Picked a weaker first boss: 65% health, hits for 70% (`FIRST_BOSS` in src/pacing.ts), only in normal runs at wave 10.
+- Result: 29 of 97 die there before, 20 of 87 after (30% to 23%). The right direction, but a gap this size can still be luck.
+- Lesson: the same build scored 62% and 50% in two batches of 64 runs. Earlier balance results in this log that come from one batch are
+  rough. Compare at least three batches (`SEED=101`, `201`, `301`) before believing a small change.
+- Brains: per minute 68 now against 66 in the old game. Per run they are lower only because runs are shorter, so payouts stay as they are.
+
+### Cycle 13: smoothness on phones that lag (performance)
+- After the merge with the gun effects, frames in real waves took 30 to 60% longer than the live game before it, from about twice the
+  zombies on screen. The cost per zombie had not changed.
+- Options: skip what is off screen, pre-paint pickups, merge full-screen passes, fewer pixels, smaller crowds.
+- Skipping off-screen zombies, coins and particles: 27.9 against 28.1 ms in a paired test. Reverted.
+- Picked fewer pixels: filling the screen is most of a frame. Auto graphics now steps down 1.5, 1.2, 1.0 pixels when a phone stays under
+  45 fps for two seconds. Same scene: 18.5 ms at full, 15.4 with the old "lighter zombies" fallback, 10.4 at the lowest step.
+- High never steps down, Low is unchanged. Test added to test:feel. A real phone still has to confirm it.
 
 ### Cycle 12: poison pools that play fair (difficulty)
 - Poison pools killed 18 of 58 bot runs. They landed under your feet and burned at once.
