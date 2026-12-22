@@ -3096,9 +3096,9 @@ export class Game {
    */
   private rescueStragglers(dt: number) {
     this.quietT += dt;
-    if (this.toSpawn > 0 || this.quietT < 6) return;
+    if (this.toSpawn > 0 || this.quietT < 1.8) return;
     const live = this.zombies.filter((z) => !z.dead);
-    if (!live.length || live.length > 5) return;
+    if (!live.length || live.length > 8) return;
     const hidden = live.filter((z) => !isBoss(z) && z.def.kind !== 'egg' && !z.latch && !(z.charm > 0) && (this.quietT > 30 || !this.onScreen(z.x, z.y, 60)));
     if (!hidden.length) return;
     this.quietT = 0;
@@ -3204,7 +3204,9 @@ export class Game {
     if (alive >= cap) return;
     this.spawnT = 0.35 * (this.op?.goal.type === 'boss' ? 2.4 : this.op ? 1.5 : 1);
     const group = Math.min(this.toSpawn, Math.ceil(cap - alive), 2 + Math.floor(Math.random() * (2 + this.wave / 3)));
-    const gate = this.spawnPoint();
+    // Defending a generator needs a warning: that horde still walks in from the gates.
+    const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
+    const gate = this.op?.goal.type === 'defend' && far.length ? far[Math.floor(Math.random() * far.length)] : this.spawnPoint();
     const w = this.wave;
     const chances: [ZombieKind, number][] = [
       ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],

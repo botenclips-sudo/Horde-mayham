@@ -241,6 +241,9 @@ function botScript({ seed, skill }) {
       const vis = B.visible();
       if (!vis.length && g.drop.phase !== 'heli') {
         w.quiet += DT;
+        // Where the quiet comes from: the WAVE CLEARED moment, the walk-in at the start, or a hole mid-fight.
+        const why = g.clearT >= 0 ? 'cleared' : w.kills === g.kills ? 'walkIn' : g.toSpawn <= 0 ? 'lastFew' : 'gap';
+        (B.R.why ??= {})[why] = (B.R.why[why] ?? 0) + DT;
         B.R.quiet += DT;
       }
       w.peak = Math.max(w.peak, vis.length);
@@ -410,7 +413,7 @@ function botScript({ seed, skill }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             missions: m.data.missions.filter((x) => x.done).length,
           });
@@ -471,6 +474,15 @@ for (let r = 0; r < RUNS; r++) {
   console.log(`${String(r + 1).padStart(3)}  ${String(med(w)).padStart(4)} (${Math.min(...w)}-${Math.max(...w)})`.padEnd(24), f1(mean(rs.map((x) => x.time)) / 60).padStart(6), `${med(rs.map((x) => x.levelT[0] ?? 0))}s`.padStart(10), `${Math.round(mean(rs.map((x) => x.deadAir)) * 100)}%`.padStart(9), f1(mean(rs.map((x) => (x.menus / x.time) * 60))).padStart(9), f1(mean(rs.map((x) => x.evos))).padStart(6), String(Math.round(mean(rs.map((x) => x.brains)))).padStart(6));
 }
 const flat = all.flat();
+{
+  const sum = {};
+  let played = 0;
+  for (const r of flat) {
+    played += r.time;
+    for (const [k, v] of Object.entries(r.why)) sum[k] = (sum[k] ?? 0) + v;
+  }
+  console.log('\nnobody on screen:', Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round((v / played) * 100)}%`).join(', '));
+}
 console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));
 for (let w = 1; w <= Math.min(maxW, 30); w++) {

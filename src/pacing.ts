@@ -30,6 +30,8 @@ export const SPECIAL_SHARE = 0.55;
 
 /** Bigger crowds pay less per head, so a wave still earns about what it should. */
 export const KILL_CASH = 0.5;
+/** Account XP per kill. */
+export const KILL_XP = 0.55;
 /** Kills per brain dropped. */
 export const KILLS_PER_BRAIN = 20;
 /** XP for the next run level: the first comes in seconds, then a bit more than one a wave. */
