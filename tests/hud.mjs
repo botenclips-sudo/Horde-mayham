@@ -14,7 +14,7 @@ const errors = [];
 let problems = 0;
 
 const SIZES = [[740, 360], [640, 320], [667, 375], [915, 412], [1280, 720]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'tutorial', 'lefty', 'between'];
+const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -51,7 +51,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       g.input.touchMode = true;
       g.drop.phase = 'off';
       g.banner.t = g.shout.t = g.subtitle.t = 0;
-      g.tut.step = -1;
+      g.coach = null;
       g.toasts = [];
       g.texts = [];
       g.zombies = [];
@@ -114,9 +114,10 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         ['Maximilian', 'Rook', 'Bee'].forEach((name, i) =>
           g.allies.push({ id: `a${i}`, slot: i + 1, name, x: g.p.x + 90 * (i - 1), y: g.p.y + 70, nx: 0, ny: 0, vx: 0, vy: 0, angle: 0, hp: 60, maxHp: 100, down: i === 1, revive: 0.4, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0 }));
       }
-      if (scene === 'tutorial') {
-        g.tut.step = 1;
-        g.tut.t = 1;
+      if (scene.startsWith('tutorial')) {
+        const tip = scene.split('-')[1] ?? 'fire';
+        const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
+        g.coach = { tip, text, t: 1, finished: false, learned() {}, update() {} };
       }
       if (scene === 'between') {
         window.game.state = 'between';
@@ -158,7 +159,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         };
       };
       wrap('drawHud');
-      wrap('drawTutorial');
+      wrap('drawCoach');
       g.clock = 1;
       g.updateButtons();
       g.render(1 / 60);
@@ -166,7 +167,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       seen.length = 0;
       g.render(1 / 60);
       delete g.drawHud;
-      delete g.drawTutorial;
+      delete g.drawCoach;
       delete ctx.fillText;
       for (const el of document.querySelectorAll('#breather:not(.hidden) button, #breather:not(.hidden) .breather-title')) {
         const q = el.getBoundingClientRect();

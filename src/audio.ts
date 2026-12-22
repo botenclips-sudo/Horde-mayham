@@ -79,6 +79,7 @@ export type SfxKind =
   | 'web'
   | 'mortar'
   | 'gurgle'
+  | 'sizzle'
   | 'glaive'
   | 'harpoon'
   | 'cluster'
@@ -1105,6 +1106,11 @@ export class Sfx {
         break;
       case 'gurgle':
         for (let i = 0; i < 4; i++) this.tone(now + i * 0.08, 0.1, 120 + Math.random() * 80, 60, 0.2 * v, 'sine', bus);
+        break;
+      case 'sizzle':
+        // Skin in acid: a short hiss with a sour edge, clearly not a hit.
+        this.noise(now, 0.22, 4200, 0.4 * v, 'bandpass', bus, { atk: 0.02 });
+        this.tone(now, 0.16, 520, 300, 0.12 * v, 'triangle', bus);
         break;
       case 'glaive':
         this.tone(now, 0.22, 900, 1400, 0.1 * v, 'triangle', bus);

@@ -77,6 +77,7 @@ r = await page.evaluate(() => {
   for (const z of g.zombies) z.dead = true;
   g.zombies = [];
   g.toSpawn = 99;
+  g['spawnT'] = 99; // nobody walks in: auto-fire would spend the last bullet and reload for its own reasons
   let started = -1;
   for (let i = 0; i < 60 * 3 && started < 0; i++) {
     g.p.hp = 9999;
@@ -125,6 +126,28 @@ if (SHOTS) {
   });
   await page.screenshot({ path: `${SHOTS}/02-fight.png` });
 }
+
+// Poison pools: walking through one is free, standing in it is not.
+r = await page.evaluate(() => {
+  const g = window.game;
+  const soak = (secs) => {
+    g.p.hp = g.stats.maxHp;
+    g.zombies = [];
+    g.spits = [];
+    g.toSpawn = 5; // the wave stays open, but nobody walks in
+    g.spawnT = 99;
+    g.invT = 0;
+    g.dashT = 0;
+    g.poolGrace = 0;
+    g.puddles = [{ x: g.p.x, y: g.p.y, r: 60, life: 9, max: 9, kind: 'toxic' }];
+    for (let t = 0; t < secs; t += 1 / 60) g.update(1 / 60);
+    const lost = g.stats.maxHp - g.p.hp;
+    g.puddles = [];
+    return Math.round(lost * 10) / 10;
+  };
+  return { brush: soak(0.3), stand: soak(1.4) };
+});
+check(r.brush === 0 && r.stand > 5, `a pool burns only when you stay in it (0.3s: -${r.brush}, 1.4s: -${r.stand})`);
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
