@@ -22,10 +22,12 @@ export interface Settings {
   autoFire: boolean;
   /** Phone vibration on hits, kills and big moments. */
   haptics: boolean;
+  /** Send anonymous play data (sessions, waves reached, menu taps) so the game can be improved. */
+  analytics: boolean;
 }
 
 const KEY = 'horde-settings';
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true };
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, analytics: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -42,6 +44,7 @@ function load(): Settings {
     if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
     if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
     if (typeof raw.haptics === 'boolean') s.haptics = raw.haptics;
+    if (typeof raw.analytics === 'boolean') s.analytics = raw.analytics;
   } catch {
     /* storage blocked or bad JSON: defaults */
   }
