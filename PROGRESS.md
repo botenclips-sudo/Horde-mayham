@@ -83,6 +83,13 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
 
+### Cycle 18: badges you can see coming (reasons to return)
+- Judged: 46 badges as identical padlocks in a fixed order, no progress anywhere. Being one kill short of one was never mentioned.
+- Options: progress bars closest first, near misses on the end screen, badge of the day, badge tiers, a claim button per badge.
+- Picked the first two together (same data). 39 of 46 badges count something, so they now say how far the last run, best wave or career got. The end screen offers one badge at most, and only from 60% of the way.
+- Nothing new is saved: "Last run" numbers are gone after a reload, best wave and career totals stay.
+- Proof: 20,000 random run reports give exactly the same badges before and after (0 mismatches). tests/progress.mjs covers the near miss, the order and small screens.
+
 ### Cycle 17: your own launcher can't hurt you (difficulty)
 - Found with the bot: in the 6 of 40 runs that ended holding a Grenade Launcher or Cluster Bomb, 26% of all damage taken came from the player's own blasts (up to 733 in one run). Auto-fire chooses when those guns shoot, so it was not the player's mistake. Rocket guns never hurt the shooter, so it was also inconsistent.
 - Options: no self damage from guns, half damage, auto-fire holds launchers at close range, a minimum arming distance, a warning tip.

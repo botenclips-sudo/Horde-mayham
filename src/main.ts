@@ -10,12 +10,12 @@ import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { WEAPONS, evolutionFor } from './data';
 import { goalText, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
-import { BadgeDef, BADGES } from './achievements';
+import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
@@ -458,7 +458,7 @@ function showGameOver(s: RunSummary) {
     `Reached <b>wave ${s.wave}</b>${res.newBest ? ' 🏆 new best!' : ` (best: wave ${meta.data.bests[game.mode] ?? 0})`}<br>` +
     `<b>${s.kills}</b> kills · combo <b>x${s.bestCombo}</b> · <b>${m}:${sec}</b>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
-  renderCloseGoals(s.wave, game.mode);
+  renderCloseGoals(s.wave, game.mode, s.report);
   renderDoubleAd();
   if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
   else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
@@ -588,9 +588,9 @@ function showOpOver(r: OpResult) {
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
 /** The top of the end screen: what is almost yours, so there's a reason for one more run. */
-function renderCloseGoals(wave: number, mode: string) {
+function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null) {
   $('over-goals').replaceChildren(
-    ...meta.closeGoals(wave, mode).map((g) => {
+    ...meta.closeGoals(wave, mode, r).map((g) => {
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
       el.innerHTML = `<span class="ng-icon">${g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
@@ -602,6 +602,14 @@ function renderCloseGoals(wave: number, mode: string) {
       return el;
     }),
   );
+}
+
+/** What the badge list measures against: the last run, plus the best wave and career totals from the save. */
+function badgeProgress(): BadgeCtx {
+  const d = meta.data;
+  const none = { killsByKind: {}, killsByWeapon: {} } as unknown as RunReport;
+  const last = lastRun?.report ?? none;
+  return { r: { ...last, wave: Math.max(d.best, last.wave ?? 0) }, mode: '', totals: d.totals, challengeBeaten: false };
 }
 
 function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
@@ -882,7 +890,7 @@ $('over-ad').addEventListener('click', async () => {
   b.disabled = true;
   if (await watchAd('double')) {
     doubled = true;
-    renderCloseGoals(lastRun?.wave ?? 0, game.mode);
+    renderCloseGoals(lastRun?.wave ?? 0, game.mode, lastRun?.report);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
     $('over-rewards').innerHTML = rewardsHtml(lastRes, lastBadges);
@@ -1135,14 +1143,22 @@ function renderBase() {
     const have = new Set(d.badges);
     const p = document.createElement('p');
     p.className = 'tag';
-    p.textContent = `${have.size} of ${BADGES.length} badges. Each one pays brains once and shows on your share card the run you earn it.`;
+    p.textContent = `${have.size} of ${BADGES.length} badges. Each one pays brains once.`;
     body.appendChild(p);
     const grid = document.createElement('div');
     grid.className = 'badge-grid';
-    for (const b of BADGES) {
+    // What you are closest to comes first, then the rest to earn, then the ones you have.
+    const reach = new Map(badgesInReach(d.badges, badgeProgress()).map((x) => [x.def.id, x]));
+    const order = [...[...reach.values()].map((x) => x.def), ...BADGES.filter((b) => !have.has(b.id) && !reach.has(b.id)), ...BADGES.filter((b) => have.has(b.id))];
+    for (const b of order) {
+      const at = reach.get(b.id);
       const el = document.createElement('div');
-      el.className = `badge${have.has(b.id) ? ' got' : ''}`;
-      el.innerHTML = `<div class="bi">${have.has(b.id) ? b.icon : '🔒'}</div><div><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · <span class="pink">${b.reward} 🧠</span></div></div>`;
+      el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
+      const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
+      el.innerHTML =
+        `<div class="bi">${b.icon}</div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
+        '</div>';
       grid.appendChild(el);
     }
     body.appendChild(grid);

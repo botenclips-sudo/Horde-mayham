@@ -6,7 +6,7 @@ import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
-import { BADGES, BadgeDef } from './achievements';
+import { BADGES, BadgeDef, badgesInReach } from './achievements';
 import { OPS } from './campaign';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
@@ -897,7 +897,7 @@ class Meta {
    * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
    * `wave` is how far that run got, in `mode`.
    */
-  closeGoals(wave: number, mode: string, n = 3): NextGoal[] {
+  closeGoals(wave: number, mode: string, r: RunReport | null = null, n = 3): NextGoal[] {
     const d = this.data;
     const out: NextGoal[] = [];
     for (const m of d.missions) {
@@ -913,6 +913,9 @@ class Meta {
     // Only a near miss: "nine more waves" is no reason to try again.
     const best = d.bests[mode] ?? 0;
     if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
+    // One badge at most, and only a near miss: it starts from zero again next run.
+    const badge = r && badgesInReach(d.badges, { r, mode, totals: d.totals, challengeBeaten: false })[0];
+    if (badge && badge.frac >= 0.6) out.push({ icon: badge.def.icon, text: badge.def.desc, sub: `Badge: ${badge.n.toLocaleString()} of ${badge.def.goal!.toLocaleString()} · +${badge.def.reward} 🧠`, tab: 'badges', frac: badge.frac });
     out.sort((a, b) => b.frac - a.frac);
     // Something you can buy right now goes first.
     const now = this.nextGoal();

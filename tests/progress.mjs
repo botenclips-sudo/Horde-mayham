@@ -120,6 +120,29 @@ r = await page.evaluate(() => {
 });
 check(r.hq && r.state === 'menu', `a tile opens HQ with the run put away (${JSON.stringify(r)})`);
 
+// 7. A badge you just missed is offered on the end screen, and the badge list puts what is in reach first.
+r = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const { BADGES } = await import('/src/achievements.ts');
+  const g = window.game;
+  Object.assign(meta.data, { mode: 'endless', level: 5, xp: 0, brains: 0, best: 14, badges: BADGES.map((b) => b.id).filter((id) => !['roller', 'w20', 'mimic', 'necro'].includes(id)) });
+  window.ui.openModes();
+  document.querySelector('#start').click();
+  g.drop.phase = 'off';
+  g.wave = 8;
+  g.report.killsByKind = { roller: 11, mimic: 1 };
+  g.reviveUsed = true;
+  g.endRun();
+  for (let i = 0; i < 40 && document.querySelector('#over').classList.contains('hidden'); i++) await new Promise((ok) => setTimeout(ok, 100));
+  const end = [...document.querySelectorAll('#over-goals .next-goal')].map((t) => t.textContent);
+  window.ui.openBase('badges');
+  const list = [...document.querySelectorAll('.badge')];
+  return { end, first: list.slice(0, 4).map((b) => b.textContent.replace(/\s+/g, ' ')), earnedLast: list.slice(4).every((b) => b.classList.contains('got')), n: list.length, all: BADGES.length, wide: document.documentElement.scrollWidth <= innerWidth };
+});
+check(r.end.some((t) => /12 rollers.*11 of 12/.test(t)), `one roller short of a badge: the end screen says so (${r.end.join(' | ')})`);
+check(/11 of 12/.test(r.first[0]) && /Best: 14 of 20/.test(r.first[1]) && /1 of 4/.test(r.first[2]) && !/ of \d/.test(r.first[3]), `badges in reach come first (${r.first.join(' | ')})`);
+check(r.earnedLast && r.n === r.all && r.wide, `earned ones last, all ${r.n} listed, no sideways scroll`);
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();
