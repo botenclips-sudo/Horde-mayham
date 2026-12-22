@@ -1,0 +1,86 @@
+/* Field shop: upgrades, new guns and supplies side by side, NEXT WAVE in the top bar so it covers nothing. */
+
+.shop-items {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+.shop-col {
+  display: grid;
+  gap: 6px;
+}
+
+.shop-col h3 {
+  margin: 0;
+  font: 400 14px var(--display);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.shop-item {
+  display: block;
+  min-height: 56px;
+  padding: 8px 10px;
+}
+
+.shop-item .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.shop-item .label {
+  font-size: 14px;
+  line-height: 1.15;
+  letter-spacing: 0.5px;
+}
+
+.shop-item .sub {
+  line-height: 1.25;
+}
+
+.shop-item:not(:disabled) {
+  border-left-color: var(--accent);
+}
+
+.shop-item:disabled {
+  opacity: 0.55;
+}
+
+.shop-item .wstats {
+  max-width: none;
+  grid-template-columns: auto 1fr auto 1fr;
+  margin: 5px 0 1px;
+}
+
+.shop-more {
+  min-height: 44px;
+  background: none;
+  border: 1px dashed var(--edge-hi);
+  color: var(--text);
+  font: 13px var(--mono);
+  letter-spacing: 1px;
+}
+
+#shop .panel {
+  max-width: 900px;
+  padding-top: 12px;
+}
+
+#shop #next-wave {
+  position: static;
+  width: auto;
+  height: 42px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 16px;
+  font-size: 17px;
+  filter: none;
+}
+
+#wait-msg:empty {
+  display: none;
+}

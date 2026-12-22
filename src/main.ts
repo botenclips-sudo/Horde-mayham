@@ -1,8 +1,9 @@
 import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
+import './shop.css';
 import { Sfx } from './audio';
-import { Game, OpResult, RunSave, RunSummary, SUITS } from './game';
+import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
@@ -307,31 +308,74 @@ function evoHint(id: string) {
   return e.maxed ? `Max it + ${e.other.icon} → ${e.evo.icon} ${e.evo.name}` : `With max ${e.other.icon} → ${e.evo.icon} ${e.evo.name}`;
 }
 
-function showShop() {
-  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
-  const wrap = $('shop-items');
-  wrap.innerHTML = '';
-  // What you can afford comes first, so a short phone screen doesn't open on a wall of greyed-out items.
-  const items = game.shopItems();
-  items.sort((a, b) => Number(b.enabled) - Number(a.enabled));
+/** The whole gun list is unfolded in the shop. */
+let allGuns = false;
+
+/** One shop column (upgrades, new guns, supplies) with its cards. */
+function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
+  const col = document.createElement('div');
+  col.className = 'shop-col';
+  const head = document.createElement('h3');
+  head.textContent = title;
+  col.appendChild(head);
   for (const item of items) {
     const b = document.createElement('button');
     b.className = 'shop-item';
     b.disabled = !item.enabled;
-    b.innerHTML = `<div><div class="label"></div><div class="sub"></div></div><div class="price"></div>`;
+    b.innerHTML = `<div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div>`;
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `$${item.price}`;
-    const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    if (gun) b.firstElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
+    // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
+    const gun = item.id.startsWith('buy:') ? WEAPONS.find((w) => w.id === item.id.slice(4)) : undefined;
+    if (gun) b.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
         showShop();
       }
     });
-    wrap.appendChild(b);
+    col.appendChild(b);
   }
+  if (!items.length) {
+    const none = document.createElement('p');
+    none.className = 'tiny';
+    none.textContent = 'All maxed out.';
+    col.appendChild(none);
+  }
+  wrap.appendChild(col);
+  return col;
+}
+
+function showShop() {
+  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
+  const wrap = $('shop-items');
+  wrap.innerHTML = '';
+  const items = game.shopItems();
+  const isUp = (i: ShopItem) => i.id.startsWith('up:');
+  const isGun = (i: ShopItem) => i.id.startsWith('buy:');
+  const affordableFirst = (a: ShopItem, b: ShopItem) => Number(b.enabled) - Number(a.enabled);
+  // The gun in your hands is the one you most likely want better.
+  const held = `up:${game.weapons[game.wi].def.id}`;
+  const heldFirst = (a: ShopItem, b: ShopItem) => Number(b.id === held) - Number(a.id === held);
+  shopColumn(wrap, 'Upgrade', items.filter(isUp).sort((a, b) => heldFirst(a, b) || affordableFirst(a, b)));
+  // The best guns you can pay for come first, then the next one to save up for. The rest fold away.
+  const guns = items.filter(isGun).sort((a, b) => affordableFirst(a, b) || (a.enabled ? b.price - a.price : a.price - b.price));
+  const canBuy = Math.min(3, guns.filter((i) => i.enabled).length);
+  const shown = allGuns ? guns : guns.slice(0, canBuy).concat(guns.filter((i) => !i.enabled).slice(0, canBuy ? 1 : 2));
+  const col = shopColumn(wrap, 'New guns', shown);
+  if (allGuns || shown.length < guns.length) {
+    const more = document.createElement('button');
+    more.className = 'shop-more';
+    more.textContent = allGuns ? 'SHOW LESS' : `ALL ${guns.length} GUNS`;
+    more.addEventListener('click', () => {
+      sfx.play('ui');
+      allGuns = !allGuns;
+      showShop();
+    });
+    col.appendChild(more);
+  }
+  shopColumn(wrap, 'Supplies', items.filter((i) => !isUp(i) && !isGun(i)).sort(affordableFirst));
   show('shop');
 }
 
