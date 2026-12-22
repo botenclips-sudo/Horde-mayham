@@ -1,0 +1,81 @@
+// Progression test: the title screen's "next goal" line and the basics-only menu for new players.
+// Usage: npm run test:progress. SHOTS=dir saves phone-sized screenshots.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
+await page.goto(url);
+await page.waitForFunction(() => window.game);
+
+const fails = [];
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) fails.push(what);
+};
+/** Sets meta fields, re-renders the title screen and returns what it shows. */
+const title = (patch) =>
+  page.evaluate(async (patch) => {
+    const { meta } = await import('/src/meta.ts');
+    Object.assign(meta.data, patch);
+    window.ui.show('menu');
+    // refreshMenu runs on the back button of any HQ screen; call it through a base round trip.
+    window.ui.openBase('armory');
+    document.querySelector('#base-back').click();
+    const vis = (sel) => {
+      const el = document.querySelector(sel);
+      return !!el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0;
+    };
+    const r = document.querySelector('#next-goal').getBoundingClientRect();
+    return {
+      text: document.querySelector('#ng-text').textContent,
+      sub: document.querySelector('#ng-sub').textContent,
+      tab: document.querySelector('#next-goal').dataset.tab,
+      gear: vis('#menu [data-tab="gear"]'),
+      store: vis('#menu [data-tab="store"]'),
+      armory: vis('#menu [data-tab="armory"]'),
+      goalOnScreen: r.bottom <= innerHeight && r.top >= 0,
+      playOnScreen: document.querySelector('#play').getBoundingClientRect().bottom <= innerHeight,
+    };
+  }, patch);
+
+// 1. A brand-new player: basics only, and the goal is the next level's unlock.
+let r = await title({ level: 1, xp: 30, brains: 0, best: 0, unlocked: ['pistol'], totals: { runs: 0, kills: 0, bosses: 0 } });
+check(/LV 2: Ricochet perk/.test(r.text) && /XP to go/.test(r.sub), `new player goal: "${r.text}" (${r.sub})`);
+check(!r.gear && !r.store && r.armory, `new player sees only the basics (gear ${r.gear}, shop ${r.store}, armory ${r.armory})`);
+check(r.goalOnScreen && r.playOnScreen, 'goal line and PLAY fit on a landscape phone');
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/01-new-player.png` });
+
+// 2. Enough brains for a gun: the goal says so and opens the Armory.
+r = await title({ brains: 150 });
+check(/Unlock the SMG/.test(r.text) && r.tab === 'armory', `affordable gun becomes the goal ("${r.text}")`);
+await page.click('#next-goal');
+check(await page.isVisible('#base'), 'tapping the goal opens the Armory');
+await page.click('#base-back');
+
+// 3. Level 3: the extra tiles show up.
+r = await title({ level: 3, brains: 0 });
+check(r.gear && r.store, 'level 3 shows Gear and Shop');
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/02-level-3.png` });
+
+// 4. Past every unlock with nothing affordable: save up / beat your best.
+r = await title({ level: 30, brains: 10, best: 12 });
+check(/Save up for|Beat wave/.test(r.text), `late-game goal ("${r.text}")`);
+
+check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
+await browser.close();
+await server.close();
+if (fails.length) {
+  console.log(`PROGRESS FAILED (${fails.length})`);
+  process.exit(1);
+}
+console.log('PROGRESS PASSED');

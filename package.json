@@ -17,10 +17,11 @@
     "test:evolutions": "node tests/evolutions.mjs",
     "test:feel": "node tests/feel.mjs",
     "test:extract": "node tests/extract.mjs",
-    "test": "npm run typecheck && npm run test:audio && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:extract && npm run test:bosses && npm run test:coop",
+    "test": "npm run typecheck && npm run test:audio && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:extract && npm run test:progress && npm run test:bosses && npm run test:coop",
     "test:bosses": "node tests/bosses.mjs",
     "test:audio": "node tests/audio.mjs",
-    "audit": "node tests/audit.mjs"
+    "audit": "node tests/audit.mjs",
+    "test:progress": "node tests/progress.mjs"
   },
   "devDependencies": {
     "playwright": "1.63.0",
@@ -29,4 +30,3 @@
     "vite-plugin-singlefile": "^2.3.3"
   }
 }
-

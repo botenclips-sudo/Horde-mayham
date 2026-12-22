@@ -1388,3 +1388,87 @@ a.util {
   border-top-color: #e0483e;
   box-shadow: inset 0 0 22px rgba(224, 72, 62, 0.14);
 }
+
+/* Title screen: the one next goal, under PLAY. */
+.next-goal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin: 4px 0 0;
+  padding: 4px 12px;
+  text-align: left;
+  background: rgba(8, 10, 12, 0.7);
+  border: 1px solid var(--accent-dim);
+  border-left: 3px solid var(--accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.next-goal.ready {
+  border-left-color: #5dff7a;
+  box-shadow: inset 0 0 18px rgba(93, 255, 122, 0.12);
+}
+.ng-icon {
+  font-size: 22px;
+}
+.ng-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+.ng-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--accent);
+  margin-right: 6px;
+}
+.ng-line {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ng-body b {
+  font-size: 14px;
+}
+.ng-sub {
+  font-size: 11px;
+  color: #b8c0b0;
+}
+.ng-bar {
+  display: block;
+  height: 4px;
+  margin-top: 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.ng-bar b {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+.next-goal.ready .ng-bar b {
+  background: #5dff7a;
+}
+.next-line {
+  margin: 6px 0;
+  font-size: 14px;
+}
+.next-line .dim {
+  opacity: 0.7;
+  font-size: 12px;
+}
+/* Title tiles kept back until level 3 (the tiles' own display rules would otherwise win over .hidden). */
+#menu .adv.hidden {
+  display: none;
+}
+.ng-line b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
