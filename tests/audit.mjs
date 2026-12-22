@@ -117,6 +117,15 @@ if (PARTS.includes('bosses')) {
 }
 if (PARTS.includes('perf')) {
   await page.evaluate(() => window.__setup('lot', 8));
+  // WEAPON=minigun times the horde while that gun is firing.
+  if (process.env.WEAPON)
+    await page.evaluate(async (id) => {
+      const { WEAPONS } = await import('/src/data.ts');
+      const g = window.game;
+      g.weapons = [g.makeWeapon(WEAPONS.find((w) => w.id === id))];
+      g.weapons[0].ammo = 9999;
+      g.wi = 0;
+    }, process.env.WEAPON);
   const r = await page.evaluate(() => {
     const g = window.game;
     g.toSpawn = 0;
