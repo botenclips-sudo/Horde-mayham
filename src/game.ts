@@ -5667,13 +5667,18 @@ export class Game {
     return best ? raw + bestDiff * 0.8 : raw;
   }
 
+  /** On screen, so you can see what your gun is shooting at. */
+  private inView(z: Zombie) {
+    return Math.abs(z.x - this.cam.x) < this.w / 2 / this.zoom + z.r * 0.4 && Math.abs(z.y - this.cam.y) < this.h / 2 / this.zoom + z.r * 0.4;
+  }
+
   /** Auto-fire target: the closest zombie in range and in sight, sticking with the last one while it stays valid. */
   private pickAutoTarget(): Zombie | null {
     const p = this.p;
     const def = this.weapons[this.wi].def;
     const range = Math.min(560, def.speed > 0 ? def.speed * def.life * 0.9 : 420);
     const ok = (z: Zombie, r: number) => {
-      if (z.dead || offLimits(z) || z.lurk || intangible(z)) return false;
+      if (z.dead || offLimits(z) || z.lurk || intangible(z) || !this.inView(z)) return false;
       const d = Math.hypot(z.x - p.x, z.y - p.y);
       return d <= r + z.r && this.rayWall(p.x, p.y, Math.atan2(z.y - p.y, z.x - p.x), d) >= d - z.r;
     };
@@ -5681,7 +5686,7 @@ export class Game {
     if (cur && this.zombies.includes(cur) && ok(cur, range * 1.1)) return cur;
     // Nearest first; only the few closest pay for a wall check.
     const near = this.zombies
-      .filter((z) => !z.dead && !z.lurk && Math.hypot(z.x - p.x, z.y - p.y) <= range + z.r)
+      .filter((z) => !z.dead && !z.lurk && this.inView(z) && Math.hypot(z.x - p.x, z.y - p.y) <= range + z.r)
       .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
     this.autoTarget = null;
     for (let i = 0; i < Math.min(6, near.length); i++)
