@@ -92,16 +92,31 @@ export function swarmGlow(kind: string, f: number): HTMLCanvasElement | null {
   if (!body || (g && !g.ready)) return null;
   // Rim light: baked into the same sprite, so an outline costs no extra draw per enemy.
   const special = !!threatOf(kind);
-  const c = outline(sources.get(key) ?? body, rimOf(kind), Math.max(1.5, body.width / (special ? 62 : 90)), special ? 1 : 0.2);
+  const c = canvas(body.width);
+  c.getContext('2d')!.globalAlpha = special ? 1 : 0.2;
+  c.getContext('2d')!.drawImage(rimFrame(kind, f, body), 0, 0);
+  c.getContext('2d')!.globalAlpha = 1;
   if (g) c.getContext('2d')!.drawImage(g.img, f * g.img.height, 0, g.img.height, g.img.height, 0, 0, c.width, c.height);
   glows.set(key, c);
-  sources.delete(key);
   return c;
 }
 
 const glows = new Map<string, HTMLCanvasElement>();
 /** Un-rimmed frames, kept only until their outline has been baked. */
 const sources = new Map<string, HTMLCanvasElement>();
+const rims = new Map<string, HTMLCanvasElement>();
+
+/** The bare outline of one frame, baked once and shared by the body and glow sprites. */
+function rimFrame(kind: string, f: number, body: HTMLCanvasElement) {
+  const key = `${kind}|${f}`;
+  let c = rims.get(key);
+  if (!c) {
+    c = outline(sources.get(key) ?? body, rimOf(kind), Math.max(1.5, body.width / (threatOf(kind) ? 62 : 90)), 1);
+    rims.set(key, c);
+    sources.delete(key);
+  }
+  return c;
+}
 
 function canvas(n: number) {
   const c = document.createElement('canvas');
@@ -154,8 +169,6 @@ function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
   const sg = src.getContext('2d', { willReadFrequently: true })!;
   sg.drawImage(s.img, f * cell, 0, cell, cell, 0, 0, cell, cell);
   c = rimmed(src, rimOf(kind));
-  // Specials keep a hard outline even on low graphics, where the glow pass is skipped.
-  if (threatOf(kind)) c.getContext('2d')!.drawImage(outline(src, rimOf(kind), Math.max(1.5, src.width / 62), 0.9), 0, 0);
   sources.set(`${kind}|${f}`, src);
   s.frames[f] = c;
   return c;
@@ -262,6 +275,10 @@ export function swarmFrame(kind: string, f: number, variant: number, tint: Tint,
     const g = out.getContext('2d')!;
     if ('filter' in g) g.filter = LOOKS[v];
     g.drawImage(base, 0, 0);
+    // Specials keep a hard outline even on low graphics, where the glow pass is skipped. Drawn after
+    // the look filter, which would shift the danger color.
+    if ('filter' in g) g.filter = 'none';
+    if (threatOf(kind)) g.drawImage(rimFrame(kind, f, base), 0, 0);
   }
   cache.set(key, out);
   return out;

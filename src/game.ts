@@ -9508,16 +9508,16 @@ export class Game {
     // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance.
     if (!this.down) {
       const low = p.hp < this.stats.maxHp * 0.3;
-      const rgb = low ? '255,70,60' : '90,225,255';
-      const k = low ? 0.75 + 0.25 * Math.sin(this.clock * 8) : 1;
+      // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
+      const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
       ctx.fillStyle = 'rgba(4,8,16,0.42)';
       ctx.beginPath();
       ctx.arc(p.x, p.y, 31, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = `rgba(${rgb},${0.28 * k})`;
+      ctx.strokeStyle = `rgba(${rgb},0.28)`;
       ctx.lineWidth = 7;
       ctx.stroke();
-      ctx.strokeStyle = `rgba(${rgb},${0.95 * k})`;
+      ctx.strokeStyle = `rgba(${rgb},0.95)`;
       ctx.lineWidth = 2.2;
       ctx.stroke();
     }
