@@ -835,6 +835,9 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
+/** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
+const AUTO_RES = [1.5, 1.2, 1];
+
 export class Game {
   state: State = 'menu';
   private ctx: CanvasRenderingContext2D;
@@ -847,6 +850,8 @@ export class Game {
   liteZombies = false;
   private frameAvg = 1 / 60;
   private lagT = 0;
+  /** Auto graphics: the sharpest this device has kept up with since the game was opened (see render). */
+  private autoRes = AUTO_RES[0];
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
   map: MapDef = mapById('lot');
@@ -1077,7 +1082,7 @@ export class Game {
 
   resize() {
     // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
-    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : 1.5);
+    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : settings.quality === 'auto' ? this.autoRes : 1.5);
     this.vignette = null;
     this.w = window.innerWidth;
     this.h = window.innerHeight;
@@ -7451,11 +7456,21 @@ export class Game {
   render(dt: number) {
     const ctx = this.ctx;
     if (this.state === 'playing' && dt > 0) {
-      // Watch the frame rate; if the horde is dragging it down for a couple of
-      // seconds, switch to lighter zombies for the rest of the run.
+      // Watch the frame rate; if the horde is dragging it down for a couple of seconds, switch to lighter
+      // zombies for the rest of the run and draw fewer pixels. Filling the screen is most of a frame's cost.
       this.frameAvg += (dt - this.frameAvg) * 0.05;
       this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2 && settings.quality === 'auto') this.liteZombies = true;
+      if (this.lagT > 2 && settings.quality === 'auto') {
+        this.liteZombies = true;
+        const lower = AUTO_RES.find((v) => v < this.dpr);
+        if (lower) {
+          this.autoRes = lower;
+          this.resize();
+        }
+        // Give the new setting a fair try before stepping down again.
+        this.frameAvg = 1 / 60;
+        this.lagT = 0;
+      }
     }
     const p = this.p;
     const playing = this.state !== 'menu';
