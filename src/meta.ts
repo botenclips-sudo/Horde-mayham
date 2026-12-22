@@ -893,6 +893,32 @@ class Meta {
    * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
    * otherwise the next level that unlocks something, otherwise a new best wave.
    */
+  /**
+   * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
+   * `wave` is how far that run got, in `mode`.
+   */
+  closeGoals(wave: number, mode: string, n = 3): NextGoal[] {
+    const d = this.data;
+    const out: NextGoal[] = [];
+    for (const m of d.missions) {
+      const def = MISSIONS.find((x) => x.id === m.id);
+      if (!def || m.done || m.progress <= 0) continue;
+      const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
+      out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
+    }
+    const next = LEVEL_REWARDS.find((r) => r.level === d.level + 1)?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
+    out.push({ icon: '⭐', text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
+    const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
+    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
+    // Only a near miss: "nine more waves" is no reason to try again.
+    const best = d.bests[mode] ?? 0;
+    if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
+    out.sort((a, b) => b.frac - a.frac);
+    // Something you can buy right now goes first.
+    const now = this.nextGoal();
+    return (now.frac >= 1 ? [now, ...out] : out).slice(0, n);
+  }
+
   nextGoal(): NextGoal {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);

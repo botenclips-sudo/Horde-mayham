@@ -110,6 +110,32 @@
   display: none;
 }
 
+/* What is almost yours, side by side under the headline. */
+.over-goals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.over-goals:empty {
+  display: none;
+}
+
+.over-goals .next-goal {
+  margin: 0;
+  padding: 4px 8px;
+  gap: 7px;
+  box-sizing: border-box;
+}
+
+.over-goals .ng-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
 /* Let both halves shrink, or the share card pushes past the edge on small phones. */
 .over-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

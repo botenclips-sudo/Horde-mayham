@@ -456,8 +456,9 @@ function showGameOver(s: RunSummary) {
   $('over-stats').innerHTML =
     `${esc(runLabel())}<br>` +
     `Reached <b>wave ${s.wave}</b>${res.newBest ? ' 🏆 new best!' : ` (best: wave ${meta.data.bests[game.mode] ?? 0})`}<br>` +
-    `<b>${s.kills}</b> zombies killed<br>Best combo <b>x${s.bestCombo}</b><br><b>$${s.cash}</b> earned · survived <b>${m}:${sec}</b>`;
+    `<b>${s.kills}</b> kills · combo <b>x${s.bestCombo}</b> · <b>${m}:${sec}</b>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  renderCloseGoals(s.wave, game.mode);
   renderDoubleAd();
   if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
   else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
@@ -568,6 +569,7 @@ function showOpOver(r: OpResult) {
     `${row(r.won, goalText(r.op.goal))}<br>${row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more')}<br>${row(third, star3Text(s3))}<br>` +
     `<span class="dim">${m}:${sec} · ${r.hits} hits taken · ${r.summary.kills} kills</span>`;
   $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  renderCloseGoals(0, 'campaign');
   shareCanvas = makeShareCard(r.summary, scene, meta.data.level, false, `STORY · ${r.op.name.toUpperCase()} ${stars(got)}`, badges);
   $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
   $('share-msg').textContent = '';
@@ -585,6 +587,23 @@ function showOpOver(r: OpResult) {
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
+/** The top of the end screen: what is almost yours, so there's a reason for one more run. */
+function renderCloseGoals(wave: number, mode: string) {
+  $('over-goals').replaceChildren(
+    ...meta.closeGoals(wave, mode).map((g) => {
+      const el = document.createElement(g.tab ? 'button' : 'div');
+      el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
+      el.innerHTML = `<span class="ng-icon">${g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      if (g.tab)
+        el.addEventListener('click', () => {
+          sfx.play('ui');
+          leaveResults(g.tab!);
+        });
+      return el;
+    }),
+  );
+}
+
 function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
   const brains = r.brainsGained * (doubled ? 2 : 1) + badges.reduce((a, b) => a + b.reward, 0);
@@ -598,8 +617,6 @@ function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
   for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span> <span class="cyan">+${mi.diamonds} 💎</span></div>`);
   const d = meta.data;
-  const g = meta.nextGoal();
-  lines.push(`<div class="next-line">${g.icon} Next: <b>${esc(g.text)}</b> <span class="dim">${esc(g.sub)}</span></div>`);
   lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
   return lines.join('');
 }
@@ -865,6 +882,7 @@ $('over-ad').addEventListener('click', async () => {
   b.disabled = true;
   if (await watchAd('double')) {
     doubled = true;
+    renderCloseGoals(lastRun?.wave ?? 0, game.mode);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
     $('over-rewards').innerHTML = rewardsHtml(lastRes, lastBadges);
@@ -1199,12 +1217,14 @@ $('base-back').addEventListener('click', () => {
   refreshMenu();
   show('menu');
 });
-$('to-base').addEventListener('click', () => {
+/** From the end screen to an HQ tab: the finished run is put away first. */
+function leaveResults(to: string) {
   leaveCoop();
   game.newRun();
   game.state = 'menu';
-  openBase('armory');
-});
+  openBase(to);
+}
+$('to-base').addEventListener('click', () => leaveResults('armory'));
 $('share').addEventListener('click', async () => {
   if (!shareCanvas || !lastRun) return;
   let r: SaveOutcome;

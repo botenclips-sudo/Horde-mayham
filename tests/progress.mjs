@@ -90,6 +90,36 @@ check(/wave 9 · new run in \d+h/.test(r.sub), `once played it says when the nex
 await page.tap('#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 
+// 6. The end screen leads with what is almost yours, on the first screenful, and a tile puts the run away before opening HQ.
+for (const [w, h] of [[740, 360], [640, 320]]) {
+  await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+  await page.setViewportSize({ width: w, height: h });
+  r = await page.evaluate(async () => {
+    const { meta, today } = await import('/src/meta.ts');
+    const g = window.game;
+    Object.assign(meta.data, { mode: 'endless', level: 5, xp: 100, brains: 0, best: 14, unlocked: ['pistol'], totals: { runs: 6, kills: 0, bosses: 0 }, missionDay: today() });
+    meta.data.bests.endless = 14;
+    meta.data.missions = [{ id: 'kill500', progress: 400, done: false }, { id: 'tanks', progress: 0, done: false }, { id: 'dogs', progress: 60, done: true }];
+    window.ui.openModes();
+    document.querySelector('#start').click();
+    g.drop.phase = 'off';
+    g.wave = 13;
+    g.report.kills = g.kills = 540;
+    g.reviveUsed = true;
+    g.endRun();
+    for (let i = 0; i < 40 && document.querySelector('#over').classList.contains('hidden'); i++) await new Promise((ok) => setTimeout(ok, 100));
+    const tiles = [...document.querySelectorAll('#over-goals .next-goal')];
+    return { over: !document.querySelector('#over').classList.contains('hidden'), n: tiles.length, text: tiles.map((t) => t.textContent), fits: tiles.every((t) => t.getBoundingClientRect().bottom <= innerHeight), wide: document.documentElement.scrollWidth <= innerWidth };
+  });
+  check(r.over && r.n >= 2 && r.n <= 3 && r.fits && r.wide, `${w}x${h}: ${r.n} close goals fit without scrolling`);
+  check(r.text.some((t) => /60 to go/.test(t)) && !r.text.some((t) => /tanks|dogs/.test(t)), `they are real progress, closest first (${r.text.join(' | ')})`);
+}
+r = await page.evaluate(() => {
+  document.querySelector('#over-goals button').click();
+  return { hq: !document.querySelector('#base').classList.contains('hidden'), state: window.game.state };
+});
+check(r.hq && r.state === 'menu', `a tile opens HQ with the run put away (${JSON.stringify(r)})`);
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();
