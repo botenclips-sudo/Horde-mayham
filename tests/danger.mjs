@@ -82,6 +82,30 @@ check(ui.chips === 6 && ui.fits && ui.start, 'the ladder and START fit on a land
 await page.tap('.dg-chip:nth-of-type(3)');
 check((await page.evaluate(() => window.game.danger)) === 2, 'tapping a level picks it');
 
+// Blasts from guns never hurt the shooter (auto-fire picks the moment). A thrown grenade still does.
+const own = await page.evaluate(() => {
+  const g = window.game;
+  const blast = (extra) => {
+    g.configure('endless');
+    g.newRun();
+    g.wave = 6;
+    g.startWave();
+    g.drop.phase = 'off';
+    g.zombies = [];
+    g.toSpawn = 0;
+    g.p.hp = g.stats.maxHp;
+    const before = g.p.hp;
+    g.grenades = [{ x: g.p.x, y: g.p.y, vx: 0, vy: 0, z: 0, vz: 0, fuse: 0.01, dmg: 100, ...extra }];
+    for (let i = 0; i < 60; i++) {
+      g.zombies = [];
+      g.update(1 / 60);
+    }
+    return Math.round(before - g.p.hp);
+  };
+  return { launcher: blast({ impact: true }), cluster: blast({ impact: true, cluster: true }), thrown: blast({}) };
+});
+check(own.launcher === 0 && own.cluster === 0 && own.thrown > 0, `own blasts: launcher ${own.launcher}, cluster ${own.cluster}, thrown ${own.thrown}`);
+
 check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 await browser.close();
 await server.close();

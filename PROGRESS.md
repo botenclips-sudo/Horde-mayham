@@ -83,6 +83,21 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
 
+### Cycle 17: your own launcher can't hurt you (difficulty)
+- Found with the bot: in the 6 of 40 runs that ended holding a Grenade Launcher or Cluster Bomb, 26% of all damage taken came from the player's own blasts (up to 733 in one run). Auto-fire chooses when those guns shoot, so it was not the player's mistake. Rocket guns never hurt the shooter, so it was also inconsistent.
+- Options: no self damage from guns, half damage, auto-fire holds launchers at close range, a minimum arming distance, a warning tip.
+- Picked no self damage from guns. Holding fire at close range would leave the player defenceless exactly when surrounded. A grenade you throw yourself still costs 18.
+- Proof: tests/danger.mjs, own blast at your feet: launcher 8 -> 0, cluster 8 -> 0, thrown 18 -> 18. Effect on how far runs get: not measured, too few runs use these guns.
+
+### Cycle 16: the end screen leads with what is almost yours (reasons to return)
+- Judged as a new player: with a mission at 942 of 1,000 the end screen never said so, and the one "Next" line was below the fold.
+- Research: Vampire Survivors keeps its unlock list in the open as a checklist ([Loop and Ledger](https://loopandledger.beehiiv.com/p/the-overlooked-but-humble-magic-sauce-of-vampire-survivors)); every run should visibly add lasting progress ([Bugnet](https://bugnet.io/blog/how-to-design-a-roguelite-meta-progression)).
+- Options: closest goals on the end screen, weekly event, progress bars on badges, daily streak, previews of locked perks.
+- Picked the closest goals: up to 3 tiles (something affordable first, then missions, level, next gun, best wave), each opening the right HQ tab. The old "Next" line and a repeated cash line were removed.
+- Measured over 40 bot runs: 83% of end screens now show something the player can buy right away, 60% show a goal at least 70% done.
+- Caught on the way: a tile opened HQ without putting the finished run away or leaving co-op. It now shares the UPGRADES button's path.
+- Score stays 6: only real players can show that they come back more.
+
 ### Cycle 15: today's run on the title screen (reasons to return)
 - The daily run (+50 brains) sat inside the mode picker. Meanwhile the title screen spent its best corner on "Status: Ready" and
   "Threat: Extreme", which never change.
