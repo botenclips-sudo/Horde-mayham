@@ -10,7 +10,6 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, PRISM, tracerSprite } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
@@ -63,8 +62,6 @@ interface Bullet {
   ghost?: boolean;
   /** Mind Ray: hits soak a zombie's will until it turns. */
   charm?: boolean;
-  /** The gun that fired it (picks its tracer and impact look, see vfx.ts). */
-  fx?: string;
 }
 
 /** Patient Zero's three forms and the attack timers for each. */
@@ -222,8 +219,6 @@ interface Beam {
   max: number;
   color: string;
   width: number;
-  /** Sniper vapor trail: a faint line that hangs in the air instead of a hot beam. */
-  soft?: boolean;
 }
 
 /** Story mode: where an op stands. */
@@ -263,31 +258,6 @@ interface Particle {
   drag: number;
   decal: boolean;
   glow: boolean;
-  /** Drawn as a motion streak this many seconds of travel long (sparks). */
-  streak?: number;
-}
-
-/** A muzzle flash or impact flare: a cached sprite drawn for a few frames. */
-interface Flash {
-  x: number;
-  y: number;
-  a: number;
-  life: number;
-  max: number;
-  size: number;
-  style: FlashStyle | 'glint';
-  color: string;
-  variant: number;
-}
-
-/** An explosion's fireball and shockwave (the sparks and smoke are particles). */
-interface Boom {
-  x: number;
-  y: number;
-  r: number;
-  life: number;
-  max: number;
-  toxic: boolean;
 }
 
 interface FloatText {
@@ -810,8 +780,6 @@ function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 /** A soft radial blob in one color, cached so glows cost one drawImage instead of a gradient. */
-type GlowDot = (x: number, y: number, r: number, color: string, a: number) => void;
-
 function glowSprite(color: string): HTMLCanvasElement {
   let c = spriteCache.get(color);
   if (c) return c;
@@ -861,7 +829,6 @@ export class Game {
   /** Perk rerolls left this run. */
   rerolls = 2;
   private payloadN = 0;
-  private prismN = 0;
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
   private xpPulse = 0;
@@ -892,8 +859,6 @@ export class Game {
   private zombies: Zombie[] = [];
   private bullets: Bullet[] = [];
   private particles: Particle[] = [];
-  private flashes: Flash[] = [];
-  private booms: Boom[] = [];
   private texts: FloatText[] = [];
   private pickups: Pickup[] = [];
   private powers: PowerDrop[] = [];
@@ -1247,8 +1212,6 @@ export class Game {
     this.zombies = [];
     this.bullets = [];
     this.particles = [];
-    this.flashes = [];
-    this.booms = [];
     this.texts = [];
     this.pickups = [];
     this.powers = [];
@@ -3023,7 +2986,7 @@ export class Game {
     }
     if (kind === 'tesla') {
       for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, w.def.ricochet ?? 0);
-      this.muzzleFx(mx, my, p.angle, w.def);
+      this.addLight(mx, my, 200, 0.08, '#8ad8ff');
       this.sfx.play('tesla');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
       return;
@@ -3033,7 +2996,7 @@ export class Game {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
         this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
-      this.muzzleFx(mx, my, p.angle, w.def, rage, p);
+      this.addLight(mx, my, 160, 0.07, w.def.vortex ? '#c08aff' : w.def.cluster ? '#ffcf5a' : '#b0ff7a');
       this.addShake(w.def.shake * 0.5);
       this.sfx.play(w.def.vortex ? 'singularity' : w.def.cluster ? 'cluster' : 'launcher');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
@@ -3058,8 +3021,7 @@ export class Game {
         pierce: kind === 'flame' || kind === 'frost' ? 99 : kind === 'rocket' ? 0 : this.stats.pierce + (w.def.pierce ?? 0),
         ricochet: kind === 'bullet' ? this.stats.ricochet + (w.def.ricochet ?? 0) : 0,
         hits: [],
-        color: payload ? '#ff8a3a' : rage ? '#ff5a4a' : w.def.id === 'prism' ? PRISM[this.prismN++ % PRISM.length] : w.def.color,
-        fx: w.def.id,
+        color: payload ? '#ff8a3a' : rage ? '#ff5a4a' : w.def.color,
         width: payload ? 5.5 : w.def.width ?? (w.def.id === 'shotgun' ? 2.5 : w.def.id === 'minigun' ? 2.5 : w.def.id === 'sniper' ? 4 : 3),
         canExplode: kind === 'bullet' && !w.def.goo && !w.def.boomerang && !w.def.charm,
         charm: w.def.charm,
@@ -3076,9 +3038,17 @@ export class Game {
       this.sfx.loop(kind === 'flame' ? 'flame' : 'frost', 1);
       return;
     }
-    // Muzzle flash, light, smoke and brass.
-    this.muzzleFx(mx, my, p.angle, w.def, rage, p);
-    if (w.def.id === 'sniper') this.vaporTrail(mx, my, p.angle, w.def);
+    // Muzzle flash, light, smoke and a shell casing.
+    for (let i = 0; i < 5; i++) {
+      const a = p.angle + rand(-0.45, 0.45);
+      this.spawnParticle(mx, my, Math.cos(a) * rand(80, 300), Math.sin(a) * rand(80, 300), 0.07, rand(3, 6), '#fff2b0', 8, false, true);
+    }
+    this.addLight(mx, my, kind === 'rocket' ? 260 : 190, 0.07, rage ? '#ff4a3a' : '#ffb050');
+    this.spawnParticle(mx, my, Math.cos(p.angle) * 40, Math.sin(p.angle) * 40, 0.6, 6, 'rgba(160,160,160,0.25)', 3, false, false, 14);
+    if (kind === 'bullet') {
+      const side = p.angle + Math.PI / 2;
+      this.spawnParticle(p.x, p.y, Math.cos(side) * rand(90, 150), Math.sin(side) * rand(90, 150), 0.45, 2.5, '#d4a24a', 6, false, false);
+    }
     this.addShake(w.def.shake * 0.5);
     this.kick = 1;
     // Recoil
@@ -4452,34 +4422,13 @@ export class Game {
     });
     for (const b of this.barrels) if (!b.dead && b.fuse <= 0 && segDist(b.x, b.y, x, y, x2, y2) < 20) b.fuse = 0.05;
     this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
-    this.railFx(x, y, a, len);
+    for (let k = 0; k < len; k += 26) this.spawnParticle(x + Math.cos(a) * k + rand(-6, 6), y + Math.sin(a) * k + rand(-6, 6), rand(-30, 30), rand(-30, 30), rand(0.2, 0.45), rand(2, 4), k % 52 ? '#bff6ff' : '#ffffff', 3, false, true);
+    this.addLight(x, y, 260, 0.12, '#7ae8ff');
     this.addLight(x2, y2, 200, 0.12, '#7ae8ff');
     this.addShake(0.45);
     this.zoomKick = Math.max(this.zoomKick, 0.02);
     this.sfx.play('railgun');
     if (hits.length >= 5) this.addText(x2, y2 - 20, `x${hits.length} PIERCE`, '#7ae8ff', 16);
-  }
-
-  /** Railgun look: a corkscrew of light around the slug's path, a shock ring and a burst where it ends. */
-  private railFx(x: number, y: number, a: number, len: number) {
-    const c = Math.cos(a);
-    const s = Math.sin(a);
-    const step = this.liteZombies ? 18 : 9;
-    for (let k = 0; k < len; k += step) {
-      const w = Math.sin(k * 0.09) * 11;
-      for (const sgn of [1, -1]) {
-        const px = x + c * k - s * w * sgn;
-        const py = y + s * k + c * w * sgn;
-        this.particles.push({ x: px, y: py, vx: -s * w * sgn * 3 + rand(-15, 15), vy: c * w * sgn * 3 + rand(-15, 15), life: rand(0.3, 0.55), max: 0.55, size: rand(2, 3.2), grow: -3, color: sgn > 0 ? '#bff6ff' : '#5ad0ff', drag: 3, decal: false, glow: true });
-      }
-    }
-    const x2 = x + c * len;
-    const y2 = y + s * len;
-    this.addFlash(x, y, a, 'energy', '#7ae8ff', 1.9, 0.12);
-    this.addFlash(x2, y2, a + Math.PI, 'glint', '#bff6ff', 1.4, 0.18);
-    this.rings.push({ x, y, r: 6, max: 46, life: 0.22, color: 'rgba(140,235,255,' });
-    for (let i = 0; i < 8; i++) this.spark(x2, y2, a + Math.PI + rand(-1.2, 1.2), rand(200, 480), rand(0.12, 0.26), 2, '#bff6ff', 5);
-    this.addLight(x, y, 260, 0.12, '#7ae8ff');
   }
 
   /** Plasma Cutter: one tick of the beam. Staying on the same zombie heats it up. */
@@ -4515,12 +4464,7 @@ export class Game {
     const y2 = y + s * len;
     const heat = hit && hit.id === this.heat.id ? this.heat.n : 0;
     this.beams.push({ x1: x, y1: y, x2, y2, life: 0.075, max: 0.075, color: heat > 20 ? '#fff0ff' : heat > 10 ? '#ff9aee' : '#ff5adc', width: 4 + heat * 0.12 });
-    // Molten sparks spraying off the cut, a hot spot where it bites and a flare at the emitter.
-    const lite = this.liteZombies;
-    for (let i = 0; i < (lite ? 1 : 2); i++) this.spark(x2, y2, a + Math.PI + rand(-1.3, 1.3), rand(150, 380), rand(0.1, 0.22), rand(1.3, 2.2), heat > 15 ? '#ffffff' : Math.random() < 0.5 ? '#ff9aee' : '#ffd0f4', 5);
-    if (Math.random() < 0.5) this.addFlash(x2, y2, a + Math.PI, 'star', heat > 15 ? '#fff0ff' : '#ff5adc', 0.4 + Math.min(heat, 30) * 0.015, 0.06);
-    if (Math.random() < 0.5) this.addFlash(x, y, a, 'energy', '#ff5adc', 0.5, 0.05);
-    if (hit && !lite && Math.random() < 0.15) this.spawnParticle(x2, y2, rand(-40, 40), rand(-40, 40), 0.2, rand(2, 3), '#3a0a2a', 6, true, false);
+    if (Math.random() < 0.8) this.spawnParticle(x2, y2, rand(-150, 150) - c * 60, rand(-150, 150) - s * 60, 0.2, rand(2, 3.5), heat > 15 ? '#ffffff' : '#ff9aee', 6, false, true);
     if (Math.random() < 0.3) this.addLight(x2, y2, 120, 0.08, '#ff5adc');
     if (ghost) return;
     this.sfx.play('plasma', 0.6);
@@ -4685,8 +4629,6 @@ export class Game {
     const jumps = 4 + this.stats.ricochet * 2 + extra;
     for (let i = 0; cur && i <= jumps; i++) {
       this.bolts.push({ x1: from.x, y1: from.y, x2: cur.x, y2: cur.y, life: 0.1, color: i ? '#b8ecff' : '#ffffff' });
-      for (let k = 0; k < (this.liteZombies ? 1 : 3); k++) this.spark(cur.x, cur.y, rand(0, Math.PI * 2), rand(150, 340), rand(0.08, 0.16), 1.4, '#d8f4ff', 6);
-      if (i === 0) this.addFlash(cur.x, cur.y, 0, 'glint', '#8ad8ff', 0.8, 0.1);
       hit.push(cur.id);
       const crit = Math.random() < this.stats.crit;
       from = { x: cur.x, y: cur.y };
@@ -5040,10 +4982,9 @@ export class Game {
         }
       }
       if (b.kind === 'rocket') {
-        this.spawnParticle(b.x, b.y, rand(-30, 30), rand(-30, 30), rand(0.6, 0.9), b.homing ? 4 : 6, b.homing ? 'rgba(190,180,170,0.28)' : 'rgba(170,170,170,0.32)', 2, false, false, b.homing ? 12 : 22);
-        if (Math.random() < 0.7) this.spark(b.x, b.y, Math.atan2(b.vy, b.vx) + Math.PI + rand(-0.4, 0.4), rand(120, 260), rand(0.08, 0.16), 2, Math.random() < 0.5 ? '#ffe08a' : '#ff8a3a', 6, 0.03);
+        this.spawnParticle(b.x, b.y, rand(-30, 30), rand(-30, 30), 0.7, b.homing ? 4 : 6, 'rgba(170,170,170,0.3)', 2, false, false, b.homing ? 10 : 18);
+        if (Math.random() < 0.7) this.spawnParticle(b.x, b.y, -b.vx * 0.2, -b.vy * 0.2, 0.12, 6, '#ffb347', 6, false, true);
       }
-      this.trailFx(b);
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
@@ -5071,22 +5012,19 @@ export class Game {
         b.x += b.vx * dt;
         b.y += b.vy * dt;
         b.hits = [];
-        for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(200, 420), rand(0.1, 0.2), 1.8, '#fff2b0', 6);
-        this.addFlash(b.x, b.y, 0, 'glint', '#fff2b0', 0.7, 0.07);
+        for (let i = 0; i < 4; i++) this.spawnParticle(b.x, b.y, rand(-160, 160), rand(-160, 160), 0.15, 2.5, '#fff2b0', 6, false, true);
         if (!b.ghost) this.sfx.play('clank', 0.5);
       }
       if (this.pointInWall(b.x, b.y)) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x - b.vx * dt, b.y - b.vy * dt, b.dmg, b.blast ?? 115, 0);
         if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost, b.blast);
-        else if (b.kind === 'bullet' && !b.charm) this.wallFx(b.x - b.vx * dt, b.y - b.vy * dt, b.vx, b.vy, b.fx);
-        else if (b.charm) this.addFlash(b.x - b.vx * dt, b.y - b.vy * dt, 0, 'energy', '#c77dff', 0.5, 0.08);
+        else if (b.kind === 'bullet') for (let i = 0; i < 3; i++) this.spawnParticle(b.x - b.vx * dt, b.y - b.vy * dt, rand(-120, 120), rand(-120, 120), 0.15, 2, '#ffd27a', 6, false, true);
         continue;
       }
       if (b.ghost) {
         // A teammate's shot: stops on the first zombie, their game does the damage.
         if (b.kind === 'flame' || b.kind === 'frost' || b.boomerang || !this.zombies.some((z) => !z.dead && !offLimits(z) && (z.x - b.x) ** 2 + (z.y - b.y) ** 2 < (z.r + 4) ** 2)) out.push(b);
         else if (b.goo) this.addGoo(b.x, b.y, 0, true);
-        else if (b.kind === 'bullet') this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, false);
         continue;
       }
       // Barrels
@@ -5126,9 +5064,7 @@ export class Game {
         if (b.charm) {
           if (this.net !== 'client') this.addPsi(z);
           this.damageZombie(z, b.dmg, Math.atan2(b.vy, b.vx), false, 30, false, 16);
-          for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(120, 260), rand(0.18, 0.3), 2, '#e0b0ff', 5, 0.02);
-          this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.8, 0.12);
-          this.rings.push({ x: b.x, y: b.y, r: 6, max: 34, life: 0.25, color: 'rgba(200,130,255,' });
+          for (let i = 0; i < 5; i++) this.spawnParticle(b.x, b.y, rand(-120, 120), rand(-120, 120), 0.25, 3, '#e0b0ff', 5, false, true);
           alive = false;
           break;
         }
@@ -5142,7 +5078,7 @@ export class Game {
           // Bullet hit the riot shield: sparks, a clank, and it stops dead. Enough of them and the shield breaks,
           // so a thumb player who can't flank isn't stuck in a 4-minute stalemate.
           this.hitGuard(z, b.dmg);
-          this.wallFx(b.x, b.y, b.vx, b.vy, b.fx);
+          for (let i = 0; i < 4; i++) this.spawnParticle(b.x, b.y, rand(-160, 160), rand(-160, 160), 0.15, 2.5, '#fff2b0', 6, false, true);
           z.kx -= Math.cos(z.face) * 10;
           z.ky -= Math.sin(z.face) * 10;
           this.sfx.play('clank');
@@ -5164,7 +5100,6 @@ export class Game {
           continue;
         }
         this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
-        this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, crit);
         if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
         if (b.payload) {
           b.payload = false;
@@ -5189,34 +5124,6 @@ export class Game {
       if (alive) out.push(b);
     }
     this.bullets = out;
-  }
-
-  /** What a shot leaves behind as it flies: embers, frost glints, acid drips, saw sparks, psychic swirls. */
-  private trailFx(b: Bullet) {
-    const lite = this.liteZombies;
-    const r = Math.random();
-    if (b.kind === 'flame') {
-      const t = 1 - b.life / b.max;
-      if (r < (lite ? 0.05 : 0.14)) this.spark(b.x + rand(-6, 6), b.y + rand(-6, 6), rand(0, Math.PI * 2), rand(30, 110), rand(0.35, 0.7), rand(1.2, 2.2), Math.random() < 0.5 ? '#ffd27a' : '#ff8a2b', 2, 0.05);
-      if (t > 0.6 && r > (lite ? 0.97 : 0.9)) this.spawnParticle(b.x, b.y, b.vx * 0.2, b.vy * 0.2 - 20, rand(0.6, 1), 8, 'rgba(60,50,45,0.3)', 2, false, false, 30);
-    } else if (b.kind === 'frost') {
-      if (r < (lite ? 0.04 : 0.12)) this.addFlash(b.x + rand(-10, 10), b.y + rand(-10, 10), Math.random() * 6, 'glint', '#bfefff', rand(0.25, 0.45), rand(0.15, 0.3));
-      if (!lite && r > 0.93) this.spawnParticle(b.x, b.y, b.vx * 0.2, b.vy * 0.2, rand(0.5, 0.8), 8, 'rgba(200,235,255,0.18)', 2, false, false, 30);
-    } else if (b.bounce !== undefined) {
-      if (r < (lite ? 0.2 : 0.5)) this.spark(b.x, b.y, Math.atan2(b.vy, b.vx) + Math.PI + rand(-0.7, 0.7), rand(120, 280), rand(0.08, 0.16), 1.5, '#fff2b0', 6);
-    } else if (b.goo) {
-      if (r < (lite ? 0.15 : 0.4)) this.spawnParticle(b.x + rand(-3, 3), b.y + rand(-3, 3), b.vx * 0.05, b.vy * 0.05, rand(0.15, 0.3), rand(2, 3.5), '#7adf2a', 6, true, false);
-      if (!lite && r > 0.6) this.particles.push({ x: b.x, y: b.y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.25, max: 0.25, size: 3, grow: -6, color: '#b6ff5a', drag: 3, decal: false, glow: true });
-    } else if (b.charm) {
-      if (!lite || r < 0.5) {
-        // Two motes spiralling around the orb.
-        const a = Math.atan2(b.vy, b.vx);
-        const w = Math.sin(this.clock * 34 + b.max * 50) * 9;
-        for (const sgn of [1, -1]) this.particles.push({ x: b.x - Math.sin(a) * w * sgn, y: b.y + Math.cos(a) * w * sgn, vx: 0, vy: 0, life: 0.28, max: 0.28, size: 3, grow: -8, color: sgn > 0 ? '#e0b0ff' : '#8a4aff', drag: 0, decal: false, glow: true });
-      }
-    } else if (b.fx === 'crossbow' || b.fx === 'sniper') {
-      if (!lite && r < 0.5) this.particles.push({ x: b.x, y: b.y, vx: 0, vy: 0, life: 0.18, max: 0.18, size: 2, grow: -6, color: b.fx === 'crossbow' ? '#e8ffc0' : '#ffffff', drag: 0, decal: false, glow: true });
-    }
   }
 
   /** A glaive at the end of its throw: turn around and cut through everything again. */
@@ -6082,40 +5989,16 @@ export class Game {
       const s = rand(20, radius * 1.2);
       this.spawnParticle(x, y, Math.cos(a) * s, Math.sin(a) * s, rand(0.8, 1.6), rand(10, 18), toxic ? 'rgba(90,140,30,0.35)' : 'rgba(60,60,60,0.45)', 2, false, false, 24);
     }
-    // Fireball and shockwave
-    if (this.booms.length > 14) this.booms.shift();
-    this.booms.push({ x, y, r: radius, life: 0.5, max: 0.5, toxic });
-    // Debris sparks streaking out
-    const lite = this.liteZombies;
-    for (let i = 0; i < (lite ? 8 : 16); i++) {
+    // Debris sparks
+    for (let i = 0; i < 8; i++) {
       const a = rand(0, Math.PI * 2);
-      this.spark(x, y, a, rand(320, 720), rand(0.25, 0.6), rand(1.5, 2.8), i % 3 ? (toxic ? '#d8ff8a' : '#fff0b0') : toxic ? '#9aff3a' : '#ff8a3a', 2.8, 0.035);
+      const s = rand(300, 600);
+      this.spawnParticle(x, y, Math.cos(a) * s, Math.sin(a) * s, rand(0.3, 0.7), 2.5, '#fff0b0', 2.5, false, true);
     }
-    // Embers that float and wink out after the blast
-    if (!lite)
-      for (let i = 0; i < radius / 14; i++) {
-        const a = rand(0, Math.PI * 2);
-        const d = rand(0, radius * 0.7);
-        this.spark(x + Math.cos(a) * d, y + Math.sin(a) * d, rand(0, Math.PI * 2), rand(20, 70), rand(0.8, 1.5), rand(1.5, 2.5), toxic ? '#b6ff3a' : Math.random() < 0.5 ? '#ffb347' : '#ff6a1f', 1.5, 0.08);
-      }
-    // Scorch mark: a dark core with burnt streaks splayed out.
-    const d = this.dctx;
-    d.fillStyle = toxic ? 'rgba(70,110,10,0.45)' : 'rgba(0,0,0,0.45)';
-    d.beginPath();
-    d.arc(x / 2, y / 2, radius / 3.2, 0, Math.PI * 2);
-    d.fill();
-    d.strokeStyle = toxic ? 'rgba(60,100,10,0.3)' : 'rgba(0,0,0,0.3)';
-    d.lineCap = 'round';
-    for (let i = 0; i < 9; i++) {
-      const a = rand(0, Math.PI * 2);
-      const r0 = radius / 4;
-      const r1 = radius * rand(0.32, 0.5);
-      d.lineWidth = rand(1, 2.6);
-      d.beginPath();
-      d.moveTo(x / 2 + (Math.cos(a) * r0) / 2, y / 2 + (Math.sin(a) * r0) / 2);
-      d.lineTo(x / 2 + (Math.cos(a) * r1) / 2, y / 2 + (Math.sin(a) * r1) / 2);
-      d.stroke();
-    }
+    this.dctx.fillStyle = toxic ? 'rgba(70,110,10,0.45)' : 'rgba(0,0,0,0.45)';
+    this.dctx.beginPath();
+    this.dctx.arc(x / 2, y / 2, radius / 3.2, 0, Math.PI * 2);
+    this.dctx.fill();
     // Far-off blasts (a teammate's) shake the screen less.
     const far = clamp(1 - (Math.hypot(this.p.x - x, this.p.y - y) - 300) / 900, 0.15, 1);
     this.addShake((barrel ? 0.6 : Math.min(0.55, radius / 260)) * far);
@@ -6474,8 +6357,6 @@ export class Game {
     this.ghosts = this.ghosts.filter((g) => (g.life -= dt) > 0);
     this.bolts = this.bolts.filter((b) => (b.life -= dt) > 0);
     this.beams = this.beams.filter((b) => (b.life -= dt) > 0);
-    this.flashes = this.flashes.filter((f) => (f.life -= dt) > 0);
-    this.booms = this.booms.filter((b) => (b.life -= dt) > 0);
     if (this.subtitle.t > 0) this.subtitle.t -= rawDt;
     this.trauma = Math.max(0, this.trauma - rawDt * 1.8);
     this.zoomKick = Math.max(0, this.zoomKick - rawDt * 0.4);
@@ -6494,84 +6375,6 @@ export class Game {
 
   private spawnParticle(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, drag: number, decal: boolean, glow: boolean, grow = 0) {
     this.particles.push({ x, y, vx, vy, life, max: life, size, grow, color, drag, decal, glow });
-  }
-
-  /** A spark that draws as a motion streak (impacts, debris, embers). */
-  private spark(x: number, y: number, a: number, speed: number, life: number, size: number, color: string, drag = 5, streak = 0.03) {
-    this.particles.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, life, max: life, size, grow: 0, color, drag, decal: false, glow: true, streak });
-  }
-
-  private addFlash(x: number, y: number, a: number, style: FlashStyle | 'glint', color: string, size: number, life: number) {
-    if (style === 'none') return;
-    if (this.flashes.length > 60) this.flashes.shift();
-    this.flashes.push({ x, y, a, life, max: life, size, style, color, variant: Math.floor(Math.random() * 3) });
-  }
-
-  /** Muzzle flash, light, smoke and brass for one shot of a gun (yours or a teammate's). */
-  private muzzleFx(x: number, y: number, a: number, def: WeaponDef, rage = false, from?: { x: number; y: number }) {
-    const fx = fxFor(def.id);
-    const lite = this.liteZombies;
-    const glow = rage ? '#ff4a3a' : fx.glow;
-    this.addFlash(x, y, a + rand(-0.05, 0.05), fx.flash, glow, fx.size * rand(0.85, 1.15), fx.flash === 'blast' || fx.flash === 'long' ? 0.08 : 0.055);
-    this.addLight(x, y, 130 + 80 * fx.size, 0.07, glow);
-    // A few hot sparks thrown out of the barrel.
-    const sparks = fx.flash === 'cone' ? 6 : fx.flash === 'energy' ? 4 : fx.flash === 'none' ? 0 : 3;
-    for (let i = 0; i < (lite ? sparks >> 1 : sparks); i++) this.spark(x, y, a + rand(-0.5, 0.5), rand(220, 520), rand(0.06, 0.14), rand(1.2, 2.2), fx.flash === 'energy' ? fx.spark : '#fff2b0', 7, 0.025);
-    // Gun smoke drifting off the muzzle.
-    if (fx.flash !== 'energy' && fx.flash !== 'none' && (!lite || Math.random() < 0.4)) {
-      this.spawnParticle(x, y, Math.cos(a) * rand(30, 70) + rand(-15, 15), Math.sin(a) * rand(30, 70) + rand(-15, 15), rand(0.5, 0.8), 6, `rgba(170,170,170,${fx.flash === 'cone' || fx.flash === 'blast' ? 0.3 : 0.2})`, 3, false, false, 16 * fx.size);
-    }
-    if (fx.flash === 'blast') {
-      // Rocket backblast out of the back of the tube.
-      const bx = x - Math.cos(a) * (def.length + 18);
-      const by = y - Math.sin(a) * (def.length + 18);
-      this.addFlash(bx, by, a + Math.PI, 'puff', '#ffb347', fx.size * 0.8, 0.09);
-      for (let i = 0; i < (lite ? 2 : 5); i++) {
-        const ba = a + Math.PI + rand(-0.5, 0.5);
-        this.spawnParticle(bx, by, Math.cos(ba) * rand(80, 220), Math.sin(ba) * rand(80, 220), rand(0.5, 0.9), 8, 'rgba(150,150,150,0.3)', 4, false, false, 26);
-      }
-    }
-    if (fx.flash === 'long') {
-      // Sniper: the shot's pressure wave pops a little ring of dust at the muzzle.
-      this.rings.push({ x, y, r: 4, max: 34, life: 0.16, color: 'rgba(255,240,200,' });
-    }
-    if (fx.casing && from && (!lite || Math.random() < 0.3) && (def.fireRate < 15 || Math.random() < 0.5)) {
-      // Brass flies out to the right and stays on the floor.
-      const side = a + Math.PI / 2 + rand(-0.35, 0.25);
-      const sp = rand(110, 190);
-      const shell = fx.casing === 'shell';
-      this.spawnParticle(from.x + Math.cos(a) * 8, from.y + Math.sin(a) * 8, Math.cos(side) * sp - Math.cos(a) * 30, Math.sin(side) * sp - Math.sin(a) * 30, rand(0.35, 0.55), shell ? 3.4 : 2.2, shell ? '#c8302a' : Math.random() < 0.5 ? '#e0b050' : '#b8862e', 5.5, true, false);
-    }
-  }
-
-  /** A shot landed on a zombie: a hot flare and sparks thrown back at the shooter. */
-  private hitFx(x: number, y: number, a: number, fxId: string | undefined, crit: boolean) {
-    const fx = fxFor(fxId);
-    const lite = this.liteZombies;
-    if (crit) {
-      this.addFlash(x, y, Math.random() * 6, 'glint', '#ffd23f', 1.1, 0.12);
-      this.rings.push({ x, y, r: 4, max: 30, life: 0.18, color: 'rgba(255,230,140,' });
-    } else if (!lite || Math.random() < 0.4) this.addFlash(x, y, a + Math.PI, 'star', fx.spark, 0.32, 0.05);
-    const n = crit ? 6 : lite ? 1 : 2;
-    for (let i = 0; i < n; i++) this.spark(x, y, a + Math.PI + rand(-0.9, 0.9), rand(160, 380), rand(0.08, 0.18), rand(1.2, 2), fx.spark, 7);
-  }
-
-  /** Sniper: the round leaves a thin streak of vapor hanging in the air along its path. */
-  private vaporTrail(x: number, y: number, a: number, def: WeaponDef) {
-    const len = this.rayWall(x, y, a, def.speed * def.life);
-    this.beams.push({ x1: x, y1: y, x2: x + Math.cos(a) * len, y2: y + Math.sin(a) * len, life: 0.55, max: 0.55, color: '#fff4dc', width: 3, soft: true });
-  }
-
-  /** A shot hit a wall: sparks bounce off, a puff of dust, and a pock mark that stays. */
-  private wallFx(x: number, y: number, vx: number, vy: number, fxId: string | undefined) {
-    const fx = fxFor(fxId);
-    const a = Math.atan2(vy, vx);
-    const lite = this.liteZombies;
-    for (let i = 0; i < (lite ? 2 : 4); i++) this.spark(x, y, a + Math.PI + rand(-1.1, 1.1), rand(180, 420), rand(0.08, 0.2), rand(1.2, 2), i ? fx.spark : '#ffffff', 6);
-    this.addFlash(x, y, a + Math.PI, 'star', fx.spark, 0.3, 0.05);
-    if (!lite) this.spawnParticle(x, y, -vx * 0.04 + rand(-20, 20), -vy * 0.04 + rand(-20, 20), rand(0.35, 0.6), 4, 'rgba(190,180,160,0.28)', 4, false, false, 18);
-    this.dctx.fillStyle = 'rgba(0,0,0,0.5)';
-    this.dctx.fillRect(x / 2 - 0.7, y / 2 - 0.7, 1.4, 1.4);
   }
 
   private spawnBlood(x: number, y: number, angle: number, color: string, scale = 1) {
@@ -7114,7 +6917,7 @@ export class Game {
       return;
     }
     if (kind === 'grenade') {
-      this.muzzleFx(mx, my, a.angle, def, false, a);
+      this.addLight(mx, my, 140, 0.07, '#b0ff7a');
       this.sfx.play('launcher', 0.3);
       return;
     }
@@ -7123,14 +6926,14 @@ export class Game {
       const ang = def.homing ? a.angle + (i - (n - 1) / 2) * 0.32 : a.angle + rand(-def.spread / 2, def.spread / 2);
       const sp = def.speed * rand(0.92, 1.05);
       const spray = kind === 'flame' || kind === 'frost';
-      this.bullets.push({ kind, x: mx, y: my, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, dmg: 0, life: def.life * (spray ? rand(0.8, 1.1) : 1), max: def.life, pierce: 0, ricochet: 0, hits: [], color: def.color, width: def.width ?? 2.5, canExplode: false, bounce: def.bounce, goo: def.goo, homing: def.homing, blast: def.blast, boomerang: def.boomerang, harpoon: def.harpoon, charm: def.charm, ghost: true, fx: def.id });
+      this.bullets.push({ kind, x: mx, y: my, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, dmg: 0, life: def.life * (spray ? rand(0.8, 1.1) : 1), max: def.life, pierce: 0, ricochet: 0, hits: [], color: def.color, width: def.width ?? 2.5, canExplode: false, bounce: def.bounce, goo: def.goo, homing: def.homing, blast: def.blast, boomerang: def.boomerang, harpoon: def.harpoon, charm: def.charm, ghost: true });
     }
     if (kind === 'flame' || kind === 'frost') {
       if (Math.random() < 0.3) this.addLight(mx, my, 130, 0.12, kind === 'flame' ? '#ff7a20' : '#7fd8ff');
       this.sfx.play(kind === 'flame' ? 'flamer' : 'freeze', 0.3);
       return;
     }
-    this.muzzleFx(mx, my, a.angle, def, false, a);
+    this.addLight(mx, my, kind === 'rocket' ? 220 : 160, 0.06, '#ffb050');
     this.sfx.play(def.id as SfxKind, 0.3);
   }
 
@@ -7378,92 +7181,6 @@ export class Game {
     void zoom;
   }
 
-  /** A bullet's tracer: a tapered streak with a hot head (crossbow bolts get a real bolt). */
-  private drawTracer(b: Bullet, glowDot: GlowDot) {
-    const ctx = this.ctx;
-    const fx = fxFor(b.fx);
-    const a = Math.atan2(b.vy, b.vx);
-    const sp = Math.hypot(b.vx, b.vy);
-    const flown = (b.max - b.life) * sp + 6;
-    const fade = clamp(b.life / Math.min(0.08, b.max), 0, 1);
-    ctx.save();
-    ctx.translate(b.x, b.y);
-    ctx.rotate(a);
-    if (fx.trail === 'bolt') {
-      // Crossbow: a shaft with fletching and a glinting head, trailing a faint streak.
-      const tl = Math.min(46, flown);
-      ctx.globalAlpha = 0.45 * fade;
-      ctx.drawImage(tracerSprite(b.color), -tl, -5, tl, 10);
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = '#b8a070';
-      ctx.fillRect(-17, -1, 20, 2);
-      ctx.fillStyle = b.color;
-      ctx.beginPath();
-      ctx.moveTo(-12, 0);
-      ctx.lineTo(-19, -4.5);
-      ctx.lineTo(-17, 0);
-      ctx.lineTo(-19, 4.5);
-      ctx.closePath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(2, -3);
-      ctx.lineTo(2, 3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      glowDot(b.x, b.y, 10, b.color, 0.55 * fade);
-      return;
-    }
-    const slug = fx.trail === 'slug';
-    const pellet = fx.trail === 'pellet';
-    const len = Math.min(flown, clamp(sp * (slug ? 0.075 : pellet ? 0.024 : 0.042), 12, slug ? 160 : 72));
-    const h = b.width * (slug ? 3.6 : 3);
-    ctx.globalAlpha = fade;
-    ctx.drawImage(tracerSprite(b.color), -len, -h, len + h * 0.4, h * 2);
-    ctx.restore();
-    glowDot(b.x, b.y, b.width * (slug ? 4.5 : 3.2), b.color, 0.55 * fade);
-  }
-
-  /** Muzzle flashes, impact flares, glints and explosion fireballs. */
-  private drawFlashes(glowDot: GlowDot) {
-    const ctx = this.ctx;
-    for (const f of this.flashes) {
-      const k = f.life / f.max;
-      ctx.globalAlpha = Math.min(1, k * 1.7);
-      ctx.save();
-      ctx.translate(f.x, f.y);
-      if (f.style === 'glint') {
-        const r = 26 * f.size * (0.55 + 0.45 * k);
-        ctx.rotate(f.a + (1 - k) * 0.7);
-        ctx.drawImage(glintSprite(f.color), -r, -r, r * 2, r * 2);
-      } else {
-        const sc = 0.4 * f.size * (0.7 + 0.3 * k);
-        ctx.rotate(f.a);
-        ctx.drawImage(flashSprite(f.style, f.color, f.variant), -FLASH_OX * sc, (-FLASH_H / 2) * sc, FLASH_W * sc, FLASH_H * sc);
-      }
-      ctx.restore();
-    }
-    for (const b of this.booms) {
-      const t = 1 - b.life / b.max;
-      const e = 1 - (1 - t) ** 3;
-      const R = b.r * (0.4 + 0.6 * e);
-      const [hot, mid, edge] = b.toxic ? ['#f0ffc0', '#9aff3a', '#3a8a10'] : ['#fff6d8', '#ffb347', '#ff4a1a'];
-      glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t));
-      glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5);
-      glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2);
-      if (t < 0.4) {
-        // Shockwave: a thin bright ring that outruns the fireball.
-        const q = t / 0.4;
-        ctx.globalAlpha = (1 - q) * 0.75;
-        ctx.strokeStyle = b.toxic ? '#e0ffb0' : '#fff2d0';
-        ctx.lineWidth = 1 + 4 * (1 - q);
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r * (0.25 + 1.15 * q), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
-
   private drawGlow() {
     const ctx = this.ctx;
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
@@ -7559,14 +7276,8 @@ export class Game {
       if (b.kind === 'flame' || b.kind === 'frost') {
         const t = 1 - b.life / b.max;
         const r = 6 + t * 22;
-        if (b.kind === 'flame') {
-          // A licking tongue of fire: hot core that cools to red smoke-edged flame.
-          glowDot(b.x, b.y, r * 1.25, t < 0.5 ? '#ff6a1a' : '#a0200a', 0.4 * (1 - t * 0.7));
-          glowDot(b.x - b.vx * 0.02, b.y - b.vy * 0.02, r * 0.75, t < 0.3 ? '#fff0b0' : t < 0.6 ? '#ffb347' : '#ff5a1f', 0.6 * (1 - t));
-        } else {
-          glowDot(b.x, b.y, r * 1.2, '#4ab8ff', 0.3 * (1 - t * 0.6));
-          glowDot(b.x, b.y, r * 0.7, t < 0.4 ? '#ffffff' : '#bfefff', 0.5 * (1 - t * 0.7));
-        }
+        if (b.kind === 'flame') glowDot(b.x, b.y, r, t < 0.3 ? '#ffe08a' : t < 0.65 ? '#ff8a2b' : '#c0301a', 0.55 * (1 - t * 0.6));
+        else glowDot(b.x, b.y, r, t < 0.4 ? '#ffffff' : '#7fd8ff', 0.5 * (1 - t * 0.6));
         continue;
       }
       if (b.kind === 'rocket') {
@@ -7579,16 +7290,7 @@ export class Game {
         if (b.homing) ctx.fillRect(-6, -2, 11, 4);
         else ctx.fillRect(-9, -3, 16, 6);
         ctx.restore();
-        // Flickering exhaust flame out of the back.
-        const ex = b.x - Math.cos(a) * (b.homing ? 6 : 9);
-        const ey = b.y - Math.sin(a) * (b.homing ? 6 : 9);
-        const k = (b.homing ? 0.17 : 0.26) * rand(0.8, 1.25);
-        ctx.save();
-        ctx.translate(ex, ey);
-        ctx.rotate(a + Math.PI);
-        ctx.drawImage(flashSprite('cone', b.homing ? '#ff8a4a' : '#ffb347', Math.floor(Math.random() * 3)), -FLASH_OX * k, (-FLASH_H / 2) * k * 0.6, FLASH_W * k, FLASH_H * k * 0.6);
-        ctx.restore();
-        glowDot(ex, ey, b.homing ? 16 : 26, b.homing ? '#ff8a4a' : '#ffb347', 0.75);
+        glowDot(b.x - Math.cos(a) * (b.homing ? 7 : 10), b.y - Math.sin(a) * (b.homing ? 7 : 10), b.homing ? 14 : 22, b.homing ? '#ff8a4a' : '#ffb347', 0.8);
         continue;
       }
       if (b.charm) {
@@ -7612,8 +7314,6 @@ export class Game {
         continue;
       }
       if (b.boomerang) {
-        // Ghost images of the blade a moment behind it.
-        for (let i = 3; i >= 1; i--) glowDot(b.x - b.vx * 0.014 * i, b.y - b.vy * 0.014 * i, 16 - i * 2, '#9fd8ff', 0.28 - i * 0.06);
         // Spinning glaive: three curved blades.
         ctx.globalAlpha = 1;
         ctx.save();
@@ -7685,7 +7385,16 @@ export class Game {
         glowDot(b.x, b.y, 16, '#ffffff', 0.35);
         continue;
       }
-      this.drawTracer(b, glowDot);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = b.width;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - b.vx * 0.025, b.y - b.vy * 0.025);
+      ctx.stroke();
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = b.width * 3.5;
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
@@ -7705,52 +7414,21 @@ export class Game {
         ctx.lineTo(bo.x1 + dx * t + nx * off, bo.y1 + dy * t + ny * off);
       }
       ctx.lineTo(bo.x2, bo.y2);
-      // Forks: short side branches that crackle off the main arc.
-      if (!this.liteZombies)
-        for (let f = 0; f < (len > 90 ? 2 : 1); f++) {
-          const t = rand(0.2, 0.8);
-          let fx = bo.x1 + dx * t;
-          let fy = bo.y1 + dy * t;
-          ctx.moveTo(fx, fy);
-          const fa = Math.atan2(dy, dx) + (Math.random() < 0.5 ? -1 : 1) * rand(0.5, 1.1);
-          for (let k = 0; k < 3; k++) {
-            fx += Math.cos(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            fy += Math.sin(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            ctx.lineTo(fx, fy);
-          }
-        }
-      ctx.globalAlpha = 0.28;
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = bo.color;
-      ctx.lineWidth = 11;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.globalAlpha = 0.3;
+      ctx.lineWidth = 9;
       ctx.stroke();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      glowDot(bo.x2, bo.y2, 30, bo.color, 0.7);
-      glowDot(bo.x1, bo.y1, 16, '#ffffff', 0.4);
+      glowDot(bo.x2, bo.y2, 26, bo.color, 0.6);
     }
     ctx.globalAlpha = 1;
 
     // Railgun slugs and plasma beams
     for (const bm of this.beams) {
       const k = bm.life / bm.max;
-      if (bm.soft) {
-        // Sniper vapor: hangs, widens and fades.
-        ctx.strokeStyle = bm.color;
-        ctx.beginPath();
-        ctx.moveTo(bm.x1, bm.y1);
-        ctx.lineTo(bm.x2, bm.y2);
-        ctx.globalAlpha = 0.12 * k;
-        ctx.lineWidth = bm.width * (1 + (1 - k) * 4);
-        ctx.stroke();
-        ctx.globalAlpha = 0.35 * k * k;
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-        continue;
-      }
       ctx.globalAlpha = k;
       ctx.strokeStyle = bm.color;
       ctx.lineWidth = bm.width * (0.6 + 0.4 * k);
@@ -7832,12 +7510,6 @@ export class Game {
       glowDot(v.x, v.y, 90 * k, '#a060ff', 0.55);
       glowDot(v.x, v.y, 40 * k, '#ffffff', 0.35);
     }
-    // Grenades in flight: a hot fuse light that blinks faster as it burns down.
-    for (const g of this.grenades) {
-      const col = g.vortex ? '#c08aff' : g.cluster || g.bomblet ? '#ffcf5a' : '#b0ff7a';
-      glowDot(g.x, g.y - g.z * 0.6, g.bomblet ? 8 : 14, col, 0.45);
-      if (Math.floor(g.fuse * 12) % 2 === 0) glowDot(g.x, g.y - g.z * 0.6 - 6, 8, '#ff4030', 0.9);
-    }
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
       glowDot(m.sx + (m.x - m.sx) * q, m.sy + (m.y - m.sy) * q - Math.sin(q * Math.PI) * (m.ice ? 300 : 240), m.ice ? 34 : 26, m.ice ? '#bfe8ff' : '#c8ff3a', 0.8);
@@ -7847,23 +7519,12 @@ export class Game {
     for (const q of this.particles) {
       if (!q.glow) continue;
       ctx.globalAlpha = Math.min(1, q.life / q.max + 0.2);
-      if (q.streak) {
-        // Sparks: a short motion streak along their flight.
-        ctx.strokeStyle = q.color;
-        ctx.lineWidth = q.size;
-        ctx.beginPath();
-        ctx.moveTo(q.x, q.y);
-        ctx.lineTo(q.x - q.vx * q.streak, q.y - q.vy * q.streak);
-        ctx.stroke();
-        continue;
-      }
       ctx.fillStyle = q.color;
       ctx.beginPath();
       ctx.arc(q.x, q.y, q.size / 2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    this.drawFlashes(glowDot);
 
     // Coins glint
     for (const pk of this.pickups) if (pk.kind === 'cash') glowDot(pk.x, pk.y, 14, '#ffd23f', 0.35);
