@@ -29,7 +29,7 @@ export const Tint = { None: 0, Hit: 1, Icy: 2, Burn: 3, Windup: 4, Zap: 5, Charm
 export type Tint = (typeof Tint)[keyof typeof Tint];
 
 export const TINTS: Record<number, [string, number]> = {
-  [Tint.Hit]: ['#ffffff', 0.85],
+  [Tint.Hit]: ['#fff4e2', 0.62],
   [Tint.Icy]: ['#9fd8f0', 0.55],
   [Tint.Burn]: ['#1e0e04', 0.55],
   [Tint.Windup]: ['#ff3030', 0.6],

@@ -2,6 +2,8 @@
 // cached sprites those effects are drawn with. Sprites are painted once per color and reused, so the
 // glow pass stays a handful of drawImage calls even with a minigun going.
 
+import type { Death } from './gore';
+
 export type FlashStyle = 'star' | 'cross' | 'cone' | 'long' | 'energy' | 'blast' | 'puff' | 'snap' | 'jet' | 'none';
 export type TrailStyle = 'tracer' | 'slug' | 'pellet' | 'bolt' | 'none';
 
@@ -22,6 +24,8 @@ export interface WeaponFx {
   ejectT?: number;
   /** What a hit looks like. */
   hit: HitStyle;
+  /** How a kill with this gun looks. Explosions and burning decide for themselves. */
+  death?: Death;
   recoil: Recoil;
 }
 
@@ -50,28 +54,28 @@ const SHELL = 'shell' as const;
 export const WEAPON_FX: Record<string, WeaponFx> = {
   pistol: { flash: 'star', size: 0.85, glow: '#ffc060', spark: '#ffe08a', trail: 'tracer', casing: BRASS, hit: 'punch', recoil: R(4, 0.1, 9, 1.5) },
   smg: { flash: 'star', size: 0.62, glow: '#ffb050', spark: '#ffd166', trail: 'tracer', casing: BRASS, hit: 'tick', recoil: R(2.4, 0.09, 16, 0.7) },
-  shotgun: { flash: 'cone', size: 1.75, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, ejectT: 0.3, hit: 'shred', recoil: R(12, 0.16, 3, 11) },
+  shotgun: { flash: 'cone', size: 1.75, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, ejectT: 0.3, hit: 'shred', death: 'shred', recoil: R(12, 0.16, 3, 11) },
   rifle: { flash: 'cross', size: 1.1, glow: '#ffb050', spark: '#c8f6ff', trail: 'tracer', casing: BRASS, hit: 'pierce', recoil: R(4.5, 0.04, 12, 1.8) },
-  flamer: { flash: 'jet', size: 1.2, glow: '#ff7a20', spark: '#ffb347', trail: 'none', hit: 'zap', recoil: R(1, 0.03, 20, 0) },
+  flamer: { flash: 'jet', size: 1.2, glow: '#ff7a20', spark: '#ffb347', trail: 'none', hit: 'zap', death: 'burn', recoil: R(1, 0.03, 20, 0) },
   rocket: { flash: 'blast', size: 1.5, glow: '#ffb347', spark: '#ffcf5a', trail: 'none', hit: 'punch', recoil: R(10, 0.08, 2.5, 9) },
   launcher: { flash: 'puff', size: 1.1, glow: '#b0ff7a', spark: '#d0ff9a', trail: 'none', hit: 'punch', recoil: R(8, 0.06, 4, 5) },
-  sniper: { flash: 'long', size: 1.6, glow: '#fff0c0', spark: '#ffffff', trail: 'slug', casing: BRASS, ejectT: 0.38, hit: 'pierce', recoil: R(13, 0.05, 2.2, 13) },
-  freeze: { flash: 'jet', size: 1, glow: '#7fd8ff', spark: '#dff6ff', trail: 'none', hit: 'zap', recoil: R(0.8, 0.02, 20, 0) },
-  tesla: { flash: 'energy', size: 1.1, glow: '#8ad8ff', spark: '#d8f4ff', trail: 'none', hit: 'zap', recoil: R(3, 0.08, 9, 1.5) },
+  sniper: { flash: 'long', size: 1.6, glow: '#fff0c0', spark: '#ffffff', trail: 'slug', casing: BRASS, ejectT: 0.38, hit: 'pierce', death: 'throw', recoil: R(13, 0.05, 2.2, 13) },
+  freeze: { flash: 'jet', size: 1, glow: '#7fd8ff', spark: '#dff6ff', trail: 'none', hit: 'zap', death: 'freeze', recoil: R(0.8, 0.02, 20, 0) },
+  tesla: { flash: 'energy', size: 1.1, glow: '#8ad8ff', spark: '#d8f4ff', trail: 'none', hit: 'zap', death: 'shock', recoil: R(3, 0.08, 9, 1.5) },
   minigun: { flash: 'star', size: 1.05, glow: '#ffb050', spark: '#ffe9a0', trail: 'tracer', casing: BRASS, hit: 'tick', recoil: R(2, 0.025, 26, 0.9) },
-  crossbow: { flash: 'snap', size: 0.55, glow: '#e8f4d0', spark: '#e8ffc0', trail: 'bolt', hit: 'pierce', recoil: R(5, 0.02, 5, 2.5) },
-  autoshotgun: { flash: 'cone', size: 1.2, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, hit: 'shred', recoil: R(8, 0.12, 6, 5) },
-  ripper: { flash: 'snap', size: 0.7, glow: '#dfe6ee', spark: '#fff2b0', trail: 'none', hit: 'cut', recoil: R(5, 0.05, 6, 2) },
-  acid: { flash: 'energy', size: 0.9, glow: '#9aff3a', spark: '#c8ff6a', trail: 'none', hit: 'zap', recoil: R(4, 0.05, 7, 1) },
+  crossbow: { flash: 'snap', size: 0.55, glow: '#e8f4d0', spark: '#e8ffc0', trail: 'bolt', hit: 'pierce', death: 'throw', recoil: R(5, 0.02, 5, 2.5) },
+  autoshotgun: { flash: 'cone', size: 1.2, glow: '#ff9a40', spark: '#ffb36b', trail: 'pellet', casing: SHELL, hit: 'shred', death: 'shred', recoil: R(8, 0.12, 6, 5) },
+  ripper: { flash: 'snap', size: 0.7, glow: '#dfe6ee', spark: '#fff2b0', trail: 'none', hit: 'cut', death: 'slice', recoil: R(5, 0.05, 6, 2) },
+  acid: { flash: 'energy', size: 0.9, glow: '#9aff3a', spark: '#c8ff6a', trail: 'none', hit: 'zap', death: 'acid', recoil: R(4, 0.05, 7, 1) },
   swarm: { flash: 'blast', size: 1, glow: '#ff9a5a', spark: '#ffcf5a', trail: 'none', hit: 'punch', recoil: R(5, 0.06, 5, 3) },
-  glaive: { flash: 'none', size: 1, glow: '#bfe8ff', spark: '#e0f4ff', trail: 'none', hit: 'cut', recoil: R(3, 0.2, 5, 0) },
-  harpoon: { flash: 'snap', size: 0.8, glow: '#e0e8f0', spark: '#ffffff', trail: 'none', hit: 'pierce', recoil: R(9, 0.04, 3, 7) },
+  glaive: { flash: 'none', size: 1, glow: '#bfe8ff', spark: '#e0f4ff', trail: 'none', hit: 'cut', death: 'slice', recoil: R(3, 0.2, 5, 0) },
+  harpoon: { flash: 'snap', size: 0.8, glow: '#e0e8f0', spark: '#ffffff', trail: 'none', hit: 'pierce', death: 'throw', recoil: R(9, 0.04, 3, 7) },
   cluster: { flash: 'puff', size: 1.2, glow: '#ffcf5a', spark: '#ffe08a', trail: 'none', hit: 'punch', recoil: R(9, 0.07, 3, 6) },
-  railgun: { flash: 'energy', size: 1.9, glow: '#7ae8ff', spark: '#bff6ff', trail: 'none', hit: 'pierce', recoil: R(14, 0.03, 1.8, 14) },
-  plasma: { flash: 'energy', size: 0.6, glow: '#ff5adc', spark: '#ff9aee', trail: 'none', hit: 'zap', recoil: R(0.8, 0.015, 20, 0) },
+  railgun: { flash: 'energy', size: 1.9, glow: '#7ae8ff', spark: '#bff6ff', trail: 'none', hit: 'pierce', death: 'melt', recoil: R(14, 0.03, 1.8, 14) },
+  plasma: { flash: 'energy', size: 0.6, glow: '#ff5adc', spark: '#ff9aee', trail: 'none', hit: 'zap', death: 'melt', recoil: R(0.8, 0.015, 20, 0) },
   mindray: { flash: 'energy', size: 0.9, glow: '#c77dff', spark: '#e0b0ff', trail: 'none', hit: 'zap', recoil: R(2, 0.05, 9, 0.5) },
-  singularity: { flash: 'puff', size: 1.2, glow: '#c08aff', spark: '#e0c8ff', trail: 'none', hit: 'zap', recoil: R(10, 0.05, 2.5, 7) },
-  prism: { flash: 'energy', size: 0.95, glow: '#7af0ff', spark: '#ffffff', trail: 'tracer', hit: 'zap', recoil: R(2, 0.02, 12, 0.6) },
+  singularity: { flash: 'puff', size: 1.2, glow: '#c08aff', spark: '#e0c8ff', trail: 'none', hit: 'zap', death: 'void', recoil: R(10, 0.05, 2.5, 7) },
+  prism: { flash: 'energy', size: 0.95, glow: '#7af0ff', spark: '#ffffff', trail: 'tracer', hit: 'zap', death: 'melt', recoil: R(2, 0.02, 12, 0.6) },
 };
 
 export const fxFor = (id?: string): WeaponFx => WEAPON_FX[id ?? ''] ?? WEAPON_FX.pistol;
