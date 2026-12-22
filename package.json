@@ -21,6 +21,7 @@
     "test:bosses": "node tests/bosses.mjs",
     "test:audio": "node tests/audio.mjs",
     "audit": "node tests/audit.mjs",
+    "playtest": "node tests/playtest.mjs",
     "test:progress": "node tests/progress.mjs",
     "test:analytics": "node tests/analytics.mjs"
   },
