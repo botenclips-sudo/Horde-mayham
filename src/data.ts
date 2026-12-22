@@ -115,8 +115,8 @@ export interface ZombieDef {
 }
 
 export const ZOMBIES: Record<ZombieKind, ZombieDef> = {
-  walker: { kind: 'walker', hp: 45, speed: 82, damage: 9, radius: 15, cash: 4, body: '#6b8f4e', dark: '#3f5a2c', eye: '#e8f060', mass: 1 },
-  runner: { kind: 'runner', hp: 26, speed: 165, damage: 6, radius: 12, cash: 6, body: '#a3a35a', dark: '#5f5f2c', eye: '#ff3b2f', mass: 0.7 },
+  walker: { kind: 'walker', hp: 40, speed: 82, damage: 9, radius: 15, cash: 4, body: '#6b8f4e', dark: '#3f5a2c', eye: '#e8f060', mass: 1 },
+  runner: { kind: 'runner', hp: 22, speed: 165, damage: 6, radius: 12, cash: 6, body: '#a3a35a', dark: '#5f5f2c', eye: '#ff3b2f', mass: 0.7 },
   tank: { kind: 'tank', hp: 320, speed: 52, damage: 24, radius: 27, cash: 25, body: '#4f6b5e', dark: '#2b3d34', eye: '#ff6a2b', mass: 4 },
   bloater: { kind: 'bloater', hp: 70, speed: 64, damage: 0, radius: 20, cash: 10, body: '#8fb83a', dark: '#4e6b17', eye: '#c8ff3a', mass: 1.6 },
   spitter: { kind: 'spitter', hp: 55, speed: 95, damage: 12, radius: 14, cash: 12, body: '#6a5a8f', dark: '#3a2f55', eye: '#d06bff', mass: 0.9 },

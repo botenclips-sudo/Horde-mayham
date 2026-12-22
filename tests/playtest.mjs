@@ -146,6 +146,7 @@ function botScript({ seed, skill }) {
         if ((who ?? this.p) === this.p && lost > 0) {
           const kind = from?.def?.kind ?? B.hazard();
           B.lastHit = kind;
+          B.hitNow += lost;
           B.R.hits[kind] = (B.R.hits[kind] ?? 0) + lost;
           if (B.waveStart) B.waveStart.dmg += lost;
         }
@@ -189,7 +190,7 @@ function botScript({ seed, skill }) {
         }
         if (!B.waveStart || B.waveStart.wave !== g.wave) {
           B.closeWave();
-          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, off: 0, kills: g.kills, live: 0 };
+          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0 };
         }
         B.step();
       }
@@ -213,7 +214,16 @@ function botScript({ seed, skill }) {
       }
       const d = B.dir;
       g.input.move = d.x || d.y ? { id: 1, ox: 0, oy: 0, x: d.x * 60, y: d.y * 60 } : null;
+      const hp0 = g.p.hp;
+      B.hitNow = 0;
       g.update(DT);
+      // Acid and toxic puddles drain health without a "hit".
+      const drained = hp0 - g.p.hp - B.hitNow;
+      if (drained > 0.01) {
+        B.lastHit = 'puddle';
+        B.R.hits.puddle = (B.R.hits.puddle ?? 0) + drained;
+        B.waveStart.dmg += drained;
+      }
       B.t += DT;
       // The camera normally follows in render(), which the bot skips.
       if (g.drop.phase === 'heli') g.cam = { ...g.heliCam() };
@@ -235,6 +245,7 @@ function botScript({ seed, skill }) {
       }
       w.peak = Math.max(w.peak, vis.length);
       w.sum += vis.length * DT;
+      w.alive += g.zombies.length * DT;
       const hp = g.p.hp / g.stats.maxHp;
       w.minHp = Math.min(w.minHp, hp);
       if (hp < 0.35) B.R.hpT += DT;
@@ -282,7 +293,19 @@ function botScript({ seed, skill }) {
         for (const z of g.zombies) if (!z.dead && !z.lurk && (!nz || Math.hypot(z.x - p.x, z.y - p.y) < Math.hypot(nz.x - p.x, nz.y - p.y))) nz = z;
         goal = nz ?? { x: 1000, y: 700 };
       }
-      const W = 2400;
+      // Short-range guns (flamethrower, shotgun) mean stepping in, not hanging back out of reach.
+      const gun = g.weapons[g.wi].def;
+      const reach = gun.speed ? gun.speed * gun.life : 400;
+      const fearK = Math.min(1, Math.max(0.55, reach / 330));
+      if (!goal || best > 220) {
+        let nz = null;
+        let nd = Infinity;
+        for (const z of see) {
+          const d = Math.hypot(z.x - p.x, z.y - p.y) - z.r;
+          if (d < nd) (nd = d), (nz = z);
+        }
+        if (nz && nd > reach * 0.8) goal = nz;
+      }
       let bestS = -Infinity;
       let dir = { x: 0, y: 0 };
       const LOOK = 0.55;
@@ -298,7 +321,7 @@ function botScript({ seed, skill }) {
             const zx = z.x + Math.cos(z.face) * z.speed * l * 0.7;
             const zy = z.y + Math.sin(z.face) * z.speed * l * 0.7;
             const d = Math.hypot(zx - x, zy - y) - z.r - 16;
-            const f = S.fear * (z.r > 24 ? 1.35 : 1);
+            const f = S.fear * fearK * (z.r > 24 ? 1.35 : 1);
             if (d < f) sc -= ((f - d) / f) ** 2 * 2.2 + (d < 8 ? 1.5 : 0);
           }
           for (const [hx, hy, hr, hw] of spots) if (Math.hypot(hx - x, hy - y) < hr) sc -= hw;
@@ -448,13 +471,13 @@ for (let r = 0; r < RUNS; r++) {
   console.log(`${String(r + 1).padStart(3)}  ${String(med(w)).padStart(4)} (${Math.min(...w)}-${Math.max(...w)})`.padEnd(24), f1(mean(rs.map((x) => x.time)) / 60).padStart(6), `${med(rs.map((x) => x.levelT[0] ?? 0))}s`.padStart(10), `${Math.round(mean(rs.map((x) => x.deadAir)) * 100)}%`.padStart(9), f1(mean(rs.map((x) => (x.menus / x.time) * 60))).padStart(9), f1(mean(rs.map((x) => x.evos))).padStart(6), String(Math.round(mean(rs.map((x) => x.brains)))).padStart(6));
 }
 const flat = all.flat();
-console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak)  level-ups  kills off screen  deaths');
+console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));
 for (let w = 1; w <= Math.min(maxW, 30); w++) {
   const ws = flat.flatMap((r) => r.waves.filter((x) => x.wave === w));
   if (!ws.length) continue;
   const deaths = flat.filter((r) => r.end === 'died' && r.wave === w).length;
-  console.log(String(w).padStart(4), String(ws.length).padStart(5), f1(mean(ws.map((x) => x.t))).padStart(6), f1(mean(ws.map((x) => x.quiet))).padStart(5), f1(mean(ws.map((x) => x.dmg))).padStart(8), `${Math.round(mean(ws.map((x) => x.minHp)) * 100)}%`.padStart(9), f1(mean(ws.map((x) => x.sum / x.t))).padStart(12), f1(mean(ws.map((x) => x.peak))).padStart(6), f1(mean(ws.map((x) => x.lv))).padStart(12), `${Math.round((mean(ws.map((x) => x.off)) / Math.max(1, mean(ws.map((x) => x.kills)))) * 100)}%`.padStart(14), String(deaths).padStart(12));
+  console.log(String(w).padStart(4), String(ws.length).padStart(5), f1(mean(ws.map((x) => x.t))).padStart(6), f1(mean(ws.map((x) => x.quiet))).padStart(5), f1(mean(ws.map((x) => x.dmg))).padStart(8), `${Math.round(mean(ws.map((x) => x.minHp)) * 100)}%`.padStart(9), f1(mean(ws.map((x) => x.sum / x.t))).padStart(12), f1(mean(ws.map((x) => x.peak))).padStart(6), f1(mean(ws.map((x) => x.alive / x.t))).padStart(6), f1(mean(ws.map((x) => x.lv))).padStart(12), `${Math.round((mean(ws.map((x) => x.off)) / Math.max(1, mean(ws.map((x) => x.kills)))) * 100)}%`.padStart(14), String(deaths).padStart(12));
 }
 for (const r of flat) for (const w of r.waves) if (w.stuck) console.log('LONG WAVE', w.wave, JSON.stringify(w.stuck));
 const hits = {};

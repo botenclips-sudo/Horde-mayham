@@ -1,6 +1,7 @@
 import { MusicMood, Sfx, SfxKind } from './audio';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
+import { BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, KILLS_PER_BRAIN, MINI_CROWD, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -1283,9 +1284,9 @@ export class Game {
   get flowRun() {
     return !this.net && !this.op;
   }
-  /** XP for the next level: the first comes fast (wave 1), then roughly one level per wave. */
+  /** XP for the next level: the first comes fast (wave 1), then a bit more than one level per wave. */
   xpNeed(level = this.xpLevel) {
-    return level === 0 ? 12 : 14 + 5 * level;
+    return xpForLevel(level);
   }
   /** The shop opens by itself after this wave (flow runs; between other waves it's a button). */
   shopWave() {
@@ -1426,12 +1427,10 @@ export class Game {
     const boss = this.wave % 10 === 0;
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
     const miniBoss = !boss && this.wave % 10 === 5;
-    this.toSpawn = 10 + this.wave * 5;
-    // The first waves come thick and fast: action within seconds of tapping Start, not a slow trickle.
-    if (this.earlyRush()) this.toSpawn = [0, 24, 24, 28][this.wave];
-    if (boss) this.toSpawn = Math.round(this.toSpawn * (this.mode === 'bossrush' ? 0.3 : 0.5));
+    this.toSpawn = waveSize(this.wave);
+    if (boss) this.toSpawn = Math.round(this.toSpawn * (this.mode === 'bossrush' ? 0.3 : BOSS_CROWD));
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
-    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : 0.7));
+    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
@@ -1498,7 +1497,7 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
-    this.spawnT = this.earlyRush() ? 0.3 : 1.2;
+    this.spawnT = this.op ? 1.2 : 0.3;
     this.quietT = 0;
     this.mortars = [];
     this.spikes = [];
@@ -1551,11 +1550,6 @@ export class Game {
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
   private hotDropOn() {
     return !this.net && !this.op && this.mode !== 'bossrush';
-  }
-
-  /** Waves 1 to 3 of a survival run: more zombies, arriving faster, so there is no dead air at the start. */
-  private earlyRush() {
-    return !this.op && this.mode !== 'bossrush' && this.wave >= 1 && this.wave <= 3;
   }
 
   /** The survivor still needs you, or the rescue perk pick is about to open: the wave can't end yet. */
@@ -3079,33 +3073,22 @@ export class Game {
   }
 
   /**
-   * Safety net for a wave that will not end: if the last few zombies have been out of
-   * reach for half a minute (wedged somewhere the pathing can't get them out of),
-   * bring them back in through the gate nearest the fight.
+   * The end of a wave shouldn't be a hunt, and must never hang: when only a few zombies are left and
+   * nobody has died for a while, whoever is out of sight (or can't find a way to you) comes back in
+   * just off screen.
    */
   private rescueStragglers(dt: number) {
     this.quietT += dt;
-    if (this.toSpawn > 0 || this.quietT < 30) return;
+    if (this.toSpawn > 0 || this.quietT < 6) return;
     const live = this.zombies.filter((z) => !z.dead);
-    if (!live.length || live.length > 3) return;
+    if (!live.length || live.length > 5) return;
+    const hidden = live.filter((z) => !isBoss(z) && z.def.kind !== 'egg' && !z.latch && !(z.charm > 0) && (this.quietT > 30 || !this.onScreen(z.x, z.y, 60)));
+    if (!hidden.length) return;
     this.quietT = 0;
-    const ts = this.targets();
-    if (!ts.length) return;
-    for (const z of live) {
-      if (isBoss(z) || z.def.kind === 'egg') continue;
-      const t = this.nearest(ts, z.x, z.y);
-      if (Math.hypot(t.x - z.x, t.y - z.y) < 500) continue;
-      let gate = this.map.gates[0];
-      let gd = Infinity;
-      for (const g of this.map.gates) {
-        const d = Math.hypot(g.x - t.x, g.y - t.y);
-        if (d > 300 && d < gd) {
-          gd = d;
-          gate = g;
-        }
-      }
-      z.x = gate.x;
-      z.y = gate.y;
+    for (const z of hidden) {
+      const s = this.spawnPoint();
+      z.x = s.x;
+      z.y = s.y;
       z.kx = z.ky = 0;
     }
   }
@@ -3123,17 +3106,67 @@ export class Game {
     return best;
   }
 
+  /** The side the crowd is coming from right now; it drifts, so you always have a way out. */
+  private front = 0;
+
+  /** Is this spot on anyone's screen? (Teammates' screens are guessed at a phone's usual size.) */
+  private onScreen(x: number, y: number, pad: number) {
+    const z = this.zoom || 1;
+    if (Math.abs(x - this.cam.x) < this.w / 2 / z + pad && Math.abs(y - this.cam.y) < this.h / 2 / z + pad) return true;
+    return this.allies.some((a) => !a.down && Math.abs(x - a.x) < 460 + pad && Math.abs(y - a.y) < 240 + pad);
+  }
+
+  /**
+   * Where the next group comes in: just out of sight, mostly on one side of you, so the horde is on you in
+   * seconds instead of trickling across the map. A gate close by is used first.
+   */
+  private spawnPoint(): { x: number; y: number } {
+    const ts = this.targets();
+    const t = ts[Math.floor(Math.random() * ts.length)];
+    if (Math.random() < 0.3) this.front = rand(0, Math.PI * 2);
+    const near = this.map.gates.filter((g) => {
+      const d = Math.hypot(g.x - t.x, g.y - t.y);
+      return d < 700 && d > 260 && !this.onScreen(g.x, g.y, 30);
+    });
+    if (near.length && Math.random() < 0.4) return near[Math.floor(Math.random() * near.length)];
+    const m = BORDER + 40;
+    for (let i = 0; i < 28; i++) {
+      // Widen the search as tries fail (you may have your back to a wall).
+      const a = this.front + rand(-0.7, 0.7) * (1 + i / 7);
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      const z = this.zoom || 1;
+      const edge = Math.min((this.w / 2 / z + 90) / Math.max(0.01, Math.abs(dx)), (this.h / 2 / z + 90) / Math.max(0.01, Math.abs(dy)));
+      const d = edge + rand(20, 130);
+      const x = t.x + dx * d;
+      const y = t.y + dy * d;
+      if (x < m || y < m || x > WORLD_W - m || y > WORLD_H - m || this.onScreen(x, y, 34) || this.pointInWall(x, y)) continue;
+      // Has to have a short walk to you, not a trek around half the map.
+      const f = this.flow[Math.floor(y / CELL) * FLOW_W + Math.floor(x / CELL)];
+      if (f < 0 || f * CELL > d * 1.9) continue;
+      return { x, y };
+    }
+    const far = this.map.gates.filter((g) => !this.onScreen(g.x, g.y, 30) && Math.hypot(g.x - t.x, g.y - t.y) > 300);
+    return far.length ? far[Math.floor(Math.random() * far.length)] : this.farthestGate();
+  }
+
   private updateSpawning(dt: number) {
     if (this.toSpawn <= 0) return;
     this.spawnT -= dt;
-    // Story ops keep the crowd smaller (a boss fight smaller still) so the objective stays readable.
-    const opCap = this.op ? (this.op.goal.type === 'boss' ? 26 : this.op.goal.type === 'defend' ? 40 : 55) : Infinity;
-    const cap = Math.min(30 + this.wave * 4, 100, opCap) + (this.has('horde') ? 30 : 0);
-    if (this.spawnT > 0 || this.zombies.length >= cap) return;
-    this.spawnT = Math.max(0.22, 0.85 - this.wave * 0.05) * (this.op?.goal.type === 'boss' ? 2.4 : this.op?.goal.type === 'defend' ? 1.5 : this.op ? 1.15 : this.earlyRush() ? [0, 0.55, 0.85, 0.8][this.wave] : 1);
-    const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
-    const gate = far.length ? far[Math.floor(Math.random() * far.length)] : this.farthestGate();
-    const group = Math.min(this.toSpawn, 1 + Math.floor(Math.random() * (2 + this.wave / 3)) + (this.earlyRush() && this.wave === 1 ? 1 : 0));
+    if (this.spawnT > 0) return;
+    const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
+    // How many should be after you right now. Story ops keep the crowd smaller (a boss fight smaller
+    // still) so the objective stays readable.
+    const opCap = this.op ? (this.op.goal.type === 'boss' ? 22 : this.op.goal.type === 'defend' ? 32 : 44) : Infinity;
+    let want = Math.min(crowdSize(this.wave) * (bossUp ? BOSS_CROWD : 1), opCap) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
+    if (this.has('horde')) want *= 1.4;
+    const cap = Math.min(want, 95);
+    let alive = 0;
+    for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
+    if (alive >= cap) return;
+    this.spawnT = 0.35 * (this.op?.goal.type === 'boss' ? 2.4 : this.op ? 1.5 : 1);
+    const group = Math.min(this.toSpawn, Math.ceil(cap - alive), 2 + Math.floor(Math.random() * (2 + this.wave / 3)));
+    const gate = this.spawnPoint();
     const w = this.wave;
     const chances: [ZombieKind, number][] = [
       ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
@@ -3160,6 +3193,8 @@ export class Game {
       ...(this.op?.mix ?? []),
       ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
     ];
+    // Story ops keep their hand-made mix.
+    if (!this.op) for (const c of chances) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE;
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
     if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
     for (let i = 0; i < group; i++) {
@@ -3177,7 +3212,15 @@ export class Game {
       const elite = Math.random() < eliteChance ? ELITE_KINDS[Math.floor(Math.random() * ELITE_KINDS.length)] : undefined;
       // Dogs always arrive as a pack, parasites as a swarm.
       const pack = kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1;
-      for (let k = 0; k < pack; k++) this.spawnZombie(kind, gate.x + (inward.x / d) * 30 + rand(-50, 50), gate.y + (inward.y / d) * 30 + rand(-50, 50), { elite: k === 0 ? elite : undefined });
+      for (let k = 0; k < pack; k++) {
+        // Spread the group out, but never into a wall.
+        let x = gate.x + (inward.x / d) * 30;
+        let y = gate.y + (inward.y / d) * 30;
+        const jx = x + rand(-50, 50);
+        const jy = y + rand(-50, 50);
+        if (!this.pointInWall(jx, jy)) (x = jx), (y = jy);
+        this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
+      }
       this.toSpawn = Math.max(0, this.toSpawn - pack);
     }
   }
@@ -3208,10 +3251,10 @@ export class Game {
     if (BOSS_KINDS.has(kind) && swarmOn()) rigReady(kind);
     const def = ZOMBIES[kind];
     const wv = Math.max(1, this.wave);
-    const hpScale = 1 + 0.16 * (wv - 1) + 0.006 * (wv - 1) ** 2;
+    const fodder = kind === 'walker' || kind === 'runner';
     const spScale = Math.min(1.35, 1 + 0.02 * (wv - 1));
     const { elite, mini } = opts;
-    let hp = def.hp * hpScale * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
+    let hp = def.hp * (fodder ? fodderHp(wv) : hpScale(wv)) * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
     // Mitosis blobs: each split is smaller, weaker and quicker.
@@ -5021,6 +5064,9 @@ export class Game {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
+      // Shots end a little past the edge of the screen: kills happen where you can see them, and the
+      // horde always makes it into view.
+      if (!b.ghost && !b.boomerang && !b.homing && !this.onScreen(b.x, b.y, 24)) b.life = 0;
       if (b.life <= 0) {
         if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
         if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost, b.blast);
@@ -5804,7 +5850,7 @@ export class Game {
     this.deathFx(z, angle);
 
     const mult = (1 + Math.min(this.combo, 100) * 0.01) * (this.active.cash > 0 ? 2 : 1);
-    const value = z.def.cash * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult;
+    const value = z.def.cash * (boss ? 1 : KILL_CASH) * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult;
     const coins = boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
       const a = rand(0, Math.PI * 2);
@@ -5884,7 +5930,7 @@ export class Game {
     } else if (elite) {
       rep.elites++;
       this.gainBrains(3, x, y - r - 10);
-    } else if (this.kills % 10 === 0) this.gainBrains(1);
+    } else if (this.kills % KILLS_PER_BRAIN === 0) this.gainBrains(1);
     this.combo++;
     this.comboT = COMBO_TIME;
     this.comboPop = 0.15;
