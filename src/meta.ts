@@ -1,6 +1,8 @@
 // Everything that survives between runs: brains (the meta currency), XP and levels,
 // unlocked guns and their mastery, permanent training, and daily missions.
 
+import { DANGER_PAY } from './danger';
+import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
@@ -124,11 +126,11 @@ export interface ModeDef {
 }
 
 export const MODES: ModeDef[] = [
-  { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive as long as you can. A boss every 10 waves.', unlock: 1, brains: 1 },
-  { id: 'campaign', name: 'Story', icon: '🎖️', desc: 'Operation Patient Zero: 8 hand-made missions with their own gear and goals.', unlock: 1, brains: 1 },
-  { id: 'daily', name: 'Daily Challenge', icon: '📅', desc: 'Same map and twists for everyone today. First run of the day pays +50 🧠.', unlock: 1, brains: 1 },
+  { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
+  { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
+  { id: 'daily', name: 'Daily Challenge', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
   { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Every wave is a boss. Brains x1.5.', unlock: 3, brains: 1.5 },
-  { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no health drops, no Second Wind. Brains x2.', unlock: 5, brains: 2 },
+  { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },
 ];
 
@@ -233,15 +235,16 @@ type Measure = ((r: RunReport) => number) & { kind?: ZombieKind; gun?: string };
 const kindKills = (k: ZombieKind): Measure => Object.assign((r: RunReport) => r.killsByKind[k] ?? 0, { kind: k });
 const gunKills = (g: string): Measure => Object.assign((r: RunReport) => r.killsByWeapon[g] ?? 0, { gun: g });
 
+// Ids are saved with a player's progress, so they stay the same even where the goal has moved.
 export const MISSIONS: MissionDef[] = [
   { id: 'crawlers', text: 'Kill 40 crawlers', goal: 40, reward: 50, measure: kindKills('crawler') },
   { id: 'dogs', text: 'Kill 60 dogs', goal: 60, reward: 50, measure: kindKills('dog') },
   { id: 'soldiers', text: 'Kill 15 armored soldiers', goal: 15, reward: 60, measure: kindKills('soldier') },
   { id: 'tesla', text: 'Kill 250 zombies holding the Tesla Gun', goal: 250, reward: 60, measure: gunKills('tesla') },
   { id: 'sniper', text: 'Kill 150 zombies holding the Sniper Rifle', goal: 150, reward: 55, measure: gunKills('sniper') },
-  { id: 'kill500', text: 'Kill 500 zombies', goal: 500, reward: 40, measure: (r) => r.kills },
-  { id: 'kill1500', text: 'Kill 1,500 zombies', goal: 1500, reward: 90, measure: (r) => r.kills },
-  { id: 'runners', text: 'Kill 120 runners', goal: 120, reward: 40, measure: kindKills('runner') },
+  { id: 'kill500', text: 'Kill 1,000 zombies', goal: 1000, reward: 40, measure: (r) => r.kills },
+  { id: 'kill1500', text: 'Kill 3,000 zombies', goal: 3000, reward: 90, measure: (r) => r.kills },
+  { id: 'runners', text: 'Kill 250 runners', goal: 250, reward: 40, measure: kindKills('runner') },
   { id: 'tanks', text: 'Kill 15 tanks', goal: 15, reward: 50, measure: kindKills('tank') },
   { id: 'bloaters', text: 'Pop 30 bloaters', goal: 30, reward: 45, measure: kindKills('bloater') },
   { id: 'shields', text: 'Kill 12 shield brutes', goal: 12, reward: 60, measure: kindKills('shield') },
@@ -252,8 +255,8 @@ export const MISSIONS: MissionDef[] = [
   { id: 'boss', text: 'Kill a boss', goal: 1, reward: 70, measure: (r) => r.bosses },
   { id: 'wave12', text: 'Reach wave 12 in one run', goal: 12, reward: 60, measure: (r) => r.wave, max: true },
   { id: 'wave20', text: 'Reach wave 20 in one run', goal: 20, reward: 120, measure: (r) => r.wave, max: true },
-  { id: 'combo50', text: 'Chain a x50 combo', goal: 50, reward: 50, measure: (r) => r.bestCombo, max: true },
-  { id: 'combo100', text: 'Chain a x100 combo', goal: 100, reward: 90, measure: (r) => r.bestCombo, max: true },
+  { id: 'combo50', text: 'Chain a x80 combo', goal: 80, reward: 50, measure: (r) => r.bestCombo, max: true },
+  { id: 'combo100', text: 'Chain a x150 combo', goal: 150, reward: 90, measure: (r) => r.bestCombo, max: true },
   { id: 'nades', text: 'Kill 60 zombies with grenades', goal: 60, reward: 45, measure: (r) => r.grenadeKills },
   { id: 'pistol', text: 'Kill 250 zombies holding the Pistol', goal: 250, reward: 45, measure: gunKills('pistol') },
   { id: 'shotgun', text: 'Kill 300 zombies holding the Shotgun', goal: 300, reward: 50, measure: gunKills('shotgun') },
@@ -809,12 +812,13 @@ class Meta {
     return got;
   }
 
-  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null): RunResult {
+  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null, danger = 0): RunResult {
     const d = this.data;
     this.refreshMissions();
     const mdef = MODES.find((m) => m.id === mode) ?? MODES[0];
     const challengeBeaten = !!challenge && r.wave > challenge.wave;
-    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false };
+    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains) * (1 + DANGER_PAY * danger)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false };
+    if (danger) res.rewards.push(`Danger ${danger}: +${Math.round(DANGER_PAY * danger * 100)}% 🧠`);
     if (challengeBeaten) {
       res.brainsGained += 40;
       res.rewards.push(`Challenge beaten: +40 🧠`);
@@ -857,7 +861,7 @@ class Meta {
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
     }
-    res.xpGained = Math.round(r.kills + r.wave * 15 + r.bosses * 120 + r.elites * 10);
+    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * 15 + r.bosses * 120 + r.elites * 10);
     if (d.xpBoost > 0 && r.wave > 0) {
       d.xpBoost--;
       res.xpGained *= 2;

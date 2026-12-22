@@ -68,14 +68,14 @@
       <header class="topbar">
         <button id="modes-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>DEPLOY</b> // Choose your fight</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="start" class="big">START</button></div>
       </header>
       <div class="panel wide modes" data-code="OPS-01 // MISSION SELECT">
         <div id="mode-cards" class="mode-cards"></div>
         <div id="map-row" class="map-row"></div>
         <p id="mode-info" class="tag"></p>
+        <div id="danger-row" class="danger-row hidden"></div>
         <div class="challenge-row"><input id="ch-code" placeholder="Got a challenge code? Paste it here" autocomplete="off" /><button id="ch-go" class="buy">Accept</button></div>
-        <button id="start" class="big">START</button>
       </div>
     </div>
 
@@ -129,13 +129,12 @@
       <header class="topbar">
         <button id="perks-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>INTEL</b> // Perk drop</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="perk-reroll" class="reroll-btn hidden">🎲 REROLL</button></div>
       </header>
       <div class="panel wide perks" data-code="INT-04 // FIELD UPGRADE">
         <h2 id="perks-title">Wave cleared!</h2>
-        <p class="tag">Pick a perk</p>
+        <p id="perk-build" class="tag perk-build">Pick a perk</p>
         <div id="perk-cards" class="cards"></div>
-        <button id="perk-reroll" class="reroll-btn hidden">🎲 REROLL</button>
       </div>
     </div>
 
@@ -165,12 +164,11 @@
       <header class="topbar">
         <button id="shop-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>SUPPLY</b> // Field armory</div>
-        <div class="topbar-right"><div class="cash">CASH <b id="shop-cash">$0</b></div></div>
+        <div class="topbar-right"><div class="cash">CASH <b id="shop-cash">$0</b></div><button id="next-wave" class="big">NEXT WAVE</button></div>
       </header>
-      <div class="panel wide shop" data-code="SUP-05 // FIELD SUPPLY">
-        <div id="shop-items" class="shop-items"></div>
-        <button id="next-wave" class="big">NEXT WAVE</button>
+      <div class="panel wide shop">
         <p id="wait-msg" class="tiny"></p>
+        <div id="shop-items" class="shop-items"></div>
       </div>
     </div>
 
@@ -202,7 +200,7 @@
       </header>
       <div class="panel revive" data-code="MED-08 // REVIVE">
         <h2 class="red">You're going down!</h2>
-        <p class="tag">One more chance this run</p>
+        <p id="rv-by" class="tag">One more chance this run</p>
         <div class="rv-bar"><div id="rv-bar"></div></div>
         <button id="rv-ad" class="big">📺 WATCH AD TO REVIVE</button>
         <div class="row2">
@@ -218,10 +216,11 @@
       <header class="topbar">
         <button id="over-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>KIA</b> // After action report</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="to-base" class="ghost">Upgrades</button><button id="again" class="big">PLAY AGAIN</button></div>
       </header>
       <div class="panel wide over" data-code="AAR-07 // DEBRIEF">
         <h2 class="red">You got eaten</h2>
+        <p id="over-tip" class="death-tip"></p>
         <div class="over-cols">
           <div>
             <p id="over-stats" class="stats"></p>
@@ -241,8 +240,6 @@
             <div id="challenge-out" class="hidden"><input id="challenge-code" readonly onclick="this.select()" /></div>
           </div>
         </div>
-        <button id="again" class="big">PLAY AGAIN</button>
-        <button id="to-base" class="ghost">Upgrades</button>
       </div>
     </div>
 

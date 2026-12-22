@@ -1,8 +1,12 @@
 import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
+import './shop.css';
 import { Sfx } from './audio';
-import { Game, OpResult, RunSave, RunSummary, SUITS } from './game';
+import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
+import { deathCause } from './deaths';
+import { PERK_SLOTS } from './pacing';
+import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
@@ -56,6 +60,11 @@ const game = new Game(canvas, input, sfx, {
     if (game.wave === 1) ftue('05 wave 1 cleared');
     if (game.wave === 3) ftue('06 wave 3 cleared');
     if (game.wave === 5) ftue('07 wave 5 cleared');
+    if (game.mode === 'endless' && !game.challenge && !game.net) {
+      const opened = danger.cleared(game.danger, game.wave);
+      if (opened) dangerOpened = opened;
+      if (opened) game.toast(`☠️ Danger ${opened} unlocked: +${opened * DANGER_PAY * 100}% 🧠`);
+    }
     clips.pause(true);
     if (game.flowRun) afterClear();
     else showPerks();
@@ -148,7 +157,7 @@ function abandonSave() {
   const s = readSave();
   if (!s) return;
   clearSave();
-  meta.finishRun(s.report, s.mode, s.map, s.challenge);
+  meta.finishRun(s.report, s.mode, s.map, s.challenge, danger.of(s.muts));
 }
 function syncSaveButton() {
   const s = currentSave();
@@ -284,7 +293,9 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     card.className = `card ${perk.rarity}`;
     card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="evo-hint"></div><div class="rarity"></div>`;
     (card.children[0] as HTMLElement).textContent = perk.icon;
-    (card.children[1] as HTMLElement).textContent = perk.name + (have ? ` ${have + 1}` : '');
+    (card.children[1] as HTMLElement).textContent = perk.name;
+    // How deep this perk goes, with the pick on offer lit up.
+    if (perk.max > 1) card.children[1].insertAdjacentHTML('beforeend', `<span class="pk-pips">${Array.from({ length: perk.max }, (_, i) => `<i class="${i < have ? 'on' : i === have ? 'next' : ''}"></i>`).join('')}</span>`);
     (card.children[2] as HTMLElement).textContent = perk.desc;
     (card.children[3] as HTMLElement).textContent = evoHint(perk.id);
     (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
@@ -296,6 +307,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     });
     wrap.appendChild(card);
   }
+  renderPerkSlots();
   // Reroll: a couple per run, to chase a build.
   const rr = $<HTMLButtonElement>('perk-reroll');
   rr.classList.toggle('hidden', game.rerolls <= 0);
@@ -311,6 +323,21 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
   show('perks');
 }
 
+/** The strip over the perk cards: what this run is made of, and how much room is left. */
+function renderPerkSlots() {
+  const el = $('perk-build');
+  if (!game.flowRun) {
+    el.textContent = 'Pick a perk';
+    return;
+  }
+  const build = game.build();
+  const slots = Array.from({ length: Math.max(PERK_SLOTS, build.length) }, (_, i) => {
+    const p = build[i];
+    return p ? `<i class="on">${p.icon}<b>${game.perkCounts.get(p.id)! >= p.max ? 'MAX' : game.perkCounts.get(p.id)}</b></i>` : '<i></i>';
+  });
+  el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
+}
+
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */
 function evoHint(id: string) {
   const e = evolutionFor(id);
@@ -320,31 +347,74 @@ function evoHint(id: string) {
   return e.maxed ? `Max it + ${e.other.icon} → ${e.evo.icon} ${e.evo.name}` : `With max ${e.other.icon} → ${e.evo.icon} ${e.evo.name}`;
 }
 
-function showShop() {
-  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
-  const wrap = $('shop-items');
-  wrap.innerHTML = '';
-  // What you can afford comes first, so a short phone screen doesn't open on a wall of greyed-out items.
-  const items = game.shopItems();
-  items.sort((a, b) => Number(b.enabled) - Number(a.enabled));
+/** The whole gun list is unfolded in the shop. */
+let allGuns = false;
+
+/** One shop column (upgrades, new guns, supplies) with its cards. */
+function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
+  const col = document.createElement('div');
+  col.className = 'shop-col';
+  const head = document.createElement('h3');
+  head.textContent = title;
+  col.appendChild(head);
   for (const item of items) {
     const b = document.createElement('button');
     b.className = 'shop-item';
     b.disabled = !item.enabled;
-    b.innerHTML = `<div><div class="label"></div><div class="sub"></div></div><div class="price"></div>`;
+    b.innerHTML = `<div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div>`;
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `$${item.price}`;
-    const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    if (gun) b.firstElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
+    // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
+    const gun = item.id.startsWith('buy:') ? WEAPONS.find((w) => w.id === item.id.slice(4)) : undefined;
+    if (gun) b.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
         showShop();
       }
     });
-    wrap.appendChild(b);
+    col.appendChild(b);
   }
+  if (!items.length) {
+    const none = document.createElement('p');
+    none.className = 'tiny';
+    none.textContent = 'All maxed out.';
+    col.appendChild(none);
+  }
+  wrap.appendChild(col);
+  return col;
+}
+
+function showShop() {
+  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
+  const wrap = $('shop-items');
+  wrap.innerHTML = '';
+  const items = game.shopItems();
+  const isUp = (i: ShopItem) => i.id.startsWith('up:');
+  const isGun = (i: ShopItem) => i.id.startsWith('buy:');
+  const affordableFirst = (a: ShopItem, b: ShopItem) => Number(b.enabled) - Number(a.enabled);
+  // The gun in your hands is the one you most likely want better.
+  const held = `up:${game.weapons[game.wi].def.id}`;
+  const heldFirst = (a: ShopItem, b: ShopItem) => Number(b.id === held) - Number(a.id === held);
+  shopColumn(wrap, 'Upgrade', items.filter(isUp).sort((a, b) => heldFirst(a, b) || affordableFirst(a, b)));
+  // The best guns you can pay for come first, then the next one to save up for. The rest fold away.
+  const guns = items.filter(isGun).sort((a, b) => affordableFirst(a, b) || (a.enabled ? b.price - a.price : a.price - b.price));
+  const canBuy = Math.min(3, guns.filter((i) => i.enabled).length);
+  const shown = allGuns ? guns : guns.slice(0, canBuy).concat(guns.filter((i) => !i.enabled).slice(0, canBuy ? 1 : 2));
+  const col = shopColumn(wrap, 'New guns', shown);
+  if (allGuns || shown.length < guns.length) {
+    const more = document.createElement('button');
+    more.className = 'shop-more';
+    more.textContent = allGuns ? 'SHOW LESS' : `ALL ${guns.length} GUNS`;
+    more.addEventListener('click', () => {
+      sfx.play('ui');
+      allGuns = !allGuns;
+      showShop();
+    });
+    col.appendChild(more);
+  }
+  shopColumn(wrap, 'Supplies', items.filter((i) => !isUp(i) && !isGun(i)).sort(affordableFirst));
   show('shop');
 }
 
@@ -363,9 +433,15 @@ function showGameOver(s: RunSummary) {
     h.textContent = 'Extracted!';
     h.className = 'green';
   }
+  // Say what did it and how to beat it: a death you understand is one you want to put right.
+  const cause = s.report.extracted ? null : deathCause(game.lastHitBy);
+  if (cause) (document.querySelector('#over h2') as HTMLElement).textContent = `Killed by ${cause.by}`;
+  $('over-tip').textContent = cause ? cause.tip : '';
   const scene = game.snapshot();
   clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
-  const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge);
+  const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge, game.danger);
+  if (dangerOpened) res.rewards.push(`☠️ Danger ${dangerOpened} unlocked: harder runs, +${Math.round(dangerOpened * DANGER_PAY * 100)}% 🧠`);
+  dangerOpened = 0;
   const badges = [...runBadges, ...res.badges];
   lastRes = res;
   lastBadges = badges;
@@ -453,11 +529,13 @@ function startOp(i: number) {
 }
 
 /** Switches the game over screen between a normal run and a story op. */
-function overMode(r: { won: boolean; next: boolean } | null) {
+function overMode(r: { won: boolean; next: boolean; died: boolean } | null) {
   const h = document.querySelector('#over h2') as HTMLElement;
   h.textContent = r ? (r.won ? 'Mission complete' : 'Mission failed') : 'You got eaten';
   h.className = r?.won ? 'green' : 'red';
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
+  // A lost op can also be a broken generator; only talk about your death if you died.
+  $('over-tip').textContent = r?.died ? (deathCause(game.lastHitBy)?.tip ?? '') : '';
   if (!r) opAfter = null;
 }
 
@@ -497,7 +575,7 @@ function showOpOver(r: OpResult) {
   $('lb-box').classList.add('hidden');
   $('challenge-btn').classList.add('hidden');
   const hasNext = i + 1 < OPS.length && meta.opUnlocked(i + 1);
-  overMode({ won: r.won, next: hasNext });
+  overMode({ won: r.won, next: hasNext, died: !r.won && r.hpFrac <= 0 });
   opAfter = { retry: i, next: r.won && hasNext ? i + 1 : i };
   showing = null;
   renderClips();
@@ -788,6 +866,8 @@ let rvTimer = 0;
 function offerRevive() {
   rvLeft = REVIVE_SECONDS;
   $('rv-msg').textContent = ads.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
+  const cause = deathCause(game.lastHitBy);
+  $('rv-by').textContent = cause ? `${cause.by[0].toUpperCase()}${cause.by.slice(1)} got you. One more chance this run` : 'One more chance this run';
   renderRevive();
   show('revive');
   clearInterval(rvTimer);
@@ -1226,7 +1306,7 @@ function renderClips() {
 
 $('challenge-btn').addEventListener('click', async () => {
   if (!lastRun) return;
-  const c: Challenge = { mode: game.challenge?.mode ?? game.mode, map: game.map.id, muts: [...game.mutators], wave: lastRun.wave, kills: lastRun.kills };
+  const c: Challenge = { mode: game.challenge?.mode ?? game.mode, map: game.map.id, muts: [...game.mutators].filter((m) => MUTATORS.some((x) => x.id === m)), wave: lastRun.wave, kills: lastRun.kills };
   const code = challengeCode(c);
   const link = challengeLink(code);
   const where = `${mapById(c.map).name}${c.mode === 'endless' ? '' : ` (${MODES.find((m) => m.id === c.mode)!.name})`}`;
@@ -1267,8 +1347,8 @@ function goFullscreen() {
 
 function runLabel() {
   const m = MODES.find((x) => x.id === game.mode)!;
-  const muts = [...game.mutators].map((id) => MUTATORS.find((x) => x.id === id)!.name);
-  return [m.name, game.map.name, ...muts].join(' · ');
+  const muts = MUTATORS.filter((x) => game.mutators.has(x.id)).map((x) => x.name);
+  return [m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
 }
 
 // ------------------------------------------------------------------ mode & map picker
@@ -1303,6 +1383,7 @@ function renderModes() {
   const row = $('map-row');
   row.innerHTML = '';
   row.className = 'map-row';
+  $('danger-row').classList.add('hidden');
   const info = $('mode-info');
   info.className = 'tag';
   for (const b of cards.querySelectorAll('button')) if (challenge) b.classList.remove('on');
@@ -1363,7 +1444,39 @@ function renderModes() {
       });
       row.appendChild(b);
     }
+    if (d.mode === 'endless') renderDanger();
   }
+}
+
+/** The danger level this run opened, for the game over screen. */
+let dangerOpened = 0;
+
+/** Endless only: the danger ladder under the maps. */
+function renderDanger() {
+  const box = $('danger-row');
+  box.classList.remove('hidden');
+  box.innerHTML = '<span class="dg-label">DANGER</span>';
+  for (let i = 0; i <= MAX_DANGER; i++) {
+    const b = document.createElement('button');
+    const locked = i > danger.open;
+    b.className = `dg-chip${i === danger.pick ? ' on' : ''}`;
+    b.disabled = locked;
+    b.textContent = locked ? '🔒' : i ? String(i) : 'OFF';
+    b.setAttribute('aria-label', i ? `Danger ${i}` : 'Danger off');
+    b.addEventListener('click', () => {
+      sfx.play('ui');
+      danger.pick = i;
+      game.configure('endless');
+      renderModes();
+    });
+    box.appendChild(b);
+  }
+  const text = document.createElement('span');
+  text.className = 'dg-text';
+  const p = danger.pick;
+  const next = danger.open < MAX_DANGER ? `Beat wave ${DANGER_GATE}${danger.open ? ` on danger ${danger.open}` : ''} to open danger ${danger.open + 1}` : 'Every level is open';
+  text.innerHTML = p ? `<b>+${Math.round(p * DANGER_PAY * 100)}% 🧠</b> ${DANGERS.slice(0, p).map((x) => esc(x.desc)).join(' · ')}` : next;
+  box.appendChild(text);
 }
 
 function startRun() {
@@ -1383,7 +1496,7 @@ function startRun() {
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
   } else {
     game.configure(d.mode);
-    game.modeLabel = d.mode === 'endless' ? '' : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
+    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
   }
   runBadges = [];
   game.newRun();
@@ -1869,7 +1982,7 @@ $('quit').addEventListener('click', () => {
   clips.stop();
   // Quitting still banks XP, brains and mission progress (but walking out without the chopper costs half the haul).
   game.forfeitHaul();
-  if (game.wave > 0) meta.finishRun(game.summary().report, game.mode, game.map.id, game.challenge);
+  if (game.wave > 0) meta.finishRun(game.summary().report, game.mode, game.map.id, game.challenge, game.danger);
   leaveCoop();
   refreshMenu();
   game.newRun();

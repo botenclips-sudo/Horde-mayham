@@ -19,10 +19,12 @@
     "test:hud": "node tests/hud.mjs",
     "test:feel": "node tests/feel.mjs",
     "test:extract": "node tests/extract.mjs",
-    "test": "npm run typecheck && npm run test:audio && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:hud && npm run test:vfx && npm run test:extract && npm run test:progress && npm run test:analytics && npm run test:bosses && npm run test:coop",
+    "test:danger": "node tests/danger.mjs",
+    "test": "npm run typecheck && npm run test:audio && npm run test:soak && npm run test:hotdrop && npm run test:flow && npm run test:evolutions && npm run test:feel && npm run test:hud && npm run test:vfx && npm run test:extract && npm run test:danger && npm run test:progress && npm run test:analytics && npm run test:bosses && npm run test:coop",
     "test:bosses": "node tests/bosses.mjs",
     "test:audio": "node tests/audio.mjs",
     "audit": "node tests/audit.mjs",
+    "playtest": "node tests/playtest.mjs",
     "test:progress": "node tests/progress.mjs",
     "test:analytics": "node tests/analytics.mjs"
   },
