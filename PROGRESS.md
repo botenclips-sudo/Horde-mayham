@@ -26,13 +26,16 @@ judge is capped at 7. **Nothing is at 8 yet, so the "all 8+" goal is not met.**
 | First 3 minutes | 6 | 7 | Wave 1 has nobody on screen for 4 s instead of 10. Four short tips replace a box over the fight. Not watched with a new player |
 | Core fun | 4 | 7 | About 2 to 3 times the zombies on screen in waves 1 to 12. A bot can't tell if it's fun |
 | Controls | 6 | 7 | Kills off screen in wave 1: 40% to 3%. Thumb comfort untested |
-| Visuals | 6 | 6 | Not touched here: the visual thread owns it (PR #39) |
+| Visuals | 6 | 6 | Not touched here: the visual thread owns it |
 | Sound | 6 | 6 | Only a poison hiss added. Nobody has judged it by ear |
-| Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. HUD still crowded (PR #39) |
+| Clarity | 5 | 7 | Guns and upgrades on the shop's first screen, killer and tip on the end screen. The HUD itself was cleaned up by PR #39, not here |
 | Difficulty | 3 | 7 | Deaths spread over waves 2 to 34 instead of an unkillable player. Wave 10 is still a wall: 9 of 28 runs that reach it die there |
 | Progression | 6 | 7 | 8-perk builds that differ, missions sized to the horde. No proof over weeks of play |
 | Reasons to return | 5 | 6 | Danger levels 1 to 5 give a ladder. No player data, no weekly event, leaderboard broken until the SQL is re-run |
 | Performance | 6 | 6 | 100 zombies: 46 to 39 ms a frame in software rendering, but there are 2 to 3 times more zombies now. Needs a real phone |
+
+PR #39 (clean-screen HUD) went live during the loop and is merged into this branch. All 13 suites pass on the merge, but the 58-run
+replay above was done just before it.
 
 ### What it costs
 
@@ -75,7 +78,6 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 2. Reasons to return: weekly event or working leaderboard (needs the SQL re-run)
 3. End of a wave still has 6% empty time while the last few zombies walk in
 4. Boss waves are thinner than normal waves (about 4 on screen in wave 5, 7 in wave 10)
-5. Merge with PR #39: it edits drawTutorial and the HUD, which this branch replaced with src/coach.ts
 
 ## Cycles
 
