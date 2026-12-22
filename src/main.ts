@@ -34,7 +34,10 @@ const sfx = new Sfx();
 
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
-  if (id === 'pause') syncSaveButton();
+  if (id === 'pause') {
+    syncSaveButton();
+    renderBuild();
+  }
   if (id) track('screen', id);
   hideBreather();
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
@@ -224,6 +227,16 @@ function showExtract() {
   }, 50);
 }
 let rotorTimer = 0;
+
+/** Pause screen: this run's level, armor and perks. */
+function renderBuild() {
+  const chips = game.buildSummary().map((text) => {
+    const el = document.createElement('span');
+    el.textContent = text;
+    return el;
+  });
+  $('pause-build').replaceChildren(...chips);
+}
 
 const BREATHER_S = 4;
 let breatherT = 0;
@@ -2069,4 +2082,4 @@ if (__PWA__ && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showPerks, showShop, openBase, openModes, openCoop } });
+if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
