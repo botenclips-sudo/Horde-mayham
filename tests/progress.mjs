@@ -143,6 +143,52 @@ check(r.end.some((t) => /12 rollers.*11 of 12/.test(t)), `one roller short of a 
 check(/11 of 12/.test(r.first[0]) && /Best: 14 of 20/.test(r.first[1]) && /1 of 4/.test(r.first[2]) && !/ of \d/.test(r.first[3]), `badges in reach come first (${r.first.join(' | ')})`);
 check(r.earnedLast && r.n === r.all && r.wide, `earned ones last, all ${r.n} listed, no sideways scroll`);
 
+// 8. Clearing all three missions deals a new set at once: brains only, no repeats, and it survives a reload.
+r = await page.evaluate(async () => {
+  const { meta, today, MISSIONS } = await import('/src/meta.ts');
+  localStorage.removeItem('horde-mission-set');
+  Object.assign(meta.data, { best: 14, level: 5, missionDay: today() });
+  const report = (over) => ({ wave: 3, kills: 0, killsByKind: {}, killsByWeapon: {}, bosses: 0, elites: 0, bestCombo: 0, grenadeKills: 0, brains: 0, trainKills: 0, ventKills: 0, pinKills: 0, barrelKills: 0, laserKills: 0, turned: 0, shaken: 0, hitsTaken: 1, revives: 0, bestBurst: 0, flawlessWaves: 0, time: 60, teamRevives: 0, coop: false, ...over });
+  const clear = () => {
+    const ids = meta.data.missions.map((m) => m.id);
+    meta.data.missions.forEach((m) => (m.progress = MISSIONS.find((x) => x.id === m.id).goal));
+    const res = meta.finishRun(report({}));
+    return { ids, dia: res.missionsDone.map((m) => m.diamonds), brains: res.missionsDone.map((m) => m.reward), told: res.rewards.some((t) => /3 new ones/.test(t)) };
+  };
+  meta.data.missions = ['kill500', 'tanks', 'dogs'].map((id) => ({ id, progress: 0, done: false }));
+  const one = clear();
+  const next = meta.data.missions.map((m) => ({ ...m }));
+  const two = clear();
+  window.ui.openBase('missions');
+  return { one, two, next, set: meta.missionSet, n: meta.data.missions.length, keys: Object.keys(meta.data.missions[0]).join(), text: document.querySelector('#base').textContent };
+});
+check(r.one.told && r.one.dia.every((d) => d > 0) && r.next.length === 3 && r.next.every((m) => !m.done && m.progress === 0 && !r.one.ids.includes(m.id)), `cleared missions make way for 3 different ones (${r.one.ids} then ${r.next.map((m) => m.id)})`);
+check(r.two.dia.length === 3 && r.two.dia.every((d) => d === 0) && r.two.brains.every((b) => b > 0) && r.set === 3, `later sets pay brains, not diamonds (${JSON.stringify(r.two)})`);
+check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions tab says so, and the saved missions look the same as before');
+{
+  const before = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.map((m) => m.id).join());
+  await page.reload();
+  await page.waitForFunction(() => window.game);
+  const after = await page.evaluate(async () => {
+    const { meta } = await import('/src/meta.ts');
+    return { ids: meta.data.missions.map((m) => m.id).join(), set: meta.missionSet };
+  });
+  check(after.ids === before && after.set === 3, `the set survives a reload (${after.ids}, set ${after.set})`);
+}
+// An older save that already cleared the day gets a new set on load instead of three ticks.
+{
+  await page.evaluate(async () => {
+    const { meta } = await import('/src/meta.ts');
+    localStorage.removeItem('horde-mission-set');
+    meta.data.missions.forEach((m) => (m.done = true));
+    meta.save();
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.game);
+  const open = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.filter((m) => !m.done).length);
+  check(open === 3, `a save with everything ticked off gets ${open} new missions`);
+}
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();

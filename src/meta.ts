@@ -321,12 +321,37 @@ export function missionFits(m: MissionDef, d: Pick<SaveData, 'best' | 'level' | 
   return true;
 }
 
-/** Deterministic pick of 3 missions per calendar day, from the ones this player can do. */
-function rollMissions(day: string, d: Pick<SaveData, 'best' | 'level' | 'unlocked'>): MissionState[] {
+/**
+ * Which set of missions today is on: clearing all three brings the next set. Kept outside the save, like the
+ * danger levels. Only the first set of a day pays diamonds.
+ */
+const SET_KEY = 'horde-mission-set';
+const missionSet = {
+  get(day: string): number {
+    try {
+      const o = JSON.parse(localStorage.getItem(SET_KEY) ?? '{}') as { day?: unknown; n?: unknown };
+      return o.day === day && typeof o.n === 'number' && o.n >= 1 ? Math.floor(o.n) : 1;
+    } catch {
+      return 1;
+    }
+  },
+  put(day: string, n: number) {
+    try {
+      localStorage.setItem(SET_KEY, JSON.stringify({ day, n }));
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+/** Deterministic pick of 3 missions per calendar day (and set), from the ones this player can do. */
+function rollMissions(day: string, d: Pick<SaveData, 'best' | 'level' | 'unlocked'>, not: string[] = []): MissionState[] {
   let h = 2166136261;
   for (const c of day) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   const fits = MISSIONS.filter((m) => missionFits(m, d));
-  const pool = fits.length >= 4 ? fits : [...MISSIONS];
+  // The set just cleared stays out, unless that leaves too few to pick from.
+  const other = fits.filter((m) => !not.includes(m.id));
+  const pool = other.length >= 4 ? other : fits.length >= 4 ? fits : [...MISSIONS];
   const out: MissionState[] = [];
   while (out.length < 3) {
     h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
@@ -508,6 +533,7 @@ class Meta {
     }
     this.data = sanitize(raw);
     this.refreshMissions();
+    this.nextMissions();
   }
 
   save() {
@@ -526,6 +552,26 @@ class Meta {
       this.data.missions = rollMissions(day, this.data);
       this.save();
     }
+  }
+
+  get missionSet() {
+    return missionSet.get(this.data.missionDay);
+  }
+
+  /** What a mission pays in diamonds right now. */
+  missionDiamonds(reward: number) {
+    return this.missionSet === 1 ? missionDiamonds(reward) : 0;
+  }
+
+  /** All three done: deal the next set, so there is always something to work on. */
+  private nextMissions() {
+    const d = this.data;
+    if (!d.missions.every((m) => m.done)) return false;
+    const n = this.missionSet + 1;
+    missionSet.put(d.missionDay, n);
+    d.missions = rollMissions(`${d.missionDay}#${n}`, d, d.missions.map((m) => m.id));
+    this.save();
+    return true;
   }
 
   train(id: string) {
@@ -856,7 +902,7 @@ class Meta {
         m.progress = def.goal;
         m.done = true;
         res.brainsGained += def.reward;
-        const dia = missionDiamonds(def.reward);
+        const dia = this.missionDiamonds(def.reward);
         res.diamondsGained += dia;
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
@@ -884,6 +930,7 @@ class Meta {
     d.brains += res.brainsGained;
     d.diamonds += res.diamondsGained;
     res.badges = this.unlockBadges(r, mode, challengeBeaten);
+    if (this.nextMissions()) res.rewards.push('Missions cleared: 3 new ones are waiting');
     this.save();
     return res;
   }

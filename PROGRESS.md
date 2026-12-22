@@ -83,6 +83,13 @@ Screens: /mnt/project-files/best-in-genre/00-baseline/
 
 (newest first; the options weighed in cycles 6 to 11 were not written down at the time)
 
+### Cycle 19: missions that don't run out (reasons to return, progression)
+- Found with the bot: 21 of 40 runs started with all three daily missions already done, usually from the third run on. The bigger horde clears them faster.
+- Options: bigger goals, a new set once a set is cleared, hourly refresh, one endless bounty, chained tiers.
+- Picked a new set once a set is cleared. Bigger goals would only move the hole and punish weaker players.
+- Later sets pay brains only: diamonds are a paid currency, so what a day pays in diamonds stays as it was. The set number lives in its own key ('horde-mission-set'), the save format is unchanged. Clearing the browser's storage key by hand could earn a set of diamonds twice.
+- Result: runs that start with nothing to work on 21 of 40 -> 0 of 40 (8 fresh saves x 5 runs each time). Brains per run were higher in the second batch (650 against 436), but those runs also got further by luck and only 2 extra sets were cleared, so that is not from this change.
+
 ### Cycle 18: badges you can see coming (reasons to return)
 - Judged: 46 badges as identical padlocks in a fixed order, no progress anywhere. Being one kill short of one was never mentioned.
 - Options: progress bars closest first, near misses on the end screen, badge of the day, badge tiers, a claim button per badge.

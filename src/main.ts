@@ -25,7 +25,7 @@ import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
 import { FORCE_MOCK_PAY } from './monetize/config';
-import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, missionDiamonds, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
+import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -623,7 +623,7 @@ function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
   for (const b of badges) lines.push(`<div class="badge-got">${b.icon} Badge: <b>${esc(b.name)}</b> <span class="pink">+${b.reward} 🧠</span></div>`);
   for (const lv of r.levelsGained) if (!r.rewards.some((x) => x.startsWith(`Level ${lv}:`))) lines.push(`<div class="lvup">LEVEL ${lv}!</div>`);
   for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
-  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span> <span class="cyan">+${mi.diamonds} 💎</span></div>`);
+  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span>${mi.diamonds ? ` <span class="cyan">+${mi.diamonds} 💎</span>` : ''}</div>`);
   const d = meta.data;
   lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
   return lines.join('');
@@ -1078,8 +1078,9 @@ function renderBase() {
     for (const m of d.missions) {
       const def = MISSIONS.find((x) => x.id === m.id)!;
       const row = document.createElement('div');
+      const dia = meta.missionDiamonds(def.reward);
       row.className = `mission${m.done ? ' done' : ''}`;
-      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span> <span class="cyan">+${missionDiamonds(def.reward)} 💎</span></div>`;
+      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span>${dia ? ` <span class="cyan">+${dia} 💎</span>` : ''}</div>`;
       if (!m.done) row.appendChild(dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(m.id) && sfx.play('buy'), 'reroll'));
       list.appendChild(row);
     }
@@ -1087,7 +1088,7 @@ function renderBase() {
     const p = document.createElement('p');
     p.className = 'tag';
     const next = LEVEL_REWARDS.find((r) => r.level > d.level);
-    p.innerHTML = `New missions every day. Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
+    p.innerHTML = `${meta.missionSet > 1 ? `Set ${meta.missionSet} today: pays brains. Diamonds are back tomorrow.` : 'Clear all three for a new set.'} Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
     body.appendChild(p);
   } else if (tab === 'ranks') {
     void renderRanks(body);
