@@ -1,8 +1,9 @@
 import { MusicMood, Sfx, SfxKind } from './audio';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
+import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, KILLS_PER_BRAIN, MINI_CROWD, surge, waveSize, xpForLevel } from './pacing';
+import { BOSS_CROWD, SPECIAL_SHARE, crowdSize, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
@@ -1075,13 +1076,18 @@ export class Game {
       this.mutators = new Set(d.mutators);
       this.setMap(d.map);
     } else {
-      this.mutators = new Set();
+      this.mutators = new Set(mode === 'endless' ? danger.muts(danger.pick) : []);
       this.setMap(meta.data.map);
     }
   }
 
   has(m: string) {
     return this.mutators.has(m);
+  }
+
+  /** Danger level of this run (0 to 5). */
+  get danger() {
+    return danger.of(this.mutators);
   }
 
   /** Story mode: set up an op (its map, guns and perks apply on the next newRun). */
@@ -1427,6 +1433,7 @@ export class Game {
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
     if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
+    if (this.has('d-crowd')) this.toSpawn = Math.round(this.toSpawn * 1.3);
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
     this.beginWave();
@@ -2752,7 +2759,11 @@ export class Game {
     this.sfx.play('throw');
   }
 
+  /** HP that kills may still heal right now (Vampire). */
+  private lifeBank = 0;
+
   private updatePlayer(dt: number) {
+    this.lifeBank = Math.min(this.stats.lifesteal * LIFESTEAL_BANK, this.lifeBank + this.stats.lifesteal * dt * (this.has('d-heal') ? 0.5 : 1));
     const p = this.p;
     const inp = this.input;
     const mv = inp.moveVec();
@@ -3155,6 +3166,7 @@ export class Game {
     const opCap = this.op ? (this.op.goal.type === 'boss' ? 22 : this.op.goal.type === 'defend' ? 32 : 44) : Infinity;
     let want = Math.min(crowdSize(this.wave) * (bossUp ? BOSS_CROWD : 1), opCap) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
     if (this.has('horde')) want *= 1.4;
+    if (this.has('d-crowd')) want *= 1.3;
     const cap = Math.min(want, 95);
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
@@ -3189,8 +3201,9 @@ export class Game {
       ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
     ];
     // Story ops keep their hand-made mix.
-    if (!this.op) for (const c of chances) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE;
+    if (!this.op) for (const c of chances) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
+    if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
     if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
     for (let i = 0; i < group; i++) {
       let roll = Math.random();
@@ -3265,7 +3278,7 @@ export class Game {
       ky: 0,
       hp,
       maxHp: hp,
-      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * [1, 1.2, 1.45][gen],
+      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen],
       dmg: def.damage * (1 + 0.05 * (wv - 1)) * (elite ? 1.25 : 1),
       r,
       flash: 0,
@@ -5890,9 +5903,9 @@ export class Game {
         this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: xp / gems, pulled: false });
       }
     }
-    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : 0.025;
+    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : HEALTH_DROP;
     if (Math.random() < healthChance) this.pickups.push({ x: z.x, y: z.y, vx: rand(-40, 40), vy: rand(-40, 40), kind: 'health', value: 25, pulled: false });
-    if (this.state === 'playing' && (boss || (Math.random() < 0.022 && this.powers.length < 2))) {
+    if (this.state === 'playing' && (boss || (Math.random() < POWER_DROP && this.powers.length < 2))) {
       const kinds: PowerKind[] = boss ? ['rage'] : ['nuke', 'rage', 'freeze', 'ammo', 'cash'];
       this.powers.push({ x: z.x, y: z.y, kind: kinds[Math.floor(Math.random() * kinds.length)], life: 14 });
     }
@@ -5966,7 +5979,13 @@ export class Game {
         if (at === 100) this.hooks.onHighlight?.('x100 combo');
       }
     }
-    if (this.stats.lifesteal > 0 && !this.down) this.p.hp = Math.min(this.stats.maxHp, this.p.hp + this.stats.lifesteal);
+    if (this.stats.lifesteal > 0 && !this.down) {
+      // Each kill heals 2 HP out of a bank that refills at the perk's rate. It used to heal per kill with no
+      // limit, which in a real horde meant hundreds of HP a wave: nobody with it could die.
+      const heal = Math.min(2, this.lifeBank, this.stats.maxHp - this.p.hp);
+      this.lifeBank -= heal;
+      this.p.hp += heal;
+    }
     // A tiny tick in the hand for every kill (throttled, and off with the Vibration setting).
     if (this.input.touchMode) this.buzz(7);
     if (this.stats.scavenge > 0 && Math.random() < this.stats.scavenge) {
@@ -6240,6 +6259,7 @@ export class Game {
   }
 
   private heal(v: number) {
+    if (this.has('d-heal')) v = Math.round(v / 2);
     this.p.hp = Math.min(this.stats.maxHp, this.p.hp + v);
     this.addText(this.p.x, this.p.y - 26, `+${v}`, '#5dff7a', 15);
     this.sfx.play('buy');

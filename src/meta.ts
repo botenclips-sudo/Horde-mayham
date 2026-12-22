@@ -1,6 +1,7 @@
 // Everything that survives between runs: brains (the meta currency), XP and levels,
 // unlocked guns and their mastery, permanent training, and daily missions.
 
+import { DANGER_PAY } from './danger';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
@@ -809,12 +810,13 @@ class Meta {
     return got;
   }
 
-  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null): RunResult {
+  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null, danger = 0): RunResult {
     const d = this.data;
     this.refreshMissions();
     const mdef = MODES.find((m) => m.id === mode) ?? MODES[0];
     const challengeBeaten = !!challenge && r.wave > challenge.wave;
-    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false };
+    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains) * (1 + DANGER_PAY * danger)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false };
+    if (danger) res.rewards.push(`Danger ${danger}: +${Math.round(DANGER_PAY * danger * 100)}% 🧠`);
     if (challengeBeaten) {
       res.brainsGained += 40;
       res.rewards.push(`Challenge beaten: +40 🧠`);

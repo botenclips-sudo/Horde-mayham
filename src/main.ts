@@ -3,6 +3,7 @@ import './style.css';
 import './tactical.css';
 import './shop.css';
 import { Sfx } from './audio';
+import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
@@ -55,6 +56,11 @@ const game = new Game(canvas, input, sfx, {
     if (game.wave === 1) ftue('05 wave 1 cleared');
     if (game.wave === 3) ftue('06 wave 3 cleared');
     if (game.wave === 5) ftue('07 wave 5 cleared');
+    if (game.mode === 'endless' && !game.challenge && !game.net) {
+      const opened = danger.cleared(game.danger, game.wave);
+      if (opened) dangerOpened = opened;
+      if (opened) game.toast(`☠️ Danger ${opened} unlocked: +${opened * DANGER_PAY * 100}% 🧠`);
+    }
     clips.pause(true);
     if (game.flowRun) afterClear();
     else showPerks();
@@ -147,7 +153,7 @@ function abandonSave() {
   const s = readSave();
   if (!s) return;
   clearSave();
-  meta.finishRun(s.report, s.mode, s.map, s.challenge);
+  meta.finishRun(s.report, s.mode, s.map, s.challenge, danger.of(s.muts));
 }
 function syncSaveButton() {
   const s = currentSave();
@@ -401,7 +407,9 @@ function showGameOver(s: RunSummary) {
   $('over-tip').textContent = cause ? cause.tip : '';
   const scene = game.snapshot();
   clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
-  const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge);
+  const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge, game.danger);
+  if (dangerOpened) res.rewards.push(`☠️ Danger ${dangerOpened} unlocked: harder runs, +${Math.round(dangerOpened * DANGER_PAY * 100)}% 🧠`);
+  dangerOpened = 0;
   const badges = [...runBadges, ...res.badges];
   lastRes = res;
   lastBadges = badges;
@@ -1266,7 +1274,7 @@ function renderClips() {
 
 $('challenge-btn').addEventListener('click', async () => {
   if (!lastRun) return;
-  const c: Challenge = { mode: game.challenge?.mode ?? game.mode, map: game.map.id, muts: [...game.mutators], wave: lastRun.wave, kills: lastRun.kills };
+  const c: Challenge = { mode: game.challenge?.mode ?? game.mode, map: game.map.id, muts: [...game.mutators].filter((m) => MUTATORS.some((x) => x.id === m)), wave: lastRun.wave, kills: lastRun.kills };
   const code = challengeCode(c);
   const link = challengeLink(code);
   const where = `${mapById(c.map).name}${c.mode === 'endless' ? '' : ` (${MODES.find((m) => m.id === c.mode)!.name})`}`;
@@ -1307,8 +1315,8 @@ function goFullscreen() {
 
 function runLabel() {
   const m = MODES.find((x) => x.id === game.mode)!;
-  const muts = [...game.mutators].map((id) => MUTATORS.find((x) => x.id === id)!.name);
-  return [m.name, game.map.name, ...muts].join(' · ');
+  const muts = MUTATORS.filter((x) => game.mutators.has(x.id)).map((x) => x.name);
+  return [m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
 }
 
 // ------------------------------------------------------------------ mode & map picker
@@ -1343,6 +1351,7 @@ function renderModes() {
   const row = $('map-row');
   row.innerHTML = '';
   row.className = 'map-row';
+  $('danger-row').classList.add('hidden');
   const info = $('mode-info');
   info.className = 'tag';
   for (const b of cards.querySelectorAll('button')) if (challenge) b.classList.remove('on');
@@ -1403,7 +1412,39 @@ function renderModes() {
       });
       row.appendChild(b);
     }
+    if (d.mode === 'endless') renderDanger();
   }
+}
+
+/** The danger level this run opened, for the game over screen. */
+let dangerOpened = 0;
+
+/** Endless only: the danger ladder under the maps. */
+function renderDanger() {
+  const box = $('danger-row');
+  box.classList.remove('hidden');
+  box.innerHTML = '<span class="dg-label">DANGER</span>';
+  for (let i = 0; i <= MAX_DANGER; i++) {
+    const b = document.createElement('button');
+    const locked = i > danger.open;
+    b.className = `dg-chip${i === danger.pick ? ' on' : ''}`;
+    b.disabled = locked;
+    b.textContent = locked ? '🔒' : i ? String(i) : 'OFF';
+    b.setAttribute('aria-label', i ? `Danger ${i}` : 'Danger off');
+    b.addEventListener('click', () => {
+      sfx.play('ui');
+      danger.pick = i;
+      game.configure('endless');
+      renderModes();
+    });
+    box.appendChild(b);
+  }
+  const text = document.createElement('span');
+  text.className = 'dg-text';
+  const p = danger.pick;
+  const next = danger.open < MAX_DANGER ? `Beat wave ${DANGER_GATE}${danger.open ? ` on danger ${danger.open}` : ''} to open danger ${danger.open + 1}` : 'Every level is open';
+  text.innerHTML = p ? `<b>+${Math.round(p * DANGER_PAY * 100)}% 🧠</b> ${DANGERS.slice(0, p).map((x) => esc(x.desc)).join(' · ')}` : next;
+  box.appendChild(text);
 }
 
 function startRun() {
@@ -1423,7 +1464,7 @@ function startRun() {
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
   } else {
     game.configure(d.mode);
-    game.modeLabel = d.mode === 'endless' ? '' : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
+    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
   }
   runBadges = [];
   game.newRun();
@@ -1909,7 +1950,7 @@ $('quit').addEventListener('click', () => {
   clips.stop();
   // Quitting still banks XP, brains and mission progress (but walking out without the chopper costs half the haul).
   game.forfeitHaul();
-  if (game.wave > 0) meta.finishRun(game.summary().report, game.mode, game.map.id, game.challenge);
+  if (game.wave > 0) meta.finishRun(game.summary().report, game.mode, game.map.id, game.challenge, game.danger);
   leaveCoop();
   refreshMenu();
   game.newRun();

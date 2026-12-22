@@ -34,3 +34,9 @@ export const KILL_CASH = 0.5;
 export const KILLS_PER_BRAIN = 20;
 /** XP for the next run level: the first comes in seconds, then a bit more than one a wave. */
 export const xpForLevel = (level: number) => (level === 0 ? 12 : 28 + 10 * level);
+
+/** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
+export const HEALTH_DROP = 0.013;
+export const POWER_DROP = 0.014;
+/** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
+export const LIFESTEAL_BANK = 6;
