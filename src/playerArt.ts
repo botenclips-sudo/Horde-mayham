@@ -21,8 +21,8 @@ export const DOWN_UNITS = 130;
 export const WALK_FRAMES = 8;
 const ORDER = [...Array.from({ length: WALK_FRAMES }, (_, i) => `walk${i}_under`), 'idle_under', 'idle_over', 'down'];
 
-/** Jacket colour for the solo player when no suit skin is equipped (charcoal puffer). */
-export const DEFAULT_JACKET = '#3a3c42';
+/** Jacket colour for the solo player when no suit skin is equipped (pale steel puffer: charcoal vanished into the horde). */
+export const DEFAULT_JACKET = '#8fa3b4';
 
 let img: HTMLImageElement | null = null;
 let ready = false;
@@ -72,13 +72,13 @@ export function playerFrame(name: string, tint: string): HTMLCanvasElement | nul
   // Multiply can leave the transparent fringe coloured: clip back to the frame's own alpha.
   g.globalCompositeOperation = 'destination-in';
   g.drawImage(img, cx, cy, CELL, CELL, 0, 0, CELL, CELL);
-  // A faint cool rim so a black-jacketed operator still reads on dark floors.
+  // A hard white-blue rim so the operator reads on any floor and over any crowd.
   const out = document.createElement('canvas');
   out.width = out.height = CELL;
   const og = out.getContext('2d')!;
-  og.shadowColor = 'rgba(185,205,230,0.6)';
+  og.shadowColor = 'rgba(225,242,255,0.95)';
   og.shadowBlur = 5;
-  og.drawImage(c, 0, 0);
+  for (let i = 0; i < 3; i++) og.drawImage(c, 0, 0);
   og.shadowBlur = 0;
   og.shadowColor = 'transparent';
   og.drawImage(c, 0, 0);
