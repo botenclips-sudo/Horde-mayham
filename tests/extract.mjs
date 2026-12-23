@@ -82,6 +82,17 @@ const sub = await page.textContent('#extract-go-sub');
 check(/×1\.25/.test(sub), `extract card shows the bonus ("${sub}")`);
 const before = await page.evaluate(() => window.game['report'].brains);
 await page.click('#extract-go');
+// The chopper pulls you up and flies off before the results show; a tap skips that.
+r = await page.evaluate(async () => {
+  const g = window.game;
+  const seen = { state: g.state, up: g['ride'].up >= 0, over: !document.querySelector('#over').classList.contains('hidden') };
+  while (g['ride'].up < 0.5) await new Promise(requestAnimationFrame);
+  g.input.mouse.down = true;
+  while (g.state === 'between') await new Promise(requestAnimationFrame);
+  g.input.mouse.down = false;
+  return { ...seen, skippedAt: g['ride'].up };
+});
+check(r.state === 'between' && r.up && !r.over && r.skippedAt < 1, `the ride home plays first, and a tap skips it (${JSON.stringify(r)})`);
 await page.waitForSelector('#over:not(.hidden)', { timeout: 5000 });
 const head = await page.textContent('#over h2');
 const stats = await page.textContent('#over-stats');

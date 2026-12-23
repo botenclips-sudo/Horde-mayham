@@ -8,6 +8,7 @@ import './title.css';
 import './missions.css';
 import './hq.css';
 import './loading.css';
+import './exfil.css';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
@@ -84,7 +85,8 @@ const game = new Game(canvas, input, sfx, {
     if (game.flowRun) afterClear();
     else showPerks();
   },
-  onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
+  // Dying gets a moment to sink in; after the flight home the screen is dark already.
+  onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), s.report.extracted ? 0 : 900)),
   onOpEnd: (r) => (r.won && trackValue(Math.round(r.time), 'op', 'won', r.op.id), setTimeout(() => showOpOver(r), 400)),
   onPause: () => {
     clips.pause(true);
@@ -243,19 +245,15 @@ function showExtract() {
   const haul = game.haul();
   const now = game.haulMult();
   const next = now + 0.25;
-  $('extract-title').textContent = `Wave ${game.wave} · The chopper is back`;
-  $('extract-go-sub').textContent = `Bank 🧠 ${Math.round(haul * now)}${now > 1 ? ` (${haul} ×${now})` : ''} and end the run as a win.`;
-  $('extract-stay-sub').textContent = `Next chopper after wave ${game.wave + 5} pays ×${next}. Die before then and you lose half (🧠 ${Math.ceil(haul / 2)}).`;
+  $('extract-title').textContent = 'The chopper is back';
+  $('extract-go-haul').textContent = `🧠 ${Math.round(haul * now)}`;
+  $('extract-go-sub').textContent = `${now > 1 ? `${haul} ×${now}. ` : ''}The run ends here, as a win.`;
+  $('extract-stay-haul').textContent = `×${next}`;
+  $('extract-stay-sub').textContent = `After wave ${game.wave + 5}. Die before that and you lose half: 🧠 ${Math.ceil(haul / 2)}.`;
   show('extract');
-  // The chopper hovers overhead while you decide.
   sfx.play('radio');
-  clearInterval(rotorTimer);
-  rotorTimer = window.setInterval(() => {
-    if ($('extract').classList.contains('hidden')) clearInterval(rotorTimer);
-    else sfx.loop('rotor', 0.45);
-  }, 50);
+  game.callChopper();
 }
-let rotorTimer = 0;
 
 /** Pause screen: this run's level, armor and perks. */
 function renderBuild() {

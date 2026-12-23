@@ -201,14 +201,22 @@
         <div class="topbar-title"><b>EXFIL</b> // Chopper inbound</div>
         <div class="topbar-right"></div>
       </header>
-      <div class="panel wide extract" data-code="EXF-01 // EXTRACTION WINDOW">
+      <button id="extract-go" class="exfil go">
+        <span class="ex-act">Extract</span>
+        <span class="ex-label">You bank</span>
+        <span id="extract-go-haul" class="ex-haul"></span>
+        <span id="extract-go-sub" class="ex-sub"></span>
+      </button>
+      <div class="ex-mid">
         <h2 id="extract-title">The chopper is back</h2>
-        <p class="tag">Get out with your haul, or stay and push your luck</p>
-        <div class="cards extract-cards">
-          <button id="extract-go" class="card extract-go"><div class="icon">🚁</div><div class="name">Extract</div><div id="extract-go-sub" class="desc"></div></button>
-          <button id="extract-stay" class="card extract-stay"><div class="icon">💀</div><div class="name">Stay</div><div id="extract-stay-sub" class="desc"></div></button>
-        </div>
+        <p class="tag">Get out now, or push your luck</p>
       </div>
+      <button id="extract-stay" class="exfil stay">
+        <span class="ex-act">Stay</span>
+        <span class="ex-label">Next chopper pays</span>
+        <span id="extract-stay-haul" class="ex-haul"></span>
+        <span id="extract-stay-sub" class="ex-sub"></span>
+      </button>
     </div>
 
     <div id="shop" class="overlay hidden">

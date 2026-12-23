@@ -59,7 +59,7 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
   }
 
   text(label, 60, 212, 20, '#e8c547');
-  text('I SURVIVED TO', 60, 255, 30, '#d5e0e6');
+  text(s.report.extracted ? 'I GOT OUT AT' : 'I SURVIVED TO', 60, 255, 30, '#d5e0e6');
   text(`WAVE ${s.wave}`, 60, 350, 104, newBest ? '#ffd23f' : '#ffffff');
   if (newBest) text('NEW PERSONAL BEST!', 60, 395, 26, '#ffd23f');
 

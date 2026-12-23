@@ -705,6 +705,20 @@ const SURVIVOR_GRACE = 1.2;
 const SURVIVOR_SPEED = 100;
 /** How wide a chopper's searchlight is on the floor. */
 const SPOT = 105;
+/** The ride home, in seconds: how long it takes to get here, then after you say yes: clip on, up the rope, away. */
+const CALL = 1.5;
+const CLIP_ON = 0.3;
+const ABOARD = 1.35;
+const HOME = 2.7;
+
+/** The chopper that comes for you between waves (extraction runs). */
+interface Ride {
+  /** Seconds since it was called. */
+  t: number;
+  /** Seconds since you took the rope, or since you waved it off; -1 until then. */
+  up: number;
+  off: number;
+}
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
@@ -926,6 +940,7 @@ export class Game {
   /** First solo run only: tips that show up when they help. */
   private coach: Coach | null = null;
   private drop: HotDrop = Game.emptyDrop();
+  private ride: Ride | null = null;
   private fireCd = 0;
   private spin = 0;
   private dashT = 0;
@@ -1231,6 +1246,7 @@ export class Game {
     this.lastHitBy = '';
     this.coach = null;
     this.drop = Game.emptyDrop();
+    this.ride = null;
     this.tossed = [];
     this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
@@ -1422,10 +1438,15 @@ export class Game {
   haul() {
     return this.report.brains;
   }
+  /** The chopper comes over and hangs above you while you decide. */
+  callChopper() {
+    this.ride ??= { t: 0, up: -1, off: -1 };
+  }
   /** Wave the chopper off: the next one pays more. */
   passChopper() {
     this.choppersPassed++;
     this.chopperAt = this.wave;
+    if (this.ride) this.ride.off = 0;
   }
   /** The wave whose chopper was already answered (so a continued save doesn't ask twice). */
   chopperAt = 0;
@@ -1440,15 +1461,38 @@ export class Game {
     this.report.brains -= lost;
     this.report.haulLost = lost;
   }
-  /** Get on the chopper: the run ends as a win with the haul multiplied. */
+  /** Get on the chopper: up the rope and home. The run ends as a win when it has left (or on a tap). */
   extract() {
-    if (this.state !== 'between') return;
+    if (this.state !== 'between' || (this.ride && this.ride.up >= 0)) return;
+    this.callChopper();
+    this.ride!.up = 0;
+    this.input.reset();
+    this.sfx.play('levelup');
+    this.buzz([40, 50, 40]);
+  }
+
+  private updateRide(dt: number) {
+    const R = this.ride;
+    if (!R) return;
+    R.t += dt;
+    if (R.off >= 0) R.off += dt;
+    this.updateEffects(dt, dt);
+    this.rotorSound();
+    if (R.up < 0) return;
+    // Yes before it was even here: it hurries.
+    if (R.t < CALL) R.t = Math.min(CALL, R.t + dt * 2);
+    else R.up += dt;
+    const inp = this.input;
+    if (R.up >= HOME || (R.up > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size))) this.goHome();
+  }
+
+  /** The haul, multiplied, is yours. */
+  private goHome() {
     this.report.brains = Math.round(this.report.brains * this.haulMult());
     this.report.extracted = true;
     this.state = 'over';
     this.input.reset();
     this.returnBorrowed();
-    this.sfx.play('levelup');
     this.hooks.onGameOver(this.summary());
   }
 
@@ -1549,6 +1593,7 @@ export class Game {
 
   startWave() {
     this.waveSave = this.canSave() ? this.runSave() : null;
+    this.ride = null;
     this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
@@ -1813,10 +1858,10 @@ export class Game {
 
   /** The chopper is heard as long as it's in the air nearby. */
   private rotorSound() {
-    if (this.drop.phase === 'off') return;
     let lvl = 0;
     for (const { c } of this.choppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
-    if (lvl > 0.01) this.sfx.loop('rotor', lvl * 0.9);
+    // Quieter while you think it over.
+    if (lvl > 0.01) this.sfx.loop('rotor', lvl * (this.ride && this.ride.up < 0 ? 0.45 : 0.9));
   }
 
   private updateSurvivor(dt: number) {
@@ -2041,9 +2086,11 @@ export class Game {
     return { x: p.x + ((s?.x ?? p.x) - p.x) * w, y: up + ((s?.y ?? up) - up) * w };
   }
 
-  /** Pulled-back camera during the fly-in, easing in to the normal view by touchdown. */
+  /** Pulled-back camera while a chopper is part of the scene: easing in to the normal view by touchdown, and out when it comes for you. */
   private dropZoom() {
     const D = this.drop;
+    const R = this.ride;
+    if (R) return 1 - 0.2 * (smooth(R.t / 1.2) - smooth(R.off / 1.2));
     if (D.phase !== 'heli') return 1;
     const k = clamp(D.t / D.dur, 0, 1);
     const e = k * k * (3 - 2 * k);
@@ -2051,27 +2098,47 @@ export class Game {
   }
 
   /**
-   * Every chopper in the air: the one that drops you off (flying in, hovering, peeling away) and the one
-   * that picks the survivor up. `spot` is what its searchlight is on.
+   * Every chopper in the air: the one that drops you off (flying in, hovering, peeling away), the one that
+   * picks the survivor up, and the one that takes you home. `spot` is what its searchlight is on, `load`
+   * where its rope ends.
    */
   private choppers(): { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] {
     const D = this.drop;
-    if (D.phase === 'off') return [];
+    const R = this.ride;
+    if (D.phase === 'off' && !R) return [];
     const out: { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] = [];
     const t = this.clock;
     const p = this.p;
+    /** Its light leaves the spot it was on for the way ahead. */
+    const ahead = (c: Chopper, x: number, y: number, k: number) => {
+      const e = smooth(k);
+      return { x: x + (c.x + 230 - x) * e, y: y + (c.y + c.high + 90 - y) * e };
+    };
+    if (R) {
+      const away = Math.max(R.off / 2.4, (R.up - ABOARD) / (HOME - ABOARD));
+      if (away >= 1) return out;
+      if (away > 0) {
+        const c = leaving(p.x, p.y, t, away);
+        out.push({ c, spot: ahead(c, p.x, p.y, away * 2), load: null });
+      } else {
+        const k = Math.min(1, R.t / CALL);
+        const h = this.ropeHeight();
+        // The rope runs out once it hangs still.
+        const down = smooth((R.t - CALL) / 0.5);
+        out.push({ c: arriving(p.x, p.y, t, k), spot: p, load: h > 0 ? { x: p.x, y: p.y - ROPE * h } : down > 0 ? { x: p.x + 3, y: p.y - ROPE * (1 - down) } : null });
+      }
+      return out;
+    }
     const s = D.survivor;
     if (D.phase === 'heli') {
       const k = clamp(D.t / D.dur, 0, 1);
       // The light finds the survivor first, then swings over to where you come down.
       const w = s && D.dur > 2 ? 1 - smooth((k - 0.22) / 0.3) : 0;
       const spot = { x: p.x + ((s?.x ?? p.x) - p.x) * w + Math.sin(t * 2.3) * 14 * w, y: p.y + ((s?.y ?? p.y) - p.y) * w + Math.cos(t * 1.9) * 10 * w };
-      out.push({ c: arriving(p.x, p.y, t, Math.min(1, k / 0.45)), spot, load: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.rappelHeight() } : null });
+      out.push({ c: arriving(p.x, p.y, t, Math.min(1, k / 0.45)), spot, load: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.ropeHeight() } : null });
     } else if (D.out < 2.4) {
       const c = leaving(D.at.x, D.at.y, t, D.out / 2.4);
-      // Lifting its light off you and on to the way ahead.
-      const e = smooth(D.out / 1.1);
-      out.push({ c, spot: { x: D.at.x + (c.x + 230 - D.at.x) * e, y: D.at.y + (c.y + c.high + 90 - D.at.y) * e }, load: null });
+      out.push({ c, spot: ahead(c, D.at.x, D.at.y, D.out / 1.1), load: null });
     }
     const L = D.lift;
     if (L && L.t < 2.8) {
@@ -2079,8 +2146,7 @@ export class Game {
       else if (L.t < 1.7) out.push({ c: hovering(L.x, L.y, t), spot: L, load: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
       else {
         const c = leaving(L.x, L.y, t, (L.t - 1.7) / 1.1);
-        const e = smooth((L.t - 1.7) / 0.6);
-        out.push({ c, spot: { x: L.x + (c.x + 230 - L.x) * e, y: L.y + (c.y + c.high + 90 - L.y) * e }, load: null });
+        out.push({ c, spot: ahead(c, L.x, L.y, (L.t - 1.7) / 0.6), load: null });
       }
     }
     return out;
@@ -2088,24 +2154,24 @@ export class Game {
 
   private drawChoppers() {
     const ctx = this.ctx;
-    if (this.drop.phase === 'heli') this.drawRappel();
+    this.drawOnRope();
     for (const { c, load } of this.choppers()) {
       if (load) drawRope(ctx, hoistOf(c), load, this.clock);
       drawChopper(ctx, c, this.clock);
     }
   }
 
-  /** 0..1 up the rope while you fast-rope down (1 = still in the door). */
-  private rappelHeight() {
-    const k = clamp(this.drop.t / this.drop.dur, 0, 1);
-    return k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
+  /** How far up the rope you are, on the way in and on the way home: 0 with your feet on the floor, 1 in the cabin. */
+  private ropeHeight() {
+    const D = this.drop;
+    if (D.phase === 'heli') return Math.min(1, 1 - (D.t / D.dur - 0.45) / 0.55);
+    return this.ride ? smooth((this.ride.up - CLIP_ON) / (ABOARD - CLIP_ON)) : 0;
   }
 
   /** The rest of the rope under you and your shadow, waiting on the floor. */
   private drawRopeFoot() {
-    const D = this.drop;
-    if (D.t / D.dur < 0.45) return;
-    const a = this.rappelHeight();
+    const a = this.ropeHeight();
+    if (a <= 0 || a >= 1) return;
     const p = this.p;
     const ctx = this.ctx;
     ctx.fillStyle = `rgba(0,0,0,${0.5 - a * 0.25})`;
@@ -2119,11 +2185,10 @@ export class Game {
     ctx.stroke();
   }
 
-  /** You, sliding down it, a little closer to the camera until your boots hit the floor. */
-  private drawRappel() {
-    const D = this.drop;
-    if (D.t / D.dur < 0.45) return;
-    const a = this.rappelHeight();
+  /** You on that rope, a little closer to the camera the higher you hang. */
+  private drawOnRope() {
+    const a = this.ropeHeight();
+    if (a <= 0 || a >= 1) return;
     const p = this.p;
     const ctx = this.ctx;
     ctx.save();
@@ -2197,30 +2262,27 @@ export class Game {
   }
 
   /** Cinematic letterbox and captions while the chopper flies in. */
-  private drawDropOverlay() {
+  /** A film scene: black bars (`open` 0..1) with a title, a line under the picture, and how to skip it. */
+  private drawBars(open: number, title: string, color: string, note: string, noteColor: string, skip: boolean) {
     const ctx = this.ctx;
-    const D = this.drop;
-    const k = clamp(D.t / D.dur, 0, 1);
-    const bar = Math.round(this.h * 0.11 * Math.min(1, (1 - k) * 6, D.t * 6));
+    const bar = Math.round(this.h * 0.11 * clamp(open, 0, 1));
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, this.w, bar);
     ctx.fillRect(0, this.h - bar, this.w, bar);
     // The words fade with the bars instead of riding out of the picture.
     const y = this.h * 0.055;
-    const seen = clamp((bar / this.h - 0.07) / 0.04, 0, 1);
+    const seen = clamp(open * 2.75 - 1.75, 0, 1);
     ctx.globalAlpha = seen;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${MONO}`;
-    ctx.fillStyle = '#ffd23f';
-    ctx.fillText(D.dur > 2 ? 'HOT DROP // INSERTION' : 'HOT DROP', 18, y);
-    if (D.survivor && k < 0.55) {
-      ctx.textAlign = 'center';
-      ctx.font = `600 15px ${MONO}`;
-      ctx.fillStyle = '#ff8a2b';
-      ctx.fillText('SURVIVOR SPOTTED · HORDE ON THEIR HEELS', this.w / 2, this.h - y);
-    }
-    if (D.dur > 2) {
+    ctx.fillStyle = color;
+    ctx.fillText(title, 18, y);
+    ctx.textAlign = 'center';
+    ctx.font = `600 15px ${MONO}`;
+    ctx.fillStyle = noteColor;
+    ctx.fillText(note, this.w / 2, this.h - y);
+    if (skip) {
       ctx.textAlign = 'right';
       ctx.font = `13px ${MONO}`;
       ctx.globalAlpha = seen * (0.7 + 0.3 * Math.sin(this.clock * 5));
@@ -2228,6 +2290,24 @@ export class Game {
       ctx.fillText('TAP TO SKIP ▸', this.w - 18, y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  private drawDropOverlay() {
+    const D = this.drop;
+    const k = clamp(D.t / D.dur, 0, 1);
+    const long = D.dur > 2;
+    this.drawBars(Math.min((1 - k) * 6, D.t * 6), long ? 'HOT DROP // INSERTION' : 'HOT DROP', '#ffd23f', D.survivor && k < 0.55 ? 'SURVIVOR SPOTTED · HORDE ON THEIR HEELS' : '', '#ff8a2b', long);
+  }
+
+  /** The way home: bars once you said yes, and a fade to black as the chopper disappears. */
+  private drawRideOverlay() {
+    const up = this.ride!.up;
+    if (up < 0) return;
+    this.drawBars(up * 5, 'EXFIL // GOING HOME', '#5dff7a', up > ABOARD ? `WAVE ${this.wave} · HAUL SECURED` : '', '#ffd23f', true);
+    const dark = smooth((up - HOME + 0.5) / 0.45);
+    if (dark <= 0) return;
+    this.ctx.fillStyle = `rgba(0,0,0,${dark})`;
+    this.ctx.fillRect(0, 0, this.w, this.h);
   }
 
   /** While the survivor runs: their health over their head, or an arrow at the screen edge pointing to them. */
@@ -2632,6 +2712,7 @@ export class Game {
       return;
     }
     if (this.state !== 'playing') {
+      if (this.state === 'between') this.updateRide(rawDt);
       this.input.clearPressed();
       return;
     }
@@ -7671,7 +7752,7 @@ export class Game {
         const f = this.heliCam();
         tx = f.x;
         ty = f.y;
-      }
+      } else if (this.ride && this.ride.off < 0) ty = p.y - 85;
       const k = 1 - Math.exp(-dt * 6);
       this.cam.x += (tx - this.cam.x) * k;
       this.cam.y += (ty - this.cam.y) * k;
@@ -7725,7 +7806,7 @@ export class Game {
     this.unturn();
     if (this.state !== 'over' && playing) {
       this.drawAllies();
-      if (this.drop.phase === 'heli') this.drawRopeFoot();
+      this.drawRopeFoot();
     }
     this.drawTrains();
     this.drawGrenades();
@@ -7785,7 +7866,7 @@ export class Game {
     }
     ctx.globalAlpha = 1;
     // You, on top of the horde, the dark, the glow and the damage numbers: nothing in the fight may cover the soldier.
-    if (playing && this.state !== 'over' && this.drop.phase !== 'heli') {
+    if (playing && this.state !== 'over' && this.ropeHeight() === 0) {
       this.drawPlayer();
       this.drawHitMarks();
       // Parasites riding you sit on top of you.
@@ -7799,6 +7880,7 @@ export class Game {
     if (this.clean) return;
     this.drawScreenFx();
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
+    else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
     else if (playing) {
       this.drawHud();
       this.drawSurvivorMarker();
@@ -7809,7 +7891,12 @@ export class Game {
   /** The current scene without HUD or screen flashes, for the share card. */
   snapshot(): HTMLCanvasElement {
     this.clean = true;
+    // Of the way home, the picture to keep is you on the rope.
+    const R = this.ride;
+    const up = R?.up ?? 0;
+    if (R && up > 0) R.up = (CLIP_ON + ABOARD) / 2;
     this.render(0);
+    if (R) R.up = up;
     this.clean = false;
     const c = document.createElement('canvas');
     c.width = this.canvas.width;
@@ -7890,8 +7977,11 @@ export class Game {
         hole(a.x, a.y, 120, 0.7);
         if (!a.down) torches.push({ x: a.x, y: a.y, a: a.angle, len: fl, power: 0.8 });
       }
-      hole(p.x, p.y, 190, 0.8);
-      if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
+      // Your torch comes on when your boots hit the floor.
+      if (this.ropeHeight() === 0) {
+        hole(p.x, p.y, 190, 0.8);
+        if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
+      }
     }
     const b = this.bctx;
     b.setTransform(1, 0, 0, 1, 0, 0);
@@ -10427,7 +10517,7 @@ export class Game {
     }
     ctx.globalAlpha = 1;
     // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance. Not in mid-air.
-    if (!this.down && this.drop.phase !== 'heli') {
+    if (!this.down && this.ropeHeight() === 0) {
       const low = p.hp < this.stats.maxHp * 0.3;
       // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
       const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
