@@ -9,19 +9,19 @@
  */
 
 :root {
-  --bg: #0a0c09;
-  --panel: rgba(13, 16, 12, 0.95);
-  --panel-2: #151a12;
-  --panel-3: #1c2318;
-  --edge: #364230;
-  --edge-hi: #5d6d4c;
+  --bg: #070b10;
+  --panel: rgba(10, 16, 23, 0.95);
+  --panel-2: #111b25;
+  --panel-3: #1b2936;
+  --edge: #2d404f;
+  --edge-hi: #537184;
   --steel: #8b979c;
-  --text: #e4e8d6;
-  --muted: #8d987f;
+  --text: #e8f0f4;
+  --muted: #93a7b3;
   --accent: #f0b429;
   --accent-dim: rgba(240, 180, 41, 0.14);
   --red: #d8412f;
-  --olive: #4b5a32;
+  --go: linear-gradient(180deg, #4c9a4c, #2f7038);
   --hud: #a6e05a;
   --display: 'Black Ops One', 'Arial Black', system-ui, sans-serif;
   --body: 'Chakra Petch', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -39,7 +39,7 @@ body {
 
 .overlay {
   background:
-    repeating-linear-gradient(0deg, rgba(166, 224, 90, 0.035) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgba(140, 200, 230, 0.03) 0 1px, transparent 1px 3px),
     radial-gradient(ellipse at center, rgba(5, 7, 4, 0.55), rgba(0, 0, 0, 0.85));
   padding-top: calc(var(--topbar-h) + 10px + env(safe-area-inset-top));
   padding-left: max(16px, env(safe-area-inset-left));
@@ -48,7 +48,7 @@ body {
 
 .overlay.title {
   background:
-    repeating-linear-gradient(0deg, rgba(166, 224, 90, 0.035) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgba(140, 200, 230, 0.03) 0 1px, transparent 1px 3px),
     radial-gradient(ellipse at center, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.7));
   padding-top: 16px;
 }
@@ -66,7 +66,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: #090b08;
+  background: #080d13;
   border-bottom: 1px solid var(--edge);
   box-shadow: 0 1px 0 rgba(240, 180, 41, 0.12);
 }
@@ -150,8 +150,7 @@ body {
 }
 
 /* Amber corner brackets, drawn in one pseudo-element. */
-.panel::before,
-.title-wrap .profile::before {
+.panel::before {
   content: '';
   position: absolute;
   inset: -4px;
@@ -314,8 +313,9 @@ button.ghost:active {
 
 button.buy {
   border-radius: 0;
-  background: var(--olive);
-  border: 1px solid #6b7d4a;
+  background: var(--go);
+  border: 1px solid #6fbf6a;
+  color: #fff;
   font-family: var(--mono);
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -355,17 +355,13 @@ button.link {
 
 /* ---------------------------------------------------------------- cards and rows */
 
-.t-card,
 .card,
 .shop-item,
 .meta-card,
-.mode-card,
-.map-chip,
 .mission,
 .badge,
 .gear-slot,
-.base-btn:not(.link),
-.co-players li {
+.base-btn:not(.link) {
   border-radius: 0;
   background: linear-gradient(180deg, var(--panel-3), var(--panel-2));
   border: 1px solid var(--edge);
@@ -387,7 +383,6 @@ button.link {
 
 .card .name,
 .meta-card .name,
-.mode-card .name,
 .badge .name,
 .gear-slot .name,
 .shop-item .label {
@@ -400,8 +395,6 @@ button.link {
   letter-spacing: 3px;
 }
 
-.mode-card.on,
-.map-chip.on,
 .meta-card.equipped {
   border-color: var(--accent);
   background: linear-gradient(180deg, rgba(240, 180, 41, 0.16), var(--panel-2));
@@ -512,26 +505,6 @@ textarea:focus {
 
 /* ---------------------------------------------------------------- title screen */
 
-.title-wrap .profile {
-  position: relative;
-  border-radius: 0;
-  background: rgba(8, 10, 7, 0.8);
-  border: 1px solid var(--edge);
-}
-
-.title-wrap .help {
-  border-radius: 0;
-  border-left: 3px solid var(--edge-hi);
-}
-
-.co-codeline b {
-  font-family: var(--mono);
-}
-
-.co-players li {
-  border-left: 5px solid var(--edge);
-}
-
 .share img,
 .share video {
   border-radius: 0;
@@ -592,7 +565,6 @@ button.buy,
 .chip,
 .challenge-row button.buy,
 .lb-row button.buy,
-.co-codeline button.buy,
 .share-btn {
   min-height: 44px;
 }
@@ -621,11 +593,6 @@ input,
   padding: 10px 14px;
 }
 
-.mode-card,
-.map-chip {
-  min-height: 56px;
-}
-
 /* Every button gets a clear pressed state. */
 button:not(:disabled) {
   transition: transform 0.06s, filter 0.06s;
@@ -637,15 +604,6 @@ button:not(:disabled):active {
 }
 
 /* ---------------------------------------------------------------- title screen (landscape command deck) */
-
-.title-wrap {
-  max-width: 460px;
-}
-
-.title-right {
-  display: flex;
-  flex-direction: column;
-}
 
 .base-row .base-btn {
   min-height: 52px;
@@ -661,68 +619,6 @@ button:not(:disabled):active {
   line-height: 1;
 }
 
-.util-row {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.util-wrap {
-  display: contents;
-}
-
-#clips-wrap.hidden,
-.util.hidden {
-  display: none;
-}
-
-button.util,
-a.util {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-  min-height: 44px;
-  padding: 4px 6px;
-  background: rgba(8, 10, 7, 0.82);
-  border: 1px solid var(--edge);
-  border-bottom: 2px solid var(--edge-hi);
-  color: var(--text);
-  font: 12px var(--mono);
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.dossier {
-  display: flex;
-  gap: 1px;
-  margin: 8px auto 0;
-  max-width: 340px;
-  background: var(--edge);
-  border: 1px solid var(--edge);
-}
-
-.dossier > div {
-  flex: 1;
-  padding: 5px 8px;
-  background: rgba(8, 10, 7, 0.88);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.dossier .t-label {
-  font-size: 10px;
-}
-
-.dossier b {
-  font: 15px var(--mono);
-  text-transform: uppercase;
-  color: var(--text);
-}
-
 .today-run {
   flex: 2.4;
   min-width: 0;
@@ -730,7 +626,7 @@ a.util {
   padding: 5px 8px;
   border: 0;
   border-left: 3px solid transparent;
-  background: rgba(8, 10, 7, 0.88);
+  background: rgba(7, 11, 16, 0.88);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -758,44 +654,7 @@ a.util {
 
 /* Phone landscape: title on the left, controls on the right, nothing to scroll. */
 @media (orientation: landscape) and (max-height: 500px) {
-  .title-wrap {
-    max-width: 780px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-    gap: clamp(10px, 2.5vw, 22px);
-    align-items: center;
-  }
   /* Narrow phones: every button stays on screen (Shop and Support used to fall off the right edge). */
-  .title-right .base-row .base-btn {
-    min-width: 0;
-    padding-left: 2px;
-    padding-right: 2px;
-    font-size: clamp(10px, 1.6vw, 14px);
-  }
-  .util-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  button.util,
-  a.util {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .title-left h1 {
-    font-size: clamp(40px, 7.5vw, 64px);
-  }
-  .title-right button.big {
-    margin-top: 0;
-    margin-bottom: 8px;
-  }
-  .title-right .base-row {
-    margin-top: 0;
-  }
-  .dossier,
-  .title-wrap .profile {
-    max-width: none;
-  }
 }
 
 /* ---------------------------------------------------------------- detail: panel serial tags */
@@ -826,13 +685,11 @@ a.util {
 
 /* Card detail: a small notch tag in the corner of every option card. */
 .meta-card,
-.shop-item,
-.mode-card {
+.shop-item {
   position: relative;
 }
 
-.meta-card::after,
-.mode-card::after {
+.meta-card::after {
   content: '';
   position: absolute;
   top: 0;
@@ -842,8 +699,7 @@ a.util {
   border-color: transparent var(--edge-hi) transparent transparent;
 }
 
-.meta-card.equipped::after,
-.mode-card.on::after {
+.meta-card.equipped::after {
   border-right-color: var(--accent);
 }
 
@@ -899,26 +755,6 @@ a.util {
 
 /* Short phone screens: map chips shrink to one line so the whole map row sits above START.
    The chosen map's description shows under the row instead. */
-@media (max-height: 500px) {
-  .map-row .map-chip {
-    min-width: 0;
-    min-height: 44px;
-    justify-content: center;
-    padding: 4px 6px;
-  }
-  .map-row .map-chip b {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 13px;
-  }
-  .map-row .map-chip span.desc {
-    display: none;
-  }
-  .modes .tag {
-    font-size: 13px;
-  }
-}
 
 /* ---------------------------------------------------------------- portrait phones: ask to rotate */
 
@@ -979,17 +815,6 @@ a.util {
 }
 
 .wstats b.up {
-  background: var(--hud);
-}
-
-.upbar {
-  height: 5px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.upbar b {
-  display: block;
-  height: 100%;
   background: var(--hud);
 }
 

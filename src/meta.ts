@@ -130,7 +130,7 @@ export interface ModeDef {
 export const MODES: ModeDef[] = [
   { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
   { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
-  { id: 'daily', name: 'Daily Challenge', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
+  { id: 'daily', name: 'Daily Run', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
   { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Every wave is a boss. Brains x1.5.', unlock: 3, brains: 1.5 },
   { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },

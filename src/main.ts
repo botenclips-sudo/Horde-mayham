@@ -3,6 +3,10 @@ import './style.css';
 import './tactical.css';
 import './shop.css';
 import './art.css';
+import './title.css';
+import './missions.css';
+import './hq.css';
+import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
@@ -19,11 +23,12 @@ import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseC
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gunPic } from './gunArt';
+import { mapNick, mapPic, mapPicture } from './mapPics';
 import { watchIcons } from './icons';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
-import { NetMsg, Room } from './net';
+import { MAX_SQUAD, NetMsg, Room } from './net';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
@@ -39,6 +44,8 @@ const canvas = $<HTMLCanvasElement>('game');
 const input = new Input(canvas);
 input.touchMode = window.matchMedia('(pointer: coarse)').matches;
 const sfx = new Sfx();
+
+const titleArt = new TitleArt($('menu'));
 
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
@@ -652,6 +659,8 @@ function refreshMenu() {
   $('m-diamonds').textContent = String(d.diamonds);
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
+  $('m-gun').innerHTML = gunPic(d.loadout[0] ?? 'pistol');
+  titleArt.wear(jacketLight(meta.skinColors()?.[0]));
   syncContinue();
   renderToday();
   // One clear thing to aim for, right under PLAY.
@@ -669,6 +678,15 @@ function refreshMenu() {
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
 
+/** A suit color for the white jacket in the title picture: same hue, never so dark that the padding drowns. */
+function jacketLight(hex?: string) {
+  if (!hex) return '';
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const top = Math.max(...c, 0.01);
+  const k = Math.max(0.42, Math.sqrt(top)) / top;
+  return `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
+}
+
 /** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
 function renderToday() {
   const d = meta.data;
@@ -679,8 +697,7 @@ function renderToday() {
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
-  $('today-name').textContent = mapById(ds.map).name;
-  $('today-sub').textContent = played ? `Best: wave ${d.daily.best} · new run in ${hours}h` : `${ds.mutators.map((id) => MUTATORS.find((m) => m.id === id)!.name).join(' + ')} · +50 🧠`;
+  $('today-sub').textContent = played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(ds.map)} · +50 🧠`;
   $('today-run').classList.toggle('fresh', !played);
 }
 
@@ -694,7 +711,7 @@ function openBase(t: string) {
 
 function btn(label: string, cost: number | null, onClick: () => void, cls = '') {
   const b = document.createElement('button');
-  b.className = `buy ${cls}`;
+  b.className = `buy ${cost === null ? '' : 'pay'} ${cls}`;
   b.innerHTML = cost === null ? esc(label) : `${esc(label)} <span>🧠 ${cost}</span>`;
   if (cost !== null && meta.data.brains < cost) b.disabled = true;
   b.addEventListener('click', () => {
@@ -717,7 +734,7 @@ function abtn(label: string, onClick: (b: HTMLButtonElement) => void, cls = '') 
 /** A buy button priced in diamonds. */
 function dbtn(label: string, cost: number, onClick: () => void, cls = '') {
   const b = document.createElement('button');
-  b.className = `buy dia-buy ${cls}`;
+  b.className = `buy pay dia-buy ${cls}`;
   b.innerHTML = `${esc(label)} <span>💎 ${cost}</span>`;
   if (meta.data.diamonds < cost) b.disabled = true;
   b.addEventListener('click', () => {
@@ -769,7 +786,7 @@ function renderStore(body: HTMLElement) {
     }
     refreshMenu();
     renderBase();
-  });
+  }, 'pay');
   adB.disabled = !left;
   adCard.appendChild(adB);
   free.appendChild(adCard);
@@ -817,9 +834,15 @@ function renderStore(body: HTMLElement) {
   for (const sk of SKINS) {
     const own = d.skins.includes(sk.id);
     const on = d.skin === sk.id;
-    const c = storeCard(`<span class="swatch" style="background:${sk.colors[0]};border-color:${sk.colors[2]}"></span> ${esc(sk.name)}`, 'Skin: your soldier wears it in every run.', 'exclusive');
+    const c = storeCard(esc(sk.name), 'Skin: your soldier wears it in every run.', 'exclusive skin');
+    const pic = document.createElement('div');
+    pic.className = 'skin-pic';
+    pic.style.setProperty('--trim', sk.colors[2]);
+    pic.append(titleArt.portrait(jacketLight(sk.colors[0])));
+    if (on) pic.insertAdjacentHTML('beforeend', '<span class="gun-tag">WEARING</span>');
+    c.prepend(pic);
     if (!own) c.appendChild(dbtn('Buy', sk.price, () => meta.buySkin(sk.id) && sfx.play('perk')));
-    else c.appendChild(btn(on ? 'Wearing · take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id), on ? 'on' : ''));
+    else c.appendChild(btn(on ? 'Take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id)));
     ex.appendChild(c);
   }
   const st = storeCard('🎒 Bigger stash', d.stash ? `Done: your stash holds ${meta.gearMax()} items.` : `+${STASH_BONUS} gear slots, forever.`);
@@ -1027,7 +1050,7 @@ function renderUpgrades(body: HTMLElement, id: string) {
 function renderBase() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#base .tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
   $('b-brains').textContent = String(meta.data.brains);
-  $('base-title').textContent = tab[0].toUpperCase() + tab.slice(1);
+  $('base-title').textContent = tab === 'store' ? 'Shop' : tab[0].toUpperCase() + tab.slice(1);
   $('b-diamonds').textContent = String(meta.data.diamonds);
   const body = $('base-body');
   body.innerHTML = '';
@@ -1080,9 +1103,11 @@ function renderBase() {
     for (const t of TRAINING) {
       const lv = meta.train(t.id);
       const card = document.createElement('div');
-      card.className = 'meta-card';
-      const next = lv < t.max ? `Next: ${t.desc(lv + 1)}` : 'Maxed out';
-      card.innerHTML = `<div class="name">${t.icon} ${esc(t.name)} <small>${lv}/${t.max}</small></div><div class="sub">${lv ? esc(t.desc(lv)) : 'Not trained yet'}</div><div class="sub dim">${esc(next)}</div>`;
+      card.className = `meta-card tr${lv >= t.max ? ' equipped' : ''}`;
+      const pips = Array.from({ length: t.max }, (_, i) => `<i${i < lv ? ' class="on"' : ''}></i>`).join('');
+      card.innerHTML =
+        `<div class="tr-top"><span class="tr-ic">${t.icon}</span><div><div class="name">${esc(t.name)}</div><div class="tr-pips" role="img" aria-label="Level ${lv} of ${t.max}">${pips}</div></div></div>` +
+        `<div class="sub">${lv ? `Now: <b>${esc(t.desc(lv))}</b>` : 'Not trained yet'}<br>${lv < t.max ? `Next: <b class="green">${esc(t.desc(lv + 1))}</b>` : 'Maxed out'}</div>`;
       if (lv < t.max) card.appendChild(btn('Train', trainingCost(t, lv), () => meta.buyTraining(t.id) && sfx.play('perk')));
       grid.appendChild(card);
     }
@@ -1117,14 +1142,14 @@ function renderBase() {
       const el = document.createElement('div');
       el.className = 'gear-slot';
       el.innerHTML = it
-        ? `<div class="sub">${slot.toUpperCase()}</div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${gearDef(it.id)!.icon} ${esc(gearDef(it.id)!.name)}</div><div class="sub">${esc(gearDef(it.id)!.desc(gearValue(it)))}</div>`
-        : `<div class="sub">${slot.toUpperCase()}</div><div class="name dim">Empty</div><div class="sub">Kill bosses for loot crates</div>`;
+        ? `<span class="tr-ic">${gearDef(it.id)!.icon}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(gearDef(it.id)!.name)}</div><div class="sub">${esc(gearDef(it.id)!.desc(gearValue(it)))}</div></div>`
+        : `<span class="tr-ic none">${slot === 'armor' ? '🦺' : '🦷'}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name dim">Empty</div><div class="sub">Kill bosses for loot crates</div></div>`;
       slots.appendChild(el);
     }
     const crate = document.createElement('div');
     crate.className = 'gear-slot';
-    crate.innerHTML = `<div class="sub">SUPPLY CRATE</div><div class="name">📦 Random gear</div>`;
-    crate.appendChild(
+    crate.innerHTML = '<span class="tr-ic">📦</span><div><div class="sub">SUPPLY CRATE</div><div class="name">Random gear</div></div>';
+    crate.lastElementChild!.appendChild(
       btn('Open', CRATE_COST, () => {
         const it = meta.buyCrate();
         if (it) {
@@ -1147,11 +1172,14 @@ function renderBase() {
       const g = gearDef(it.id)!;
       const on = d.equipped[g.slot] === it.uid;
       const card = document.createElement('div');
-      card.className = `meta-card${on ? ' equipped' : ''}`;
+      card.className = `meta-card tr${on ? ' equipped' : ''}`;
       card.style.borderColor = RARITY_COLOR[it.rarity];
-      card.innerHTML = `<div class="name" style="color:${RARITY_COLOR[it.rarity]}">${g.icon} ${esc(g.name)}</div><div class="sub">${it.rarity} ${g.slot}</div><div class="sub">${esc(g.desc(gearValue(it)))}</div>`;
-      card.appendChild(btn(on ? 'Equipped' : 'Equip', null, () => meta.equipGear(it.uid), on ? 'on' : ''));
-      if (!on) card.appendChild(btn(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, null, () => meta.scrapGear(it.uid)));
+      card.innerHTML = `<div class="tr-top"><span class="tr-ic">${g.icon}</span><div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(g.name)}</div><div class="sub">${it.rarity} ${g.slot}</div></div></div><div class="sub"><b>${esc(g.desc(gearValue(it)))}</b></div>`;
+      const acts = document.createElement('div');
+      acts.className = 'gun-buys gear-acts';
+      acts.appendChild(btn(on ? 'Equipped' : 'Equip', null, () => meta.equipGear(it.uid), on ? 'on' : ''));
+      if (!on) acts.appendChild(btn(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, null, () => meta.scrapGear(it.uid)));
+      card.appendChild(acts);
       grid.appendChild(card);
     }
     body.appendChild(grid);
@@ -1429,8 +1457,31 @@ function runLabel() {
 
 function openModes() {
   sfx.unlock();
+  peek = '';
+  $('ch-row').classList.add('hidden');
   renderModes();
   show('modes');
+}
+
+/** A locked map the player tapped to look at. */
+let peek = '';
+
+const byUnlock = () => [...MAPS].sort((a, b) => a.unlock - b.unlock);
+
+/** Shows a map's picture on the stage; a new one fades in over the old one. */
+function stagePic(id: string, locked: boolean, box = $('ms-pics')) {
+  box.classList.toggle('locked', locked);
+  if (box.dataset.map === id) return;
+  box.dataset.map = id;
+  const old = [...box.children];
+  const im = new Image();
+  im.alt = '';
+  im.onload = () => {
+    if (box.dataset.map !== id) return;
+    box.appendChild(im);
+    setTimeout(() => old.forEach((o) => o.remove()), 450);
+  };
+  im.src = mapPicture(id);
 }
 
 function renderModes() {
@@ -1441,12 +1492,13 @@ function renderModes() {
     if (m.hidden) continue;
     const locked = d.level < m.unlock;
     const b = document.createElement('button');
-    b.className = `mode-card${d.mode === m.id ? ' on' : ''}`;
+    b.className = `ms-mode${d.mode === m.id && !challenge ? ' on' : ''}`;
     b.disabled = locked;
-    const best = d.bests[m.id] ? `Best: wave ${d.bests[m.id]}` : 'Not played yet';
-    b.innerHTML = `<div class="mi">${m.icon}</div><div class="name">${esc(m.name)}</div><div class="sub">${locked ? `Unlocks at level ${m.unlock}` : esc(m.desc)}</div><div class="sub dim">${locked ? '' : best}</div>`;
+    const best = d.bests[m.id] ? `Best: wave ${d.bests[m.id]}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
+    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : best}</small></span>`;
     b.addEventListener('click', () => {
       challenge = null;
+      peek = '';
       d.mode = m.id;
       meta.save();
       game.configure(m.id);
@@ -1456,15 +1508,20 @@ function renderModes() {
   }
   const row = $('map-row');
   row.innerHTML = '';
-  row.className = 'map-row';
+  row.classList.remove('hidden');
   $('danger-row').classList.add('hidden');
+  const name = $('ms-name');
   const info = $('mode-info');
-  info.className = 'tag';
-  for (const b of cards.querySelectorAll('button')) if (challenge) b.classList.remove('on');
+  const start = $<HTMLButtonElement>('start');
+  start.disabled = false;
+  start.textContent = 'START';
   if (challenge) {
     const c = challenge;
     const muts = c.muts.map((id) => MUTATORS.find((x) => x.id === id)!.name);
-    info.innerHTML = `<span class="gold">⚔ Challenge: beat wave ${c.wave}</span> on <b>${esc(mapById(c.map).name)}</b> · ${esc(MODES.find((m) => m.id === c.mode)!.name)}${muts.length ? ` · ${esc(muts.join(', '))}` : ''} <button id="ch-clear" class="link">cancel</button>`;
+    row.classList.add('hidden');
+    stagePic(c.map, false);
+    name.textContent = `Beat wave ${c.wave}`;
+    info.innerHTML = `<p><b>⚔ Challenge</b> on ${esc(mapById(c.map).name)}, ${esc(MODES.find((m) => m.id === c.mode)!.name)}${muts.length ? `<br>${esc(muts.join(', '))}` : ''}</p><button id="ch-clear" class="ms-code">Cancel</button>`;
     $('ch-clear').addEventListener('click', () => {
       challenge = null;
       game.configure(d.mode);
@@ -1472,14 +1529,13 @@ function renderModes() {
     });
   } else if (d.mode === 'campaign') {
     if (!meta.opUnlocked(opPick)) opPick = 0;
-    row.className = 'op-row';
     OPS.forEach((op, i) => {
       const open = meta.opUnlocked(i);
-      const got = d.campaign[op.id] ?? 0;
       const b = document.createElement('button');
-      b.className = `map-chip op-chip${opPick === i ? ' on' : ''}${got ? ' done' : ''}`;
+      b.className = `ms-map op${opPick === i ? ' on' : ''}${open ? '' : ' locked'}`;
       b.disabled = !open;
-      b.innerHTML = `<b>${i + 1}. ${esc(op.name)}</b><span class="op-stars">${open ? stars(got) : '🔒'}</span>`;
+      b.setAttribute('aria-label', op.name);
+      b.innerHTML = `${mapPic(op.map)}<b>${i + 1}</b><span>${open ? stars(d.campaign[op.id] ?? 0) : '🔒'}</span>`;
       b.addEventListener('click', () => {
         opPick = i;
         renderModes();
@@ -1488,37 +1544,52 @@ function renderModes() {
     });
     const op = OPS[opPick];
     const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
-    info.className = 'tag op-brief';
+    stagePic(op.map, false);
+    name.textContent = op.name;
     info.innerHTML =
-      `<span class="op-head">OP ${opPick + 1} · ${esc(op.name.toUpperCase())} · ${esc(mapById(op.map).name)}</span>` +
-      `<span class="op-text">“${esc(op.brief)}”</span>` +
-      `<span class="op-goal">🎯 ${esc(goalText(op.goal))}  ·  ⭐ ${esc(star3Text(op.star3))}</span>` +
-      `<span class="op-kit"><span class="op-guns">${op.guns.map(gunPic).join('')}</span> ${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perks` : ''} · First clear +${op.reward} 🧠</span>`;
-    return;
+      `<p class="ms-brief">“${esc(op.brief)}”</p>` +
+      `<p>🎯 ${esc(goalText(op.goal))}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
+      `<p class="ms-kit">${op.guns.map(gunPic).join('')}<span><em>${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perk${op.perks.length > 1 ? 's' : ''}` : ''}<br></em>First clear +${op.reward} 🧠</span></p>`;
   } else if (d.mode === 'daily') {
     const ds = dailySetup();
     const muts = ds.mutators.map((id) => MUTATORS.find((x) => x.id === id)!);
     const played = d.daily.day === today() ? d.daily : { best: 0, runs: 0 };
-    info.innerHTML = `Today: <b>${esc(mapById(ds.map).name)}</b> with ${muts.map((x) => `<b>${esc(x.name)}</b> (${esc(x.desc.toLowerCase())})`).join(' and ')}.<br>${played.runs ? `Your best today: wave ${played.best}` : 'First run today pays +50 🧠'}`;
+    row.classList.add('hidden');
+    stagePic(ds.map, false);
+    name.textContent = mapById(ds.map).name;
+    info.innerHTML =
+      `<p>The same run for everyone, new every day.</p>` +
+      muts.map((x) => `<p class="ms-mut"><b>${esc(x.name)}</b> ${esc(x.desc)}</p>`).join('') +
+      `<p><b class="gold">${played.runs ? `Your best today: wave ${played.best}` : 'First run today pays +50 🧠'}</b></p>`;
   } else {
-    const cur = mapById(d.map);
-    info.innerHTML = `<b>${esc(cur.name)}</b>: ${esc(cur.desc)}`;
-    for (const mp of MAPS) {
-      const locked = d.level < mp.unlock;
+    const cur = mapById(peek || d.map);
+    const locked = d.level < cur.unlock;
+    stagePic(cur.id, locked);
+    name.textContent = cur.name;
+    info.innerHTML = `<p>${esc(cur.desc)}</p>${locked ? `<p><b class="gold">🔒 Unlocks at level ${cur.unlock}</b></p>` : `<p>${esc(MODES.find((m) => m.id === d.mode)!.desc)}</p>`}`;
+    if (locked) {
+      start.disabled = true;
+      start.textContent = `🔒 LEVEL ${cur.unlock}`;
+    }
+    for (const mp of byUnlock()) {
+      const shut = d.level < mp.unlock;
       const b = document.createElement('button');
-      b.className = `map-chip${d.map === mp.id ? ' on' : ''}`;
-      b.disabled = locked;
-      b.innerHTML = `<b>${esc(mp.name)}</b><span class="${locked ? 'lock' : 'desc'}">${locked ? `🔒 Level ${mp.unlock}` : esc(mp.desc)}</span>`;
+      b.className = `ms-map named${cur.id === mp.id ? ' on' : ''}${shut ? ' locked' : ''}`;
+      b.setAttribute('aria-label', mp.name + (shut ? `, unlocks at level ${mp.unlock}` : ''));
+      b.innerHTML = `${mapPic(mp.id)}<b>${mapNick(mp.id)}</b>${shut ? `<span>🔒 ${mp.unlock}</span>` : ''}`;
       b.addEventListener('click', () => {
         challenge = null;
-        d.map = mp.id;
-        meta.save();
-        game.configure(d.mode);
+        peek = shut ? mp.id : '';
+        if (!shut) {
+          d.map = mp.id;
+          meta.save();
+          game.configure(d.mode);
+        }
         renderModes();
       });
       row.appendChild(b);
     }
-    if (d.mode === 'endless') renderDanger();
+    if (d.mode === 'endless' && !locked) renderDanger();
   }
 }
 
@@ -1602,6 +1673,9 @@ function acceptChallenge(code: string) {
   return true;
 }
 
+$('ch-open').addEventListener('click', () => {
+  if (!$('ch-row').classList.toggle('hidden')) $('ch-code').focus();
+});
 $('ch-go').addEventListener('click', () => {
   const ok = acceptChallenge($<HTMLInputElement>('ch-code').value);
   $<HTMLInputElement>('ch-code').value = '';
@@ -1652,14 +1726,15 @@ function renderCoop() {
   if (isFramed()) {
     // Embeds block the connection co-op needs, so point at the real site.
     $('co-pick').innerHTML = `<p class="tag">Co-op needs the full game. Open <a href="${LIVE_URL}" target="_blank" rel="noopener">${LIVE_URL.replace('https://', '')}</a> on each phone.</p>`;
-    $('co-name').classList.add('hidden');
+    $('co-who').classList.add('hidden');
     return;
   }
   const r = room;
   $('co-pick').classList.toggle('hidden', !!r);
   $('co-room').classList.toggle('hidden', !r);
-  $<HTMLInputElement>('co-name').disabled = !!r;
+  $('co-who').classList.toggle('hidden', !!r);
   $('co-back').querySelector('.back-label')!.textContent = r ? 'LEAVE' : 'BACK';
+  $('co-start').classList.toggle('hidden', !r?.isHost);
   if (!r) return;
   $('co-codeview').textContent = r.code;
   const list = $('co-players');
@@ -1674,27 +1749,36 @@ function renderCoop() {
     li.appendChild(tag);
     list.appendChild(li);
   }
+  for (let i = squad.length; i < MAX_SQUAD; i++) {
+    const li = document.createElement('li');
+    li.className = 'free';
+    li.textContent = 'Open spot';
+    list.appendChild(li);
+  }
+  const map = mapById(coopMap);
+  stagePic(map.id, false, $('co-pics'));
+  $('co-map').textContent = map.name;
+  $('co-info').innerHTML = `<p>${esc(map.desc)}</p>${r.isHost ? '' : '<p><b class="gold">The host picks the map and starts the game.</b></p>'}`;
   const maps = $('co-maps');
   maps.innerHTML = '';
-  for (const mp of MAPS) {
-    if (!r.isHost && mp.id !== coopMap) continue;
-    const locked = r.isHost && meta.data.level < mp.unlock;
+  maps.classList.toggle('hidden', !r.isHost);
+  for (const mp of r.isHost ? byUnlock() : []) {
+    const locked = meta.data.level < mp.unlock;
     const b = document.createElement('button');
-    b.className = `map-chip${coopMap === mp.id ? ' on' : ''}`;
+    b.className = `ms-map named${coopMap === mp.id ? ' on' : ''}${locked ? ' locked' : ''}`;
     b.disabled = locked;
-    b.innerHTML = `<b>${esc(mp.name)}</b><span>${locked ? `Level ${mp.unlock}` : esc(mp.desc)}</span>`;
-    if (r.isHost)
-      b.addEventListener('click', () => {
-        coopMap = mp.id;
-        r.broadcast({ t: 'lobby', pl: squad, map: coopMap });
-        renderCoop();
-      });
+    b.setAttribute('aria-label', mp.name);
+    b.innerHTML = `${mapPic(mp.id)}<b>${mapNick(mp.id)}</b>${locked ? `<span>🔒 ${mp.unlock}</span>` : ''}`;
+    b.addEventListener('click', () => {
+      coopMap = mp.id;
+      r.broadcast({ t: 'lobby', pl: squad, map: coopMap });
+      renderCoop();
+    });
     maps.appendChild(b);
   }
   const start = $<HTMLButtonElement>('co-start');
-  start.classList.toggle('hidden', !r.isHost);
   start.disabled = squad.length < 2;
-  start.textContent = squad.length < 2 ? 'WAITING FOR PLAYERS' : `START (${squad.length} PLAYERS)`;
+  start.textContent = squad.length < 2 ? 'WAITING…' : `START (${squad.length})`;
 }
 
 function wireRoom(r: Room) {
@@ -2166,10 +2250,18 @@ function sliderRow(name: string, value: number, set: (v: number) => void, test: 
   r.addEventListener('change', test);
   return row;
 }
+function linkRow(name: string, hint: string, el: HTMLElement) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div>`;
+  el.className = 'set-link';
+  row.appendChild(el);
+  return row;
+}
 function section(title: string, rows: HTMLElement[]) {
   const s = document.createElement('section');
   s.className = 'set-sec';
-  s.innerHTML = `<div class="t-label">// ${title}</div>`;
+  s.innerHTML = `<div class="t-label">${title}</div>`;
   for (const r of rows) s.appendChild(r);
   return s;
 }
@@ -2212,6 +2304,21 @@ function renderSettings() {
       ]),
     ]),
   );
+  const gameRows: HTMLElement[] = [];
+  if (ClipRecorder.supported()) gameRows.push(segRow('Highlight clips', 'Records your best moments, ready to share after a run', onOff(clips.enabled, (v) => clips.setEnabled(v))));
+  if (settingsFrom === 'menu') {
+    const save = document.createElement('button');
+    save.textContent = '💾 Open';
+    save.addEventListener('click', () => openBase('save'));
+    gameRows.push(linkRow('Save code', 'Back up your progress or move it to another phone', save));
+  }
+  const mail = document.createElement('a');
+  mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
+  mail.target = '_blank';
+  mail.rel = 'noopener';
+  mail.textContent = '✉ Email us';
+  gameRows.push(linkRow('Support', 'Bugs, ideas, anything', mail));
+  body.appendChild(section('Game', gameRows));
   body.appendChild(
     section('Privacy', [
       segRow('Share play data', 'Anonymous stats (waves, deaths, menu taps) that help improve the game', onOff(settings.analytics, (v) => {
@@ -2222,6 +2329,12 @@ function renderSettings() {
       })),
     ]),
   );
+  const how = document.createElement('div');
+  how.className = 'set-help';
+  how.innerHTML = `<p><b>Phone</b> Left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap, reload and anything you deploy.</p>
+    <p><b>PC</b> WASD move, mouse aim and fire, Space dash, G grenade, F deploy, Q or 1-9 swap, R reload, M mute, P pause.</p>
+    <p><b>Co-op</b> Host a game and send your friends the room code. If someone goes down, stand next to them to revive.</p>`;
+  body.appendChild(section('How to play', [how]));
 }
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {
@@ -2229,15 +2342,6 @@ window.addEventListener('keydown', (e) => {
     if (!$('settings').classList.contains('hidden')) renderSettings();
   }
 });
-function syncClipLabel() {
-  $('clips-toggle').textContent = clips.enabled ? '🎬 Clips on' : '🎬 Clips off';
-}
-if (!ClipRecorder.supported()) $('clips-wrap').classList.add('hidden');
-$('clips-toggle').addEventListener('click', () => {
-  clips.setEnabled(!clips.enabled);
-  syncClipLabel();
-});
-syncClipLabel();
 // A tiny buzz on every menu button press so taps feel solid on phones.
 // Every menu button also gets a soft click sound (mouse too).
 document.addEventListener('click', (e) => {
@@ -2258,9 +2362,11 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  const covered = titleArt.frame(game.state === 'menu', dt);
   game.update(dt);
   game.netTick(dt);
-  game.render(dt);
+  // The title picture hides the game: don't draw what nobody sees.
+  if (!covered) game.render(dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

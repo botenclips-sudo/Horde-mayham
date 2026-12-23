@@ -97,10 +97,6 @@ x-icon {
   grid-template-columns: auto 1fr auto 1fr;
 }
 
-.gun-card .upbar {
-  height: 3px;
-}
-
 .gun-buys {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
@@ -194,16 +190,6 @@ x-icon {
 .ng-icon .gunpic {
   width: 58px;
   margin: 0 -4px;
-}
-
-.op-guns {
-  display: inline-flex;
-  gap: 4px;
-  vertical-align: middle;
-}
-
-.op-guns .gunpic {
-  width: 56px;
 }
 
 /* Required by the icons' license. */

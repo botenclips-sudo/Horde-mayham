@@ -1,0 +1,26 @@
+# Title picture
+
+The scene behind the title and HQ: the player's soldier against the swarm. It ships as two layers, so
+they drift against each other and the soldier can wear the skin the player owns (`src/title.ts`).
+
+Needs `pip install bpy shapely fonttools brotli pillow numpy` in a venv. About 20 minutes on 4 cores.
+
+```sh
+python scene.py build scene.blend                                  # models the scene once
+export W=2000 H=900 FOG=0.009 BACK=0.30 MOON=2.1 EYES=5 FLASH=330 RIM=2.2 FILL=12 GUNL=22
+SMP=56 python scene.py bg.exr scene.blend bg                       # street, swarm, queen, moon
+SMP=72 python scene.py hero.exr scene.blend hero                   # soldier, muzzle flash, casings
+SMP=12 python scene.py mask.exr scene.blend mask                   # the jacket, for skins
+FONT=black-ops-one.woff2 python logo.py logo.png                   # the 3D logo
+EXPOSE=1.5 python comp.py layers bg.exr hero.exr layers            # glow, tone, color
+python pack.py layers mask.exr logo.png ../../src/assets           # writes the webp files
+```
+
+`pack.py` prints where the soldier's layer sits: copy it to `HERO_BOX` in `src/title.ts`.
+
+A quick look while changing things: `W=900 H=405 SMP=16 python scene.py all.exr scene.blend`, then
+`EXPOSE=1.5 python comp.py preview all.exr all.png` (40 seconds).
+
+- `hero.py` poses the soldier from `art/operator` with the minigun from `art/guns`
+- `scene.py` builds the street and the swarm from `art/swarm`, lights them, renders the layers
+- `logo.py` cuts the letters, makes them steel and amber, and adds the claw marks

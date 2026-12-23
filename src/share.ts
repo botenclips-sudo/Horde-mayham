@@ -2,6 +2,7 @@
 // shared through the phone's share sheet (or downloaded where that isn't available).
 
 import { drawIcon } from './icons';
+import { logoImage } from './title';
 import type { RunSummary } from './game';
 import type { BadgeDef } from './achievements';
 import { MAPS } from './maps';
@@ -21,7 +22,7 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
   const x = c.getContext('2d')!;
 
   // Background: the actual moment you died, cropped to fill.
-  x.fillStyle = '#0d0f0c';
+  x.fillStyle = '#070b10';
   x.fillRect(0, 0, W, H);
   if (scene.width && scene.height) {
     const k = Math.max(W / scene.width, H / scene.height);
@@ -33,12 +34,12 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
     x.filter = 'none';
   }
   const g = x.createLinearGradient(0, 0, W, 0);
-  g.addColorStop(0, 'rgba(0,0,0,0.88)');
-  g.addColorStop(0.55, 'rgba(0,0,0,0.55)');
-  g.addColorStop(1, 'rgba(0,0,0,0.15)');
+  g.addColorStop(0, 'rgba(5,10,16,0.92)');
+  g.addColorStop(0.55, 'rgba(5,10,16,0.55)');
+  g.addColorStop(1, 'rgba(5,10,16,0.12)');
   x.fillStyle = g;
   x.fillRect(0, 0, W, H);
-  x.strokeStyle = '#e0483e';
+  x.strokeStyle = '#f0b429';
   x.lineWidth = 10;
   x.strokeRect(5, 5, W - 10, H - 10);
 
@@ -51,11 +52,14 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
   };
   x.textBaseline = 'alphabetic';
   x.textAlign = 'left';
-  text('HORDE', 60, 105, 64, '#e8ecd9');
-  text('MAYHEM', 60, 165, 58, '#e0483e');
+  if (logoImage.complete && logoImage.naturalWidth) x.drawImage(logoImage, 44, 26, 360, (360 * logoImage.naturalHeight) / logoImage.naturalWidth);
+  else {
+    text('HORDE', 60, 105, 64, '#e8ecd9');
+    text('MAYHEM', 60, 165, 58, '#f0b429');
+  }
 
   text(label, 60, 212, 20, '#e8c547');
-  text('I SURVIVED TO', 60, 255, 30, '#c9d1b8');
+  text('I SURVIVED TO', 60, 255, 30, '#d5e0e6');
   text(`WAVE ${s.wave}`, 60, 350, 104, newBest ? '#ffd23f' : '#ffffff');
   if (newBest) text('NEW PERSONAL BEST!', 60, 395, 26, '#ffd23f');
 
@@ -68,7 +72,7 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
   stats.forEach(([v, label], i) => {
     const px = 60 + i * 175;
     text(v, px, 480, 44, '#ffffff');
-    text(label, px, 512, 18, '#9aa58a');
+    text(label, px, 512, 18, '#a5b5be');
   });
 
   if (s.perks.length) {
@@ -88,7 +92,7 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
     x.font = `${size}px ${FONT}`;
     while (size > 11 && x.measureText(b.name.toUpperCase()).width > 255) x.font = `${--size}px ${FONT}`;
     text(b.name.toUpperCase(), W - 305, by + 23, size, '#ffd23f');
-    text('BADGE UNLOCKED', W - 305, by + 43, 13, '#9aa58a');
+    text('BADGE UNLOCKED', W - 305, by + 43, 13, '#a5b5be');
   });
   x.textAlign = 'right';
   text('CAN YOU BEAT IT?', W - 50, H - 40, 30, '#ffd23f');

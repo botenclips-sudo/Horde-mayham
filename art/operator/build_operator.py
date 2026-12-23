@@ -8,9 +8,11 @@ import bpy, bmesh, math, sys, os
 from mathutils import Vector, Matrix, Euler
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
-MODE, OUT = argv[0], argv[1]
-EXTRA = argv[2:] if len(argv) > 2 else []
-os.makedirs(OUT, exist_ok=True)
+# art/keyart imports this file for its parts and materials: then nothing is rendered here.
+MODE, OUT = argv[:2] if __name__ == '__main__' else ('showcase', '')
+EXTRA = argv[2:] if __name__ == '__main__' else []
+if OUT:
+    os.makedirs(OUT, exist_ok=True)
 
 U = 0.015  # metres per game unit
 HZ = 1.60  # head centre height
@@ -923,4 +925,5 @@ def gun_sprite():
     sprite_scene()
     render_to(os.path.join(OUT, 'rifle.png'))
 
-{'showcase': showcase, 'sprites': sprites, 'down': down, 'gun': gun_sprite}[MODE]()
+if __name__ == '__main__':
+    {'showcase': showcase, 'sprites': sprites, 'down': down, 'gun': gun_sprite}[MODE]()

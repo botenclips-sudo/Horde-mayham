@@ -86,7 +86,7 @@ check(!(await day({ runs: 0 })).shown, 'a brand-new player only sees PLAY');
 r = await day({ runs: 3 });
 check(r.shown && r.fits && /\+50/.test(r.sub), `today's run is offered with its prize ("${r.sub}")`);
 r = await day({ runs: 3, played: true });
-check(/wave 9 · new run in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
+check(/wave 9 · new in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
 await page.tap('#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 

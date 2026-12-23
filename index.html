@@ -18,47 +18,37 @@
     <canvas id="game"></canvas>
 
     <div id="menu" class="overlay title">
-      <div class="title-wrap">
-        <div class="title-left">
-          <h1>HORDE<span>MAYHEM</span></h1>
-          <div class="profile">
-            <div class="lvl">LV <b id="m-level">1</b></div>
-            <div class="xpbar"><div id="m-xp"></div></div>
-            <div class="brains">🧠 <b id="m-brains">0</b></div>
-            <div class="brains dia">💎 <b id="m-diamonds">0</b></div>
-          </div>
-          <div class="dossier">
-            <div><span class="t-label">Best</span><b id="best">wave 0</b></div>
-            <button id="today-run" class="today-run hidden"><span class="t-label">Today's run</span><b id="today-name"></b><span id="today-sub" class="today-sub"></span></button>
-          </div>
+      <div class="tt-brand">
+        <h1 class="tt-logo" aria-label="Horde Mayhem"></h1>
+        <div class="profile">
+          <div class="lvl">LV <b id="m-level">1</b></div>
+          <div class="xpbar"><div id="m-xp"></div></div>
+          <div class="tt-best">Best <b id="best">wave 0</b></div>
         </div>
-        <div class="title-right">
-          <div class="play-row">
-            <button id="continue" class="big continue-btn hidden"><span class="c-main">▶ CONTINUE</span><span id="continue-sub" class="c-sub"></span></button>
-            <button id="play" class="big">PLAY</button>
-          </div>
-          <button id="next-goal" class="next-goal"><span id="ng-icon" class="ng-icon">⭐</span><span class="ng-body"><span class="ng-line"><span class="ng-label">NEXT</span><b id="ng-text"></b></span><span id="ng-sub" class="ng-sub"></span><i class="ng-bar"><b id="ng-bar"></b></i></span></button>
+      </div>
+      <div class="tt-top">
+        <button class="tt-purse base-btn" data-tab="training" aria-label="Brains"><span class="pi">🧠</span><b id="m-brains">0</b></button>
+        <button class="tt-purse dia base-btn adv" data-tab="store" aria-label="Diamonds"><span class="pi">💎</span><b id="m-diamonds">0</b><i>+</i></button>
+        <button class="tt-ic base-btn adv" data-tab="badges" aria-label="Badges">🏅</button>
+        <button class="tt-ic base-btn adv" data-tab="ranks" aria-label="Ranks">🏆</button>
+        <button id="settings-btn" class="tt-ic" aria-label="Settings">⚙</button>
+      </div>
+      <div class="tt-left">
+        <button id="next-goal" class="next-goal"><span id="ng-icon" class="ng-icon">⭐</span><span class="ng-body"><span class="ng-line"><span class="ng-label">NEXT</span><b id="ng-text"></b></span><span id="ng-sub" class="ng-sub"></span><i class="ng-bar"><b id="ng-bar"></b></i></span></button>
+        <div class="base-row">
+          <button class="base-btn" data-tab="armory"><span id="m-gun" class="bi">🔫</span>Armory</button>
+          <button class="base-btn" data-tab="training"><span class="bi">💪</span>Training</button>
+          <button class="base-btn" data-tab="missions"><span class="bi">📋</span>Missions<span id="m-missions" class="dot hidden"></span></button>
+          <button class="base-btn adv" data-tab="gear"><span class="bi">🎒</span>Gear</button>
+          <button class="base-btn shop-btn adv" data-tab="store"><span class="bi">🛒</span>Shop</button>
+        </div>
+      </div>
+      <div class="tt-right">
+        <div class="play-row">
+          <button id="today-run" class="today-run hidden"><b>Daily run</b><span id="today-sub" class="today-sub"></span></button>
           <button id="coop-btn" class="big coop-btn">👥 CO-OP</button>
-          <div class="base-row">
-            <button class="base-btn" data-tab="armory"><span class="bi">🔫</span>Armory</button>
-            <button class="base-btn" data-tab="training"><span class="bi">💪</span>Training</button>
-            <button class="base-btn" data-tab="missions"><span class="bi">📋</span>Missions<span id="m-missions" class="dot hidden"></span></button>
-            <button class="base-btn adv" data-tab="gear"><span class="bi">🎒</span>Gear</button>
-            <button class="base-btn shop-btn adv" data-tab="store"><span class="bi">💎</span>Shop</button>
-          </div>
-          <div class="util-row">
-            <button class="util base-btn adv" data-tab="badges">🏅 Badges</button>
-            <button class="util base-btn adv" data-tab="ranks">🏆 Ranks</button>
-            <button class="util base-btn adv" data-tab="save">💾 Save</button>
-            <button id="settings-btn" class="util">⚙ Settings</button>
-            <span id="clips-wrap" class="util-wrap"><button id="clips-toggle" class="util">🎬 Clips on</button></span>
-            <a class="util" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">✉ Support</a>
-          </div>
-        </div>
-        <div class="help">
-          <p><b>Phone:</b> left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap, reload and anything you deploy.</p>
-          <p><b>PC:</b> WASD move, mouse aim and fire, Space dash, G grenade, F deploy, Q or 1-9 swap, R reload, M mute, P pause.</p>
-          <p><b>Co-op:</b> host a game and send your friends the room code. If someone goes down, stand next to them to revive.</p>
+          <button id="continue" class="big continue-btn hidden"><span class="c-main">▶ CONTINUE</span><span id="continue-sub" class="c-sub"></span></button>
+          <button id="play" class="big">PLAY</button>
         </div>
       </div>
     </div>
@@ -69,12 +59,20 @@
         <div class="topbar-title"><b>DEPLOY</b> // Choose your fight</div>
         <div class="topbar-right"><button id="start" class="big">START</button></div>
       </header>
-      <div class="panel wide modes" data-code="OPS-01 // MISSION SELECT">
-        <div id="mode-cards" class="mode-cards"></div>
-        <div id="map-row" class="map-row"></div>
-        <p id="mode-info" class="tag"></p>
-        <div id="danger-row" class="danger-row hidden"></div>
-        <div class="challenge-row"><input id="ch-code" placeholder="Got a challenge code? Paste it here" autocomplete="off" /><button id="ch-go" class="buy">Accept</button></div>
+      <div class="ms">
+        <div class="ms-side">
+          <div id="mode-cards" class="ms-modes"></div>
+          <button id="ch-open" class="ms-code">⚔ Friend's code</button>
+        </div>
+        <div class="ms-main">
+          <div class="ms-stage">
+            <div id="ms-pics" class="ms-pics" aria-hidden="true"></div>
+            <div class="ms-text"><b id="ms-name" class="ms-name"></b><div id="mode-info" class="ms-info"></div></div>
+            <div id="danger-row" class="danger-row hidden"></div>
+          </div>
+          <div id="map-row" class="ms-maps"></div>
+          <div id="ch-row" class="challenge-row hidden"><input id="ch-code" placeholder="Paste a friend's challenge code" autocomplete="off" /><button id="ch-go" class="buy">Accept</button></div>
+        </div>
       </div>
     </div>
 
@@ -82,22 +80,37 @@
       <header class="topbar">
         <button id="co-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>SQUAD</b> // Online co-op</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="co-start" class="big hidden">START</button></div>
       </header>
-      <div class="panel coop" data-code="NET-02 // SQUAD LINK">
-        <p class="tag">Up to 4 players. Everyone brings their own guns, training and gear.</p>
-        <input id="co-name" class="co-input" maxlength="16" placeholder="Your name" autocomplete="off" />
-        <div id="co-pick">
-          <button id="co-host" class="big">HOST A GAME</button>
-          <div class="challenge-row"><input id="co-code" class="co-code" maxlength="4" placeholder="Room code" autocomplete="off" autocapitalize="characters" /><button id="co-join" class="buy">Join</button></div>
+      <div class="co">
+        <p id="co-msg" class="co-msg"></p>
+        <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
+        <div id="co-pick" class="co-pick">
+          <section>
+            <h3>👥 Start a squad</h3>
+            <p>You get a room code. Send it to up to 3 friends. Everyone brings their own guns, training and gear.</p>
+            <button id="co-host" class="big">HOST A GAME</button>
+          </section>
+          <section>
+            <h3>📨 Join a friend</h3>
+            <p>Type the 4 letters your friend sent you.</p>
+            <div class="challenge-row"><input id="co-code" class="co-code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" /><button id="co-join" class="buy">Join</button></div>
+          </section>
         </div>
-        <div id="co-room" class="hidden">
-          <p class="co-codeline">Room code <b id="co-codeview"></b> <button id="co-share" class="buy">📤 Invite</button></p>
-          <ul id="co-players" class="co-players"></ul>
-          <div id="co-maps" class="map-row"></div>
-          <button id="co-start" class="big">START</button>
+        <div id="co-room" class="ms hidden">
+          <div class="ms-side">
+            <p class="co-codeline"><span>Room code</span><b id="co-codeview"></b></p>
+            <button id="co-share" class="ms-code co-share">📤 Invite friends</button>
+            <ul id="co-players" class="co-players"></ul>
+          </div>
+          <div class="ms-main">
+            <div class="ms-stage">
+              <div id="co-pics" class="ms-pics" aria-hidden="true"></div>
+              <div class="ms-text"><b id="co-map" class="ms-name"></b><div id="co-info" class="ms-info"></div></div>
+            </div>
+            <div id="co-maps" class="ms-maps"></div>
+          </div>
         </div>
-        <p id="co-msg" class="tiny"></p>
       </div>
     </div>
 
@@ -107,19 +120,17 @@
         <div class="topbar-title"><b>HQ</b> // <span id="base-title">Armory</span></div>
         <div class="topbar-right"><div class="brains big-brains">🧠 <b id="b-brains">0</b></div><div class="brains big-brains dia">💎 <b id="b-diamonds">0</b></div></div>
       </header>
-      <div class="panel wide base" data-code="HQ-03 // QUARTERMASTER">
-        <div class="base-head">
-          <div class="tabs">
-            <button data-tab="armory">Armory</button>
-            <button data-tab="training">Training</button>
-            <button data-tab="missions">Missions</button>
-            <button data-tab="gear">Gear</button>
-            <button data-tab="store">💎 Shop</button>
-            <button data-tab="badges">Badges</button>
-            <button data-tab="ranks">Ranks</button>
-            <button data-tab="save">Save</button>
-          </div>
-        </div>
+      <div class="base">
+        <nav class="tabs">
+          <button data-tab="armory"><span class="ti">🔫</span>Armory</button>
+          <button data-tab="training"><span class="ti">💪</span>Training</button>
+          <button data-tab="missions"><span class="ti">📋</span>Missions</button>
+          <button data-tab="gear"><span class="ti">🎒</span>Gear</button>
+          <button data-tab="store"><span class="ti">🛒</span>Shop</button>
+          <button data-tab="badges"><span class="ti">🏅</span>Badges</button>
+          <button data-tab="ranks"><span class="ti">🏆</span>Ranks</button>
+          <button data-tab="save"><span class="ti">💾</span>Save</button>
+        </nav>
         <div id="base-body"></div>
       </div>
     </div>
@@ -203,8 +214,8 @@
         <div class="rv-bar"><div id="rv-bar"></div></div>
         <button id="rv-ad" class="big">📺 WATCH AD TO REVIVE</button>
         <div class="row2">
-          <button id="rv-token" class="buy"></button>
-          <button id="rv-dia" class="buy dia-buy"></button>
+          <button id="rv-token" class="buy pay"></button>
+          <button id="rv-dia" class="buy pay dia-buy"></button>
         </div>
         <p id="rv-msg" class="tiny"></p>
         <button id="rv-no" class="ghost">Give up</button>

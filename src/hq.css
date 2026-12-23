@@ -1,0 +1,268 @@
+/*
+ * HQ: armory, training, missions, gear, shop, badges, ranks, save.
+ * The tabs hang under the top bar and stay there; the cards lie straight on the key art.
+ */
+#base.overlay,
+#settings.overlay {
+  background: rgba(6, 10, 15, 0.84);
+}
+
+#base.overlay {
+  align-items: flex-start;
+  padding-top: calc(var(--topbar-h) + env(safe-area-inset-top));
+}
+
+.base {
+  width: 100%;
+  max-width: 1080px;
+  padding-bottom: 12px;
+}
+
+.base .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0;
+  margin: 0 0 10px;
+  /* Covers what scrolls under it, right up to the screen's edges. */
+  background: #0c141c;
+  box-shadow: 0 0 0 100vmax #0c141c;
+  clip-path: inset(0 -100vmax);
+}
+
+.base .tabs button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: #b4c4cd;
+  font: 600 14px var(--body);
+  letter-spacing: 0.3px;
+  text-transform: none;
+}
+
+.base .tabs .ti {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.base .tabs button.on {
+  color: #fff;
+  background: linear-gradient(0deg, rgba(240, 180, 41, 0.28), transparent);
+  border-bottom-color: var(--accent);
+}
+
+@media (max-width: 759px) {
+  .base .tabs .ti {
+    display: none;
+  }
+  .base .tabs button {
+    font-size: 13px;
+  }
+}
+
+#base-body {
+  text-align: left;
+}
+
+#base-body > .tag {
+  margin: 0 0 10px;
+  color: #c9d6dd;
+  text-shadow: 0 1px 3px #000;
+}
+
+/* ---------------------------------------------------------------- buttons: steel does things, green spends */
+
+button.buy {
+  background: linear-gradient(180deg, #3b5162, #283947);
+  border: 1px solid #5d7b8f;
+  color: #fff;
+  font: 600 14px var(--body);
+  letter-spacing: 0.5px;
+}
+
+button.buy.pay {
+  background: var(--go);
+  border-color: #6fbf6a;
+}
+
+button.buy span {
+  font: 700 16px var(--mono);
+  white-space: nowrap;
+}
+
+.gun-buys button.buy {
+  padding: 4px;
+  font-size: 13px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+button.buy.reroll {
+  background: linear-gradient(180deg, #3b5162, #283947);
+  border-color: #5d7b8f;
+}
+
+button.buy:disabled {
+  background: #18222b;
+  border-color: #2d404f;
+  color: #8295a1;
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------------- settings: no frame around it either */
+
+.panel.settings-panel {
+  max-width: 1080px;
+  padding: 4px 0 12px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.panel.settings-panel::before,
+.panel.settings-panel::after {
+  display: none;
+}
+
+.set-sec {
+  padding: 10px 12px 14px;
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(13, 21, 30, 0.92));
+  border: 1px solid var(--edge);
+}
+
+.set-sec .t-label {
+  font: 400 15px var(--display);
+  letter-spacing: 1px;
+}
+
+.set-name {
+  gap: 1px 8px;
+}
+
+.set-hint {
+  font: 12px var(--body);
+  text-align: left;
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.meta-grid {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.meta-card .buy {
+  margin-top: auto;
+}
+
+.tr {
+  gap: 6px;
+}
+
+.tr-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.tr-ic {
+  flex: none;
+  width: 40px;
+  text-align: center;
+  font-size: 36px;
+  line-height: 1;
+}
+
+.tr-ic.none {
+  filter: grayscale(1);
+  opacity: 0.35;
+}
+
+.tr .name {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+.tr-top > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.tr-pips {
+  display: flex;
+  gap: 2px;
+  margin-top: 5px;
+}
+
+.tr-pips i {
+  flex: 1;
+  max-width: 18px;
+  height: 6px;
+  background: rgba(150, 200, 225, 0.16);
+}
+
+.tr-pips .on {
+  background: var(--accent);
+}
+
+.tr .sub {
+  line-height: 1.35;
+}
+
+.gear-acts {
+  grid-template-columns: 1fr 1.35fr;
+}
+
+.gear-acts .on {
+  grid-column: 1 / -1;
+}
+
+.gear-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gear-slot > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.gear-slot .tr-ic {
+  width: 50px;
+  font-size: 44px;
+}
+
+.missions + .tag,
+.gear-slots + .tag {
+  margin-top: 10px !important;
+}
+
+/* ---------------------------------------------------------------- skins: the soldier wearing it */
+
+.skin-pic {
+  position: relative;
+  height: 118px;
+  margin: -8px -10px 2px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 45% 60%, color-mix(in srgb, var(--trim) 45%, transparent), transparent 70%), #0b131b;
+  border-bottom: 1px solid var(--edge);
+}
+
+.skin-pic .portrait {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: auto;
+  height: 128px;
+  translate: -50% 0;
+}

@@ -128,7 +128,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       // Past the pop-in, when the text has its reading size.
       if (g.banner.t > 0) g.banner.t = 2;
       if (g.shout.t > 0) g.shout.t = 1.2;
-      for (const a of document.getAnimations()) a.finish?.();
+      for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
       // Watch what gets drawn.
       const ctx = g.ctx;
       const seen = [];
