@@ -61,7 +61,7 @@ export class World {
         this.tall = this.pieces.filter((q) => topOf(q) > TALL);
         this.low = [...d.loose, ...this.pieces.filter((q) => topOf(q) <= TALL)];
         const all = [...this.low, ...this.tall];
-        this.lit = all.filter(isLit);
+        this.lit = [...all, ...(d.glow ?? [])].filter(isLit);
         this.cars = all.filter(isCar);
         this.smoky = all.filter(isSmoky);
       }
