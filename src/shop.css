@@ -47,14 +47,72 @@
   border-left-color: var(--accent);
 }
 
+/* Too expensive for now: the picture and the price step back, the words stay readable. */
 .shop-item:disabled {
-  opacity: 0.55;
+  opacity: 1;
+  background: var(--panel-2);
+}
+
+.shop-item:disabled .label {
+  color: var(--muted);
+}
+
+.shop-item:disabled .gunpic,
+.shop-item:disabled .ico,
+.shop-item:disabled .wstats {
+  opacity: 0.45;
+}
+
+.shop-item .price {
+  flex: none;
+  padding: 2px 7px 1px;
+  background: var(--accent);
+  color: #14110a;
+  font: 800 15px/1.25 var(--mono);
+  text-align: center;
+}
+
+.shop-item:disabled .price {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
 }
 
 .shop-item .wstats {
   max-width: none;
   grid-template-columns: auto 1fr auto 1fr;
   margin: 5px 0 1px;
+}
+
+/* A gun lies in its case with the price tag on the rim, so the longest name still has a line to itself. */
+.shop-item.gun {
+  --pic: clamp(70px, 11.3vw, 88px);
+  display: grid;
+  grid-template-columns: var(--pic) minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  padding: 6px 8px 6px 6px;
+}
+
+.shop-item.gun .label {
+  font-size: 13px;
+  letter-spacing: 0.2px;
+}
+
+.shop-pic {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+}
+
+.shop-pic .gun-case {
+  flex: 1;
+  width: var(--pic);
+  min-height: 48px;
+}
+
+.shop-pic .gun-case .gunpic {
+  width: var(--pic);
+  height: auto;
 }
 
 .shop-more {
@@ -72,6 +130,7 @@
 }
 
 #modes #start,
+#coop #co-start,
 #shop #next-wave,
 #over #again {
   position: static;
@@ -88,7 +147,8 @@
   display: none;
 }
 
-#over #to-base {
+#over #to-base,
+#revive #rv-no {
   width: auto;
   height: 42px;
   min-height: 0;
@@ -110,46 +170,7 @@
   display: none;
 }
 
-/* What is almost yours, side by side under the headline. */
-.over-goals {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 6px;
-  margin: 0 0 8px;
-}
-
-.over-goals:empty {
-  display: none;
-}
-
-.over-goals .next-goal {
-  margin: 0;
-  padding: 4px 8px;
-  gap: 7px;
-  box-sizing: border-box;
-}
-
-.over-goals .ng-name {
-  font-size: 13px;
-  line-height: 1.15;
-}
-
-/* Let both halves shrink, or the share card pushes past the edge on small phones. */
-.over-cols {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-
-@media (max-width: 560px) {
-  .over-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* ---------------------------------------------------------------- mode picker */
-
-#modes #start {
-  min-width: 150px;
-}
 
 .danger-row {
   display: flex;
@@ -200,68 +221,6 @@
 
 .dg-text b {
   color: var(--accent);
-}
-
-/* ---------------------------------------------------------------- perk screen */
-
-.perk-build {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  margin: 2px 0 8px;
-  font: 11px var(--mono);
-  letter-spacing: 1px;
-}
-
-.perk-build span {
-  margin: 0 4px;
-}
-
-.perk-build i {
-  position: relative;
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border: 1px dashed var(--edge-hi);
-  font: normal 16px/1 var(--body);
-}
-
-.perk-build i.on {
-  border-style: solid;
-  background: var(--panel-3);
-}
-
-.perk-build i b {
-  position: absolute;
-  right: 1px;
-  bottom: 0;
-  font: 700 9px/1 var(--mono);
-  letter-spacing: 0;
-  color: var(--accent);
-  text-shadow: 0 0 3px #000, 0 0 3px #000;
-}
-
-.pk-pips {
-  display: flex;
-  justify-content: center;
-  gap: 3px;
-  margin-top: 5px;
-}
-
-.pk-pips i {
-  width: 14px;
-  height: 4px;
-  background: rgba(255, 255, 255, 0.16);
-}
-
-.pk-pips i.on {
-  background: var(--accent);
-}
-
-.pk-pips i.next {
-  background: #5dff7a;
 }
 
 .topbar-right .reroll-btn {

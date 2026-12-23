@@ -59,6 +59,7 @@ async function playRun(page) {
     setSetting('autoFire', false); // a still player that shoots by itself can hold wave 2 off for ages
   });
   await page.evaluate(() => document.getElementById('start').click());
+  await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
   return page.evaluate(() => {
     const g = window.game;
     g.drop.t = g.drop.dur;
@@ -130,7 +131,7 @@ async function playRun(page) {
     setSetting('analytics', false);
   });
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   await page.waitForTimeout(500);
   sent.length = 0; // whatever the page sent before the opt-out doesn't count
   await playRun(page);

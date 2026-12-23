@@ -8,9 +8,11 @@ import bpy, bmesh, math, sys, os
 from mathutils import Vector, Matrix, Euler
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
-MODE, OUT = argv[0], argv[1]
-EXTRA = argv[2:] if len(argv) > 2 else []
-os.makedirs(OUT, exist_ok=True)
+# art/keyart imports this file for its parts and materials: then nothing is rendered here.
+MODE, OUT = argv[:2] if __name__ == '__main__' else ('showcase', '')
+EXTRA = argv[2:] if __name__ == '__main__' else []
+if OUT:
+    os.makedirs(OUT, exist_ok=True)
 
 U = 0.015  # metres per game unit
 HZ = 1.60  # head centre height
@@ -580,12 +582,9 @@ def build_rig(sz):
         out.append(row)
     for j, yy in enumerate((-0.075, 0.0, 0.075)):
         xb = 0.181 - 1.6 * yy * yy
-        pch = prim_box(f'magp{j}', (xb + 0.016, yy, sz - 0.03), (0.034, 0.064, 0.115), MATS['pouch'], bevel=0.014, sub=2)
-        pch.rotation_euler = (0, 0, -3.2 * yy)
-        flap = prim_box(f'magflap{j}', (xb + 0.02, yy, sz + 0.03), (0.04, 0.068, 0.03), MATS['pouch'], bevel=0.01, sub=2)
-        flap.rotation_euler = (0, 0.25, -3.2 * yy)
-        bung = prim_box(f'bungee{j}', (xb + 0.034, yy, sz - 0.005), (0.004, 0.066, 0.008), MATS['elastic'], bevel=0.002, sub=0)
-        bung.rotation_euler = (0, 0, -3.2 * yy)
+        pch = prim_box(f'magp{j}', (xb + 0.016, yy, sz - 0.03), (0.034, 0.064, 0.115), MATS['pouch'], rot=(0, 0, -3.2 * yy), bevel=0.014, sub=2)
+        flap = prim_box(f'magflap{j}', (xb + 0.02, yy, sz + 0.03), (0.04, 0.068, 0.03), MATS['pouch'], rot=(0, 0.25, -3.2 * yy), bevel=0.01, sub=2)
+        bung = prim_box(f'bungee{j}', (xb + 0.034, yy, sz - 0.005), (0.004, 0.066, 0.008), MATS['elastic'], rot=(0, 0, -3.2 * yy), bevel=0.002, sub=0)
         tab = prim_box(f'pulltab{j}', (xb + 0.042, yy, sz + 0.035), (0.006, 0.018, 0.028), MATS['rubber'], bevel=0.003, sub=0)
         out += [pch, flap, bung, tab]
     # Admin flap above the mags with a velcro field and orange unit patch.
@@ -839,7 +838,7 @@ def showcase():
     sc.render.filepath = os.path.join(OUT, f'showcase_{int(angle)}{os.environ.get("TAG", "")}.png')
     bpy.ops.render.render(write_still=True)
 
-def sprite_scene(ortho_units=72, res=192, samples=48):
+def sprite_scene(ortho_units=72, res=256, samples=48):
     setup_cycles(res, res, samples=samples)
     world((0.5, 0.52, 0.55), 0.35)
     # Light from above, slightly ahead and to the left, like a helmet lamp + moonlight.
@@ -926,4 +925,5 @@ def gun_sprite():
     sprite_scene()
     render_to(os.path.join(OUT, 'rifle.png'))
 
-{'showcase': showcase, 'sprites': sprites, 'down': down, 'gun': gun_sprite}[MODE]()
+if __name__ == '__main__':
+    {'showcase': showcase, 'sprites': sprites, 'down': down, 'gun': gun_sprite}[MODE]()

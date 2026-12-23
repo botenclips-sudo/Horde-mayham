@@ -75,6 +75,7 @@ interface Spark {
 
 const breathe = (t: number, k: number) => 0.8 + 0.2 * Math.sin(t * 1.6 + k);
 const flame = (t: number, k: number) => 0.74 + 0.16 * Math.sin(t * 9 + k) + 0.1 * Math.sin(t * 15.7 + k * 2);
+const fizz = (t: number, k: number) => 0.78 + 0.13 * Math.sin(t * 23 + k) + 0.09 * Math.sin(t * 37.1 + k * 3);
 const alarm = (t: number, k: number) => ((t * 0.9 + k) % 1 < 0.5 ? 1 : 0.12);
 const failing = (t: number, k: number) => (Math.sin(t * 7 + k) + Math.sin(t * 17.3 + k * 3) > -0.9 ? 1 : 0.25);
 
@@ -100,6 +101,11 @@ const SPARKS: Record<string, Spark[]> = {
   ],
   crypt: [{ x: 58, y: -28, h: 60, r: 30, a: 0.3, rgb: '120,230,190', f: breathe }],
   crypt_b: [{ x: 58, y: -28, h: 60, r: 30, a: 0.3, rgb: '120,230,190', f: breathe }],
+  flare: [
+    { x: 0, y: 0, h: 4, r: 21, a: 0.62, rgb: '255,84,60', f: fizz, pool: 84, pa: 0.2 },
+    { x: 0, y: 0, h: 5, r: 6, a: 0.95, rgb: '255,222,206', f: fizz },
+  ],
+  beacon: [{ x: 0, y: 0, h: 20, r: 17, a: 0.85, rgb: '255,150,40', f: alarm, pool: 70, pa: 0.16 }],
   candles: [{ x: 0, y: -1, h: 8, r: 22, a: 0.6, rgb: '255,176,80', f: flame, pool: 96, pa: 0.22 }],
 };
 
@@ -206,40 +212,6 @@ export function drawSteam(c: CanvasRenderingContext2D, v: View, q: Vent, t: numb
     c.drawImage(img, -R, -R, R * 2, R * 2);
     c.restore();
   }
-  c.globalAlpha = 1;
-}
-
-/** Falling snow over the whole screen: soft flakes at three depths, or long streaks in a blizzard. */
-export function drawSnowfall(c: CanvasRenderingContext2D, w: number, h: number, t: number, wx: number, wy: number, n: number, blow: boolean) {
-  const W = w + 60;
-  const H = h + 60;
-  const flake = colorBlob('255,255,255');
-  c.lineCap = 'round';
-  for (let layer = 0; layer < 3; layer++) {
-    const z = 0.55 + layer * 0.42;
-    if (blow) c.beginPath();
-    for (let i = layer; i < n; i += 3) {
-      const d = z * (0.88 + ((i * 37) % 10) / 40);
-      const sway = blow ? 0 : Math.sin(t * (0.7 + ((i * 13) % 7) / 9) + i) * 16 * z;
-      const x = ((((i * 211.7 + t * wx * d) % W) + W) % W) - 30 + sway;
-      const y = ((((i * 97.3 + t * wy * d) % H) + H) % H) - 30;
-      if (blow) {
-        c.moveTo(x, y);
-        c.lineTo(x - wx * 0.032 * d, y - wy * 0.032 * d);
-      } else {
-        const R = 1.7 + 1.9 * layer * (0.7 + ((i * 29) % 10) / 16);
-        c.globalAlpha = layer === 2 ? 0.5 : 0.85;
-        c.drawImage(flake, x - R, y - R, R * 2, R * 2);
-      }
-    }
-    if (blow) {
-      c.globalAlpha = 0.26 + 0.14 * layer;
-      c.strokeStyle = '#ffffff';
-      c.lineWidth = 0.8 + layer * 0.75;
-      c.stroke();
-    }
-  }
-  c.lineCap = 'butt';
   c.globalAlpha = 1;
 }
 

@@ -15,6 +15,7 @@ const FORCE_RELAY = params.has('relay');
 
 const ICE: RTCIceServer[] = LOCAL ? [] : [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
 const MAX_GUESTS = 3;
+export const MAX_SQUAD = MAX_GUESTS + 1;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 interface Signal {

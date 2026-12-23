@@ -61,7 +61,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'vent', icon: '♨️', name: 'Steam Cleaned', desc: 'Let steam vents kill 15 zombies in one run', reward: 40, ...count(15, (c) => c.r.ventKills ?? 0) },
   { id: 'hard15', icon: '🦾', name: 'Iron Stomach', desc: 'Reach wave 15 in Hardcore', reward: 100, check: (c) => c.mode === 'hardcore' && c.r.wave >= 15 },
   { id: 'rush5', icon: '🚨', name: 'Boss Rush Hour', desc: 'Kill 5 bosses in one Boss Rush', reward: 80, check: (c) => c.mode === 'bossrush' && c.r.bosses >= 5 },
-  { id: 'daily', icon: '📅', name: 'Daily Grind', desc: 'Play a Daily Challenge', reward: 15, check: (c) => c.mode === 'daily' && c.r.wave >= 1 },
+  { id: 'daily', icon: '📅', name: 'Daily Grind', desc: 'Play a Daily Run', reward: 15, check: (c) => c.mode === 'daily' && c.r.wave >= 1 },
   { id: 'challenge', icon: '⚔️', name: 'Called Out', desc: "Beat a friend's challenge", reward: 50, check: (c) => c.challengeBeaten },
   { id: 'squad', icon: '👥', name: 'Squad Goals', desc: 'Reach wave 10 in online co-op', reward: 40, check: (c) => c.r.coop && c.r.wave >= 10 },
   { id: 'revive3', icon: '🚑', name: 'No Zombie Left Behind', desc: 'Revive 3 teammates in one co-op run', reward: 40, ...count(3, (c) => c.r.teamRevives) },

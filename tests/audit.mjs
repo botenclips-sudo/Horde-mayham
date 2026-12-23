@@ -22,7 +22,7 @@ await page.addInitScript(({ look, quality }) => {
   if (quality) localStorage.setItem('horde-settings', JSON.stringify({ quality }));
 }, { look: process.env.LOOK, quality: process.env.QUALITY });
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
   meta.data.totals.runs = 5;

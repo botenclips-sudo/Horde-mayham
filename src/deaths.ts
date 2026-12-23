@@ -50,7 +50,31 @@ export function deathCause(id: string): { by: string; tip: string } | null {
   const mini = id.endsWith(' mini');
   const kind = mini ? id.slice(0, -5) : id;
   const d = DEATHS[kind];
-  if (d) return { by: mini ? `a small ${d[0].replace(/^(The|the|a) /, '')}` : d[0], tip: d[1] };
+  if (d) return { by: mini ? `a small ${d[0].replace(/^(The|the|an?) /, '')}` : d[0], tip: d[1] };
   // Newer zombies without a line of their own still get a name.
   return kind && kind !== 'hazard' ? { by: `a ${kind[0].toUpperCase()}${kind.slice(1)}`, tip: 'Your dash makes you untouchable for a moment. Use it to get out.' } : null;
+}
+
+/** Lines of DEATHS that also make sense before a run: what one map throws at you, and what waits on all of them. */
+const MAP_TIPS: Record<string, string[]> = {
+  gas: ['blast'],
+  subway: ['train'],
+  graveyard: ['wraith'],
+  refinery: ['steam'],
+  outpost: ['icer', 'roller', 'mimic'],
+  lab: ['laser', 'parasite', 'psyker'],
+};
+const TIPS = ['walker', 'runner', 'bloater', 'leaper', 'shield', 'dog', 'pool', 'nade'].map((k) => DEATHS[k][1]);
+TIPS.push(
+  'Your dash makes you untouchable for a moment. Use it to get out.',
+  'Take the chopper out to keep every brain you found.',
+  'Some perks evolve once they are maxed and you own their partner.',
+  'Fast kills in a row pay extra cash. Keep the chain going.',
+);
+
+/** A tip for the loading card. On a map with dangers of its own, mostly about those. */
+export function loadingTip(map: string): string {
+  const own = (MAP_TIPS[map] ?? []).map((k) => DEATHS[k][1]);
+  const from = own.length && Math.random() < 0.6 ? own : TIPS;
+  return from[Math.floor(Math.random() * from.length)];
 }

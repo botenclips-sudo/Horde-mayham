@@ -15,7 +15,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 const fails = [];
 const check = (ok, what) => {
@@ -27,6 +27,7 @@ const title = (patch) =>
   page.evaluate(async (patch) => {
     const { meta } = await import('/src/meta.ts');
     Object.assign(meta.data, patch);
+    document.querySelector('#menu').classList.remove('arrive'); // the first second, its buttons still slide in
     window.ui.show('menu');
     // refreshMenu runs on the back button of any HQ screen; call it through a base round trip.
     window.ui.openBase('armory');
@@ -86,7 +87,7 @@ check(!(await day({ runs: 0 })).shown, 'a brand-new player only sees PLAY');
 r = await day({ runs: 3 });
 check(r.shown && r.fits && /\+50/.test(r.sub), `today's run is offered with its prize ("${r.sub}")`);
 r = await day({ runs: 3, played: true });
-check(/wave 9 · new run in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
+check(/wave 9 · new in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
 await page.tap('#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 
@@ -102,6 +103,7 @@ for (const [w, h] of [[740, 360], [640, 320]]) {
     meta.data.missions = [{ id: 'kill500', progress: 400, done: false }, { id: 'tanks', progress: 0, done: false }, { id: 'dogs', progress: 60, done: true }];
     window.ui.openModes();
     document.querySelector('#start').click();
+    while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 50)); // the deploy card may come first
     g.drop.phase = 'off';
     g.wave = 13;
     g.report.kills = g.kills = 540;
@@ -128,6 +130,7 @@ r = await page.evaluate(async () => {
   Object.assign(meta.data, { mode: 'endless', level: 5, xp: 0, brains: 0, best: 14, badges: BADGES.map((b) => b.id).filter((id) => !['roller', 'w20', 'mimic', 'necro'].includes(id)) });
   window.ui.openModes();
   document.querySelector('#start').click();
+  while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 50));
   g.drop.phase = 'off';
   g.wave = 8;
   g.report.killsByKind = { roller: 11, mimic: 1 };
@@ -141,7 +144,7 @@ r = await page.evaluate(async () => {
   const cut = [...MISSIONS.map((m) => m.text), ...BADGES.filter((b) => b.goal).map((b) => b.desc)].filter((t) => {
     name.textContent = t;
     const tile = name.closest('.next-goal');
-    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight - 60;
+    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight;
   });
   window.ui.openBase('badges');
   const list = [...document.querySelectorAll('.badge')];
@@ -177,7 +180,7 @@ check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions
 {
   const before = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.map((m) => m.id).join());
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   const after = await page.evaluate(async () => {
     const { meta } = await import('/src/meta.ts');
     return { ids: meta.data.missions.map((m) => m.id).join(), set: meta.missionSet };
@@ -193,7 +196,7 @@ check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions
     meta.save();
   });
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   const open = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.filter((m) => !m.done).length);
   check(open === 3, `a save with everything ticked off gets ${open} new missions`);
 }

@@ -36,7 +36,8 @@ async function career(seed) {
   page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
   await page.addInitScript(botScript, { seed, skill: SKILL });
   await page.goto(url);
-  await page.waitForFunction(() => window.game && window.ui);
+  // On a timer: the bot has stopped the frame clock that Playwright would check on.
+  await page.waitForFunction(() => window.ui, null, { polling: 50 });
   await page.evaluate(async () => {
     window.metaMod = (await import('/src/meta.ts')).meta;
     window.weaponsMod = (await import('/src/data.ts')).WEAPONS;
@@ -110,7 +111,7 @@ function botScript({ seed, skill }) {
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
   const DT = 1 / 60;
   const B = (window.bot = {
-    begin({ mode, map }) {
+    async begin({ mode, map }) {
       const g = window.game;
       // Sounds draw random numbers on a real-time throttle, which would break the seed.
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
@@ -123,6 +124,7 @@ function botScript({ seed, skill }) {
         $('play').click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
       }
+      while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 20)); // the deploy card may come first
       B.t = 0;
       B.dir = { x: 0, y: 0 };
       B.think = 0;
@@ -392,11 +394,11 @@ function botScript({ seed, skill }) {
         if (g.p.hp < g.stats.maxHp * 0.55) pick(/Medkit/)?.click();
         for (let k = 0; k < 6; k++) {
           // The dearest gun they can afford, then upgrades for the gun in hand, then armor.
-          const guns = [...document.querySelectorAll('#shop-items .shop-item:not([disabled])')].filter((b) => /🔫/.test(b.textContent)).sort((a, b) => price(b) - price(a));
+          const guns = [...document.querySelectorAll('#shop-items .shop-item[data-id^="buy:"]:not([disabled])')].sort((a, b) => price(b) - price(a));
           const gunVal = window.weaponsMod.find((w) => w.id === g.weapons[g.wi].def.id)?.price ?? 0;
           if (guns.length && price(guns[0]) > gunVal * 1.3 && g.weapons.length < 4) guns[0].click();
           else {
-            const up = pick(new RegExp(`⬆️ ${g.weapons[g.wi].def.name.replace(/[^\w ]/g, '.')} `)) ?? pick(/Armor|turret/i);
+            const up = document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
             if (!up) break;
             up.click();
           }

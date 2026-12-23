@@ -22,7 +22,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 let failed = false;
 for (const map of MAPS) {

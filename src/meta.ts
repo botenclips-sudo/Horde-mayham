@@ -88,7 +88,7 @@ export const TRAINING: TrainingDef[] = [
   { id: 'cash', name: 'Savings', icon: '💵', desc: (l) => `Start runs with $${l * 75}`, max: 5, base: 30 },
   { id: 'armor', name: 'Kevlar', icon: '🛡️', desc: (l) => `Take ${l * 3}% less damage`, max: 5, base: 50 },
   { id: 'nades', name: 'Demolitions', icon: '💣', desc: (l) => `+${l} grenade${l === 1 ? '' : 's'} per wave`, max: 3, base: 60 },
-  { id: 'revive', name: 'Second Wind', icon: '✚', desc: (l) => (l ? 'Once per run, get back up when you die' : 'Get back up once per run when you die'), max: 1, base: 400 },
+  { id: 'revive', name: 'Second Wind', icon: '👼', desc: (l) => (l ? 'Once per run, get back up when you die' : 'Get back up once per run when you die'), max: 1, base: 400 },
 ];
 
 export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * Math.pow(1.5, lv));
@@ -96,6 +96,9 @@ export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * 
 /** The title screen's "next goal" (see Meta.nextGoal). */
 export interface NextGoal {
   icon: string;
+  /** Gun or perk to show instead of the icon. */
+  gun?: string;
+  perk?: string;
   text: string;
   sub: string;
   /** HQ tab that gets you there, when there is one. */
@@ -128,7 +131,7 @@ export interface ModeDef {
 export const MODES: ModeDef[] = [
   { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
   { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
-  { id: 'daily', name: 'Daily Challenge', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
+  { id: 'daily', name: 'Daily Run', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
   { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Every wave is a boss. Brains x1.5.', unlock: 3, brains: 1.5 },
   { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },
@@ -935,11 +938,6 @@ class Meta {
     return res;
   }
 
-  /** Story mode: an op is open once the one before it is cleared. */
-  /**
-   * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
-   * otherwise the next level that unlocks something, otherwise a new best wave.
-   */
   /**
    * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
    * `wave` is how far that run got, in `mode`.
@@ -953,10 +951,11 @@ class Meta {
       const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
       out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
     }
-    const next = LEVEL_REWARDS.find((r) => r.level === d.level + 1)?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
-    out.push({ icon: '⭐', text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
+    const reward = LEVEL_REWARDS.find((r) => r.level === d.level + 1);
+    const next = reward?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
+    out.push({ icon: '⭐', perk: reward?.perk, text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
     const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
-    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
+    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
     const best = d.bests[mode] ?? 0;
     if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
@@ -969,11 +968,15 @@ class Meta {
     return (now.frac >= 1 ? [now, ...out] : out).slice(0, n);
   }
 
+  /**
+   * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
+   * otherwise the next level that unlocks something, otherwise a new best wave.
+   */
   nextGoal(): NextGoal {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);
     const gun = lockedGuns[0];
-    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
+    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
     const train = TRAINING.filter((t) => this.train(t.id) < t.max).sort((a, b) => trainingCost(a, this.train(a.id)) - trainingCost(b, this.train(b.id)))[0];
     if (train && d.brains >= trainingCost(train, this.train(train.id))) return { icon: train.icon, text: `Train ${train.name}`, sub: `You have 🧠 ${d.brains} · next level costs ${trainingCost(train, this.train(train.id))}`, tab: 'training', frac: 1 };
     // Next level that unlocks something: a perk, a loadout slot or a map.
@@ -988,12 +991,13 @@ class Meta {
       for (let l = d.level; l < next.level; l++) total += xpToNext(l);
       const left = total - d.xp;
       const what = unlocks.filter((u) => u.level === next.level).map((u) => u.what.replace(' unlocked', '')).join(' + ');
-      return { icon: '⭐', text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
+      return { icon: '⭐', perk: LEVEL_REWARDS.find((r) => r.level === next.level)?.perk, text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
     }
-    if (gun) return { icon: '🔫', text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
+    if (gun) return { icon: '🔫', gun: gun.id, text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
     return { icon: '🏆', text: `Beat wave ${d.best + 1}`, sub: `Your best is wave ${d.best}`, frac: 0 };
   }
 
+  /** Story mode: an op is open once the one before it is cleared. */
   opUnlocked(i: number) {
     return i === 0 || (this.data.campaign[OPS[i - 1]?.id] ?? 0) > 0;
   }

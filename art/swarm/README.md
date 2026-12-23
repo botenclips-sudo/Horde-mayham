@@ -46,3 +46,14 @@ puts the parts back together: legs use 2-bone IK onto feet planted on the floor,
 sits on springs (idle sway, windup, strike, overshoot), and a shot flashes and kicks the part it
 hit while the game sprays sparks (hard parts) or goo (soft parts). `build_swarm.py` still lists
 the bosses in `KINDS` for the HD showcase renders, but their sprite strips are no longer shipped.
+
+## Portraits (results and revive screens)
+
+`portraits.py` poses every enemy as a villain: angry eyes, lit from both sides, from its own camera
+(`OWN` in the script for the ones that need it). `src/foes.ts` decides whose picture a death gets.
+
+```bash
+SMP=64 SIZE=512 python portraits.py out/foes                     # all 33, about 10 minutes; or name some
+cd ../results && SMP=80 SIZE=512 python hazards.py out/foes      # the subway train, a barrel, a grenade
+python art/swarm/pack_portraits.py out/foes .                    # from the repo root -> src/assets/foes/*.webp
+```

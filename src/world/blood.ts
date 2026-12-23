@@ -2,6 +2,7 @@
  * Blood on the floor: splats baked pale in art/world/decals.py and tinted here, so one set of
  * shapes serves every enemy. Fresh blood is glossy; the game fades the decal layer over time.
  */
+import { bake, type Recipe } from '../bakery';
 import { canvas, entry, need, sheet } from './assets';
 
 export type Splat = 'drop' | 'spray' | 'guts';
@@ -39,6 +40,15 @@ function dyed(name: string, color: string): HTMLCanvasElement {
   draw();
   cache.set(key, c);
   return c;
+}
+
+function* everySplat(color: string): Recipe {
+  for (const name of Object.values(SHAPES).flat()) yield dyed(name, color);
+}
+
+/** Something that bleeds this color is on its way: dyes the splats in quiet moments, not on its first death. */
+export function wantBlood(color: string) {
+  if (need(['blood'], () => wantBlood(color))) bake(`blood ${color}`, () => everySplat(color));
 }
 
 /**

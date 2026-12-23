@@ -11,6 +11,8 @@
  *
  * Only the right-hand copy of a mirrored limb is rendered; the left one is drawn flipped.
  */
+import { bake, type Recipe, unbake } from './bakery';
+import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
 import { rimmed, woundCanvas } from './swarmArt';
@@ -59,24 +61,46 @@ export function hasRig(kind: string) {
   return !!RIG_META[kind] && !!urls[`./assets/rig/${kind}.webp`];
 }
 
-function loadRig(kind: string): Atlas | null {
-  let a = atlases.get(kind);
-  if (a) return a;
-  if (typeof Image === 'undefined' || !hasRig(kind)) return null;
-  const img = new Image();
-  a = { img, ready: false, glowReady: false, cache: new Map() };
-  const at = a;
-  img.onload = () => (at.ready = true);
-  img.src = urls[`./assets/rig/${kind}.webp`];
-  const gu = urls[`./assets/rig/${kind}_glow.webp`];
-  if (gu && RIG_META[kind].glow) {
-    const gi = new Image();
-    gi.onload = () => (at.glowReady = true);
-    gi.src = gu;
-    a.glow = gi;
-  }
+export function loadRig(kind: string, stage: Stage = RUN): Atlas | null {
+  const known = atlases.get(kind);
+  if (known) return known;
+  if (!hasRig(kind)) return null;
+  const a: Atlas = {
+    ready: false,
+    glowReady: false,
+    cache: new Map(),
+    img: picture(urls[`./assets/rig/${kind}.webp`], stage, () => {
+      a.ready = true;
+      if (wanted.has(kind)) wantRig(kind);
+    }),
+  };
+  const glow = RIG_META[kind].glow && urls[`./assets/rig/${kind}_glow.webp`];
+  if (glow) a.glow = picture(glow, stage, () => (a.glowReady = true));
   atlases.set(kind, a);
   return a;
+}
+
+const wanted = new Set<string>();
+
+/** This boss comes next: gets its parts ready in quiet moments, and forgets the parts of every boss not in `keep`. */
+export function wantRig(kind: string, keep: string[] = [kind]) {
+  for (const [k, a] of atlases) {
+    if (k === kind || keep.includes(k) || !a.cache.size) continue;
+    a.cache.clear();
+    unbake(`rig ${k}`);
+  }
+  const a = loadRig(kind);
+  if (!a) return;
+  if (!a.ready) return void wanted.add(kind);
+  wanted.delete(kind);
+  bake(`rig ${kind}`, () => everyPart(kind, a));
+}
+
+function* everyPart(kind: string, a: Atlas): Recipe {
+  const parts = Object.entries(RIG_META[kind].parts);
+  for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.None, 0);
+  for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.Hit, 0);
+  for (const hurt of [1, 2]) for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.None, hurt);
 }
 
 /** True once the boss's parts are loaded (until then the game draws the fallback art). */
@@ -106,7 +130,16 @@ function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint
     out = canvas(base.width, base.height);
     const g = out.getContext('2d')!;
     g.drawImage(base, 0, 0);
-    if (tint !== Tint.None) {
+    if (tint === Tint.Hit) {
+      // Flares up but keeps its shape: on something this big a plain white tint is one blank blob.
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = 0.6;
+      g.drawImage(base, 0, 0);
+      g.globalCompositeOperation = 'source-atop';
+      g.globalAlpha = 0.14;
+      g.fillStyle = '#fff1d8';
+      g.fillRect(0, 0, out.width, out.height);
+    } else if (tint !== Tint.None) {
       const [color, alpha] = TINTS[tint];
       g.globalCompositeOperation = 'source-atop';
       g.globalAlpha = alpha;

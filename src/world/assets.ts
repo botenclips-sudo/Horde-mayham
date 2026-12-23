@@ -5,6 +5,7 @@
  * Everything loads lazily, one atlas per map. Until a map's art is in, the game keeps drawing
  * the old painted map, so a slow connection never blocks a run.
  */
+import { picture, RUN } from '../load';
 import { ATLAS } from './atlas';
 
 const urls = import.meta.glob('../assets/world/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -41,19 +42,19 @@ function load(name: string) {
   let s = sheets.get(name);
   if (s) return s;
   const url = urls[`../assets/world/${name}.webp`];
-  const img = new Image();
-  s = { img, ready: false };
+  s = { img: new Image(), ready: false };
   sheets.set(name, s);
   if (!url) return s;
-  img.onload = async () => {
-    // Decoding here keeps the first draw from hitching the frame.
-    await img.decode?.().catch(() => {});
-    s!.ready = true;
+  s.img = picture(url, RUN);
+  picture(url, RUN, () => {
+    s.ready = true;
     for (const w of waiting.splice(0)) if (w.names.every(ready)) w.go(); else waiting.push(w);
-  };
-  img.src = url;
+  });
   return s;
 }
+
+/** The addresses of these pictures, for the loading screen. */
+export const pictures = (names: string[]) => names.map((n) => urls[`../assets/world/${n}.webp`]).filter(Boolean);
 
 const ready = (name: string) => !!sheets.get(name)?.ready;
 

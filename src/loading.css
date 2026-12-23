@@ -1,0 +1,94 @@
+/* The card between START and the first shot: the map's picture, its name, one tip and how far it is. */
+#deploy {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  background: #070d15;
+  transition: opacity 0.4s;
+  animation: dp-in 0.2s;
+}
+
+#deploy.done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes dp-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.dp-pic {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+  animation: dp-drift 14s ease-out both;
+}
+
+@keyframes dp-drift {
+  from {
+    transform: scale(1.12);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* Dark at the bottom and the sides, so the words stay readable over any map. */
+.dp-pic::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, rgba(5, 9, 14, 0.96) 4%, rgba(5, 9, 14, 0.72) 30%, transparent 66%),
+    radial-gradient(ellipse at 50% 40%, transparent 45%, rgba(5, 9, 14, 0.7));
+}
+
+.dp-name {
+  position: absolute;
+  left: max(calc(30 * var(--u)), env(safe-area-inset-left));
+  bottom: calc(66 * var(--u));
+  display: grid;
+  gap: calc(4 * var(--u));
+}
+
+.dp-name span {
+  font: 700 calc(14 * var(--u)) / 1 var(--body);
+  color: var(--accent);
+}
+
+.dp-name b {
+  font: 400 calc(44 * var(--u)) / 1 var(--display);
+  color: #fff;
+  text-shadow: 0 calc(3 * var(--u)) calc(18 * var(--u)) rgba(0, 0, 0, 0.8);
+}
+
+.dp-tip {
+  position: absolute;
+  left: max(calc(30 * var(--u)), env(safe-area-inset-left));
+  right: calc(30 * var(--u));
+  bottom: calc(32 * var(--u));
+  margin: 0;
+  font: 600 calc(15 * var(--u)) / 1.25 var(--body);
+  color: #c9d6de;
+}
+
+.dp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(5 * var(--u));
+  background: rgba(27, 41, 54, 0.9);
+}
+
+.dp-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.3s;
+}

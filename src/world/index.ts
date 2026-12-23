@@ -4,7 +4,7 @@
  * its old painted map instead.
  */
 import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
-import { canvas, colorBlob, entry, need, sheet, tinted } from './assets';
+import { canvas, colorBlob, entry, need, sheet } from './assets';
 import type { Dress } from './dress';
 import { carLights, carPools, chimney, drawMist, drawSteam, isCar, isLit, isSmoky, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
 import { bakeGround, Painter } from './ground';
@@ -34,6 +34,11 @@ export class World {
   private floorCv: HTMLCanvasElement | null = null;
   private floorOf = '';
 
+  /** How much of a bright light this ground takes: 1, less where it is pale. */
+  get takes() {
+    return 1 - ((this.hd && this.dress?.pale) || 0);
+  }
+
   private look(l: Lamp) {
     const k = this.dress!.lamp ?? STREET_LAMP;
     return typeof k === 'function' ? k(l) : k;
@@ -61,7 +66,7 @@ export class World {
         this.tall = this.pieces.filter((q) => topOf(q) > TALL);
         this.low = [...d.loose, ...this.pieces.filter((q) => topOf(q) <= TALL)];
         const all = [...this.low, ...this.tall];
-        this.lit = all.filter(isLit);
+        this.lit = [...all, ...(d.glow ?? [])].filter(isLit);
         this.cars = all.filter(isCar);
         this.smoky = all.filter(isSmoky);
       }
@@ -285,37 +290,10 @@ export class World {
 
   /** A drum that can blow up. `hot` = flashing just before it does. */
   drawBarrel(c: CanvasRenderingContext2D, v: View, x: number, y: number, hot: boolean, big: boolean) {
+    if (Math.abs(x - v.x) > v.hw + 70 || Math.abs(y - v.y) > v.hh + 70) return;
     const q: Piece = big ? { name: this.dress!.drum ?? 'barrel', x, y } : { name: 'barrel', x, y, s: 0.92 };
     drawShadow(c, q);
     drawPiece(c, v, q, hot);
-  }
-
-  /**
-   * Fills burning pools with churning acid. The texture is pinned to the world and drifts, so
-   * pools that touch flow into one. Returns false while it is loading.
-   */
-  drawAcid(c: CanvasRenderingContext2D, pools: { x: number; y: number; r: number; a: number }[], t: number, tint?: string): boolean {
-    if (!pools.length || !need(['mat-acid'])) return false;
-    const m = new DOMMatrix();
-    for (const [k, vx, vy, a] of [
-      [0.62, 7, 4, 1],
-      [0.41, -9, 6, 0.5],
-    ]) {
-      const p = c.createPattern(tint ? tinted('mat-acid', [0, 0, 256, 256, 0, 0, 256, 256], tint, 0.62) : sheet('mat-acid'), 'repeat')!;
-      m.a = m.d = k;
-      m.e = (t * vx) % (256 * k);
-      m.f = (t * vy) % (256 * k);
-      p.setTransform(m);
-      c.fillStyle = p;
-      for (const q of pools) {
-        c.globalAlpha = q.a * a;
-        c.beginPath();
-        c.arc(q.x, q.y, q.r, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-    c.globalAlpha = 1;
-    return true;
   }
 
   /** A patch of ice left on the floor. */

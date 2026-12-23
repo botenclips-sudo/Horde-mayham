@@ -25,7 +25,7 @@ export interface TrackDef {
 export const TRACKS: TrackDef[] = [
   { id: 'dmg', name: 'Damage', icon: '💥', desc: (l) => `+${l * 6}% damage` },
   { id: 'rate', name: 'Fire rate', icon: '⚡', desc: (l) => `+${l * 4}% fire rate` },
-  { id: 'mag', name: 'Magazine', icon: '📦', desc: (l) => `+${l * 10}% magazine` },
+  { id: 'mag', name: 'Magazine', icon: '🗃', desc: (l) => `+${l * 10}% magazine` },
   { id: 'reload', name: 'Reload', icon: '🔄', desc: (l) => `-${l * 6}% reload time` },
 ];
 

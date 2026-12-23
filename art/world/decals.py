@@ -1,4 +1,4 @@
-"""Flat things on the floor, with alpha: cracks, tar patches, puddles, oil, skid marks, leaves, glass, weeds, blood.
+"""Flat things on the floor, with alpha: cracks, puddles, oil, skid marks, leaves, glass, weeds, blood.
 
 Baked with numpy at 1.5 px per unit, lit from the upper left like everything else.
 Blood is baked pale (grey shading plus alpha) so the game can tint it per enemy.
@@ -91,21 +91,6 @@ def crack(name, seed, w=300, h=220, arms=3, width=1.5):
     a = np.maximum(dark * 0.92, np.clip(np.abs(s - 1) * 0.75, 0, 0.55) * smooth(crumb, 0, 0.3))
     a = np.maximum(a, crumb * 0.22)
     save(name, np.where((dark > 0.3)[..., None], hexc('#060709'), col), a)
-
-
-def patch(name, seed, w=230, h=170):
-    """A square of newer tarmac with a tar-sealed edge."""
-    X, Y = grid(w, h)
-    n = noise((h, w), seed, 6, 60, 1.2)
-    d = rbox(X, Y, 0, 0, w / 2 - 12, h / 2 - 12, 5) + n * 1.1
-    inside = smooth(-d, -0.6, 0.6)
-    grit = noise((h, w), seed + 1, 0.5, 2.4, 0.2)
-    s = lit(grit * 0.4 + smooth(-d, 0, 4) * 1.6, 0.6)
-    seal = np.clip(1 - np.abs(d) / (2.6 + n * 0.8), 0, 1)
-    rgb = hexc('#1c1f24') * s[..., None] * (1 + 0.1 * grit)[..., None]
-    gl = spec(noise((h, w), seed + 3, 2, 14, 1) * 0.5, 1, 30) * seal
-    rgb = rgb * (1 - seal[..., None] * 0.7) + gl[..., None] * hexc('#6f7c90') * 0.6
-    save(name, rgb, np.maximum(inside * 0.62, seal * 0.9))
 
 
 def puddle(name, seed, w=240, h=170):
@@ -427,13 +412,214 @@ def biohazard(name, seed, n=330):
     save(name, hexc('#c79a2c') * (1 + 0.05 * noise((n, n), seed + 2, 1, 6, 0.6))[..., None], m * keep * 0.9)
 
 
+# ------------------------------------------------------------------ the evacuation
+def scorch(name, seed, w=420, h=340):
+    """Where something burnt out: soot thrown outwards in streaks, tarmac blistered in the middle, pale ash on top."""
+    X, Y = grid(w, h)
+    a = np.arctan2(Y / h, X / w)
+    q = np.hypot(X / (w * 0.5), Y / (h * 0.5))
+    # Streaks run along the radius: noise read in polar space.
+    U = np.stack([np.cos(a), np.sin(a)], -1)
+    rng = np.random.default_rng(seed)
+    ray = np.zeros_like(X)
+    for k in range(26):
+        t = rng.uniform(0, 2 * math.pi)
+        ray += rng.uniform(-1, 1) * np.exp(-((1 - (U[..., 0] * math.cos(t) + U[..., 1] * math.sin(t))) * rng.uniform(30, 260)))
+    f = noise((h, w), seed, 20, 150, 1.6)
+    ff = noise((h, w), seed + 1, 0.8, 10, 0.8)
+    lvl = 0.78 - q + 0.075 * f + 0.17 * np.clip(ray, -1.4, 1.6) * smooth(q, 0.1, 0.5) + 0.03 * ff
+    soot = smooth(lvl, -0.10, 0.52) * (1 - smooth(q, 0.86, 0.99))
+    blister = noise((h, w), seed + 2, 1.4, 7, 0.7) * smooth(lvl, 0.25, 0.6)
+    s = lit(blister * 1.1, 1.0)
+    ash = smooth(noise((h, w), seed + 3, 3, 46, 1.3) + 0.35 * ff, 0.75, 1.9) * smooth(lvl, 0.28, 0.6)
+    rgb = hexc('#0a0908') * (0.6 + 0.5 * s)[..., None]
+    rgb = rgb * (1 - ash[..., None] * 0.55) + ash[..., None] * hexc('#5d5a55') * (0.75 + 0.25 * s)[..., None] * 0.55
+    # A few live-looking rust flecks from the bodywork.
+    fleck = smooth(noise((h, w), seed + 4, 0.6, 3.5, 0.5), 2.0, 2.6) * smooth(lvl, 0.1, 0.4)
+    rgb = rgb + fleck[..., None] * hexc('#6a3516') * 0.7
+    save(name, rgb, np.maximum(soot * 0.90, fleck * 0.8))
+
+
+def burn(name, seed, n=150):
+    """What a blast leaves on any floor: soot in rays, darkest in the middle. Small and soft, it is stamped all the time."""
+    X, Y = grid(n, n)
+    a, q = np.arctan2(Y, X), np.hypot(X, Y) / (n / 2)
+    rng = np.random.default_rng(seed)
+    ray = sum(rng.uniform(0.3, 1.0) * np.exp(-((np.angle(np.exp(1j * (a - rng.uniform(0, 6.283)))) / rng.uniform(0.03, 0.12)) ** 2)) for _ in range(30))
+    f, ff = noise((n, n), seed, 8, 60, 1.4), noise((n, n), seed + 1, 1.2, 9, 0.9)
+    lvl = 0.62 - q + 0.30 * np.clip(ray, 0, 1.3) * (1 - q) + 0.10 * f + 0.05 * ff
+    soot = smooth(lvl, -0.05, 0.60) * (1 - smooth(q, 0.8, 0.98))
+    ash = smooth(ff + 0.7 * f, 0.5, 1.6) * smooth(lvl, 0.2, 0.5)
+    save(name, hexc('#080706') + (ash * 0.22)[..., None] * hexc('#6d6862'), soot * 0.82)
+
+
+def drag(name, seed, w=330, h=84):
+    """Somebody was dragged off to the right: dried, streaky, thinner the further it goes."""
+    X, Y = grid(w, h)
+    t = (X + w / 2) / w
+    mid = 9 * np.sin(t * 5.2 + 0.6) + 5 * np.sin(t * 11)
+    lon = np.repeat(noise((h, w // 30 + 2), seed, 0.8, 7, 0.5), 30, axis=1)[:, :w]
+    lon = blur(lon, 2.5) * 1.6
+    f = noise((h, w), seed + 1, 1.0, 16, 1.0)
+    a = 0
+    for o, wd, k in ((-11, 8.5, 1.0), (10, 7.0, 0.85), (0, 17, 0.45)):
+        a = np.maximum(a, smooth(wd - np.abs(Y - mid - o), 0, 5) * k)
+    a = a * np.clip(0.50 + 0.42 * lon + 0.26 * f, 0, 1) * smooth(t, 0.015, 0.09) * (1 - smooth(t, 0.35, 0.97) * 0.95)
+    pool = 1 - np.hypot((X + w * 0.35) / 42, (Y - mid) / 25) + 0.30 * noise((h, w), seed + 2, 9, 46, 1.6)
+    wet = smooth(pool, 0.0, 0.10)
+    a = np.maximum(a, wet * (0.86 + 0.06 * f)) * fade(X, Y, w, h, 0.05)
+    sm = blur(np.clip(pool, 0, 0.5), 1.5) * 9
+    sh = 0.62 + 0.38 * lit(blur(np.clip(a, 0, 1), 1.0) * 2.0, 0.9)
+    gl = spec(sm + 0.05 * f, 0.9, 22) * smooth(pool, 0.05, 0.3) * 0.16
+    rim = np.clip(1 - np.abs(pool - 0.05) / 0.07, 0, 1) * 0.35
+    save(name, hexc('#330a08') * (sh * (1 - rim))[..., None] + gl[..., None] * hexc('#9c6a62'), a * 0.84)
+
+
+def shells(name, seed, w=120, h=104, n=34):
+    """Spent brass where somebody stood and fired until it was over."""
+    rng = np.random.default_rng(seed)
+    ss = 6
+    im, sh = Image.new('RGBA', (w * ss, h * ss)), Image.new('L', (w * ss, h * ss))
+    d, ds = ImageDraw.Draw(im), ImageDraw.Draw(sh)
+    for i in range(n):
+        a, q = rng.uniform(0, 6.283), abs(rng.normal(0, 0.19))
+        x, y = w / 2 + math.cos(a) * q * w, h / 2 + math.sin(a) * q * h
+        if not (8 < x < w - 8 and 8 < y < h - 8):
+            continue
+        t = rng.uniform(0, 6.283)
+        l, r = 3.6, 1.05
+
+        def quad(u0, u1, v0, v1, ox=0.0, oy=0.0):
+            return [((x + ox + u * math.cos(t) - v * math.sin(t)) * ss, (y + oy + u * math.sin(t) + v * math.cos(t)) * ss) for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]
+        ds.polygon(quad(-l, l, -r, r, 1.0, 1.3), fill=170)
+        # Lit from the upper left: find which long side that is.
+        up = -1 if (-math.sin(t) * -0.55 + math.cos(t) * -0.6) < 0 else 1
+        tone = rng.uniform(0.75, 1.05)
+        c = lambda k: (*[int(np.clip(v * k * tone, 0, 1) * 255) for v in hexc('#b98a3a')], 255)
+        d.polygon(quad(-l, l, -r, r), fill=c(0.55))
+        d.polygon(quad(-l, l, -r * (1 if up < 0 else -0.25), r * (0.25 if up < 0 else 1)), fill=c(1.0))
+        d.polygon(quad(-l, l, r * up * 0.35, r * up * 0.65), fill=c(1.55))
+        d.polygon(quad(-l, -l + 0.8, -r * 1.12, r * 1.12), fill=c(0.8))
+        d.polygon(quad(l - 0.7, l, -r * 0.8, r * 0.8), fill=(16, 12, 8, 255))
+    sha = Image.new('RGBA', im.size, (0, 0, 0, 0))
+    sha.putalpha(sh)
+    Image.alpha_composite(sha, im).resize((w, h), Image.LANCZOS).save(os.path.join(OUT, name + '.png'))
+
+
+# Letters as a hand draws them: strokes of a spray can, each a list of points.
+GLYPHS = {
+    'S': [[(38, -44), (12, -56), (-22, -52), (-38, -30), (-26, -8), (10, 6), (32, 22), (32, 46), (4, 58), (-34, 46)]],
+    'O': [[(4, -57), (-26, -46), (-40, -8), (-30, 40), (0, 57), (31, 40), (39, 0), (28, -42), (2, -58)]],
+    'N': [[(-32, 56), (-34, 0), (-31, -56)], [(-31, -56), (0, 2), (31, 56)], [(31, 56), (33, 0), (32, -58)]],
+    'G': [[(34, -40), (10, -57), (-22, -48), (-39, -6), (-28, 42), (4, 57), (33, 42), (36, 8)], [(38, 6), (22, 5), (4, 7)]],
+    'A': [[(-36, 57), (-16, 0), (1, -57)], [(1, -57), (18, 0), (37, 56)], [(-22, 18), (0, 15), (24, 19)]],
+}
+
+
+def spray(name, seed, words, w, h, color, size=1.0, gap=122):
+    """Words sprayed in a hurry: soft edges, runs of paint, half of it worn off again."""
+    rng = np.random.default_rng(seed)
+    X, Y = grid(w, h)
+    d = np.full((h, w), 99.0, np.float32)
+    drips = []
+    n = len(words)
+    for i, ch in enumerate(words):
+        if ch == ' ':
+            continue
+        ox, tilt, k = (i - (n - 1) / 2) * gap * size, rng.uniform(-0.1, 0.1), size * rng.uniform(0.94, 1.05)
+        for stroke in GLYPHS[ch]:
+            # A smooth line through the points.
+            P_ = np.array(stroke, np.float32) * k + rng.normal(0, 1.6 * size, (len(stroke), 2))
+            pts = []
+            for t in np.linspace(0, len(P_) - 1.001, 90 if len(P_) > 4 else 30):
+                q = int(t)
+                u = t - q
+                p0, p1, p2, p3 = P_[max(q - 1, 0)], P_[q], P_[min(q + 1, len(P_) - 1)], P_[min(q + 2, len(P_) - 1)]
+                pts.append(0.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (3 * p1 - p0 - 3 * p2 + p3) * u ** 3))
+            c, s_ = math.cos(tilt), math.sin(tilt)
+            pts = [(ox + x * c - y * s_, x * s_ + y * c) for x, y in pts]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                vx, vy = bx - ax, by - ay
+                u = np.clip(((X - ax) * vx + (Y - ay) * vy) / (vx * vx + vy * vy + 1e-6), 0, 1)
+                d = np.minimum(d, np.hypot(X - ax - u * vx, Y - ay - u * vy))
+            drips.append(pts[int(rng.integers(len(pts) // 4, len(pts) - 2))])
+    f = noise((h, w), seed + 1, 1.0, 8, 0.9)
+    r = 9.0 * size ** 0.6
+    core = smooth(r + 1.2 * noise((h, w), seed + 2, 20, 90, 1) - d, -1.6, 2.6)
+    mist = np.exp(-(np.maximum(d - r + 2, 0) / 7.5)) * smooth(noise((h, w), seed + 3, 0.4, 1.6, 0.1), 0.1, 1.6) * 0.75
+    for x, y in drips:
+        l = rng.uniform(10, 24)
+        core = np.maximum(core, smooth(1.9 - np.abs(X - x - 0.8 * np.sin(Y / 5)), 0, 1.2) * ((Y > y) & (Y < y + l)) * 0.9)
+    wear = smooth(noise((h, w), seed + 4, 1.0, 12, 0.9) * 0.9 + noise((h, w), seed + 5, 12, 100, 1.2) * 0.7, 0.35, 1.5)
+    a = np.maximum(core, mist * 0.6) * (1 - 0.85 * wear) * fade(X, Y, w, h, 0.04)
+    save(name, hexc(color) * (1 + 0.09 * f)[..., None], a * 0.86)
+
+
+def fuel(name, seed, w=520, h=260):
+    """Spilled petrol: a wet dark film with the rainbow it always has, and a trail somebody poured on purpose."""
+    X, Y = grid(w, h)
+    rng = np.random.default_rng(seed)
+    f = blur(noise((h, w), seed, 30, 170, 1.8), 2.0)
+    ff = blur(noise((h, w), seed + 1, 9, 40, 1.4), 1.2)
+    lvl = 0.92 - np.hypot((X - w * 0.22) / (w * 0.23), (Y + h * 0.10) / (h * 0.32)) + 0.30 * f + 0.06 * ff
+    t = np.clip((w * 0.22 - X) / (w * 0.66), 0, 1)
+    line = -h * 0.10 + h * 0.40 * t ** 1.5 + 9 * np.sin(t * 9) + 4 * np.sin(t * 23)
+    on = (X < w * 0.24) & (X > -w * 0.45 + 6 * ff)
+    lvl = np.maximum(lvl, np.where(on, (1 - np.abs(Y - line) / (12.5 - 6 * t + 3.5 * ff)) * 0.42, -1))
+    for _ in range(16):
+        q = rng.uniform(0.05, 0.95)
+        x, r = w * 0.22 - q * w * 0.66, rng.uniform(1.5, 5)
+        y = -h * 0.10 + h * 0.40 * q ** 1.5 + rng.normal(0, 17)
+        lvl = np.maximum(lvl, (1 - np.hypot(X - x, Y - y) / r) * 0.2)
+    lvl = lvl - smooth(np.maximum(np.abs(X) / (w / 2), np.abs(Y) / (h / 2)), 0.86, 0.99) * 2
+    film = smooth(lvl, 0.0, 0.06)
+    # Interference colours follow how thick the film is.
+    thick = 1.7 * np.clip(lvl, 0, 1.2) + 0.55 * f + 0.10 * ff
+    hue = np.stack([0.5 + 0.5 * np.cos(6.283 * (thick * 1.5 + o)) for o in (0.0, 0.36, 0.68)], -1)
+    sheen = smooth(blur(noise((h, w), seed + 3, 30, 150, 1.6), 2) + 0.2 * ff, -0.6, 0.9) * film
+    sky = smooth(-(X * 0.4 + Y * 0.9) / h + 0.12 * f, -0.8, 0.8)
+    rgb = hexc('#0a0b0f') + sky[..., None] * hexc('#1f2836') * 0.6 + hue * sheen[..., None] * np.array([0.17, 0.13, 0.21], np.float32)
+    rim = np.clip(1 - np.abs(lvl - 0.045) / 0.04, 0, 1)
+    rgb = rgb + rim[..., None] * hexc('#5c6a80') * 0.35
+    wet = smooth(lvl, -0.14, 0.0)
+    save(name, rgb, np.maximum(film * 0.86, wet * 0.34))
+
+
+def pothole(name, seed, w=170, h=140):
+    """The top layer gave way: a broken edge, a gravel bed, a little water in the deepest part."""
+    X, Y = grid(w, h)
+    f = noise((h, w), seed, 14, 90, 1.6)
+    chip = np.round(noise((h, w), seed + 1, 4, 22, 1.1) * 2) / 2
+    lvl = 0.66 - np.hypot(X / (w * 0.43), Y / (h * 0.43)) + 0.15 * f + 0.05 * chip
+    hole = smooth(lvl, 0.0, 0.03)
+    grit = noise((h, w), seed + 2, 1.0, 4.5, 0.4)
+    bed = lit(grit * 0.55, 0.9)
+    rgb = hexc('#2b2927') * bed[..., None] * (1 + 0.16 * grit)[..., None]
+    # The rim above it blocks the light from the upper left and catches it on the far side.
+    far = np.roll(np.roll(hole, 7, 0), 6, 1)
+    near = np.roll(np.roll(hole, -4, 0), -4, 1)
+    shade = blur(np.clip(hole - far, 0, 1), 1.6)
+    glint = blur(np.clip(hole - near, 0, 1), 0.7)
+    rgb = rgb * (1 - 0.82 * np.clip(shade * 1.3, 0, 1))[..., None] + (glint * 0.16)[..., None] * hexc('#b9c2cc')
+    wet = smooth(lvl + 0.03 * grit, 0.36, 0.40)
+    sky = smooth(-(X * 0.5 + Y * 0.8) / h + noise((h, w), seed + 3, 5, 30, 1.2) * 0.14, -0.6, 0.6)
+    water = hexc('#0a0d13') + sky[..., None] * (hexc('#2c3848') - hexc('#0a0d13')) * 0.9
+    rgb = rgb * (1 - wet[..., None]) + wet[..., None] * water
+    # Around it the tarmac is crazed and sunken.
+    ring = smooth(lvl, -0.22, 0.0) * (1 - hole)
+    craze = smooth(np.abs(noise((h, w), seed + 4, 3, 24, 1.0)), 0.10, 0.0) * ring
+    a = np.maximum(np.maximum(hole * 0.97, ring * 0.30), craze * 0.7)
+    save(name, np.where((hole > 0.3)[..., None], rgb, hexc('#0b0c0e')), a * fade(X, Y, w, h, 0.08))
+
+
 ALL = {
     'crack_a': lambda n: crack(n, 1, 340, 240, 3), 'crack_b': lambda n: crack(n, 2, 300, 200, 2, 1.3),
     'crack_c': lambda n: crack(n, 6, 240, 240, 4, 1.7), 'crack_d': lambda n: crack(n, 9, 380, 150, 2, 1.2),
-    'patch_a': lambda n: patch(n, 1), 'patch_b': lambda n: patch(n, 5, 330, 120),
     'puddle_a': lambda n: puddle(n, 3), 'puddle_b': lambda n: puddle(n, 11, 300, 190), 'puddle_c': lambda n: puddle(n, 24, 160, 130),
     'oil_a': lambda n: oil(n, 2), 'oil_b': lambda n: oil(n, 7, 110, 100),
     'skid': lambda n: skid(n, 1),
+    'burn': lambda n: burn(n, 6), 'scorch': lambda n: scorch(n, 4), 'drag': lambda n: drag(n, 3), 'shells': lambda n: shells(n, 2), 'sos': lambda n: spray(n, 5, 'SOS', 390, 170, '#c4552a'), 'nogas': lambda n: spray(n, 9, 'NO GAS', 620, 128, '#b9b9ae', 0.8), 'fuel': lambda n: fuel(n, 4),
+    'pothole_a': lambda n: pothole(n, 3), 'pothole_b': lambda n: pothole(n, 11, 120, 104),
     'leaves_a': lambda n: scatter(n, 1, 150, 110, 34, 'leaf'), 'leaves_b': lambda n: scatter(n, 2, 90, 80, 13, 'leaf'),
     'glass_a': lambda n: scatter(n, 3, 110, 90, 90, 'glass'),
     'gravel_a': lambda n: scatter(n, 4, 130, 100, 110, 'gravel'),

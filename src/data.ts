@@ -175,8 +175,8 @@ export const POWERUPS: Record<PowerKind, { name: string; color: string; icon: st
   nuke: { name: 'NUKE', color: '#ffffff', icon: '☢', duration: 0 },
   rage: { name: 'RAGE', color: '#ff3b3b', icon: '🔥', duration: 8 },
   freeze: { name: 'DEEP FREEZE', color: '#7fd8ff', icon: '❄', duration: 5 },
-  ammo: { name: 'BOTTOMLESS', color: '#ffd23f', icon: '∞', duration: 10 },
-  cash: { name: 'DOUBLE CASH', color: '#5dff7a', icon: '$', duration: 15 },
+  ammo: { name: 'BOTTOMLESS', color: '#ffd23f', icon: '♾', duration: 10 },
+  cash: { name: 'DOUBLE CASH', color: '#5dff7a', icon: '💵', duration: 15 },
 };
 
 export const COMBO_TIERS: [number, string][] = [
@@ -275,12 +275,12 @@ export const PERKS: PerkDef[] = [
   { id: 'hollow', name: 'Hollow Points', icon: '💥', desc: '+25% damage', rarity: 'common', max: 6, apply: (s) => (s.damage += 0.25) },
   { id: 'trigger', name: 'Trigger Happy', icon: '🔫', desc: '+20% fire rate', rarity: 'common', max: 5, apply: (s) => (s.fireRate += 0.2) },
   { id: 'hands', name: 'Fast Hands', icon: '✋', desc: '30% faster reloads', rarity: 'common', max: 3, apply: (s) => (s.reload *= 0.7) },
-  { id: 'mags', name: 'Big Mags', icon: '📦', desc: '+50% magazine size', rarity: 'common', max: 4, apply: (s) => (s.mag += 0.5) },
+  { id: 'mags', name: 'Big Mags', icon: '🗃', desc: '+50% magazine size', rarity: 'common', max: 4, apply: (s) => (s.mag += 0.5) },
   { id: 'sprint', name: 'Sprinter', icon: '👟', desc: '+15% move speed', rarity: 'common', max: 3, apply: (s) => (s.speed += 0.15) },
   { id: 'tough', name: 'Tough Skin', icon: '❤️', desc: '+25 max HP', rarity: 'common', max: 6, apply: (s) => (s.maxHp += 25) },
   { id: 'greed', name: 'Greed', icon: '💰', desc: '+35% cash from kills', rarity: 'common', max: 4, apply: (s) => (s.cash += 0.35) },
   { id: 'magnet', name: 'Magnet', icon: '🧲', desc: 'Pick up cash from further away', rarity: 'common', max: 3, apply: (s) => (s.magnet += 0.8) },
-  { id: 'pierce', name: 'Piercing Rounds', icon: '🎯', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, apply: (s) => (s.pierce += 1) },
+  { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, apply: (s) => (s.pierce += 1) },
   { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, apply: (s) => (s.ricochet += 1) },
   { id: 'vampire', name: 'Vampire', icon: '🧛', desc: 'Kills heal you, up to 1 HP a second', rarity: 'rare', max: 3, apply: (s) => (s.lifesteal += 1) },
   { id: 'crit', name: 'Lucky Shot', icon: '🍀', desc: '+12% chance to crit for 2.5x', rarity: 'rare', max: 4, apply: (s) => (s.crit += 0.12) },
@@ -288,7 +288,7 @@ export const PERKS: PerkDef[] = [
   { id: 'nova', name: 'Shockwave', icon: '🌀', desc: 'Getting hit blasts zombies away', rarity: 'rare', max: 3, apply: (s) => (s.nova += 1) },
   { id: 'explode', name: 'Explosive Rounds', icon: '🧨', desc: '15% chance for bullets to explode', rarity: 'epic', max: 3, apply: (s) => (s.explode += 0.15) },
   { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, apply: (s) => (s.extraShots += 1) },
-  { id: 'blades', name: 'Saw Blades', icon: '⚙️', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, apply: (s) => (s.blades += 1) },
+  { id: 'blades', name: 'Saw Blades', icon: '🪚', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, apply: (s) => (s.blades += 1) },
   { id: 'drone', name: 'Gun Drone', icon: '🛸', desc: 'A drone shoots nearby zombies', rarity: 'epic', max: 3, apply: (s) => (s.drones += 1) },
   // Perks that change how you play, not just a number.
   { id: 'scavenger', name: 'Scavenger', icon: '🔋', desc: 'Kills have a 10% chance to refill your magazine', rarity: 'rare', max: 3, apply: (s) => (s.scavenge += 0.1) },

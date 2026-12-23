@@ -1,11 +1,17 @@
 // Small drawing helpers for the in-run HUD. The rules: no boxes behind text unless you can tap it, one big
 // message on screen at a time, and every line is shrunk to fit the room it has.
 
+import { drawIcon, iconParts } from './icons';
+
 export const FONT = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
 export const MONO = "'Share Tech Mono', ui-monospace, 'Roboto Mono', monospace";
+/** For sentences, names and damage numbers: the menus' font. Set the weight in front of the size (600 or 700). */
+export const TEXT = "'Chakra Petch', system-ui, sans-serif";
 export const HUD_AMBER = '#f0b429';
 export const HUD_PLATE = 'rgba(8,10,7,0.72)';
 const TRACK = 'rgba(0,0,0,0.55)';
+/** Width of an icon inside a line of text, in font sizes. */
+const ICON = 1.3;
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -17,23 +23,47 @@ function width20(ctx: Ctx, text: string, family: string): number {
   if (w === undefined) {
     if (widths.size > 400) widths.clear();
     ctx.font = `20px ${family}`;
-    w = ctx.measureText(text).width;
+    w = iconParts(text).reduce((sum, t, i) => sum + (i % 2 ? ICON * 20 : ctx.measureText(t).width), 0);
     // Don't remember a width measured before the web font arrived.
     if (document.fonts.status === 'loaded') widths.set(key, w);
   }
   return w;
 }
 
-/** Text with a dark drop edge, shrunk until it fits `maxW`. Returns the width it took. */
+/** Text with a dark drop edge, shrunk until it fits `maxW`. Known symbols become icons. Returns the width it took. */
 export function label(ctx: Ctx, text: string, x: number, y: number, size: number, color: string, family = MONO, maxW = Infinity): number {
   const w20 = width20(ctx, text, family);
   const s = Math.min(size, (maxW / w20) * 20);
   ctx.font = `${s.toFixed(1)}px ${family}`;
+  line(ctx, text, x, y, s, color);
+  return (w20 * s) / 20;
+}
+
+/** Draws text in the current font and alignment, with icons in place of known symbols. */
+export function line(ctx: Ctx, text: string, x: number, y: number, size: number, color: string) {
+  const parts = iconParts(text);
+  if (parts.length === 1) {
+    shaded(ctx, text, x, y, color);
+    return;
+  }
+  const widths = parts.map((t, i) => (i % 2 ? ICON * size : ctx.measureText(t).width));
+  const w = widths.reduce((a, b) => a + b);
+  const align = ctx.textAlign;
+  const cy = y - size * (ctx.textBaseline === 'middle' ? 0.06 : 0.36);
+  ctx.textAlign = 'left';
+  x -= align === 'center' ? w / 2 : align === 'right' ? w : 0;
+  parts.forEach((t, i) => {
+    if (!(i % 2 && drawIcon(ctx, t, x + widths[i] / 2, cy, widths[i]))) shaded(ctx, t, x, y, color);
+    x += widths[i];
+  });
+  ctx.textAlign = align;
+}
+
+function shaded(ctx: Ctx, text: string, x: number, y: number, color: string) {
   ctx.fillStyle = 'rgba(0,0,0,0.8)';
   ctx.fillText(text, x + 1, y + 1);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
-  return (w20 * s) / 20;
 }
 
 export function bar(ctx: Ctx, x: number, y: number, w: number, h: number, frac: number, color: string) {

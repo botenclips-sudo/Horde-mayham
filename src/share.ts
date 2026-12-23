@@ -1,6 +1,9 @@
-// Game-over share card: a 1200x630 image of the death scene with the run's stats,
-// shared through the phone's share sheet (or downloaded where that isn't available).
+// The picture to share after a run, and how it leaves the phone: through its share sheet, or as a
+// download where that isn't available.
 
+import { drawIcon } from './icons';
+import { backdrop, drawMedal, type Mood } from './results';
+import { logoImage } from './title';
 import type { RunSummary } from './game';
 import type { BadgeDef } from './achievements';
 import { MAPS } from './maps';
@@ -9,92 +12,188 @@ import { MODES, MUTATORS, type Challenge } from './meta';
 /** Where the game lives when it is played inside the Claude artifact viewer. */
 export const ARTIFACT_URL = 'https://claude.ai/artifact/Pdt7kjzTHAMnc3K6SJsWJU';
 
-const FONT = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
+const DISPLAY = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
+const BODY = "'Chakra Petch', system-ui, sans-serif";
 
-export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: number, newBest: boolean, label: string, badges: BadgeDef[] = []): HTMLCanvasElement {
+/** What the picture to share tells. */
+export interface CardFacts {
+  run: RunSummary;
+  /** The last moment, without the HUD. */
+  scene: HTMLCanvasElement;
+  mood: Mood;
+  /** Who stands in the light: the killer or the player's soldier. */
+  who: HTMLElement | null;
+  /** Who did it, for a death. */
+  by?: string;
+  level: number;
+  newBest: boolean;
+  /** Mode and map. */
+  label: string;
+  badges: BadgeDef[];
+  /** The run was a story mission: then the card is about that, not about waves. */
+  op?: { name: string; won: boolean; stars: number };
+}
+
+const LIGHT: Record<Mood, string> = { death: '214,40,24', lost: '214,40,24', out: '40,214,130', won: '255,176,40' };
+
+/** The picture to share: a poster of the run, 1200x630. */
+export function makeShareCard(f: CardFacts): HTMLCanvasElement {
+  const { run, op } = f;
   const W = 1200;
   const H = 630;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const x = c.getContext('2d')!;
+  const rgb = LIGHT[f.mood];
 
-  // Background: the actual moment you died, cropped to fill.
-  x.fillStyle = '#0d0f0c';
+  // The last moment, out of focus.
+  const back = document.createElement('canvas');
+  backdrop(back, f.scene, f.mood, H / W, 0.76);
+  x.drawImage(back, 0, 0, W, H);
+  const wash = x.createRadialGradient(890, 330, 0, 890, 330, 470);
+  wash.addColorStop(0, `rgba(${rgb},0.5)`);
+  wash.addColorStop(0.5, `rgba(${rgb},0.16)`);
+  wash.addColorStop(1, `rgba(${rgb},0)`);
+  x.fillStyle = wash;
   x.fillRect(0, 0, W, H);
-  if (scene.width && scene.height) {
-    const k = Math.max(W / scene.width, H / scene.height);
-    const sw = scene.width * k;
-    const sh = scene.height * k;
-    // The night scene is dark once the flashlight is gone, so lift it a little.
-    x.filter = 'brightness(1.8) saturate(1.2)';
-    x.drawImage(scene, (W - sw) / 2, (H - sh) / 2, sw, sh);
-    x.filter = 'none';
-  }
-  const g = x.createLinearGradient(0, 0, W, 0);
-  g.addColorStop(0, 'rgba(0,0,0,0.88)');
-  g.addColorStop(0.55, 'rgba(0,0,0,0.55)');
-  g.addColorStop(1, 'rgba(0,0,0,0.15)');
-  x.fillStyle = g;
-  x.fillRect(0, 0, W, H);
-  x.strokeStyle = '#e0483e';
-  x.lineWidth = 10;
-  x.strokeRect(5, 5, W - 10, H - 10);
 
-  const text = (t: string, px: number, py: number, size: number, color: string, font = FONT) => {
+  const text = (t: string, px: number, py: number, size: number, color: string, font = DISPLAY, room = 0) => {
     x.font = `${size}px ${font}`;
-    x.fillStyle = '#000';
-    x.fillText(t, px + 3, py + 3);
+    const wide = room && x.measureText(t).width;
+    if (wide > room) x.font = `${Math.floor((size * room) / wide)}px ${font}`;
+    x.shadowColor = 'rgba(0,0,0,0.85)';
+    x.shadowBlur = size * 0.16;
+    x.shadowOffsetY = size * 0.05;
     x.fillStyle = color;
     x.fillText(t, px, py);
+    x.shadowColor = 'transparent';
   };
+
+  drawWho(x, f.who);
+
   x.textBaseline = 'alphabetic';
   x.textAlign = 'left';
-  text('HORDE', 60, 105, 64, '#e8ecd9');
-  text('MAYHEM', 60, 165, 58, '#e0483e');
+  if (logoImage.complete && logoImage.naturalWidth) x.drawImage(logoImage, 40, 24, 300, (300 * logoImage.naturalHeight) / logoImage.naturalWidth);
+  else text('HORDE MAYHEM', 52, 90, 40, '#f0b429');
 
-  text(label, 60, 212, 20, '#e8c547');
-  text('I SURVIVED TO', 60, 255, 30, '#c9d1b8');
-  text(`WAVE ${s.wave}`, 60, 350, 104, newBest ? '#ffd23f' : '#ffffff');
-  if (newBest) text('NEW PERSONAL BEST!', 60, 395, 26, '#ffd23f');
-
-  const stats: [string, string][] = [
-    [`${s.kills}`, 'KILLS'],
-    [`x${s.bestCombo}`, 'BEST COMBO'],
-    [`${s.report.bosses}`, s.report.bosses === 1 ? 'BOSS' : 'BOSSES'],
-    [`LV ${level}`, 'SURVIVOR'],
-  ];
-  stats.forEach(([v, label], i) => {
-    const px = 60 + i * 175;
-    text(v, px, 480, 44, '#ffffff');
-    text(label, px, 512, 18, '#9aa58a');
-  });
-
-  if (s.perks.length) {
-    x.font = '30px system-ui, sans-serif';
-    x.fillText(s.perks.slice(0, 22).join(''), 60, 572);
+  // The one line you share it for.
+  text(f.label.toUpperCase(), 52, 196, 22, '#9fb6c3', BODY);
+  const win = '#ffffff';
+  if (op) {
+    text(op.won ? 'MISSION COMPLETE' : 'I FELL IN', 52, 236, 30, '#d5e0e6');
+    text(op.name.toUpperCase(), 52, 326, 84, win, DISPLAY, 560);
+    for (let i = 0; i < 3 && op.won; i++) drawMedal(x, i < op.stars ? 'star' : 'noStar', 92 + i * 84, 376, 92);
+  } else {
+    text(run.report.extracted ? 'I GOT OUT AT' : 'I SURVIVED TO', 52, 236, 30, '#d5e0e6');
+    text(`WAVE ${run.wave}`, 52, 344, 124, win, DISPLAY, 560);
+    if (f.newBest) stamp(x, 'NEW BEST', 52, 362);
   }
-  // Badges earned this run, top right.
-  badges.slice(0, 4).forEach((b, i) => {
-    const by = 50 + i * 62;
-    x.fillStyle = 'rgba(0,0,0,0.6)';
-    x.fillRect(W - 360, by, 320, 52);
-    x.strokeStyle = '#ffd23f';
-    x.lineWidth = 2;
-    x.strokeRect(W - 360, by, 320, 52);
-    x.font = '30px system-ui, sans-serif';
-    x.textAlign = 'left';
-    x.fillStyle = '#fff';
-    x.fillText(b.icon, W - 350, by + 37);
-    let size = 17;
-    x.font = `${size}px ${FONT}`;
-    while (size > 11 && x.measureText(b.name.toUpperCase()).width > 255) x.font = `${--size}px ${FONT}`;
-    text(b.name.toUpperCase(), W - 305, by + 23, size, '#ffd23f');
-    text('BADGE UNLOCKED', W - 305, by + 43, 13, '#9aa58a');
+
+  // The run in numbers.
+  const nums: [string, string, string][] = [
+    ['💀', `${run.kills}`, 'Kills'],
+    ['⛓', `x${run.bestCombo}`, 'Combo'],
+    ...(run.report.bosses ? ([['👑', `${run.report.bosses}`, run.report.bosses === 1 ? 'Boss' : 'Bosses']] as [string, string, string][]) : []),
+    ['⭐', `${f.level}`, 'Level'],
+  ];
+  nums.forEach(([icon, n, label], i) => {
+    const px = 52 + i * 148;
+    x.fillStyle = 'rgba(8,14,21,0.8)';
+    x.fillRect(px, 424, 140, 62);
+    x.fillStyle = `rgb(${rgb})`;
+    x.fillRect(px, 483, 140, 3);
+    drawIcon(x, icon, px + 28, 454, 40);
+    text(n, px + 54, 456, 30, '#ffffff', DISPLAY, 82);
+    text(label, px + 54, 476, 16, '#9fb6c3', BODY);
   });
+
+  // What it earned; without medals, the build it was done with.
+  if (f.badges.length)
+    f.badges.slice(0, 3).forEach((b, i) => {
+      const px = 52 + i * 190;
+      drawMedal(x, 'medal', px + 38, 548, 84, b.icon);
+      x.font = `19px ${BODY}`;
+      const lines = wrap(x, b.name, 100);
+      lines.forEach((l, k) => text(l, px + 84, 556 + (k - (lines.length - 1) / 2) * 21, 19, '#ffffff', BODY, 104));
+    });
+  else run.perks.slice(0, 16).forEach((p, i) => drawIcon(x, p, 72 + i * 37, 546, 36));
+
   x.textAlign = 'right';
-  text('CAN YOU BEAT IT?', W - 50, H - 40, 30, '#ffd23f');
+  if (f.by) {
+    text('KILLED BY', W - 48, 66, 22, '#ff6a58', BODY);
+    text(f.by.toUpperCase(), W - 48, 108, 42, '#ffffff', DISPLAY, 480);
+  }
+  dare(x, W - 40, H - 40);
+
+  x.strokeStyle = '#f0b429';
+  x.lineWidth = 8;
+  x.strokeRect(4, 4, W - 8, H - 8);
   return c;
+}
+
+/** The killer or the soldier, as big as the card allows, with a shadow. */
+function drawWho(x: CanvasRenderingContext2D, who: HTMLElement | null) {
+  const art = who as HTMLImageElement | HTMLCanvasElement | null;
+  if (!art) return;
+  const w = art instanceof HTMLImageElement ? (art.complete ? art.naturalWidth : 0) : art.width;
+  const h = art instanceof HTMLImageElement ? art.naturalHeight : art.height;
+  if (!w || !h) return;
+  // The soldier is cut off at the legs, so they stand on the edge of the card.
+  const soldier = art.classList.contains('portrait');
+  const k = soldier ? 640 / h : Math.min(600 / w, 450 / h);
+  x.save();
+  x.shadowColor = 'rgba(0,0,0,0.8)';
+  x.shadowBlur = 40;
+  x.shadowOffsetY = 22;
+  x.drawImage(art, (soldier ? 850 : 880) - (w * k) / 2, soldier ? 96 : 345 - (h * k) / 2, w * k, h * k);
+  x.restore();
+}
+
+/** Text over at most two lines. */
+function wrap(x: CanvasRenderingContext2D, t: string, room: number): string[] {
+  const words = t.split(' ');
+  let first = words.shift()!;
+  while (words.length && x.measureText(`${first} ${words[0]}`).width <= room) first += ` ${words.shift()}`;
+  return words.length ? [first, words.join(' ')] : [first];
+}
+
+/** A gold rubber stamp, a little crooked. */
+function stamp(x: CanvasRenderingContext2D, t: string, px: number, py: number) {
+  x.save();
+  x.translate(px, py);
+  x.rotate(-0.035);
+  x.font = `27px ${DISPLAY}`;
+  const w = x.measureText(t).width + 28;
+  x.fillStyle = '#f5b32c';
+  x.fillRect(0, 0, w, 38);
+  x.fillStyle = '#171004';
+  x.fillText(t, 14, 29);
+  x.restore();
+}
+
+/** The dare in the corner, on a plate like the game's own big button. */
+function dare(x: CanvasRenderingContext2D, right: number, bottom: number) {
+  const t = 'CAN YOU BEAT IT?';
+  x.font = `30px ${DISPLAY}`;
+  const w = x.measureText(t).width + 52;
+  const [l, t0, cut] = [right - w, bottom - 58, 16];
+  x.beginPath();
+  x.moveTo(l + cut, t0);
+  x.lineTo(right, t0);
+  x.lineTo(right, bottom - cut);
+  x.lineTo(right - cut, bottom);
+  x.lineTo(l, bottom);
+  x.lineTo(l, t0 + cut);
+  x.closePath();
+  const g = x.createLinearGradient(0, t0, 0, bottom);
+  g.addColorStop(0, '#ffcb52');
+  g.addColorStop(1, '#ee9f1e');
+  x.fillStyle = g;
+  x.fill();
+  x.fillStyle = '#171004';
+  x.textAlign = 'center';
+  x.fillText(t, l + w / 2, bottom - 18);
 }
 
 /** Opens the share sheet with the card image; falls back to downloading the PNG. Returns what happened. */

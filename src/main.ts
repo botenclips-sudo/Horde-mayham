@@ -1,26 +1,46 @@
 import { setSwarm, swarmOn } from './swarmArt';
+import './fonts.css';
 import './style.css';
 import './tactical.css';
 import './shop.css';
+import './art.css';
+import './title.css';
+import './missions.css';
+import './hq.css';
+import './loading.css';
+import './exfil.css';
+import { esc } from './html';
+import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
+import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
+import { renderContracts } from './contracts';
+import { renderRanks, scoreRows } from './ranks';
 import { deathCause } from './deaths';
+import { foePic, killerOf } from './foes';
 import { PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { WEAPONS, evolutionFor } from './data';
-import { goalText, OPS, star3Text } from './campaign';
-import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
+import { evolutionFor, type PerkDef, WEAPONS } from './data';
+import { goalText, type OpDef, OPS, star3Text } from './campaign';
+import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
+import { spare } from './bakery';
+import { deploy, openTitle, prepare } from './loading';
+import { gunPic } from './gunArt';
+import { mapNick, mapPic, mapPicture } from './mapPics';
+import { watchIcons } from './icons';
+import { dealPerks, perkKey, perkPic } from './perkCards';
+import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
-import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
-import { NetMsg, Room } from './net';
+import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
+import { MAX_SQUAD, NetMsg, Room } from './net';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
@@ -28,6 +48,7 @@ import { FORCE_MOCK_PAY } from './monetize/config';
 import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+watchIcons(document.body);
 
 initAnalytics();
 
@@ -35,6 +56,8 @@ const canvas = $<HTMLCanvasElement>('game');
 const input = new Input(canvas);
 input.touchMode = window.matchMedia('(pointer: coarse)').matches;
 const sfx = new Sfx();
+
+const titleArt = new TitleArt($('menu'));
 
 const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
@@ -69,7 +92,8 @@ const game = new Game(canvas, input, sfx, {
     if (game.flowRun) afterClear();
     else showPerks();
   },
-  onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), 900)),
+  // Dying gets a moment to sink in; after the flight home the screen is dark already.
+  onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), s.report.extracted ? 0 : 900)),
   onOpEnd: (r) => (r.won && trackValue(Math.round(r.time), 'op', 'won', r.op.id), setTimeout(() => showOpOver(r), 400)),
   onPause: () => {
     clips.pause(true);
@@ -178,6 +202,11 @@ function continueRun() {
   if (!s) return syncContinue();
   sfx.unlock();
   goFullscreen();
+  const map = mapById(s.map).id;
+  void deploy({ map, mode: `Continue · wave ${s.wave + 1}`, ...mapWork(map, s.wave + 1), go: () => resumeRun(s) });
+}
+
+function resumeRun(s: RunSave) {
   challenge = null;
   pausedFrom = null;
   runBadges = [];
@@ -223,19 +252,15 @@ function showExtract() {
   const haul = game.haul();
   const now = game.haulMult();
   const next = now + 0.25;
-  $('extract-title').textContent = `Wave ${game.wave} · The chopper is back`;
-  $('extract-go-sub').textContent = `Bank 🧠 ${Math.round(haul * now)}${now > 1 ? ` (${haul} ×${now})` : ''} and end the run as a win.`;
-  $('extract-stay-sub').textContent = `Next chopper after wave ${game.wave + 5} pays ×${next}. Die before then and you lose half (🧠 ${Math.ceil(haul / 2)}).`;
+  $('extract-title').textContent = 'The chopper is back';
+  $('extract-go-haul').textContent = `🧠 ${Math.round(haul * now)}`;
+  $('extract-go-sub').textContent = `${now > 1 ? `${haul} ×${now}. ` : ''}The run ends here, as a win.`;
+  $('extract-stay-haul').textContent = `×${next}`;
+  $('extract-stay-sub').textContent = `After wave ${game.wave + 5}. Die before that and you lose half: 🧠 ${Math.ceil(haul / 2)}.`;
   show('extract');
-  // The chopper hovers overhead while you decide.
   sfx.play('radio');
-  clearInterval(rotorTimer);
-  rotorTimer = window.setInterval(() => {
-    if ($('extract').classList.contains('hidden')) clearInterval(rotorTimer);
-    else sfx.loop('rotor', 0.45);
-  }, 50);
+  game.callChopper();
 }
-let rotorTimer = 0;
 
 /** Pause screen: this run's level, armor and perks. */
 function renderBuild() {
@@ -278,8 +303,6 @@ function hideBreather() {
 
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   $('perks-title').textContent = title;
-  const wrap = $('perk-cards');
-  wrap.innerHTML = '';
   const roll = game.rollPerks(3);
   // Every perk already maxed: nothing to pick, carry straight on.
   if (!roll.length) {
@@ -287,26 +310,14 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     after();
     return;
   }
-  for (const perk of roll) {
-    const have = game.perkCounts.get(perk.id) ?? 0;
-    const card = document.createElement('button');
-    card.className = `card ${perk.rarity}`;
-    card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="evo-hint"></div><div class="rarity"></div>`;
-    (card.children[0] as HTMLElement).textContent = perk.icon;
-    (card.children[1] as HTMLElement).textContent = perk.name;
-    // How deep this perk goes, with the pick on offer lit up.
-    if (perk.max > 1) card.children[1].insertAdjacentHTML('beforeend', `<span class="pk-pips">${Array.from({ length: perk.max }, (_, i) => `<i class="${i < have ? 'on' : i === have ? 'next' : ''}"></i>`).join('')}</span>`);
-    (card.children[2] as HTMLElement).textContent = perk.desc;
-    (card.children[3] as HTMLElement).textContent = evoHint(perk.id);
-    (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
-    card.addEventListener('click', () => {
-      perkPending = false;
-      track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
-      game.pickPerk(perk);
-      after();
-    });
-    wrap.appendChild(card);
-  }
+  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, hint: evoHint(perk) }));
+  const hero = () => (after === showShop ? null : game.heroAt());
+  dealPerks($('perk-cards'), offers, hero, (perk) => {
+    perkPending = false;
+    track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
+    game.pickPerk(perk);
+    after();
+  });
   renderPerkSlots();
   // Reroll: a couple per run, to chase a build.
   const rr = $<HTMLButtonElement>('perk-reroll');
@@ -326,25 +337,25 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
 /** The strip over the perk cards: what this run is made of, and how much room is left. */
 function renderPerkSlots() {
   const el = $('perk-build');
-  if (!game.flowRun) {
-    el.textContent = 'Pick a perk';
-    return;
-  }
+  el.classList.toggle('hidden', !game.flowRun);
   const build = game.build();
   const slots = Array.from({ length: Math.max(PERK_SLOTS, build.length) }, (_, i) => {
     const p = build[i];
-    return p ? `<i class="on">${p.icon}<b>${game.perkCounts.get(p.id)! >= p.max ? 'MAX' : game.perkCounts.get(p.id)}</b></i>` : '<i></i>';
+    if (!p) return '<i></i>';
+    const n = game.perkCounts.get(p.id)!;
+    return `<i class="on" style="--c:${PERK_LIGHT[p.id]}">${perkPic(p.id)}<b class="${n >= p.max ? 'max' : ''}">${n >= p.max ? 'MAX' : n}</b></i>`;
   });
   el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
 }
 
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */
-function evoHint(id: string) {
-  const e = evolutionFor(id);
-  if (!e) return '';
-  const owned = (p: { id: string }) => (game.perkCounts.get(p.id) ?? 0) > 0;
-  if (owned(e.evo)) return '';
-  return e.maxed ? `Max it + ${e.other.icon} → ${e.evo.icon} ${e.evo.name}` : `With max ${e.other.icon} → ${e.evo.icon} ${e.evo.name}`;
+function evoHint(perk: PerkDef) {
+  const max = '<b class="max">MAX</b>';
+  const pic = (id: string, maxed = false) => `<i>${perkPic(id)}${maxed ? max : ''}</i>`;
+  if (perk.recipe) return `${pic(perk.recipe[0], true)}+${pic(perk.recipe[1])}`;
+  const e = evolutionFor(perk.id);
+  if (!e || game.perkCounts.get(e.evo.id)) return '';
+  return `${e.maxed ? `${max} +` : '+'}${pic(e.other.id, !e.maxed)}→${pic(e.evo.id)}<span>${e.evo.name}</span>`;
 }
 
 /** The whole gun list is unfolded in the shop. */
@@ -360,14 +371,19 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
   for (const item of items) {
     const b = document.createElement('button');
     b.className = 'shop-item';
+    b.dataset.id = item.id;
     b.disabled = !item.enabled;
-    b.innerHTML = `<div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div>`;
+    const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
+    const price = '<div class="price"></div>';
+    b.innerHTML = gun
+      ? `<div class="shop-pic">${gunCase(gun)}${price}</div><div><div class="label"></div><div class="sub"></div></div>`
+      : `<div><div class="top"><div class="label"></div>${price}</div><div class="sub"></div></div>`;
+    b.classList.toggle('gun', !!gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `$${item.price}`;
     // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
-    const gun = item.id.startsWith('buy:') ? WEAPONS.find((w) => w.id === item.id.slice(4)) : undefined;
-    if (gun) b.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
+    if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
@@ -419,26 +435,46 @@ function showShop() {
 }
 
 let shareCanvas: HTMLCanvasElement | null = null;
+let shareFacts: CardFacts | null = null;
+
+/** Paints the picture to share: not while the results are still coming in, but before anyone sees its place. */
+function sharePicture() {
+  if (!shareFacts) return;
+  shareCanvas = makeShareCard(shareFacts);
+  shareFacts = null;
+  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.85);
+}
+
+function shareLater(f: CardFacts) {
+  shareFacts = f;
+  shareCanvas = null;
+  $('share-img').removeAttribute('src');
+  setTimeout(() => shareFacts === f && sharePicture(), 3200);
+}
+$('over').addEventListener('scroll', sharePicture, { passive: true });
 let lastRes: RunResult | null = null;
 let lastBadges: BadgeDef[] = [];
 /** The 2x brains ad was already used on this game-over screen. */
 let doubled = false;
 let lastRun: RunSummary | null = null;
 
+/** Whoever got you, for the results screen. */
+function killerPic() {
+  const k = killerOf(game.lastHitBy, game.bossHere());
+  return k ? foePic(k) : null;
+}
+/** The player's soldier in the jacket they wear. */
+const soldierPic = () => titleArt.portrait(jacketLight(meta.skinColors()?.[0]));
+
 function showGameOver(s: RunSummary) {
   overMode(null);
-  (document.querySelector('#over .topbar-title') as HTMLElement).innerHTML = `<b>${s.report.extracted ? 'EXFIL' : 'KIA'}</b> // After action report`;
-  if (s.report.extracted) {
-    const h = document.querySelector('#over h2') as HTMLElement;
-    h.textContent = 'Extracted!';
-    h.className = 'green';
-  }
+  const out = !!s.report.extracted;
   // Say what did it and how to beat it: a death you understand is one you want to put right.
-  const cause = s.report.extracted ? null : deathCause(game.lastHitBy);
-  if (cause) (document.querySelector('#over h2') as HTMLElement).textContent = `Killed by ${cause.by}`;
+  const cause = out ? null : deathCause(game.lastHitBy);
   $('over-tip').textContent = cause ? cause.tip : '';
   const scene = game.snapshot();
-  clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
+  clips.finish(out ? 'Extraction' : 'Last stand');
+  const from = { level: meta.data.level, xp: meta.data.xp };
   const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge, game.danger);
   if (dangerOpened) res.rewards.push(`☠️ Danger ${dangerOpened} unlocked: harder runs, +${Math.round(dangerOpened * DANGER_PAY * 100)}% 🧠`);
   dangerOpened = 0;
@@ -447,29 +483,30 @@ function showGameOver(s: RunSummary) {
   lastBadges = badges;
   doubled = false;
   runBadges = [];
-  if (res.levelsGained.length) sfx.play('levelup');
   lastRun = s;
-  const m = Math.floor(s.time / 60);
-  const sec = Math.floor(s.time % 60)
-    .toString()
-    .padStart(2, '0');
-  $('over-stats').innerHTML =
-    `${esc(runLabel())}<br>` +
-    `Reached <b>wave ${s.wave}</b>${res.newBest ? ' 🏆 new best!' : ` (best: wave ${meta.data.bests[game.mode] ?? 0})`}<br>` +
-    `<b>${s.kills}</b> kills · combo <b>x${s.bestCombo}</b> · <b>${m}:${sec}</b>`;
-  $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  const mood = out ? 'out' : 'death';
+  const who = (!out && killerPic()) || soldierPic();
+  setResults({
+    mood,
+    scene,
+    portrait: who,
+    code: out ? 'EXFIL' : 'KIA',
+    where: runLabel(),
+    over: cause ? 'Killed by' : '',
+    title: out ? 'Extracted!' : cause ? cause.by : 'You got eaten',
+  });
+  markWave(s.wave, meta.data.bests[game.mode] ?? 0, res.newBest);
+  const notes: string[] = [];
+  if (game.challenge) notes.push(res.challengeBeaten ? '<p class="green">⚔ Challenge beaten!</p>' : `<p class="red">⚔ Challenge failed: needed wave ${game.challenge.wave + 1}</p>`);
+  if (out) notes.push(`<p class="green">🚁 Got out at wave ${s.wave} with the whole haul</p>`);
+  else if (s.report.haulLost) notes.push(`<p class="red">🚁 Missed the chopper: lost ${s.report.haulLost} 🧠</p>`);
+  $('over-stats').innerHTML = runTiles(s) + notes.join('');
+  showRewards();
   renderCloseGoals(s.wave, game.mode, s.report);
   renderDoubleAd();
-  if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
-  else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
-  shareCanvas = makeShareCard(s, scene, meta.data.level, res.newBest, runLabel().toUpperCase(), badges);
-  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
+  shareLater({ run: s, scene, mood, who, by: cause?.by, level: meta.data.level, newBest: res.newBest, label: runLabel(), badges });
   $('share-msg').textContent = '';
   $('challenge-out').classList.add('hidden');
-  if (game.challenge) {
-    const beat = res.challengeBeaten;
-    $('over-stats').insertAdjacentHTML('afterbegin', `<span class="${beat ? 'green' : 'red'}">⚔ ${beat ? 'Challenge beaten!' : `Challenge failed: needed wave ${game.challenge.wave + 1}`}</span><br>`);
-  }
   showing = null;
   renderClips();
   renderPostScore(s);
@@ -477,7 +514,26 @@ function showGameOver(s: RunSummary) {
   $('challenge-btn').classList.toggle('hidden', !!game.net);
   coopOverButtons();
   show('over');
+  play(from, res);
 }
+
+/** The run in four small numbers. */
+const runTiles = (s: RunSummary) =>
+  tiles([
+    ['💀', count(s.kills), 'Kills'],
+    ['⛓', count(s.bestCombo, 'x'), 'Combo'],
+    ['⏱', clock(s.time), 'Time'],
+    ...(s.report.bosses ? ([['👑', count(s.report.bosses), s.report.bosses === 1 ? 'Boss' : 'Bosses']] as [string, string, string][]) : []),
+  ]);
+
+function play(from: { level: number; xp: number }, res: RunResult) {
+  playResults({ from, gained: res.xpGained, tick: () => sfx.play('tick', 0.3), levelUp: () => sfx.play('levelup') });
+}
+
+$('rs-peek').addEventListener('click', () => {
+  sfx.play('ui');
+  $('rs-peek').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 /** Bar chart of a gun's damage, fire rate, magazine and range, scaled against the whole arsenal. */
 type Gun = (typeof WEAPONS)[number];
@@ -500,6 +556,9 @@ function gunStats(w: Gun, up?: Gun) {
   return `<div class="wstats">${rows.join('')}</div>`;
 }
 
+/** A gun on display, lit in the colour it shoots. */
+const gunCase = (w: { id: string; color: string }, tags = '') => `<div class="gun-case" style="--c:${w.color}">${gunPic(w.id)}${tags}</div>`;
+
 // ------------------------------------------------------------------ story mode
 
 /** The op picked on the modes screen (index into OPS). */
@@ -513,10 +572,23 @@ const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 function startOp(i: number) {
   const op = OPS[i];
   if (!op || !meta.opUnlocked(i)) return;
-  abandonSave();
-  opPick = i;
   sfx.unlock();
   goFullscreen();
+  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map, op.level, op), go: () => beginOp(op, i) });
+}
+
+/** Whether a map's floor is painted, and how to paint it (and whoever you meet first), for the deploy card. */
+const mapWork = (map: string, wave: number, op: OpDef | null = null) => ({
+  built: game.ready(map),
+  build: () => {
+    game.setMap(map);
+    game.getReady(wave, op);
+  },
+});
+
+function beginOp(op: OpDef, i: number) {
+  abandonSave();
+  opPick = i;
   challenge = null;
   game.configureOp(op);
   game.modeLabel = 'STORY';
@@ -529,14 +601,9 @@ function startOp(i: number) {
   clips.start();
 }
 
-/** Switches the game over screen between a normal run and a story op. */
-function overMode(r: { won: boolean; next: boolean; died: boolean } | null) {
-  const h = document.querySelector('#over h2') as HTMLElement;
-  h.textContent = r ? (r.won ? 'Mission complete' : 'Mission failed') : 'You got eaten';
-  h.className = r?.won ? 'green' : 'red';
+/** Switches the results screen's big button between a normal run and a story op. */
+function overMode(r: { won: boolean; next: boolean } | null) {
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
-  // A lost op can also be a broken generator; only talk about your death if you died.
-  $('over-tip').textContent = r?.died ? (deathCause(game.lastHitBy)?.tip ?? '') : '';
   if (!r) opAfter = null;
 }
 
@@ -548,6 +615,7 @@ function showOpOver(r: OpResult) {
   const s3 = r.op.star3;
   const third = r.won && (s3.type === 'time' ? r.time <= s3.s : r.hits <= s3.n);
   const got = r.won ? 1 + (r.hpFrac >= 0.5 ? 1 : 0) + (third ? 1 : 0) : 0;
+  const from = { level: meta.data.level, xp: meta.data.xp };
   const clear = r.won ? meta.clearOp(r.op.id, got) : { brains: 0, first: false, newStars: 0 };
   const res = meta.finishRun(r.summary.report, 'campaign', game.map.id, null);
   if (clear.brains) {
@@ -556,36 +624,57 @@ function showOpOver(r: OpResult) {
   }
   const badges = [...runBadges, ...res.badges];
   runBadges = [];
-  if (res.levelsGained.length || r.won) sfx.play('levelup');
+  lastRes = res;
+  lastBadges = badges;
+  doubled = false;
+  if (r.won) sfx.play('levelup');
   lastRun = r.summary;
-  const m = Math.floor(r.time / 60);
-  const sec = Math.floor(r.time % 60)
-    .toString()
-    .padStart(2, '0');
-  const row = (ok: boolean, text: string) => `<span class="${ok ? 'gold' : 'dim'}">${ok ? '★' : '☆'} ${esc(text)}</span>`;
+  // A lost op can also be a broken generator; only talk about your death if you died.
+  const died = !r.won && r.hpFrac <= 0;
+  const cause = died ? deathCause(game.lastHitBy) : null;
+  const mood = r.won ? 'won' : 'lost';
+  const who = (died && killerPic()) || soldierPic();
+  setResults({
+    mood,
+    scene,
+    portrait: who,
+    code: `OP ${i + 1}`,
+    where: `${r.op.name} · ${game.map.name}`,
+    over: r.op.name,
+    title: r.won ? 'Mission complete' : 'Mission failed',
+  });
+  $('over-tip').textContent = cause?.tip ?? '';
+  markStars(got, meta.data.campaign[r.op.id] ?? 0);
+  const row = (ok: boolean, text: string) => `<p class="${ok ? 'gold' : 'dim'}">${ok ? '★' : '☆'} ${esc(text)}</p>`;
   $('over-stats').innerHTML =
-    `<b>Op ${i + 1}: ${esc(r.op.name)}</b> · ${esc(game.map.name)}<br>` +
-    `<span class="op-stars">${stars(got)}</span>${(meta.data.campaign[r.op.id] ?? 0) > got ? ` <span class="dim">(best ${stars(meta.data.campaign[r.op.id])})</span>` : ''}<br>` +
-    `${row(r.won, goalText(r.op.goal))}<br>${row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more')}<br>${row(third, star3Text(s3))}<br>` +
-    `<span class="dim">${m}:${sec} · ${r.hits} hits taken · ${r.summary.kills} kills</span>`;
-  $('over-rewards').innerHTML = rewardsHtml(res, badges);
+    row(r.won, goalText(r.op.goal)) +
+    row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more') +
+    row(third, star3Text(s3)) +
+    tiles([
+      ['💀', count(r.summary.kills), 'Kills'],
+      ['⏱', clock(r.time), 'Time'],
+      ['💢', count(r.hits), r.hits === 1 ? 'Hit taken' : 'Hits taken'],
+    ]);
+  showRewards();
   renderCloseGoals(0, 'campaign');
-  shareCanvas = makeShareCard(r.summary, scene, meta.data.level, false, `STORY · ${r.op.name.toUpperCase()} ${stars(got)}`, badges);
-  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
+  shareLater({ run: r.summary, scene, mood, who, by: cause?.by, level: meta.data.level, newBest: false, label: `Story · ${game.map.name}`, badges, op: { name: r.op.name, won: r.won, stars: got } });
   $('share-msg').textContent = '';
   $('challenge-out').classList.add('hidden');
   $('lb-box').classList.add('hidden');
+  $('over-ad').classList.add('hidden');
   $('challenge-btn').classList.add('hidden');
   const hasNext = i + 1 < OPS.length && meta.opUnlocked(i + 1);
-  overMode({ won: r.won, next: hasNext, died: !r.won && r.hpFrac <= 0 });
+  overMode({ won: r.won, next: hasNext });
   opAfter = { retry: i, next: r.won && hasNext ? i + 1 : i };
   showing = null;
   renderClips();
   refreshMenu();
   show('over');
+  play(from, res);
 }
 
-const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+
+const goalPic = (g: NextGoal) => (g.gun ? gunPic(g.gun) : g.perk ? perkPic(g.perk) : g.icon);
 
 /** The top of the end screen: what is almost yours, so there's a reason for one more run. */
 function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null) {
@@ -593,7 +682,7 @@ function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null
     ...meta.closeGoals(wave, mode, r).map((g) => {
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
-      el.innerHTML = `<span class="ng-icon">${g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      el.innerHTML = `<span class="ng-icon">${goalPic(g)}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
       if (g.tab)
         el.addEventListener('click', () => {
           sfx.play('ui');
@@ -612,21 +701,22 @@ function badgeProgress(): BadgeCtx {
   return { r: { ...last, wave: Math.max(d.best, last.wave ?? 0) }, mode: '', totals: d.totals, challengeBeaten: false };
 }
 
-function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
-  const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
+/** What the last run paid, on the results screen. */
+function showRewards() {
+  const r = lastRes!;
+  const badges = lastBadges;
   const brains = r.brainsGained * (doubled ? 2 : 1) + badges.reduce((a, b) => a + b.reward, 0);
-  const lines = [`<div class="gain"><span>+${r.xpGained} XP${r.xpBoosted ? ' (2x)' : ''}</span><span class="pink">+${brains} 🧠${doubled ? ' (2x)' : ''}</span>${dia ? `<span class="cyan">+${dia} 💎</span>` : ''}</div>`];
-  for (const it of game.loot) {
+  const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
+  const list: Gain[] = [
+    { symbol: '⭐', cls: 'xp', label: r.xpBoosted ? 'XP, doubled' : 'XP', n: r.xpGained },
+    { symbol: '🧠', cls: 'pink', label: doubled ? 'Brains, doubled' : 'Brains', n: brains },
+  ];
+  if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
+  const loot = game.loot.map((it) => {
     const g = gearDef(it.id)!;
-    lines.push(`<div class="badge-got" style="color:${RARITY_COLOR[it.rarity]}">📦 Loot: ${g.icon} <b>${it.rarity} ${esc(g.name)}</b></div>`);
-  }
-  for (const b of badges) lines.push(`<div class="badge-got">${b.icon} Badge: <b>${esc(b.name)}</b> <span class="pink">+${b.reward} 🧠</span></div>`);
-  for (const lv of r.levelsGained) if (!r.rewards.some((x) => x.startsWith(`Level ${lv}:`))) lines.push(`<div class="lvup">LEVEL ${lv}!</div>`);
-  for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
-  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span>${mi.diamonds ? ` <span class="cyan">+${mi.diamonds} 💎</span>` : ''}</div>`);
-  const d = meta.data;
-  lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
-  return lines.join('');
+    return { icon: g.icon, name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
+  });
+  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot);
 }
 
 // ------------------------------------------------------------------ base screen
@@ -643,11 +733,13 @@ function refreshMenu() {
   $('m-diamonds').textContent = String(d.diamonds);
   $('b-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
+  $('m-gun').innerHTML = gunPic(d.loadout[0] ?? 'pistol');
+  titleArt.wear(jacketLight(meta.skinColors()?.[0]));
   syncContinue();
   renderToday();
   // One clear thing to aim for, right under PLAY.
   const g = meta.nextGoal();
-  $('ng-icon').textContent = g.icon;
+  $('ng-icon').innerHTML = goalPic(g);
   $('ng-text').textContent = g.text;
   $('ng-sub').textContent = g.sub;
   $('ng-bar').style.width = `${Math.round(g.frac * 100)}%`;
@@ -660,6 +752,15 @@ function refreshMenu() {
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
 
+/** A suit color for the white jacket in the title picture: same hue, never so dark that the padding drowns. */
+function jacketLight(hex?: string) {
+  if (!hex) return '';
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const top = Math.max(...c, 0.01);
+  const k = Math.max(0.42, Math.sqrt(top)) / top;
+  return `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
+}
+
 /** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
 function renderToday() {
   const d = meta.data;
@@ -670,8 +771,7 @@ function renderToday() {
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
-  $('today-name').textContent = mapById(ds.map).name;
-  $('today-sub').textContent = played ? `Best: wave ${d.daily.best} · new run in ${hours}h` : `${ds.mutators.map((id) => MUTATORS.find((m) => m.id === id)!.name).join(' + ')} · +50 🧠`;
+  $('today-sub').textContent = played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(ds.map)} · +50 🧠`;
   $('today-run').classList.toggle('fresh', !played);
 }
 
@@ -685,7 +785,7 @@ function openBase(t: string) {
 
 function btn(label: string, cost: number | null, onClick: () => void, cls = '') {
   const b = document.createElement('button');
-  b.className = `buy ${cls}`;
+  b.className = `buy ${cost === null ? '' : 'pay'} ${cls}`;
   b.innerHTML = cost === null ? esc(label) : `${esc(label)} <span>🧠 ${cost}</span>`;
   if (cost !== null && meta.data.brains < cost) b.disabled = true;
   b.addEventListener('click', () => {
@@ -708,7 +808,7 @@ function abtn(label: string, onClick: (b: HTMLButtonElement) => void, cls = '') 
 /** A buy button priced in diamonds. */
 function dbtn(label: string, cost: number, onClick: () => void, cls = '') {
   const b = document.createElement('button');
-  b.className = `buy dia-buy ${cls}`;
+  b.className = `buy pay dia-buy ${cls}`;
   b.innerHTML = `${esc(label)} <span>💎 ${cost}</span>`;
   if (meta.data.diamonds < cost) b.disabled = true;
   b.addEventListener('click', () => {
@@ -760,7 +860,7 @@ function renderStore(body: HTMLElement) {
     }
     refreshMenu();
     renderBase();
-  });
+  }, 'pay');
   adB.disabled = !left;
   adCard.appendChild(adB);
   free.appendChild(adCard);
@@ -799,16 +899,24 @@ function renderStore(body: HTMLElement) {
   ex.className = 'meta-grid';
   const prism = WEAPONS.find((w) => w.id === 'prism')!;
   const ownPrism = d.unlocked.includes('prism');
-  const pc = storeCard(`🔫 ${esc(prism.name)}`, 'Diamond-only gun. A laser that slices through 10 zombies in a line. Weaker against big crowds.', 'exclusive');
+  const pc = storeCard(esc(prism.name), 'Diamond-only gun. A laser that slices through 10 zombies in a line. Weaker against big crowds.', 'exclusive');
+  pc.classList.add('gun-card');
+  pc.insertAdjacentHTML('afterbegin', gunCase(prism));
   if (ownPrism) pc.appendChild(btn('Owned · equip in Armory', null, () => (tab = 'armory'), 'on'));
   else pc.appendChild(dbtn('Unlock', DIAMOND_PRICE.prism, () => meta.buyPrism() && sfx.play('levelup')));
   ex.appendChild(pc);
   for (const sk of SKINS) {
     const own = d.skins.includes(sk.id);
     const on = d.skin === sk.id;
-    const c = storeCard(`<span class="swatch" style="background:${sk.colors[0]};border-color:${sk.colors[2]}"></span> ${esc(sk.name)}`, 'Skin: your soldier wears it in every run.', 'exclusive');
+    const c = storeCard(esc(sk.name), 'Skin: your soldier wears it in every run.', 'exclusive skin');
+    const pic = document.createElement('div');
+    pic.className = 'skin-pic';
+    pic.style.setProperty('--trim', sk.colors[2]);
+    pic.append(titleArt.portrait(jacketLight(sk.colors[0])));
+    if (on) pic.insertAdjacentHTML('beforeend', '<span class="gun-tag">WEARING</span>');
+    c.prepend(pic);
     if (!own) c.appendChild(dbtn('Buy', sk.price, () => meta.buySkin(sk.id) && sfx.play('perk')));
-    else c.appendChild(btn(on ? 'Wearing · take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id), on ? 'on' : ''));
+    else c.appendChild(btn(on ? 'Take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id)));
     ex.appendChild(c);
   }
   const st = storeCard('🎒 Bigger stash', d.stash ? `Done: your stash holds ${meta.gearMax()} items.` : `+${STASH_BONUS} gear slots, forever.`);
@@ -833,7 +941,7 @@ function renderStore(body: HTMLElement) {
   const br = storeCard(`🧠 ${BRAIN_BUNDLE} brains`, 'Skip some grinding for guns and training.');
   br.appendChild(dbtn('Buy', DIAMOND_PRICE.brains, () => meta.buyBrains() && sfx.play('buy')));
   bo.appendChild(br);
-  const rt = storeCard('✚ Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
+  const rt = storeCard('👼 Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
   if (d.reviveTokens < REVIVE_TOKEN_MAX) rt.appendChild(dbtn('Buy', DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && sfx.play('buy')));
   bo.appendChild(rt);
   const xp = storeCard('⭐ Double XP', `2x XP for your next ${XP_BOOST_RUNS} runs.${d.xpBoost ? ` ${d.xpBoost} runs left.` : ''}`);
@@ -881,7 +989,7 @@ function renderDoubleAd() {
   const n = lastRes?.brainsGained ?? 0;
   b.classList.toggle('hidden', doubled || n < 10);
   b.disabled = false;
-  b.textContent = `📺 Watch an ad: double your brains (+${n} 🧠)`;
+  b.textContent = `📺 Watch an ad: double your brains, +${n} 🧠`;
 }
 
 $('over-ad').addEventListener('click', async () => {
@@ -893,7 +1001,7 @@ $('over-ad').addEventListener('click', async () => {
     renderCloseGoals(lastRun?.wave ?? 0, game.mode, lastRun?.report);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
-    $('over-rewards').innerHTML = rewardsHtml(lastRes, lastBadges);
+    showRewards();
     refreshMenu();
   }
   renderDoubleAd();
@@ -908,28 +1016,49 @@ let rvTimer = 0;
 function offerRevive() {
   rvLeft = REVIVE_SECONDS;
   $('rv-msg').textContent = ads.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
-  const cause = deathCause(game.lastHitBy);
-  $('rv-by').textContent = cause ? `${cause.by[0].toUpperCase()}${cause.by.slice(1)} got you. One more chance this run` : 'One more chance this run';
+  const by = deathCause(game.lastHitBy)?.by;
+  setScene($('revive'), {
+    mood: 'death',
+    scene: game.snapshot(),
+    portrait: killerPic() ?? soldierPic(),
+    over: by ? `${by[0].toUpperCase()}${by.slice(1)} got you` : '',
+    title: "You're down",
+  });
   renderRevive();
   show('revive');
   clearInterval(rvTimer);
   rvTimer = window.setInterval(() => {
     if (adBusy) return; // the clock stops while an ad plays
     rvLeft -= 0.1;
-    $('rv-bar').style.width = `${Math.max(0, (rvLeft / REVIVE_SECONDS) * 100)}%`;
+    showReviveClock();
     if (rvLeft <= 0) giveUp();
   }, 100);
+}
+
+/** The ring runs down, and every second is a heartbeat. */
+function showReviveClock() {
+  const s = Math.max(0, Math.ceil(rvLeft - 0.001));
+  $('rv-ring').style.strokeDashoffset = String(1 - Math.max(0, rvLeft / REVIVE_SECONDS));
+  if ($('rv-left').textContent === String(s)) return;
+  $('rv-left').textContent = String(s);
+  sfx.play('heart');
+  const box = $('revive');
+  box.classList.toggle('last', s <= 3);
+  box.classList.remove('beat');
+  void box.offsetWidth; // so the same animation starts over
+  box.classList.add('beat');
 }
 
 function renderRevive() {
   const d = meta.data;
   const tok = $<HTMLButtonElement>('rv-token');
-  tok.textContent = `✚ Use revive token (${d.reviveTokens})`;
+  tok.innerHTML = `👼<b>Revive token</b><i>You have ${d.reviveTokens}</i>`;
   tok.disabled = d.reviveTokens <= 0;
   const dia = $<HTMLButtonElement>('rv-dia');
-  dia.innerHTML = `Revive <span>💎 ${DIAMOND_PRICE.reviveNow}</span>`;
+  dia.innerHTML = `💎<b>${DIAMOND_PRICE.reviveNow} diamonds</b><i>You have ${d.diamonds}</i>`;
   dia.disabled = d.diamonds < DIAMOND_PRICE.reviveNow;
-  $('rv-bar').style.width = `${(rvLeft / REVIVE_SECONDS) * 100}%`;
+  $('rv-left').textContent = '';
+  showReviveClock();
 }
 
 function revived() {
@@ -974,11 +1103,10 @@ function renderUpgrades(body: HTMLElement, id: string) {
   const head = document.createElement('div');
   head.className = 'up-head';
   head.appendChild(btn('‹ All guns', null, () => openTree(null), 'up-back'));
-  head.insertAdjacentHTML('beforeend', `<div><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div></div>`);
-  const stats = document.createElement('div');
-  stats.className = 'up-stats';
-  stats.innerHTML = gunStats(w, tuneWeapon(w, u));
-  head.appendChild(stats);
+  head.insertAdjacentHTML(
+    'beforeend',
+    `${gunCase(w)}<div class="up-stats"><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div>${gunStats(w, tuneWeapon(w, u))}</div>`,
+  );
   body.appendChild(head);
   const list = document.createElement('div');
   list.className = 'up-tree';
@@ -1017,7 +1145,7 @@ function renderUpgrades(body: HTMLElement, id: string) {
 function renderBase() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#base .tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
   $('b-brains').textContent = String(meta.data.brains);
-  $('base-title').textContent = tab[0].toUpperCase() + tab.slice(1);
+  $('base-title').textContent = tab === 'store' ? 'Shop' : tab[0].toUpperCase() + tab.slice(1);
   $('b-diamonds').textContent = String(meta.data.diamonds);
   const body = $('base-body');
   body.innerHTML = '';
@@ -1027,10 +1155,8 @@ function renderBase() {
     armGun = null;
     const lo = document.createElement('p');
     lo.className = 'tag';
-    lo.innerHTML =
-      `Start every run with: <b>${d.loadout.slice(0, meta.slots()).map((id) => esc(WEAPONS.find((w) => w.id === id)!.name)).join(' + ')}</b>` +
-      (meta.slots() < 2 ? ' · second slot unlocks at level 3' : '') +
-      '<br>Upgrades are permanent and work even when you buy the gun mid-run.';
+    const second = meta.slots() < 2 ? 'Second slot unlocks at level 3.' : '';
+    lo.innerHTML = `You start with <b>${d.loadout.slice(0, meta.slots()).map((id) => esc(WEAPONS.find((w) => w.id === id)!.name)).join(' + ')}</b>. ${second || 'Upgrades last forever, also on guns you buy mid-run.'}`;
     body.appendChild(lo);
     if (d.refund) {
       const n = document.createElement('p');
@@ -1041,21 +1167,28 @@ function renderBase() {
       meta.save();
     }
     const grid = document.createElement('div');
-    grid.className = 'meta-grid';
-    for (const w of WEAPONS) {
+    grid.className = 'meta-grid gun-grid';
+    // What you carry, then what you own, then what you can save up for, cheapest first.
+    const rank = (w: Gun) => (d.unlocked.includes(w.id) ? (d.loadout.includes(w.id) ? -2 : -1) : (GUN_UNLOCK[w.id] ?? 1e6));
+    for (const w of [...WEAPONS].sort((a, b) => rank(a) - rank(b))) {
       const owned = d.unlocked.includes(w.id);
       const pts = meta.upgradePoints(w.id);
+      const inLo = owned && d.loadout.slice(0, meta.slots()).includes(w.id);
       const card = document.createElement('div');
-      card.className = `meta-card${owned ? '' : ' locked'}${d.loadout.includes(w.id) && owned ? ' equipped' : ''}`;
+      card.className = `meta-card gun-card${owned ? '' : ' locked'}${inLo ? ' equipped' : ''}`;
       const star = meta.upgrades(w.id)[4] ? ' <span class="cyan">★</span>' : '';
-      card.innerHTML = `<div class="name">${esc(w.name)}${star}</div><div class="sub">Upgrades ${pts}/${UP_MAX}</div><div class="upbar"><b style="width:${Math.round((pts / UP_MAX) * 100)}%"></b></div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
-      if (!owned && w.exclusive) card.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
-      else if (!owned) card.appendChild(btn('Unlock', GUN_UNLOCK[w.id], () => meta.unlockGun(w.id) && sfx.play('buy')));
+      const tags = `${inLo ? '<span class="gun-tag">EQUIPPED</span>' : ''}${pts ? `<span class="gun-tag up">+${pts}</span>` : ''}`;
+      card.innerHTML = `${gunCase(w, tags)}<div class="name">${esc(w.name)}${star}</div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
+      const buys = document.createElement('div');
+      buys.className = 'gun-buys';
+      if (!owned && w.exclusive) buys.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
+      else if (!owned) buys.appendChild(btn('Unlock', GUN_UNLOCK[w.id], () => meta.unlockGun(w.id) && sfx.play('buy')));
       else {
-        const inLo = d.loadout.slice(0, meta.slots()).includes(w.id);
-        card.appendChild(btn(inLo ? 'Equipped' : 'Equip', null, () => meta.equip(w.id), inLo ? 'on' : ''));
-        card.appendChild(btn(pts >= UP_MAX ? 'Upgrades ✔' : 'Upgrade ›', null, () => openTree(w.id), 'up-open'));
+        // The last gun in the loadout can't be taken off.
+        if (!inLo || d.loadout.length > 1) buys.appendChild(btn(inLo ? 'Take off' : 'Equip', null, () => meta.equip(w.id)));
+        buys.appendChild(btn(pts >= UP_MAX ? 'Upgrades ✔' : 'Upgrade ›', null, () => openTree(w.id), 'up-open'));
       }
+      card.appendChild(buys);
       grid.appendChild(card);
     }
     body.appendChild(grid);
@@ -1065,33 +1198,19 @@ function renderBase() {
     for (const t of TRAINING) {
       const lv = meta.train(t.id);
       const card = document.createElement('div');
-      card.className = 'meta-card';
-      const next = lv < t.max ? `Next: ${t.desc(lv + 1)}` : 'Maxed out';
-      card.innerHTML = `<div class="name">${t.icon} ${esc(t.name)} <small>${lv}/${t.max}</small></div><div class="sub">${lv ? esc(t.desc(lv)) : 'Not trained yet'}</div><div class="sub dim">${esc(next)}</div>`;
+      card.className = `meta-card tr${lv >= t.max ? ' equipped' : ''}`;
+      const pips = Array.from({ length: t.max }, (_, i) => `<i${i < lv ? ' class="on"' : ''}></i>`).join('');
+      card.innerHTML =
+        `<div class="tr-top"><span class="tr-ic">${t.icon}</span><div><div class="name">${esc(t.name)}</div><div class="tr-pips" role="img" aria-label="Level ${lv} of ${t.max}">${pips}</div></div></div>` +
+        `<div class="sub">${lv ? `Now: <b>${esc(t.desc(lv))}</b>` : 'Not trained yet'}<br>${lv < t.max ? `Next: <b class="green">${esc(t.desc(lv + 1))}</b>` : 'Maxed out'}</div>`;
       if (lv < t.max) card.appendChild(btn('Train', trainingCost(t, lv), () => meta.buyTraining(t.id) && sfx.play('perk')));
       grid.appendChild(card);
     }
     body.appendChild(grid);
   } else if (tab === 'missions') {
-    const list = document.createElement('div');
-    list.className = 'missions';
-    for (const m of d.missions) {
-      const def = MISSIONS.find((x) => x.id === m.id)!;
-      const row = document.createElement('div');
-      const dia = meta.missionDiamonds(def.reward);
-      row.className = `mission${m.done ? ' done' : ''}`;
-      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span>${dia ? ` <span class="cyan">+${dia} 💎</span>` : ''}</div>`;
-      if (!m.done) row.appendChild(dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(m.id) && sfx.play('buy'), 'reroll'));
-      list.appendChild(row);
-    }
-    body.appendChild(list);
-    const p = document.createElement('p');
-    p.className = 'tag';
-    const next = LEVEL_REWARDS.find((r) => r.level > d.level);
-    p.innerHTML = `${meta.missionSet > 1 ? `Set ${meta.missionSet} today: pays brains. Diamonds are back tomorrow.` : 'Clear all three for a new set.'} Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
-    body.appendChild(p);
+    renderContracts(body, (id) => dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(id) && sfx.play('buy'), 'reroll'));
   } else if (tab === 'ranks') {
-    void renderRanks(body);
+    renderRanks(body, () => tab === 'ranks');
   } else if (tab === 'store') {
     renderStore(body);
   } else if (tab === 'gear') {
@@ -1102,14 +1221,14 @@ function renderBase() {
       const el = document.createElement('div');
       el.className = 'gear-slot';
       el.innerHTML = it
-        ? `<div class="sub">${slot.toUpperCase()}</div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${gearDef(it.id)!.icon} ${esc(gearDef(it.id)!.name)}</div><div class="sub">${esc(gearDef(it.id)!.desc(gearValue(it)))}</div>`
-        : `<div class="sub">${slot.toUpperCase()}</div><div class="name dim">Empty</div><div class="sub">Kill bosses for loot crates</div>`;
+        ? `<span class="tr-ic">${gearDef(it.id)!.icon}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(gearDef(it.id)!.name)}</div><div class="sub">${esc(gearDef(it.id)!.desc(gearValue(it)))}</div></div>`
+        : `<span class="tr-ic none">${slot === 'armor' ? '🦺' : '🦷'}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name dim">Empty</div><div class="sub">Kill bosses for loot crates</div></div>`;
       slots.appendChild(el);
     }
     const crate = document.createElement('div');
     crate.className = 'gear-slot';
-    crate.innerHTML = `<div class="sub">SUPPLY CRATE</div><div class="name">📦 Random gear</div>`;
-    crate.appendChild(
+    crate.innerHTML = '<span class="tr-ic">📦</span><div><div class="sub">SUPPLY CRATE</div><div class="name">Random gear</div></div>';
+    crate.lastElementChild!.appendChild(
       btn('Open', CRATE_COST, () => {
         const it = meta.buyCrate();
         if (it) {
@@ -1132,11 +1251,14 @@ function renderBase() {
       const g = gearDef(it.id)!;
       const on = d.equipped[g.slot] === it.uid;
       const card = document.createElement('div');
-      card.className = `meta-card${on ? ' equipped' : ''}`;
+      card.className = `meta-card tr${on ? ' equipped' : ''}`;
       card.style.borderColor = RARITY_COLOR[it.rarity];
-      card.innerHTML = `<div class="name" style="color:${RARITY_COLOR[it.rarity]}">${g.icon} ${esc(g.name)}</div><div class="sub">${it.rarity} ${g.slot}</div><div class="sub">${esc(g.desc(gearValue(it)))}</div>`;
-      card.appendChild(btn(on ? 'Equipped' : 'Equip', null, () => meta.equipGear(it.uid), on ? 'on' : ''));
-      if (!on) card.appendChild(btn(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, null, () => meta.scrapGear(it.uid)));
+      card.innerHTML = `<div class="tr-top"><span class="tr-ic">${g.icon}</span><div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(g.name)}</div><div class="sub">${it.rarity} ${g.slot}</div></div></div><div class="sub"><b>${esc(g.desc(gearValue(it)))}</b></div>`;
+      const acts = document.createElement('div');
+      acts.className = 'gun-buys gear-acts';
+      acts.appendChild(btn(on ? 'Equipped' : 'Equip', null, () => meta.equipGear(it.uid), on ? 'on' : ''));
+      if (!on) acts.appendChild(btn(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, null, () => meta.scrapGear(it.uid)));
+      card.appendChild(acts);
       grid.appendChild(card);
     }
     body.appendChild(grid);
@@ -1157,7 +1279,7 @@ function renderBase() {
       el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
       const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
       el.innerHTML =
-        `<div class="bi">${b.icon}</div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
         (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
         '</div>';
       grid.appendChild(el);
@@ -1168,13 +1290,12 @@ function renderBase() {
     h.innerHTML = '<b>Your top runs</b>';
     body.appendChild(h);
     const list = document.createElement('ol');
-    list.className = 'records';
-    if (!d.records.length) list.innerHTML = '<li class="sub">No runs yet. Go get eaten.</li>';
-    for (const r of d.records) {
-      const li = document.createElement('li');
-      li.innerHTML = `<b>Wave ${r.wave}</b> <span class="sub">${r.kills} kills · ${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)} · ${esc(mapById(r.map).name)} · ${esc(r.day)}</span>`;
-      list.appendChild(li);
-    }
+    list.className = 'rk-list own';
+    list.innerHTML = d.records.length
+      ? d.records
+          .map((r, i) => `<li><i>${i + 1}</i><b>Wave ${r.wave}</b><span>${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)} · ${esc(mapById(r.map).name)}</span><em>${r.kills.toLocaleString('en-US')} 💀</em><span>${esc(r.day)}</span></li>`)
+          .join('')
+      : '<li class="rk-none"><span>No runs yet. Go get eaten.</span></li>';
     body.appendChild(list);
   } else {
     const t = d.totals;
@@ -1243,6 +1364,7 @@ function leaveResults(to: string) {
 }
 $('to-base').addEventListener('click', () => leaveResults('armory'));
 $('share').addEventListener('click', async () => {
+  sharePicture();
   if (!shareCanvas || !lastRun) return;
   let r: SaveOutcome;
   if (showing) {
@@ -1261,13 +1383,6 @@ function saveMessage(r: SaveOutcome, video: boolean) {
 
 // ------------------------------------------------------------------ leaderboards
 
-function scoreRows(rows: Score[], me = '') {
-  if (!rows.length) return '<li class="sub">No scores yet. Be the first.</li>';
-  return rows
-    .map((r) => `<li${r.name.toLowerCase() === me.toLowerCase() ? ' class="me"' : ''}><b>${esc(r.name)}</b> <span class="sub">wave ${r.wave} · ${r.kills} kills · ${esc(mapById(r.map).name)}</span></li>`)
-    .join('');
-}
-
 function renderPostScore(s: RunSummary) {
   const box = $('lb-box');
   const board = game.challenge ? '' : boardFor(game.mode, today());
@@ -1277,7 +1392,7 @@ function renderPostScore(s: RunSummary) {
   }
   box.classList.remove('hidden');
   const label = board === 'endless' ? 'the Endless leaderboard' : "today's Daily leaderboard";
-  box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="records"></ol>`;
+  box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="rk-list"></ol>`;
   const nameEl = $<HTMLInputElement>('lb-name');
   nameEl.value = meta.data.player;
   $('lb-post').addEventListener('click', async () => {
@@ -1303,22 +1418,6 @@ function renderPostScore(s: RunSummary) {
       $('lb-msg').textContent = `Couldn't reach the leaderboard (${lbHint(e)}). Try again in a moment.`;
     }
   });
-}
-
-async function renderRanks(body: HTMLElement) {
-  const day = today();
-  body.innerHTML = `<div class="ranks"><div><p class="tag"><b>♾️ Endless, all time</b></p><ol id="rk-endless" class="records"><li class="sub">Loading…</li></ol></div><div><p class="tag"><b>📅 Today's Daily</b></p><ol id="rk-daily" class="records"><li class="sub">Loading…</li></ol></div></div>`;
-  for (const [id, board] of [
-    ['rk-endless', 'endless'],
-    ['rk-daily', `daily-${day}`],
-  ]) {
-    try {
-      const rows = await topScores(board, 10);
-      if (tab === 'ranks') $(id).innerHTML = scoreRows(rows, meta.data.player);
-    } catch (e) {
-      if (tab === 'ranks') $(id).innerHTML = `<li class="sub">Couldn't reach the leaderboard (${esc(lbHint(e))}).</li>`;
-    }
-  }
 }
 
 if (!leaderboardsOn()) for (const b of document.querySelectorAll<HTMLElement>('[data-tab="ranks"]')) b.classList.add('hidden');
@@ -1414,8 +1513,32 @@ function runLabel() {
 
 function openModes() {
   sfx.unlock();
+  peek = '';
+  $('ch-row').classList.add('hidden');
   renderModes();
   show('modes');
+}
+
+/** A locked map the player tapped to look at. */
+let peek = '';
+
+const byUnlock = () => [...MAPS].sort((a, b) => a.unlock - b.unlock);
+
+/** Shows a map's picture on the stage; a new one fades in over the old one. */
+function stagePic(id: string, locked: boolean, box = $('ms-pics')) {
+  box.classList.toggle('locked', locked);
+  if (!locked) prepare(id);
+  if (box.dataset.map === id) return;
+  box.dataset.map = id;
+  const old = [...box.children];
+  const im = new Image();
+  im.alt = '';
+  im.onload = () => {
+    if (box.dataset.map !== id) return;
+    box.appendChild(im);
+    setTimeout(() => old.forEach((o) => o.remove()), 450);
+  };
+  im.src = mapPicture(id);
 }
 
 function renderModes() {
@@ -1426,12 +1549,13 @@ function renderModes() {
     if (m.hidden) continue;
     const locked = d.level < m.unlock;
     const b = document.createElement('button');
-    b.className = `mode-card${d.mode === m.id ? ' on' : ''}`;
+    b.className = `ms-mode${d.mode === m.id && !challenge ? ' on' : ''}`;
     b.disabled = locked;
-    const best = d.bests[m.id] ? `Best: wave ${d.bests[m.id]}` : 'Not played yet';
-    b.innerHTML = `<div class="mi">${m.icon}</div><div class="name">${esc(m.name)}</div><div class="sub">${locked ? `Unlocks at level ${m.unlock}` : esc(m.desc)}</div><div class="sub dim">${locked ? '' : best}</div>`;
+    const best = d.bests[m.id] ? `Best: wave ${d.bests[m.id]}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
+    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : best}</small></span>`;
     b.addEventListener('click', () => {
       challenge = null;
+      peek = '';
       d.mode = m.id;
       meta.save();
       game.configure(m.id);
@@ -1441,15 +1565,20 @@ function renderModes() {
   }
   const row = $('map-row');
   row.innerHTML = '';
-  row.className = 'map-row';
+  row.classList.remove('hidden');
   $('danger-row').classList.add('hidden');
+  const name = $('ms-name');
   const info = $('mode-info');
-  info.className = 'tag';
-  for (const b of cards.querySelectorAll('button')) if (challenge) b.classList.remove('on');
+  const start = $<HTMLButtonElement>('start');
+  start.disabled = false;
+  start.textContent = 'START';
   if (challenge) {
     const c = challenge;
     const muts = c.muts.map((id) => MUTATORS.find((x) => x.id === id)!.name);
-    info.innerHTML = `<span class="gold">⚔ Challenge: beat wave ${c.wave}</span> on <b>${esc(mapById(c.map).name)}</b> · ${esc(MODES.find((m) => m.id === c.mode)!.name)}${muts.length ? ` · ${esc(muts.join(', '))}` : ''} <button id="ch-clear" class="link">cancel</button>`;
+    row.classList.add('hidden');
+    stagePic(c.map, false);
+    name.textContent = `Beat wave ${c.wave}`;
+    info.innerHTML = `<p><b>⚔ Challenge</b> on ${esc(mapById(c.map).name)}, ${esc(MODES.find((m) => m.id === c.mode)!.name)}${muts.length ? `<br>${esc(muts.join(', '))}` : ''}</p><button id="ch-clear" class="ms-code">Cancel</button>`;
     $('ch-clear').addEventListener('click', () => {
       challenge = null;
       game.configure(d.mode);
@@ -1457,14 +1586,13 @@ function renderModes() {
     });
   } else if (d.mode === 'campaign') {
     if (!meta.opUnlocked(opPick)) opPick = 0;
-    row.className = 'op-row';
     OPS.forEach((op, i) => {
       const open = meta.opUnlocked(i);
-      const got = d.campaign[op.id] ?? 0;
       const b = document.createElement('button');
-      b.className = `map-chip op-chip${opPick === i ? ' on' : ''}${got ? ' done' : ''}`;
+      b.className = `ms-map op${opPick === i ? ' on' : ''}${open ? '' : ' locked'}`;
       b.disabled = !open;
-      b.innerHTML = `<b>${i + 1}. ${esc(op.name)}</b><span class="op-stars">${open ? stars(got) : '🔒'}</span>`;
+      b.setAttribute('aria-label', op.name);
+      b.innerHTML = `${mapPic(op.map)}<b>${i + 1}</b><span>${open ? stars(d.campaign[op.id] ?? 0) : '🔒'}</span>`;
       b.addEventListener('click', () => {
         opPick = i;
         renderModes();
@@ -1472,38 +1600,53 @@ function renderModes() {
       row.appendChild(b);
     });
     const op = OPS[opPick];
-    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(', ');
-    info.className = 'tag op-brief';
+    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
+    stagePic(op.map, false);
+    name.textContent = op.name;
     info.innerHTML =
-      `<span class="op-head">OP ${opPick + 1} · ${esc(op.name.toUpperCase())} · ${esc(mapById(op.map).name)}</span>` +
-      `<span class="op-text">“${esc(op.brief)}”</span>` +
-      `<span class="op-goal">🎯 ${esc(goalText(op.goal))}  ·  ⭐ ${esc(star3Text(op.star3))}</span>` +
-      `<span class="op-kit">🔫 Field issue: ${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perks` : ''} · First clear +${op.reward} 🧠</span>`;
-    return;
+      `<p class="ms-brief">“${esc(op.brief)}”</p>` +
+      `<p>🎯 ${esc(goalText(op.goal))}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
+      `<p class="ms-kit">${op.guns.map(gunPic).join('')}<span><em>${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perk${op.perks.length > 1 ? 's' : ''}` : ''}<br></em>First clear +${op.reward} 🧠</span></p>`;
   } else if (d.mode === 'daily') {
     const ds = dailySetup();
     const muts = ds.mutators.map((id) => MUTATORS.find((x) => x.id === id)!);
     const played = d.daily.day === today() ? d.daily : { best: 0, runs: 0 };
-    info.innerHTML = `Today: <b>${esc(mapById(ds.map).name)}</b> with ${muts.map((x) => `<b>${esc(x.name)}</b> (${esc(x.desc.toLowerCase())})`).join(' and ')}.<br>${played.runs ? `Your best today: wave ${played.best}` : 'First run today pays +50 🧠'}`;
+    row.classList.add('hidden');
+    stagePic(ds.map, false);
+    name.textContent = mapById(ds.map).name;
+    info.innerHTML =
+      `<p>The same run for everyone, new every day.</p>` +
+      muts.map((x) => `<p class="ms-mut"><b>${esc(x.name)}</b> ${esc(x.desc)}</p>`).join('') +
+      `<p><b class="gold">${played.runs ? `Your best today: wave ${played.best}` : 'First run today pays +50 🧠'}</b></p>`;
   } else {
-    const cur = mapById(d.map);
-    info.innerHTML = `<b>${esc(cur.name)}</b>: ${esc(cur.desc)}`;
-    for (const mp of MAPS) {
-      const locked = d.level < mp.unlock;
+    const cur = mapById(peek || d.map);
+    const locked = d.level < cur.unlock;
+    stagePic(cur.id, locked);
+    name.textContent = cur.name;
+    info.innerHTML = `<p>${esc(cur.desc)}</p>${locked ? `<p><b class="gold">🔒 Unlocks at level ${cur.unlock}</b></p>` : `<p>${esc(MODES.find((m) => m.id === d.mode)!.desc)}</p>`}`;
+    if (locked) {
+      start.disabled = true;
+      start.textContent = `🔒 LEVEL ${cur.unlock}`;
+    }
+    for (const mp of byUnlock()) {
+      const shut = d.level < mp.unlock;
       const b = document.createElement('button');
-      b.className = `map-chip${d.map === mp.id ? ' on' : ''}`;
-      b.disabled = locked;
-      b.innerHTML = `<b>${esc(mp.name)}</b><span class="${locked ? 'lock' : 'desc'}">${locked ? `🔒 Level ${mp.unlock}` : esc(mp.desc)}</span>`;
+      b.className = `ms-map named${cur.id === mp.id ? ' on' : ''}${shut ? ' locked' : ''}`;
+      b.setAttribute('aria-label', mp.name + (shut ? `, unlocks at level ${mp.unlock}` : ''));
+      b.innerHTML = `${mapPic(mp.id)}<b>${mapNick(mp.id)}</b>${shut ? `<span>🔒 ${mp.unlock}</span>` : ''}`;
       b.addEventListener('click', () => {
         challenge = null;
-        d.map = mp.id;
-        meta.save();
-        game.configure(d.mode);
+        peek = shut ? mp.id : '';
+        if (!shut) {
+          d.map = mp.id;
+          meta.save();
+          game.configure(d.mode);
+        }
         renderModes();
       });
       row.appendChild(b);
     }
-    if (d.mode === 'endless') renderDanger();
+    if (d.mode === 'endless' && !locked) renderDanger();
   }
 }
 
@@ -1549,6 +1692,14 @@ function startRun() {
     startOp(opPick);
     return;
   }
+  const map = challenge ? challenge.map : d.mode === 'daily' ? dailySetup().map : d.map;
+  const name = MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
+  const mode = challenge ? `Challenge · ${name}` : d.mode === 'endless' && danger.pick ? `${name} · danger ${danger.pick}` : name;
+  void deploy({ map, mode, ...mapWork(map, (challenge?.mode ?? d.mode) === 'bossrush' ? 10 : 1), go: beginRun });
+}
+
+function beginRun() {
+  const d = meta.data;
   abandonSave();
   if (challenge) {
     game.configure(challenge.mode, challenge);
@@ -1587,6 +1738,9 @@ function acceptChallenge(code: string) {
   return true;
 }
 
+$('ch-open').addEventListener('click', () => {
+  if (!$('ch-row').classList.toggle('hidden')) $('ch-code').focus();
+});
 $('ch-go').addEventListener('click', () => {
   const ok = acceptChallenge($<HTMLInputElement>('ch-code').value);
   $<HTMLInputElement>('ch-code').value = '';
@@ -1637,14 +1791,15 @@ function renderCoop() {
   if (isFramed()) {
     // Embeds block the connection co-op needs, so point at the real site.
     $('co-pick').innerHTML = `<p class="tag">Co-op needs the full game. Open <a href="${LIVE_URL}" target="_blank" rel="noopener">${LIVE_URL.replace('https://', '')}</a> on each phone.</p>`;
-    $('co-name').classList.add('hidden');
+    $('co-who').classList.add('hidden');
     return;
   }
   const r = room;
   $('co-pick').classList.toggle('hidden', !!r);
   $('co-room').classList.toggle('hidden', !r);
-  $<HTMLInputElement>('co-name').disabled = !!r;
+  $('co-who').classList.toggle('hidden', !!r);
   $('co-back').querySelector('.back-label')!.textContent = r ? 'LEAVE' : 'BACK';
+  $('co-start').classList.toggle('hidden', !r?.isHost);
   if (!r) return;
   $('co-codeview').textContent = r.code;
   const list = $('co-players');
@@ -1659,27 +1814,36 @@ function renderCoop() {
     li.appendChild(tag);
     list.appendChild(li);
   }
+  for (let i = squad.length; i < MAX_SQUAD; i++) {
+    const li = document.createElement('li');
+    li.className = 'free';
+    li.textContent = 'Open spot';
+    list.appendChild(li);
+  }
+  const map = mapById(coopMap);
+  stagePic(map.id, false, $('co-pics'));
+  $('co-map').textContent = map.name;
+  $('co-info').innerHTML = `<p>${esc(map.desc)}</p>${r.isHost ? '' : '<p><b class="gold">The host picks the map and starts the game.</b></p>'}`;
   const maps = $('co-maps');
   maps.innerHTML = '';
-  for (const mp of MAPS) {
-    if (!r.isHost && mp.id !== coopMap) continue;
-    const locked = r.isHost && meta.data.level < mp.unlock;
+  maps.classList.toggle('hidden', !r.isHost);
+  for (const mp of r.isHost ? byUnlock() : []) {
+    const locked = meta.data.level < mp.unlock;
     const b = document.createElement('button');
-    b.className = `map-chip${coopMap === mp.id ? ' on' : ''}`;
+    b.className = `ms-map named${coopMap === mp.id ? ' on' : ''}${locked ? ' locked' : ''}`;
     b.disabled = locked;
-    b.innerHTML = `<b>${esc(mp.name)}</b><span>${locked ? `Level ${mp.unlock}` : esc(mp.desc)}</span>`;
-    if (r.isHost)
-      b.addEventListener('click', () => {
-        coopMap = mp.id;
-        r.broadcast({ t: 'lobby', pl: squad, map: coopMap });
-        renderCoop();
-      });
+    b.setAttribute('aria-label', mp.name);
+    b.innerHTML = `${mapPic(mp.id)}<b>${mapNick(mp.id)}</b>${locked ? `<span>🔒 ${mp.unlock}</span>` : ''}`;
+    b.addEventListener('click', () => {
+      coopMap = mp.id;
+      r.broadcast({ t: 'lobby', pl: squad, map: coopMap });
+      renderCoop();
+    });
     maps.appendChild(b);
   }
   const start = $<HTMLButtonElement>('co-start');
-  start.classList.toggle('hidden', !r.isHost);
   start.disabled = squad.length < 2;
-  start.textContent = squad.length < 2 ? 'WAITING FOR PLAYERS' : `START (${squad.length} PLAYERS)`;
+  start.textContent = squad.length < 2 ? 'WAITING…' : `START (${squad.length})`;
 }
 
 function wireRoom(r: Room) {
@@ -2014,6 +2178,10 @@ $('over-back').addEventListener('click', () => {
 });
 // Escape works like the on-screen back button of whichever screen is open.
 window.addEventListener('keydown', (e) => {
+  if (/^[1-3]$/.test(e.key) && !$('perks').classList.contains('hidden')) {
+    perkKey(e.key);
+    input.clearPressed(); // it picked a card, not a gun
+  }
   if (e.key !== 'Escape') return;
   const open = screens.find((s) => !$(s).classList.contains('hidden'));
   if (!open) return;
@@ -2151,10 +2319,18 @@ function sliderRow(name: string, value: number, set: (v: number) => void, test: 
   r.addEventListener('change', test);
   return row;
 }
+function linkRow(name: string, hint: string, el: HTMLElement) {
+  const row = document.createElement('div');
+  row.className = 'set-row';
+  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div>`;
+  el.className = 'set-link';
+  row.appendChild(el);
+  return row;
+}
 function section(title: string, rows: HTMLElement[]) {
   const s = document.createElement('section');
   s.className = 'set-sec';
-  s.innerHTML = `<div class="t-label">// ${title}</div>`;
+  s.innerHTML = `<div class="t-label">${title}</div>`;
   for (const r of rows) s.appendChild(r);
   return s;
 }
@@ -2197,6 +2373,21 @@ function renderSettings() {
       ]),
     ]),
   );
+  const gameRows: HTMLElement[] = [];
+  if (ClipRecorder.supported()) gameRows.push(segRow('Highlight clips', 'Records your best moments, ready to share after a run', onOff(clips.enabled, (v) => clips.setEnabled(v))));
+  if (settingsFrom === 'menu') {
+    const save = document.createElement('button');
+    save.textContent = '💾 Open';
+    save.addEventListener('click', () => openBase('save'));
+    gameRows.push(linkRow('Save code', 'Back up your progress or move it to another phone', save));
+  }
+  const mail = document.createElement('a');
+  mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
+  mail.target = '_blank';
+  mail.rel = 'noopener';
+  mail.textContent = '✉ Email us';
+  gameRows.push(linkRow('Support', 'Bugs, ideas, anything', mail));
+  body.appendChild(section('Game', gameRows));
   body.appendChild(
     section('Privacy', [
       segRow('Share play data', 'Anonymous stats (waves, deaths, menu taps) that help improve the game', onOff(settings.analytics, (v) => {
@@ -2207,6 +2398,12 @@ function renderSettings() {
       })),
     ]),
   );
+  const how = document.createElement('div');
+  how.className = 'set-help';
+  how.innerHTML = `<p><b>Phone</b> Left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap, reload and anything you deploy.</p>
+    <p><b>PC</b> WASD move, mouse aim and fire, Space dash, G grenade, F deploy, Q or 1-9 swap, R reload, M mute, P pause.</p>
+    <p><b>Co-op</b> Host a game and send your friends the room code. If someone goes down, stand next to them to revive.</p>`;
+  body.appendChild(section('How to play', [how]));
 }
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {
@@ -2214,15 +2411,6 @@ window.addEventListener('keydown', (e) => {
     if (!$('settings').classList.contains('hidden')) renderSettings();
   }
 });
-function syncClipLabel() {
-  $('clips-toggle').textContent = clips.enabled ? '🎬 Clips on' : '🎬 Clips off';
-}
-if (!ClipRecorder.supported()) $('clips-wrap').classList.add('hidden');
-$('clips-toggle').addEventListener('click', () => {
-  clips.setEnabled(!clips.enabled);
-  syncClipLabel();
-});
-syncClipLabel();
 // A tiny buzz on every menu button press so taps feel solid on phones.
 // Every menu button also gets a soft click sound (mouse too).
 document.addEventListener('click', (e) => {
@@ -2243,15 +2431,23 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers();
   game.update(dt);
   game.netTick(dt);
-  game.render(dt);
+  // The title picture and the results screen hide the game: don't draw what nobody sees.
+  if (!covered) game.render(dt);
+  // No fight going on: a good moment to make the pictures for the next one.
+  if (game.state !== 'playing') spare(6);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-if (__PWA__ && 'serviceWorker' in navigator && location.protocol === 'https:') {
+void openTitle().then(() => {
+  // For the tests: here once the loading screen is out of the way.
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
+  if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
+  const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
-
-if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  if (!thrifty) setTimeout(() => void navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ keep: import.meta.url })), 8000);
+});

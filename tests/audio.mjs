@@ -17,7 +17,7 @@ const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 const res = await page.evaluate(async (kinds) => {
   const { Sfx } = await import('/src/audio.ts');

@@ -7,9 +7,10 @@ import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, h
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
-import { drawSnowfall } from './world/fx';
+import { Storm } from './world/storm';
 import type { View } from './world/scene';
-import { dried, GORE, splat } from './world/blood';
+import { dried, GORE, splat, wantBlood } from './world/blood';
+import { drawPools, type Liquid, wantPools } from './world/pools';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
 export { WORLD_H, WORLD_W };
@@ -18,16 +19,25 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
-import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, MONO, topShade, warningStrip } from './hud';
+import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, TEXT, topShade, warningStrip } from './hud';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
-import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
-import { drawRig, drawRigGlow, hasRig, hitRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
-import { drawChopper, drawChopperShadow } from './chopper';
-import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
+import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
+import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
+import { LATER } from './load';
+import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
+import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
+import { drawGunSide, drawGunTop } from './gunArt';
+import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
+import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
+import { boneRow, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece } from './fx';
+import { drawIcon } from './icons';
+import { PERK_LIGHT } from './perkAtlas';
+import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
+import { crowdShare, shareLight } from './crowd';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -38,6 +48,8 @@ const FLASHLIGHT = 560;
 /** Damage multiplier for mini-boss attacks. */
 const MINI_DMG = 0.6;
 const DARK_MUTATOR = 0.84; // "Lights out" stays properly dark; every other run uses the map's own level (readability.ts)
+/** The most light that explosions, muzzle flashes and the like may add up to on one spot. */
+const MOST_LIGHT = 0.8;
 /** The soldier is drawn bigger than the hit circle so your eye finds them first. Hits are unchanged. */
 const HERO_SCALE = 1.28;
 
@@ -116,6 +128,11 @@ interface Zombie {
   attackCd: number;
   bladeCd: number;
   phase: number;
+  /** How it comes at you (see steer.ts). */
+  gait: Gait;
+  /** Push from neighbours that stand too close, added to its next step. */
+  sx: number;
+  sy: number;
   /** Swarm frame drawn this tick (for the glow pass). */
   bugF?: number;
   /** Swarm bosses: the animated Blender part rig (drawn this tick if rigOn). */
@@ -221,6 +238,8 @@ interface Console {
   hit: object[];
 }
 const CONSOLE_R = 48;
+/** Story: how many seconds before the landing zone is held the chopper shows up. */
+const CHOPPER_IN = 3;
 const CONSOLE_CD = 32;
 const SWEEP_TIME = 2.6;
 
@@ -302,6 +321,8 @@ interface Boom {
   life: number;
   max: number;
   toxic: boolean;
+  turn: number;
+  flip: boolean;
 }
 
 interface FloatText {
@@ -339,11 +360,16 @@ interface Deployable {
   life: number; // seconds left (Infinity for barricades and mines)
   angle: number;
   r: number;
+  // Only for show: seconds since it was put down, where a turret's gun points, its recoil and its shot count.
+  age?: number;
+  look?: number;
+  kick?: number;
+  shots?: number;
 }
 
 export const DEPLOYS: Record<DeployKind, { icon: string; name: string; desc: string; price: (wave: number) => number }> = {
-  turret: { icon: '🔫', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
-  mine: { icon: '💥', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
+  turret: { icon: '🤖', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
+  mine: { icon: '💢', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
   barricade: { icon: '🧱', name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
   medic: { icon: '⛑️', name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
 };
@@ -462,6 +488,11 @@ interface Puddle {
 }
 
 const PUDDLE_KINDS: Puddle['kind'][] = ['acid', 'toxic', 'sludge', 'ice'];
+
+/** Everything that burns you: a bright rim around a dark middle. */
+const POISON: Liquid = { rim: `rgb(${DANGER.poison})`, deep: '#0c1f05', shine: '#a5e04e', bubble: '#dcff9c', alpha: 1 };
+/** Your own acid: see-through yellow without the bright rim. */
+const OWN_ACID: Liquid = { rim: '#8d8420', deep: '#5c5610', shine: '#fff3a0', bubble: '#fffbd0', tint: '#ffe92e', alpha: 0.72 };
 
 /** Acid Cannon pools: yours, they only hurt zombies. Each player's own game owns its pools. */
 interface Goo {
@@ -679,7 +710,8 @@ interface HotDrop {
   borrowed: { weapons: OwnedWeapon[]; wi: number } | null;
   /** Countdown from the rescue to the perk pick. */
   perkT: number;
-  /** Seconds since touchdown (the chopper peels away). */
+  /** Where you came down, and seconds since (the chopper peels away). */
+  at: { x: number; y: number };
   out: number;
   /** The chopper coming back to winch the rescued survivor out. */
   lift: { x: number; y: number; t: number } | null;
@@ -693,11 +725,24 @@ const SURVIVOR_HP = 60;
 /** Seconds after touchdown the survivor shrugs off most hits (a first-time player is still reading the screen). */
 const SURVIVOR_GRACE = 1.2;
 const SURVIVOR_SPEED = 100;
-/** Approach heading of the insertion chopper, and its scale (it hangs above the action). */
-const HELI_DIR = 0.42;
-const HELI_SCALE = 1.3;
-/** How far up-screen the chopper's door hangs above the drop point (its altitude, faked top-down). */
-const ROPE = 120;
+/** How wide a chopper's searchlight is on the floor. */
+const SPOT = 105;
+/** Seconds a picked perk's card takes to fly from the screen into you. */
+export const PERK_FLIGHT = 0.3;
+/** The ride home, in seconds: how long it takes to get here, then after you say yes: clip on, up the rope, away. */
+const CALL = 1.5;
+const CLIP_ON = 0.3;
+const ABOARD = 1.35;
+const HOME = 2.7;
+
+/** The chopper that comes for you between waves (extraction runs). */
+interface Ride {
+  /** Seconds since it was called. */
+  t: number;
+  /** Seconds since you took the rope, or since you waved it off; -1 until then. */
+  up: number;
+  off: number;
+}
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
@@ -798,6 +843,8 @@ const LAB_KINDS: [ZombieKind, number, string][] = [
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+/** Turns an angle toward another the short way round, at most `step`. */
+const swing = (from: number, to: number, step: number) => from + clamp(Math.atan2(Math.sin(to - from), Math.cos(to - from)), -step, step);
 /** Distance from a point to a line segment. */
 function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
   const dx = x2 - x1;
@@ -806,7 +853,6 @@ function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2:
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1);
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
-const RADIO_FONT = 'system-ui, sans-serif';
 
 /** Tactical corner brackets around a HUD box. */
 function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, len = 7, color = HUD_AMBER) {
@@ -840,6 +886,16 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
+const SURVIVOR_JACKET = '#ff8a2b';
+/** Flashes pale for a moment when you take a hit. */
+const HURT_JACKET = '#ffe4de';
+
+/** What color of blood a zombie leaves on the floor. */
+const goreOf = (kind: ZombieKind) => (kind === 'bloater' || kind === 'spitter' || kind === 'sludger' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red);
+
+/** Swarm bugs with something moving on top of their sprite: shields, plates, sparks, lights. */
+const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'electric', 'bomber', 'psyker', 'sludger']);
+
 /** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
 const AUTO_RES = [1.5, 1.2, 1];
 
@@ -864,6 +920,10 @@ export class Game {
     this.ground = this.buildGround(this.map);
   });
   private view: View = { x: 0, y: 0, hw: 0, hh: 0, px: 1, lite: false };
+  /** How the world lands on the screen this frame: canvas pixels per unit, and where (0, 0) falls. */
+  private base = { k: 1, e: 0, f: 0 };
+  /** The canvas is turned for a sprite right now (see turnTo). */
+  private turned = false;
   /** The flashlight beam with the shadows walls cut out of it. */
   private beam: HTMLCanvasElement;
   private bctx: CanvasRenderingContext2D;
@@ -906,6 +966,7 @@ export class Game {
   /** First solo run only: tips that show up when they help. */
   private coach: Coach | null = null;
   private drop: HotDrop = Game.emptyDrop();
+  private ride: Ride | null = null;
   private fireCd = 0;
   private spin = 0;
   private dashT = 0;
@@ -929,6 +990,8 @@ export class Game {
   private grenades: Grenade[] = [];
   private spits: Spit[] = [];
   private puddles: Puddle[] = [];
+  /** The outline of all poison on screen this frame. */
+  private poison: Path2D | null = null;
   private goos: Goo[] = [];
   private vortexes: Vortex[] = [];
   private mortars: Mortar[] = [];
@@ -941,6 +1004,7 @@ export class Game {
   private novas: Nova[] = [];
   private blizzard: Blizzard = { phase: 'calm', t: 30, dir: 0 };
   private blizzardWarned = false;
+  private storm = new Storm();
   private spikes: Spike[] = [];
   private consoles: Console[] = [];
   private consoleWarned = false;
@@ -957,6 +1021,10 @@ export class Game {
   op: OpDef | null = null;
   /** What last hurt the player (zombie kind, or 'hazard'), for the death analytics. */
   lastHitBy = '';
+  /** The boss on the field, if there is one: some of the things that hit you are its work. */
+  bossHere(): ZombieKind | undefined {
+    return this.zombies.find((z) => BOSS_KINDS.has(z.def.kind))?.def.kind;
+  }
   private opS: OpState = Game.emptyOp();
   private barrels: Barrel[] = [];
   private toSpawn = 0;
@@ -969,10 +1037,15 @@ export class Game {
   private trauma = 0;
   private slowT = 0;
   private hitstop = 0;
-  private flash = { t: 0, color: '#fff', max: 1 };
+  /** Light over the whole screen, from a spot in the world or in from the edges. */
+  private glare: { t: number; max: number; color: string; at: { x: number; y: number } | null; power: number } = { t: 0, max: 1, color: '#ffffff', at: null, power: 0 };
+  /** A picked perk whose card is still on its way to you. `evo` = the name of an evolution. */
+  private perkFx = { t: 0, color: '', evo: '' };
   private nextId = 1;
   private bladeAngle = 0;
   private droneT: number[] = [];
+  /** Where each drone looks, for show. */
+  private droneLook: number[] = [];
   private banner = { text: '', sub: '', t: 0, color: '#fff', subColor: '#e0483e' };
   private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
   /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
@@ -1065,7 +1138,8 @@ export class Game {
     private sfx: Sfx,
     private hooks: Hooks,
   ) {
-    this.ctx = canvas.getContext('2d')!;
+    // Nothing behind the game shines through, so the browser need not blend it with the page.
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.decals = document.createElement('canvas');
     // Everything paints on it in half world units; on normal and high graphics it holds twice the detail.
     const dk = settings.quality === 'low' ? 1 : 2;
@@ -1083,14 +1157,17 @@ export class Game {
     this.newRun();
     this.state = 'menu';
     loadPlayerArt();
+    loadChopper();
     // Paint the detailed zombie sprites a kind at a time while the title screen is up,
     // so the first wave doesn't hitch painting them mid-fight.
     const defs = Object.values(ZOMBIES);
     const warm = () => {
       const d = defs.shift();
       if (!d) return;
-      warmZombieArt([d]);
-      if (swarmOn()) loadSwarm(d.kind);
+      if (swarmOn()) {
+        loadSwarm(d.kind, LATER);
+        loadRig(d.kind, LATER);
+      } else warmZombieArt([d]);
       setTimeout(warm, 30);
     };
     setTimeout(warm, 500);
@@ -1112,6 +1189,7 @@ export class Game {
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
     this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
+    swarmDetail(this.zoom * this.dpr);
   }
 
   /** Bakes the map's ground into one big canvas (once per map). */
@@ -1175,6 +1253,11 @@ export class Game {
     return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, drives: [], gen: null, zone: null };
   }
 
+  /** Is this map the current one, with its floor painted? */
+  ready(id: string) {
+    return this.map.id === id && this.world.hd;
+  }
+
   /** Switches the arena; takes effect for the next run and the title screen. */
   setMap(id: string) {
     this.map = mapById(id);
@@ -1201,6 +1284,7 @@ export class Game {
     this.lastHitBy = '';
     this.coach = null;
     this.drop = Game.emptyDrop();
+    this.ride = null;
     this.tossed = [];
     this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
@@ -1247,6 +1331,11 @@ export class Game {
     this.reviveOffered = false;
     this.awaitingRevive = false;
     this.skin = meta.skinColors();
+    wantJacket(this.skin?.[0] ?? DEFAULT_JACKET);
+    if (this.hotDropOn()) wantJacket(SURVIVOR_JACKET);
+    wantJacket(HURT_JACKET);
+    this.getReady(this.op?.level ?? this.nextWave());
+    wantPools();
     if (this.has('glass')) {
       this.stats.damage *= 2;
       this.stats.maxHp = Math.round(this.stats.maxHp * 0.5);
@@ -1352,6 +1441,7 @@ export class Game {
   private makeWeapon(def: WeaponDef): OwnedWeapon {
     // Permanent Armory upgrades ride on a tuned copy of the gun.
     const tuned = tuneWeapon(def, meta.data.upgrades[def.id]);
+    wantFlash(def);
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
@@ -1387,10 +1477,15 @@ export class Game {
   haul() {
     return this.report.brains;
   }
+  /** The chopper comes over and hangs above you while you decide. */
+  callChopper() {
+    this.ride ??= { t: 0, up: -1, off: -1 };
+  }
   /** Wave the chopper off: the next one pays more. */
   passChopper() {
     this.choppersPassed++;
     this.chopperAt = this.wave;
+    if (this.ride) this.ride.off = 0;
   }
   /** The wave whose chopper was already answered (so a continued save doesn't ask twice). */
   chopperAt = 0;
@@ -1405,15 +1500,38 @@ export class Game {
     this.report.brains -= lost;
     this.report.haulLost = lost;
   }
-  /** Get on the chopper: the run ends as a win with the haul multiplied. */
+  /** Get on the chopper: up the rope and home. The run ends as a win when it has left (or on a tap). */
   extract() {
-    if (this.state !== 'between') return;
+    if (this.state !== 'between' || (this.ride && this.ride.up >= 0)) return;
+    this.callChopper();
+    this.ride!.up = 0;
+    this.input.reset();
+    this.sfx.play('levelup');
+    this.buzz([40, 50, 40]);
+  }
+
+  private updateRide(dt: number) {
+    const R = this.ride;
+    if (!R) return;
+    R.t += dt;
+    if (R.off >= 0) R.off += dt;
+    this.updateEffects(dt, dt);
+    this.rotorSound();
+    if (R.up < 0) return;
+    // Yes before it was even here: it hurries.
+    if (R.t < CALL) R.t = Math.min(CALL, R.t + dt * 2);
+    else R.up += dt;
+    const inp = this.input;
+    if (R.up >= HOME || (R.up > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size))) this.goHome();
+  }
+
+  /** The haul, multiplied, is yours. */
+  private goHome() {
     this.report.brains = Math.round(this.report.brains * this.haulMult());
     this.report.extracted = true;
     this.state = 'over';
     this.input.reset();
     this.returnBorrowed();
-    this.sfx.play('levelup');
     this.hooks.onGameOver(this.summary());
   }
 
@@ -1495,14 +1613,27 @@ export class Game {
     this.chopperAt = s.xw ?? 0;
     this.waveSave = null;
     this.state = 'between';
+    this.getReady(this.nextWave());
     this.input.reset();
+  }
+
+  /** The boss or mini-boss of a wave, if it has one. */
+  private bossOf(wave: number): ZombieKind | '' {
+    if (wave % 10 === 5) return MINI_BOSS_ORDER[((wave - 5) / 10) % MINI_BOSS_ORDER.length];
+    if (wave % 10) return '';
+    const order = this.map.boss ? [this.map.boss, ...BOSS_ORDER.filter((k) => k !== this.map.boss)] : BOSS_ORDER;
+    return order[(wave / 10 - 1) % order.length];
+  }
+
+  /** Boss Rush jumps straight from boss wave to boss wave. */
+  private nextWave() {
+    return this.mode === 'bossrush' ? (Math.floor(this.wave / 10) + 1) * 10 : this.wave + 1;
   }
 
   startWave() {
     this.waveSave = this.canSave() ? this.runSave() : null;
-    this.wave++;
-    // Boss Rush jumps straight from boss wave to boss wave.
-    if (this.mode === 'bossrush') this.wave = Math.ceil(this.wave / 10) * 10;
+    this.ride = null;
+    this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
     const miniBoss = !boss && this.wave % 10 === 5;
@@ -1515,17 +1646,12 @@ export class Game {
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
     this.beginWave();
-    let kind: ZombieKind | '' = '';
-    if (boss) {
+    const kind = this.bossOf(this.wave);
+    if (kind) {
       const g = this.farthestGate();
-      const order = this.map.boss ? [this.map.boss, ...BOSS_ORDER.filter((k) => k !== this.map.boss)] : BOSS_ORDER;
-      kind = order[(this.wave / 10 - 1) % order.length];
-      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60));
-    } else if (miniBoss) {
-      const g = this.farthestGate();
-      kind = MINI_BOSS_ORDER[((this.wave - 5) / 10) % MINI_BOSS_ORDER.length];
-      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60), { mini: true });
+      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60), miniBoss ? { mini: true } : undefined);
     }
+    this.getReady(this.nextWave());
     this.hideMimics();
     // Solo survival runs open with the Hot Drop; its banner shows on touchdown.
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
@@ -1535,7 +1661,7 @@ export class Game {
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
-      this.flash = { t: 0.4, color: '#ffd23f', max: 0.35 };
+      this.flare('#ffd23f', 0.4);
       this.sfx.play('levelup');
       this.buzz([40, 60, 40]);
     }
@@ -1633,7 +1759,7 @@ export class Game {
   // ---------------------------------------------------------------- hot drop
 
   static emptyDrop(): HotDrop {
-    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, out: 9, lift: null, heat: 0, warnT: 0 };
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
   }
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
@@ -1716,6 +1842,9 @@ export class Game {
     const D = this.drop;
     D.t += dt;
     const inp = this.input;
+    // You come down with your eyes on the survivor.
+    const s = D.survivor;
+    if (s) this.p.angle = Math.atan2(s.y - this.p.y, s.x - this.p.x);
     if (D.t > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size)) D.t = D.dur;
     this.updateZombies(dt);
     this.updateSurvivor(dt);
@@ -1727,6 +1856,7 @@ export class Game {
     const D = this.drop;
     const p = this.p;
     D.phase = 'live';
+    D.at = { x: p.x, y: p.y };
     D.out = 0;
     this.invT = Math.max(this.invT, 1);
     this.addShake(0.45);
@@ -1767,10 +1897,10 @@ export class Game {
 
   /** The chopper is heard as long as it's in the air nearby. */
   private rotorSound() {
-    if (this.drop.phase === 'off') return;
     let lvl = 0;
-    for (const c of this.dropChoppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
-    if (lvl > 0.01) this.sfx.loop('rotor', lvl * 0.9);
+    for (const { c } of this.choppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
+    // Quieter while you think it over.
+    if (lvl > 0.01) this.sfx.loop('rotor', lvl * (this.ride && this.ride.up < 0 ? 0.45 : 0.9));
   }
 
   private updateSurvivor(dt: number) {
@@ -1837,7 +1967,7 @@ export class Game {
     this.invT = Math.max(this.invT, 1.5);
     this.showShout('SURVIVOR RESCUED!', '#5dff7a');
     this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
-    this.flash = { t: 0.3, color: '#5dff7a', max: 0.25 };
+    this.flare('#5dff7a', 0.35, s);
     this.sfx.play('levelup');
     this.buzz([40, 50, 40]);
     this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
@@ -1964,9 +2094,8 @@ export class Game {
       ctx.rotate(g.rot);
       const s = 1 + g.h / 160;
       ctx.scale(s, s);
-      // Ammo belt trailing off the drum, body, carry handle, drum, then the barrel cluster glowing
-      // from orange back to steel as it cools.
-      ctx.scale(1.45, 1.45);
+      // The ammo belt trails off the drum, and the barrels glow from orange back to steel as they cool.
+      ctx.scale(1.3, 1.3);
       ctx.strokeStyle = '#b8902a';
       ctx.lineWidth = 3;
       ctx.setLineDash([2, 1.5]);
@@ -1975,131 +2104,143 @@ export class Game {
       ctx.quadraticCurveTo(-20, 22, -34, 16);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#26282a';
-      ctx.fillRect(-20, -7, 28, 14);
-      ctx.fillStyle = '#6a6e70';
-      ctx.fillRect(-20, -7, 28, 3);
-      ctx.fillStyle = '#3d4a2e';
-      ctx.fillRect(-15, 5, 12, 8);
-      ctx.strokeStyle = '#8a8e90';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(-12, -12, 12, 6);
-      ctx.fillStyle = '#4a4e52';
-      ctx.fillRect(8, -6, 4, 12);
-      ctx.fillRect(26, -6, 3, 12);
-      ctx.fillStyle = '#9a9ea2';
-      for (let i = -1; i <= 1; i++) ctx.fillRect(8, i * 3.6 - 1.2, 26, 2.4);
+      ctx.translate(-20, 0);
+      drawGunTop(ctx, 'minigun', 38);
       if (hot > 0) {
-        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.9 * hot})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3.6 - 1.2, 20, 2.4);
-        ctx.fillStyle = `rgba(255,230,140,${0.7 * hot})`;
-        ctx.fillRect(32, -5, 3, 10);
+        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.8 * hot})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(24, i * 3.6 - 1, 19, 2);
       }
       ctx.restore();
     }
   }
 
-  /** During the fly-in: open on the chase, then pan to the drop zone. */
+  /** During the fly-in: open on the chase, then pan to the drop zone, with the chopper above it in the picture. */
   private heliCam() {
     const D = this.drop;
     const p = this.p;
     const s = D.survivor;
-    if (!s || D.dur < 2) return { x: p.x, y: p.y };
     const k = D.t / D.dur;
-    const w = k < 0.3 ? 0.85 : 0.85 * Math.max(0, 1 - (k - 0.3) / 0.4);
-    return { x: p.x + (s.x - p.x) * w, y: p.y + (s.y - p.y) * w };
+    const w = !s || D.dur < 2 ? 0 : k < 0.3 ? 0.85 : 0.85 * Math.max(0, 1 - (k - 0.3) / 0.4);
+    const up = p.y - 80;
+    return { x: p.x + ((s?.x ?? p.x) - p.x) * w, y: up + ((s?.y ?? up) - up) * w };
   }
 
-  /** Pulled-back camera during the fly-in, easing in to the normal view by touchdown. */
+  /** Pulled-back camera while a chopper is part of the scene: easing in to the normal view by touchdown, and out when it comes for you. */
   private dropZoom() {
     const D = this.drop;
+    const R = this.ride;
+    if (R) return 1 - 0.2 * (smooth(R.t / 1.2) - smooth(R.off / 1.2));
     if (D.phase !== 'heli') return 1;
     const k = clamp(D.t / D.dur, 0, 1);
     const e = k * k * (3 - 2 * k);
     return 0.62 + 0.38 * e;
   }
 
-  /** Every chopper on screen: the insertion (flying in, hovering, peeling away) and the extraction. */
-  private dropChoppers(): { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] {
+  /**
+   * Every chopper in the air: the one that drops you off (flying in, hovering, peeling away), the one that
+   * picks the survivor up, and the one that takes you home. `spot` is what its searchlight is on, `load`
+   * where its rope ends.
+   */
+  private choppers(): { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] {
     const D = this.drop;
-    if (D.phase === 'off') return [];
-    const out: { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] = [];
-    const dx = Math.cos(HELI_DIR);
-    const dy = Math.sin(HELI_DIR);
-    // Hover so the side door sits ROPE units up-screen of the rope's foot: top-down, height reads as "further up".
-    const door = { x: -7 * HELI_SCALE, y: 20 * HELI_SCALE };
-    const hover = (x: number, y: number) => ({ x: x - (door.x * dx - door.y * dy), y: y - ROPE - (door.x * dy + door.y * dx) });
-    const ease = (k: number) => 1 - (1 - k) * (1 - k);
+    const R = this.ride;
+    const goal = this.op?.goal;
+    const Z = this.opS.zone;
+    if (D.phase === 'off' && !R && !Z) return [];
+    const out: { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] = [];
+    const t = this.clock;
+    if (Z && goal?.type === 'evac') {
+      // Story: it comes in while you hold the landing zone for the last seconds, and waits there for you.
+      const k = 1 - (goal.hold - Z.hold) / CHOPPER_IN;
+      if (k > 0) out.push({ c: arriving(Z.x, Z.y, t, Math.min(1, k)), spot: Z, load: k >= 1 ? Z : null });
+      return out;
+    }
     const p = this.p;
+    /** Its light leaves the spot it was on for the way ahead. */
+    const ahead = (c: Chopper, x: number, y: number, k: number) => {
+      const e = smooth(k);
+      return { x: x + (c.x + 230 - x) * e, y: y + (c.y + c.high + 90 - y) * e };
+    };
+    if (R) {
+      const away = Math.max(R.off / 2.4, (R.up - ABOARD) / (HOME - ABOARD));
+      if (away >= 1) return out;
+      if (away > 0) {
+        const c = leaving(p.x, p.y, t, away);
+        out.push({ c, spot: ahead(c, p.x, p.y, away * 2), load: null });
+      } else {
+        const k = Math.min(1, R.t / CALL);
+        const h = this.ropeHeight();
+        // The rope runs out once it hangs still.
+        const down = smooth((R.t - CALL) / 0.5);
+        out.push({ c: arriving(p.x, p.y, t, k), spot: p, load: h > 0 ? { x: p.x, y: p.y - ROPE * h } : down > 0 ? { x: p.x + 3, y: p.y - ROPE * (1 - down) } : null });
+      }
+      return out;
+    }
+    const s = D.survivor;
     if (D.phase === 'heli') {
       const k = clamp(D.t / D.dur, 0, 1);
-      const a = ease(Math.min(1, k / 0.45));
-      const h = hover(p.x, p.y);
-      out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.rappelHeight() } : null });
+      // The light finds the survivor first, then swings over to where you come down.
+      const w = s && D.dur > 2 ? 1 - smooth((k - 0.22) / 0.3) : 0;
+      const spot = { x: p.x + ((s?.x ?? p.x) - p.x) * w + Math.sin(t * 2.3) * 14 * w, y: p.y + ((s?.y ?? p.y) - p.y) * w + Math.cos(t * 1.9) * 10 * w };
+      out.push({ c: arriving(p.x, p.y, t, Math.min(1, k / 0.45)), spot, load: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.ropeHeight() } : null });
     } else if (D.out < 2.4) {
-      const e = D.out / 2.4;
-      const h = hover(p.x, p.y);
-      out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+      const c = leaving(D.at.x, D.at.y, t, D.out / 2.4);
+      out.push({ c, spot: ahead(c, D.at.x, D.at.y, D.out / 1.1), load: null });
     }
     const L = D.lift;
     if (L && L.t < 2.8) {
-      const h = hover(L.x, L.y);
-      if (L.t < 0.9) {
-        const a = ease(L.t / 0.9);
-        out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: null });
-      } else if (L.t < 1.7) out.push({ x: h.x, y: h.y, scale: HELI_SCALE, alpha: 1, door: 1, rope: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
+      if (L.t < 0.9) out.push({ c: arriving(L.x, L.y, t, L.t / 0.9), spot: L, load: null });
+      else if (L.t < 1.7) out.push({ c: hovering(L.x, L.y, t), spot: L, load: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
       else {
-        const e = (L.t - 1.7) / 1.1;
-        out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+        const c = leaving(L.x, L.y, t, (L.t - 1.7) / 1.1);
+        out.push({ c, spot: ahead(c, L.x, L.y, (L.t - 1.7) / 0.6), load: null });
       }
     }
     return out;
   }
 
-  private drawDropShadows() {
-    for (const c of this.dropChoppers()) drawChopperShadow(this.ctx, c.x, c.y, HELI_DIR, 0.5 + (c.scale - HELI_SCALE), c.alpha);
-  }
-
-  private drawDropChoppers() {
+  private drawChoppers() {
     const ctx = this.ctx;
-    for (const c of this.dropChoppers()) {
-      if (c.rope) {
-        const dx = Math.cos(HELI_DIR);
-        const dy = Math.sin(HELI_DIR);
-        const ox = c.x + (-7 * dx - 20 * dy) * c.scale;
-        const oy = c.y + (-7 * dy + 20 * dx) * c.scale;
-        ctx.strokeStyle = 'rgba(30,28,24,0.9)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(ox, oy);
-        ctx.quadraticCurveTo((ox + c.rope.x) / 2 + Math.sin(this.clock * 7) * 6, (oy + c.rope.y) / 2, c.rope.x, c.rope.y);
-        ctx.stroke();
-      }
-      drawChopper(ctx, c.x, c.y, HELI_DIR, c.scale, this.clock, c.door, c.alpha);
+    this.drawOnRope();
+    for (const { c, load } of this.choppers()) {
+      if (load) drawRope(ctx, hoistOf(c), load, this.clock);
+      drawChopper(ctx, c, this.clock);
     }
   }
 
-  /** 0..1 up the rope while you fast-rope down (1 = still in the door). */
-  private rappelHeight() {
-    const k = clamp(this.drop.t / this.drop.dur, 0, 1);
-    return k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
+  /** How far up the rope you are, on the way in and on the way home: 0 with your feet on the floor, 1 in the cabin. */
+  private ropeHeight() {
+    const D = this.drop;
+    if (D.phase === 'heli') return Math.min(1, 1 - (D.t / D.dur - 0.45) / 0.55);
+    return this.ride ? smooth((this.ride.up - CLIP_ON) / (ABOARD - CLIP_ON)) : 0;
   }
 
-  /** You, sliding down the rope: drawn higher up and bigger (closer to the camera) until your boots hit the floor. */
-  private drawRappel() {
-    const D = this.drop;
-    if (D.t / D.dur < 0.45) return;
-    const a = this.rappelHeight();
+  /** The rest of the rope under you and your shadow, waiting on the floor. */
+  private drawRopeFoot() {
+    const a = this.ropeHeight();
+    if (a <= 0 || a >= 1) return;
     const p = this.p;
     const ctx = this.ctx;
-    // Your shadow waits on the floor.
-    ctx.fillStyle = `rgba(0,0,0,${0.45 - a * 0.25})`;
+    ctx.fillStyle = `rgba(0,0,0,${0.5 - a * 0.25})`;
     ctx.beginPath();
-    ctx.ellipse(p.x + 3, p.y + 5, 16 - a * 6, 14 - a * 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x + 4 + a * 14, p.y + 6 + a * 18, 17, 15, 0, 0, Math.PI * 2);
     ctx.fill();
+    // It hangs down to the floor and lies in a loop there.
+    drawRope(ctx, { x: p.x, y: p.y - ROPE * a }, { x: p.x, y: p.y + 2 }, this.clock);
+    ctx.beginPath();
+    ctx.ellipse(p.x + 5, p.y + 5, 8, 5, 0.3, 0, Math.PI * 1.7);
+    ctx.stroke();
+  }
+
+  /** You on that rope, a little closer to the camera the higher you hang. */
+  private drawOnRope() {
+    const a = this.ropeHeight();
+    if (a <= 0 || a >= 1) return;
+    const p = this.p;
+    const ctx = this.ctx;
     ctx.save();
     ctx.translate(p.x, p.y - ROPE * a);
-    ctx.scale(1 + 0.8 * a, 1 + 0.8 * a);
+    ctx.scale(1 + 0.2 * a, 1 + 0.2 * a);
     ctx.translate(-p.x, -p.y);
     this.drawPlayer();
     ctx.restore();
@@ -2110,7 +2251,7 @@ export class Game {
     const s = D.survivor;
     if (!s) return;
     const ctx = this.ctx;
-    const tint = '#ff8a2b';
+    const tint = SURVIVOR_JACKET;
     if (s.state === 'dead') {
       const flat = playerFrame('down', tint);
       ctx.save();
@@ -2142,8 +2283,8 @@ export class Game {
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
     if (lift) {
-      ctx.globalAlpha = 1 - lift;
-      ctx.scale(1 + lift * 0.7, 1 + lift * 0.7);
+      ctx.globalAlpha = Math.min(1, (1 - lift) * 5);
+      ctx.scale(1 + lift * 0.2, 1 + lift * 0.2);
     }
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.beginPath();
@@ -2168,33 +2309,52 @@ export class Game {
   }
 
   /** Cinematic letterbox and captions while the chopper flies in. */
-  private drawDropOverlay() {
+  /** A film scene: black bars (`open` 0..1) with a title, a line under the picture, and how to skip it. */
+  private drawBars(open: number, title: string, color: string, note: string, noteColor: string, skip: boolean) {
     const ctx = this.ctx;
-    const D = this.drop;
-    const k = clamp(D.t / D.dur, 0, 1);
-    const bar = Math.round(this.h * 0.11 * Math.min(1, (1 - k) * 6, D.t * 6));
+    const bar = Math.round(this.h * 0.11 * clamp(open, 0, 1));
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, this.w, bar);
     ctx.fillRect(0, this.h - bar, this.w, bar);
+    // The words fade with the bars instead of riding out of the picture.
+    const y = this.h * 0.055;
+    const seen = clamp(open * 2.75 - 1.75, 0, 1);
+    ctx.globalAlpha = seen;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${MONO}`;
-    ctx.fillStyle = '#ffd23f';
-    ctx.fillText(D.dur > 2 ? 'HOT DROP // INSERTION' : 'HOT DROP', 18, bar / 2 || 20);
-    if (D.survivor && k < 0.55) {
-      ctx.textAlign = 'center';
-      ctx.font = `600 15px ${MONO}`;
-      ctx.fillStyle = '#ff8a2b';
-      ctx.fillText('SURVIVOR SPOTTED · HORDE ON THEIR HEELS', this.w / 2, this.h - bar / 2 - (bar ? 0 : 24));
-    }
-    if (D.dur > 2) {
+    ctx.fillStyle = color;
+    ctx.fillText(title, 18, y);
+    ctx.textAlign = 'center';
+    ctx.font = `600 15px ${MONO}`;
+    ctx.fillStyle = noteColor;
+    ctx.fillText(note, this.w / 2, this.h - y);
+    if (skip) {
       ctx.textAlign = 'right';
       ctx.font = `13px ${MONO}`;
-      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(this.clock * 5);
+      ctx.globalAlpha = seen * (0.7 + 0.3 * Math.sin(this.clock * 5));
       ctx.fillStyle = '#f2f2e8';
-      ctx.fillText('TAP TO SKIP ▸', this.w - 18, bar / 2 || 20);
-      ctx.globalAlpha = 1;
+      ctx.fillText('TAP TO SKIP ▸', this.w - 18, y);
     }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawDropOverlay() {
+    const D = this.drop;
+    const k = clamp(D.t / D.dur, 0, 1);
+    const long = D.dur > 2;
+    this.drawBars(Math.min((1 - k) * 6, D.t * 6), long ? 'HOT DROP // INSERTION' : 'HOT DROP', '#ffd23f', D.survivor && k < 0.55 ? 'SURVIVOR SPOTTED · HORDE ON THEIR HEELS' : '', '#ff8a2b', long);
+  }
+
+  /** The way home: bars once you said yes, and a fade to black as the chopper disappears. */
+  private drawRideOverlay() {
+    const up = this.ride!.up;
+    if (up < 0) return;
+    this.drawBars(up * 5, 'EXFIL // GOING HOME', '#5dff7a', up > ABOARD ? `WAVE ${this.wave} · HAUL SECURED` : '', '#ffd23f', true);
+    const dark = smooth((up - HOME + 0.5) / 0.45);
+    if (dark <= 0) return;
+    this.ctx.fillStyle = `rgba(0,0,0,${dark})`;
+    this.ctx.fillRect(0, 0, this.w, this.h);
   }
 
   /** While the survivor runs: their health over their head, or an arrow at the screen edge pointing to them. */
@@ -2209,8 +2369,9 @@ export class Game {
     ctx.save();
     if (onScreen) {
       const w = 44;
-      // Above the floating HELP! shouts.
-      const y = sp.y - 58 * this.zoom - 8;
+      // Above the floating HELP! shouts, or under their feet when a banner is up there.
+      const over = sp.y - 58 * this.zoom - 8;
+      const y = over < this.textTop + 14 ? sp.y + 30 * this.zoom + 14 : over;
       ctx.fillStyle = HUD_PLATE;
       ctx.fillRect(sp.x - w / 2 - 2, y - 2, w + 4, 8);
       ctx.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e';
@@ -2291,6 +2452,19 @@ export class Game {
     return out;
   }
 
+  /** The spot closest to (x, y) with no wall or cover within `r`. */
+  private openCircle(x: number, y: number, r: number): { x: number; y: number } {
+    const free = (cx: number, cy: number) =>
+      cx > BORDER + r && cx < WORLD_W - BORDER - r && cy > BORDER + r && cy < WORLD_H - BORDER - r
+      && !this.map.walls.some((w) => Math.hypot(clamp(cx, w.x, w.x + w.w) - cx, clamp(cy, w.y, w.y + w.h) - cy) < r);
+    for (let d = 0; d < 700; d += 20)
+      for (let i = 0; i < Math.max(1, d / 10); i++) {
+        const a = (i / Math.max(1, d / 10)) * Math.PI * 2;
+        if (free(x + Math.cos(a) * d, y + Math.sin(a) * d)) return { x: x + Math.cos(a) * d, y: y + Math.sin(a) * d };
+      }
+    return { x, y };
+  }
+
   private opGoalLine() {
     const g = this.op!.goal;
     switch (g.type) {
@@ -2351,16 +2525,15 @@ export class Game {
       if (S.n >= g.n) this.winOp();
     } else if (g.type === 'evac') {
       if (!S.zone && S.t >= g.after) {
-        // The landing zone is the far corner from wherever you are.
+        // The landing zone is near the far corner from wherever you are, where a chopper has room to come down.
         const spots = [
           { x: 330, y: 300 },
           { x: WORLD_W - 330, y: 300 },
           { x: 330, y: WORLD_H - 300 },
           { x: WORLD_W - 330, y: WORLD_H - 300 },
-        ].filter((s) => !this.pointInWall(s.x, s.y));
+        ].map((c) => this.openCircle(c.x, c.y, 118));
         spots.sort((a, b) => Math.hypot(b.x - this.p.x, b.y - this.p.y) - Math.hypot(a.x - this.p.x, a.y - this.p.y));
-        const s = spots[0] ?? { x: 330, y: 300 };
-        S.zone = { x: s.x, y: s.y, r: 110, hold: 0 };
+        S.zone = { x: spots[0].x, y: spots[0].y, r: 110, hold: 0 };
         this.showShout('LANDING ZONE MARKED!', '#5dff7a');
         this.sfx.play('alarm');
       }
@@ -2388,7 +2561,7 @@ export class Game {
     this.spits = [];
     this.spikes = [];
     this.mortars = [];
-    this.flash = { t: 0.5, color: '#ffffff', max: 0.5 };
+    this.flare('#ffffff', 0.5, this.p);
     this.slowT = 1;
     this.showBanner('MISSION COMPLETE', this.op!.goal.type === 'evac' ? 'THE CHOPPER IS HERE' : 'AREA SECURED', '#5dff7a');
     this.sfx.play('levelup');
@@ -2525,6 +2698,17 @@ export class Game {
     this.p.hp += this.stats.maxHp - oldMax;
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.sfx.play(p.rarity === 'evolution' ? 'evolve' : 'pick');
+    this.perkFx = { t: PERK_FLIGHT, color: PERK_LIGHT[p.id] ?? '#ffffff', evo: p.rarity === 'evolution' ? p.name : '' };
+  }
+
+  /** The card you picked reaches you and goes off in its own light. */
+  private perkLands() {
+    const { color, evo } = this.perkFx;
+    const { x, y } = this.p;
+    this.rings.push({ x, y, r: 8, max: evo ? 260 : 100, life: evo ? 0.6 : 0.4, color: `rgba(${[1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)).join()},` });
+    this.addLight(x, y, evo ? 420 : 220, 0.4, color);
+    for (let i = 0; i < (evo ? 28 : 12); i++) this.spark(x, y, rand(0, Math.PI * 2), rand(160, evo ? 560 : 340), rand(0.2, 0.5), rand(1.4, 2.4), color);
+    if (evo) this.showShout(`${evo.toUpperCase()}!`, '#ffb020');
   }
 
   shopItems(): ShopItem[] {
@@ -2553,10 +2737,10 @@ export class Game {
       if (!owned) {
         const sub =
           WEAPON_BLURB[def.id] ?? `${def.pellets > 1 ? `${def.pellets}x` : ''}${def.damage} dmg, ${def.fireRate}/s`;
-        items.push({ id: `buy:${def.id}`, label: `🔫 ${def.name}`, sub, price: def.price, enabled: this.cash >= def.price });
+        items.push({ id: `buy:${def.id}`, label: def.name, sub, price: def.price, enabled: this.cash >= def.price });
       } else if (owned.level < 10) {
         const price = Math.round(def.upgradeBase * Math.pow(1.55, owned.level - 1));
-        items.push({ id: `up:${def.id}`, label: `⬆️ ${def.name} Lv ${owned.level + 1}`, sub: '+25% damage, +8% fire rate', price, enabled: this.cash >= price });
+        items.push({ id: `up:${def.id}`, label: def.name, sub: `Level ${owned.level + 1}: +25% damage, +8% fire rate`, price, enabled: this.cash >= price });
       }
     }
     return items;
@@ -2598,6 +2782,7 @@ export class Game {
       return;
     }
     if (this.state !== 'playing') {
+      if (this.state === 'between') this.updateRide(rawDt);
       this.input.clearPressed();
       return;
     }
@@ -3290,7 +3475,49 @@ export class Game {
     const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
     const gate = this.op?.goal.type === 'defend' && far.length ? far[Math.floor(Math.random() * far.length)] : this.spawnPoint();
     const w = this.wave;
-    const chances: [ZombieKind, number][] = [
+    const chances = this.chances(w);
+    let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
+    if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
+    if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
+    // Out in the open a group comes on a wide front. Through a door it comes one by one.
+    const door = this.map.gates.includes(gate);
+    const facing = Math.atan2(this.p.y - gate.y, this.p.x - gate.x);
+    const front = door ? 0 : Math.min(170, 26 * group);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    for (let i = 0; i < group; i++) {
+      let roll = Math.random();
+      let kind: ZombieKind = 'walker';
+      for (const [k, c] of chances) {
+        if (roll < c) {
+          kind = k;
+          break;
+        }
+        roll -= c;
+      }
+      const inward = { x: WORLD_W / 2 - gate.x, y: WORLD_H / 2 - gate.y };
+      const d = Math.hypot(inward.x, inward.y);
+      const slot = rand(-front, front);
+      const elite = Math.random() < eliteChance ? ELITE_KINDS[Math.floor(Math.random() * ELITE_KINDS.length)] : undefined;
+      // Dogs always arrive as a pack, parasites as a swarm.
+      const pack = kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1;
+      for (let k = 0; k < pack; k++) {
+        // Spread the group out, but never into a wall.
+        let x = gate.x + (door ? (inward.x / d) * 30 : 0);
+        let y = gate.y + (door ? (inward.y / d) * 30 : 0);
+        const jx = x + rand(-50, 50) - Math.sin(facing) * slot;
+        const jy = y + rand(-50, 50) + Math.cos(facing) * slot;
+        if (!this.pointInWall(jx, jy) && (door || !this.onScreen(jx, jy, 20))) (x = clamp(jx, BORDER + 24, WORLD_W - BORDER - 24)), (y = clamp(jy, BORDER + 24, WORLD_H - BORDER - 24));
+        const z = this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
+        // A pack goes round the same side together.
+        if (pack > 1) z.gait.flank = side * Math.abs(z.gait.flank);
+      }
+      this.toSpawn = Math.max(0, this.toSpawn - pack);
+    }
+  }
+
+  /** How likely each kind is to be the next one in, in this wave. The rest are walkers. */
+  private chances(w: number, op = this.op): [ZombieKind, number][] {
+    const out: [ZombieKind, number][] = [
       ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
       ['bloater', w >= 3 ? Math.min(0.1, 0.05 + (w - 3) * 0.01) : 0],
       ['spitter', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.01) : 0],
@@ -3312,40 +3539,25 @@ export class Game {
       // Icers are locals on the Frozen Outpost; elsewhere they turn up late.
       ['icer', this.map.id === 'outpost' ? Math.min(0.12, 0.06 + w * 0.003) : w >= 21 ? Math.min(0.05, 0.03 + (w - 21) * 0.003) : 0],
       ...this.labChances(w),
-      ...(this.op?.mix ?? []),
+      ...(op?.mix ?? []),
       ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
     ];
     // Story ops keep their hand-made mix.
-    if (!this.op) for (const c of chances) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
-    let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
-    if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
-    if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
-    for (let i = 0; i < group; i++) {
-      let roll = Math.random();
-      let kind: ZombieKind = 'walker';
-      for (const [k, c] of chances) {
-        if (roll < c) {
-          kind = k;
-          break;
-        }
-        roll -= c;
-      }
-      const inward = { x: WORLD_W / 2 - gate.x, y: WORLD_H / 2 - gate.y };
-      const d = Math.hypot(inward.x, inward.y);
-      const elite = Math.random() < eliteChance ? ELITE_KINDS[Math.floor(Math.random() * ELITE_KINDS.length)] : undefined;
-      // Dogs always arrive as a pack, parasites as a swarm.
-      const pack = kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1;
-      for (let k = 0; k < pack; k++) {
-        // Spread the group out, but never into a wall.
-        let x = gate.x + (inward.x / d) * 30;
-        let y = gate.y + (inward.y / d) * 30;
-        const jx = x + rand(-50, 50);
-        const jy = y + rand(-50, 50);
-        if (!this.pointInWall(jx, jy)) (x = jx), (y = jy);
-        this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
-      }
-      this.toSpawn = Math.max(0, this.toSpawn - pack);
+    if (!op) for (const c of out) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
+    return out;
+  }
+
+  /** Makes the pictures of everyone who can show up in a wave, in quiet moments before it starts (see bakery.ts). */
+  getReady(wave: number, op = this.op) {
+    const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
+    for (const kind of ['walker' as const, ...kinds]) {
+      wantBlood(goreOf(kind));
+      if (swarmOn()) wantSwarm(kind);
     }
+    if (!swarmOn()) return;
+    const goal = op?.goal;
+    const boss = goal ? (goal.type === 'boss' ? goal.kind : '') : this.bossOf(wave);
+    if (boss) wantRig(boss, this.zombies.map((z) => z.def.kind));
   }
 
   /** Spawn chances for the lab's zombies (early on the lab map, late everywhere else). */
@@ -3403,7 +3615,10 @@ export class Game {
       attackCd: 0,
       bladeCd: 0,
       phase: Math.random() * 10,
-      face: 0,
+      gait: gaitOf(kind, BOSS_KINDS.has(kind), this.wave),
+      sx: 0,
+      sy: 0,
+      face: Math.atan2(this.p.y - y, this.p.x - x),
       dead: false,
       spitCd: rand(1, 2.5),
       buff: 0,
@@ -3474,6 +3689,41 @@ export class Game {
     }
   }
 
+  /** Is this spot free floor for a zombie to walk on? */
+  private walkable(x: number, y: number) {
+    const cx = Math.floor(x / CELL);
+    const cy = Math.floor(y / CELL);
+    return cx >= 0 && cy >= 0 && cx < FLOW_W && cy < FLOW_H && !this.blocked[cy * FLOW_W + cx];
+  }
+
+  /** Which way a zombie walks: straight at its target if nothing is in between, else around cover, bent to its own side. */
+  private heading(z: Zombie, p: { x: number; y: number; vx: number; vy: number }, d: number): { x: number; y: number } | null {
+    const { flank, lead } = z.gait;
+    // Some head you off: they go for where you will be by the time they arrive.
+    const ahead = lead * Math.min(0.9, d / 360);
+    let tx = p.x + p.vx * ahead;
+    let ty = p.y + p.vy * ahead;
+    let seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+    if (!seen && ahead) {
+      tx = p.x;
+      ty = p.y;
+      seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+    }
+    let dir: { x: number; y: number } | null;
+    if (seen) {
+      const l = Math.hypot(tx - z.x, ty - z.y) || 1;
+      dir = { x: (tx - z.x) / l, y: (ty - z.y) / l };
+    } else dir = this.flowDir(z.x, z.y);
+    if (!dir || !flank) return dir;
+    const turn = flank * bend(d) * (seen ? 1 : 0.4);
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const x = dir.x * c - dir.y * s;
+    const y = dir.x * s + dir.y * c;
+    if (!this.walkable(z.x + x * 52, z.y + y * 52)) return dir;
+    return { x, y };
+  }
+
   /** Direction a zombie at (x, y) should walk to reach the player around cover. */
   private flowDir(x: number, y: number): { x: number; y: number } | null {
     const cx = Math.floor(x / CELL);
@@ -3485,26 +3735,26 @@ export class Game {
     // wave never ends. Step back to the closest open cell instead.
     if (here < 0) return this.escapeDir(x, y, cx, cy);
     if (here <= 1) return null;
-    let best = here;
-    let bx = 0;
-    let by = 0;
+    // Every cell that is closer pulls a little, the closest ones most: smoother than hopping from cell to cell.
+    let gx = 0;
+    let gy = 0;
     for (const [ox, oy] of NEIGHBORS) {
       const nx = cx + ox;
       const ny = cy + oy;
       if (nx < 0 || ny < 0 || nx >= FLOW_W || ny >= FLOW_H) continue;
       const v = this.flow[ny * FLOW_W + nx];
       // Diagonals only when both side cells are open, so we don't cut corners into walls.
-      if (v < 0 || v >= best) continue;
+      if (v < 0 || v >= here) continue;
       if (ox && oy && (this.flow[cy * FLOW_W + nx] < 0 || this.flow[ny * FLOW_W + cx] < 0)) continue;
-      best = v;
-      bx = ox;
-      by = oy;
+      const w = (here - v) ** 2;
+      const tx = (nx + 0.5) * CELL - x;
+      const ty = (ny + 0.5) * CELL - y;
+      const l = Math.hypot(tx, ty) || 1;
+      gx += (tx / l) * w;
+      gy += (ty / l) * w;
     }
-    if (best === here) return null;
-    const tx = (cx + bx + 0.5) * CELL - x;
-    const ty = (cy + by + 0.5) * CELL - y;
-    const d = Math.hypot(tx, ty) || 1;
-    return { x: tx / d, y: ty / d };
+    const d = Math.hypot(gx, gy);
+    return d < 0.01 ? null : { x: gx / d, y: gy / d };
   }
 
   /** From a cell with no path, the way to the nearest cell that has one (null if none close by). */
@@ -3626,9 +3876,11 @@ export class Game {
       // walkers cross the map. Bosses keep their own pace for their entrance.
       const catchUp = d > 650 && !isBoss(z) ? 1.7 : 1;
       const sp = z.speed * (z.slow > 0 ? 0.5 : 1) * catchUp;
-      const dir = d > 90 && !intangible(z) ? this.flowDir(z.x, z.y) : null;
+      const dir = d > 90 && !intangible(z) ? this.heading(z, p, d) : null;
       let vx = (dir ? dir.x : dx / d) * sp;
       let vy = (dir ? dir.y : dy / d) * sp;
+      const wx = vx;
+      const wy = vy;
 
       if (z.def.kind === 'spitter' || z.def.kind === 'webber') {
         const web = z.def.kind === 'webber';
@@ -4085,6 +4337,19 @@ export class Game {
         vx = vy = 0;
         if (Math.random() < dt * 6) this.spawnParticle(z.x + rand(-z.r, z.r), z.y - z.r, 0, -30, 0.4, 3, '#ffd23f', 1, false, true);
       }
+      // Nothing above took over: it is simply on its way.
+      const walking = vx === wx && vy === wy && !isBoss(z);
+      if (walking) {
+        // Neighbours push it sideways only: a crowd behind must not make the front run faster.
+        const v2 = vx * vx + vy * vy;
+        if (v2 > 1) {
+          const side = clamp((z.sy * vx - z.sx * vy) / Math.sqrt(v2), -1, 1) * 0.7;
+          const [ax, ay] = [vx, vy];
+          vx -= ay * side;
+          vy += ax * side;
+        }
+      }
+      z.sx = z.sy = 0;
       if (blow && !isBoss(z)) {
         vx += Math.cos(this.blizzard.dir) * WIND * 0.55;
         vy += Math.sin(this.blizzard.dir) * WIND * 0.55;
@@ -4100,6 +4365,10 @@ export class Game {
         while (da > Math.PI) da -= Math.PI * 2;
         while (da < -Math.PI) da += Math.PI * 2;
         z.face += clamp(da, -1.25 * dt, 1.25 * dt);
+      } else if (walking) {
+        // It looks where it goes, and turns to you for the last steps.
+        const want = d > 150 ? Math.atan2(vy, vx) : face;
+        z.face += Math.atan2(Math.sin(want - z.face), Math.cos(want - z.face)) * Math.min(1, dt * 9);
       } else z.face = face;
       // On ice a shove sends them sliding.
       const grip = (z.pin ?? 0) > 0 ? 2.2 : this.map.ice && this.onIce(z.x, z.y) ? 2.5 : 9;
@@ -4199,13 +4468,21 @@ export class Game {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const min = a.r + b.r;
-        if (dx > min || dx < -min || dy > min || dy < -min) continue;
+        const near = min * 1.55;
+        if (dx > near || dx < -near || dy > near || dy < -near) continue;
         const d2 = dx * dx + dy * dy;
-        if (d2 >= min * min || d2 === 0) continue;
+        if (d2 >= near * near || d2 === 0) continue;
         const d = Math.sqrt(d2);
-        const push = (min - d) * 0.5;
         const ma = a.lurk ? 999 : a.def.mass;
         const mb = b.lurk ? 999 : b.def.mass;
+        // Elbow room: a crowd, not a queue. The lighter one gives way.
+        const w = ((1 - d / near) / d) * (2 / (ma + mb));
+        a.sx -= dx * w * mb;
+        a.sy -= dy * w * mb;
+        b.sx += dx * w * ma;
+        b.sy += dy * w * ma;
+        if (d >= min) continue;
+        const push = (min - d) * 0.5;
         const ra = mb / (ma + mb);
         const rb = ma / (ma + mb);
         a.x -= (dx / d) * push * ra * 2;
@@ -4432,7 +4709,7 @@ export class Game {
       this.showBanner(ph === 2 ? 'IT EVOLVES' : 'FINAL FORM', ph === 2 ? 'PATIENT ZERO TEARS OFF ITS RESTRAINTS' : 'ITS EYE OPENS', '#ff5adc', true);
       this.wsfx('roar');
       this.slowT = Math.max(this.slowT, 0.6);
-      this.flash = { t: 0.3, color: '#ff5adc', max: 0.3 };
+      this.flare('#ff5adc', 0.4, z);
       this.ring({ x: z.x, y: z.y, r: 0, max: 320, life: 0.6, color: 'rgba(255,90,220,' });
       this.ring({ x: z.x, y: z.y, r: 0, max: 200, life: 0.45, color: 'rgba(255,255,255,' });
       this.addShake(0.9);
@@ -5122,7 +5399,7 @@ export class Game {
       this.p.hp = 0;
       this.state = 'paused';
       this.addShake(0.6);
-      this.flash = { t: 0.4, color: '#a00000', max: 0.4 };
+      this.flare('#a00000', 0.4);
       this.input.reset();
       this.hooks.onReviveOffer();
       return;
@@ -5134,7 +5411,7 @@ export class Game {
       this.reviveProg = 0;
       this.hurtFlash = 0;
       this.addShake(0.8);
-      this.flash = { t: 0.4, color: '#a00000', max: 0.4 };
+      this.flare('#a00000', 0.4);
       for (let i = 0; i < 20; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.3);
       this.showBanner("YOU'RE DOWN", 'A TEAMMATE CAN REVIVE YOU', '#ff5a4a');
       this.sfx.play('hurt');
@@ -5150,7 +5427,7 @@ export class Game {
     this.p.hp = this.stats.maxHp * 0.5;
     this.slowT = 1.2;
     this.invT = Math.max(this.invT, 1.5);
-    this.flash = { t: 0.6, color: '#ffffff', max: 0.6 };
+    this.flare('#ffffff', 0.6, this.p);
     this.showBanner(title, 'GET BACK UP', '#5dff7a');
     this.explode(this.p.x, this.p.y, 300 * this.stats.damage, 280, 0);
     this.sfx.play('power');
@@ -5174,7 +5451,7 @@ export class Game {
     this.down = false;
     this.state = 'over';
     this.addShake(1);
-    this.flash = { t: 0.5, color: '#a00000', max: 0.5 };
+    this.flare('#a00000', 0.5);
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);
     this.input.reset();
     this.returnBorrowed();
@@ -5561,7 +5838,7 @@ export class Game {
         if (b.big) {
           // Fuel pump: a fireball that clears the whole forecourt.
           this.explode(b.x, b.y, 450 * this.stats.damage, 230, 30, true);
-          this.flash = { t: 0.3, color: '#ffb050', max: 0.3 };
+          this.flare('#ffb050', 0.35, b);
           this.slowT = Math.max(this.slowT, 0.4);
         } else this.explode(b.x, b.y, 240 * this.stats.damage, 150, 20, true);
       }
@@ -5621,7 +5898,7 @@ export class Game {
       }
       if (v.t <= 0) {
         this.explode(v.x, v.y, v.dmg, 150, 0);
-        this.flash = { t: 0.15, color: '#c08aff', max: 0.2 };
+        this.flare('#c08aff', 0.2, v);
         continue;
       }
       keep.push(v);
@@ -6130,7 +6407,7 @@ export class Game {
       this.hooks.onHighlight?.(`${BOSS_NAMES[kind]} kill`);
       this.explode(z.x, z.y, 0, 160, 0);
       this.showBanner('BOSS DOWN', `${BOSS_NAMES[kind]} SLAIN`, BOSS_COLORS[kind] ?? '#c065ff', true);
-      this.flash = { t: 0.4, color: '#ffffff', max: 0.4 };
+      this.flare('#ffffff', 0.5, z);
       // Her unhatched eggs die with her.
       if (kind === 'brood') for (const e of this.zombies) if (e.def.kind === 'egg') this.killZombie(e, rand(0, Math.PI * 2));
       if (kind === 'zero') this.spikes = [];
@@ -6224,7 +6501,7 @@ export class Game {
       this.spawnParticle(z.x, z.y, Math.cos(a) * s, Math.sin(a) * s, rand(0.3, 0.6), rand(4, big ? 11 : 8), i % 2 ? z.def.body : z.def.dark, 5, true, false);
     }
     // A big splat on the floor, thrown the way the shot went.
-    const gore = kind === 'bloater' || kind === 'spitter' || kind === 'sludger' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red;
+    const gore = goreOf(kind);
     const d = this.dctx;
     const wide = z.r * (boss ? 5 : big ? 5.2 : 4.6);
     if (splat(d, big ? 'guts' : 'drop', z.x, z.y, wide * rand(0.8, 1.1), 0, gore, 0.9)) {
@@ -6305,22 +6582,27 @@ export class Game {
   }
 
   private explodeFx(x: number, y: number, radius: number, toxic: boolean, barrel: boolean) {
-    this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
+    const film = boomReady(toxic);
+    if (!film) this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
     this.addLight(x, y, radius * 2.6, 0.45, toxic ? '#9aff3a' : '#ff9a3a');
+    // The fire goes on lighting up the ground around it, wider and redder.
+    if (film) this.addLight(x, y, radius * 3.8, 0.7, toxic ? '#5ac81e' : '#ff6a20');
     const n = Math.round(radius / 5);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (film ? n / 3 : n); i++) {
       const a = rand(0, Math.PI * 2);
       const s = rand(60, radius * 3.2);
       this.spawnParticle(x, y, Math.cos(a) * s, Math.sin(a) * s, rand(0.25, 0.6), rand(4, 10), toxic ? (i % 2 ? '#b6ff3a' : '#5a8f10') : i % 3 === 0 ? '#ffe08a' : i % 3 === 1 ? '#ffb347' : '#ff5a1f', 4, false, true, 10);
     }
-    for (let i = 0; i < n / 2; i++) {
+    // The film brings its own smoke; a few puffs drift on after it.
+    for (let i = 0; i < (film ? n / 5 : n / 2); i++) {
       const a = rand(0, Math.PI * 2);
       const s = rand(20, radius * 1.2);
       this.spawnParticle(x, y, Math.cos(a) * s, Math.sin(a) * s, rand(0.8, 1.6), rand(10, 18), toxic ? 'rgba(90,140,30,0.35)' : 'rgba(60,60,60,0.45)', 2, false, false, 24);
     }
     // Fireball and shockwave
     if (this.booms.length > 14) this.booms.shift();
-    this.booms.push({ x, y, r: radius, life: 0.5, max: 0.5, toxic });
+    const life = film ? BOOM_LIFE : 0.5;
+    this.booms.push({ x, y, r: radius, life, max: life, toxic, turn: rand(0, Math.PI * 2), flip: Math.random() < 0.5 });
     // Debris sparks streaking out
     const lite = this.liteZombies;
     for (let i = 0; i < (lite ? 8 : 16); i++) {
@@ -6334,7 +6616,19 @@ export class Game {
         const d = rand(0, radius * 0.7);
         this.spark(x + Math.cos(a) * d, y + Math.sin(a) * d, rand(0, Math.PI * 2), rand(20, 70), rand(0.8, 1.5), rand(1.5, 2.5), toxic ? '#b6ff3a' : Math.random() < 0.5 ? '#ffb347' : '#ff6a1f', 1.5, 0.08);
       }
-    // Scorch mark: a soft burnt patch with streaks splayed out.
+    // Scorch mark.
+    if (toxic || !drawBurn(this.dctx, x, y, radius * 0.72)) this.scorch(x, y, radius, toxic);
+    // Far-off blasts (a teammate's) shake the screen less.
+    const far = clamp(1 - (Math.hypot(this.p.x - x, this.p.y - y) - 300) / 900, 0.15, 1);
+    this.addShake((barrel ? 0.6 : Math.min(0.55, radius / 260)) * far);
+    this.zoomKick = Math.max(this.zoomKick, (barrel ? 0.06 : 0.03) * far);
+    if (radius >= 130 && far > 0.5) this.hitstop = Math.max(this.hitstop, 0.04);
+    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5);
+    if (radius >= 110 && far > 0.5) this.buzz(barrel ? 60 : 25);
+  }
+
+  /** A soft burnt patch with streaks splayed out. */
+  private scorch(x: number, y: number, radius: number, toxic: boolean) {
     const d = this.dctx;
     d.globalAlpha = 0.4;
     d.drawImage(glowSprite(toxic ? '#466e0a' : '#0a0806'), x / 2 - radius / 2.6, y / 2 - radius / 2.6, radius / 1.3, radius / 1.3);
@@ -6351,13 +6645,6 @@ export class Game {
       d.lineTo(x / 2 + (Math.cos(a) * r1) / 2, y / 2 + (Math.sin(a) * r1) / 2);
       d.stroke();
     }
-    // Far-off blasts (a teammate's) shake the screen less.
-    const far = clamp(1 - (Math.hypot(this.p.x - x, this.p.y - y) - 300) / 900, 0.15, 1);
-    this.addShake((barrel ? 0.6 : Math.min(0.55, radius / 260)) * far);
-    this.zoomKick = Math.max(this.zoomKick, (barrel ? 0.06 : 0.03) * far);
-    if (radius >= 130 && far > 0.5) this.hitstop = Math.max(this.hitstop, 0.04);
-    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5);
-    if (radius >= 110 && far > 0.5) this.buzz(barrel ? 60 : 25);
   }
 
   private activatePower(kind: PowerKind) {
@@ -6366,10 +6653,10 @@ export class Game {
     if (this.net === 'host') this.netSend?.(null, { t: 'pw', k: kind });
     this.showBanner(def.name, '', def.color);
     this.sfx.play('power');
-    this.flash = { t: 0.25, color: def.color, max: 0.25 };
+    this.flare(def.color, 0.35);
     if (kind === 'nuke') {
       this.sfx.play('nuke');
-      this.flash = { t: 0.9, color: '#ffffff', max: 0.9 };
+      this.flare('#ffffff', 1.1, this.p, 1);
       this.addShake(1);
       this.zoomKick = 0.1;
       for (const z of this.zombies) {
@@ -6410,14 +6697,18 @@ export class Game {
     while (this.droneT.length < this.stats.drones) this.droneT.push(Math.random() * 0.5);
     for (let i = 0; i < this.stats.drones; i++) {
       this.droneT[i] -= dt;
+      // Nothing to shoot for a while: it looks where you look.
+      if (this.droneT[i] < -0.4) this.droneLook[i] = swing(this.droneLook[i] ?? p.angle, p.angle, dt * 5);
       if (this.droneT[i] > 0) continue;
       const d = this.dronePos(i);
       const t = this.nearestZombie(d.x, d.y, 480);
       if (!t) continue;
       this.droneT[i] = 0.5 / this.stats.droneRate;
       const a = Math.atan2(t.y - d.y, t.x - d.x);
+      this.droneLook[i] = a;
       this.bullets.push({ kind: 'bullet', x: d.x, y: d.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, dmg: 16 * this.stats.damage, life: 0.6, max: 0.6, pierce: 0, ricochet: 0, hits: [], color: '#7ef0ff', width: 2, canExplode: false });
       this.addLight(d.x, d.y, 80, 0.06, '#7ef0ff');
+      this.addFlash(d.x + Math.cos(a) * 13, d.y + Math.sin(a) * 13, a, 'star', '#7ef0ff', 0.32, 0.06);
       this.sfx.play('smg', 0.4);
     }
   }
@@ -6517,6 +6808,7 @@ export class Game {
 
   /** Puts a deployable down in front of someone (you, or a co-op guest on the host). */
   private placeDeploy(kind: DeployKind, p: { x: number; y: number; angle: number }) {
+    const before = this.deploys.length;
     const at = (dist: number) => {
       const o = { x: p.x + Math.cos(p.angle) * dist, y: p.y + Math.sin(p.angle) * dist };
       this.collideWalls(o, 24);
@@ -6534,6 +6826,14 @@ export class Game {
     } else if (kind === 'turret') this.deploys.push({ ...base, kind, ...at(44), hp: 260, maxHp: 260, life: 60, r: 16 });
     else if (kind === 'barricade') this.deploys.push({ ...base, kind, ...at(56), hp: 700 + this.wave * 25, maxHp: 700 + this.wave * 25, r: 30 });
     else this.deploys.push({ ...base, kind, ...at(40), hp: 200, maxHp: 200, life: 40, r: 16 });
+    // It lands with a thump of dust.
+    for (const d of this.deploys.slice(before)) {
+      const n = kind === 'mine' ? 5 : 12;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rand(-0.2, 0.2);
+        this.spawnParticle(d.x + Math.cos(a) * d.r * 0.8, d.y + Math.sin(a) * d.r * 0.8, Math.cos(a) * rand(50, 110), Math.sin(a) * rand(50, 110), rand(0.4, 0.7), rand(5, 8), 'rgba(150,142,128,0.35)', 4, false, false, 16);
+      }
+    }
   }
 
   private pushOut(o: { x: number; y: number }, r: number, d: Deployable) {
@@ -6552,6 +6852,13 @@ export class Game {
     for (const d of this.deploys) {
       if (d.life !== Infinity) d.life -= dt;
       d.t -= dt;
+      d.age = (d.age ?? 0) + dt;
+      if (d.kind === 'turret') {
+        // The gun swings round to its target. With nobody in reach it looks about.
+        d.kick = Math.max(0, (d.kick ?? 0) - dt * 9);
+        const scan = d.t < -0.8 ? Math.sin(d.age * 1.1) * 0.7 : 0;
+        d.look = swing(d.look ?? d.angle, d.angle + scan, dt * (scan ? 2.5 : 16));
+      }
       if (client && d.kind !== 'medic') continue;
       if (d.kind === 'turret' && d.t <= 0) {
         const t = this.nearestZombie(d.x, d.y, 380);
@@ -6559,6 +6866,7 @@ export class Game {
           d.t = 0.16;
           const want = Math.atan2(t.y - d.y, t.x - d.x);
           d.angle = want;
+          this.turretFx(d);
           const a = want + rand(-0.05, 0.05);
           const mx = d.x + Math.cos(a) * 22;
           const my = d.y + Math.sin(a) * 22;
@@ -6586,84 +6894,101 @@ export class Game {
     const gone = this.deploys.filter((d) => d.hp <= 0 || d.life <= 0);
     for (const d of gone) {
       if (d.kind === 'mine') continue;
-      for (let i = 0; i < 12; i++) this.spawnParticle(d.x, d.y, rand(-200, 200), rand(-200, 200), rand(0.3, 0.7), rand(3, 7), d.kind === 'barricade' ? '#a8885a' : '#6a7078', 4, true, false);
+      const sand = d.kind === 'barricade';
+      for (let i = 0; i < 12; i++) this.spawnParticle(d.x, d.y, rand(-200, 200), rand(-200, 200), rand(0.3, 0.7), rand(3, 7), sand ? '#a8885a' : '#6a7078', 4, !sand, false);
+      for (let i = 0; i < 8; i++) this.spawnParticle(d.x + rand(-12, 12), d.y + rand(-d.r, d.r), rand(-70, 70), rand(-70, 70), rand(0.6, 1.1), rand(8, 13), sand ? 'rgba(176,148,104,0.4)' : 'rgba(70,72,76,0.45)', 3, false, false, 22);
       if (d.hp <= 0) this.sfx.play('plate');
+      // A machine that is torn apart shorts out.
+      if (d.hp <= 0 && !sand) {
+        this.addLight(d.x, d.y, 150, 0.3, '#ffb060');
+        this.addFlash(d.x, d.y, 0, 'glint', '#ffe0a0', 1.6, 0.16);
+        for (let i = 0; i < 14; i++) this.spark(d.x, d.y, rand(0, Math.PI * 2), rand(160, 460), rand(0.2, 0.5), rand(1.4, 2.4), '#ffd080', 3);
+      }
     }
     if (gone.length) this.deploys = this.deploys.filter((d) => !gone.includes(d));
+  }
+
+  /** One shot of a turret, for the eye: it fires its two barrels in turn. */
+  private turretFx(d: Deployable) {
+    d.shots = (d.shots ?? 0) + 1;
+    d.kick = 1;
+    const a = (d.look = swing(d.look ?? d.angle, d.angle, 0.9));
+    const side = d.shots % 2 ? 3.2 : -3.2;
+    const c = Math.cos(a);
+    const n = Math.sin(a);
+    this.addFlash(d.x + c * 29 - n * side, d.y + n * 29 + c * side, a, 'star', '#ffd080', 0.5, 0.055);
+    if (d.shots % (this.liteZombies ? 6 : 2) === 0) this.dropCasing({ x: d.x - c * 12, y: d.y - n * 12 }, a, WEAPON_BY_ID.get('smg')!);
+  }
+
+  /** A solid thing `h` above the floor, turned by `a`, with the shadow it throws. Ends with the canvas turned: call unturn() after the last. */
+  private putTool(name: Tool, x: number, y: number, a = 0, h = 0, scale = 1, shade: Tool = name) {
+    if (!this.sees(x, y, 50)) return;
+    const ctx = this.ctx;
+    this.turnTo(x + 1.5 + h * 0.6, y + 2 + h * 0.7, a);
+    ctx.globalAlpha = 0.55;
+    drawToolShadow(ctx, shade, scale);
+    ctx.globalAlpha = 1;
+    this.turnTo(x, y, a);
+    drawTool(ctx, name, scale);
+  }
+
+  /** Something a boss put in the world (src/fx.ts). Leaves the canvas turned, like putTool. */
+  private putPiece = (name: Piece, x: number, y: number, a: number, scale: number, alpha: number) => {
+    if (!this.sees(x, y, 40)) return;
+    this.turnTo(x, y, a);
+    this.ctx.globalAlpha = alpha;
+    drawPiece(this.ctx, name, scale);
+  };
+
+  /** A thing standing on the floor that never turns, with its shadow. */
+  private putProp(name: 'pod' | 'drive' | 'gen', x: number, y: number, h: number) {
+    if (!this.sees(x, y, 80)) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x + 1.5 + h * 0.6, y + 2 + h * 0.7);
+    ctx.globalAlpha = 0.55;
+    drawPieceShadow(ctx, name);
+    ctx.translate(-1.5 - h * 0.6, -2 - h * 0.7);
+    ctx.globalAlpha = 1;
+    drawPiece(ctx, name);
+    ctx.restore();
   }
 
   private drawDeploys() {
     const ctx = this.ctx;
     for (const d of this.deploys) {
-      ctx.save();
-      ctx.translate(d.x, d.y);
-      if (d.kind === 'mine') {
-        ctx.fillStyle = '#2a2e26';
-        ctx.beginPath();
-        ctx.arc(0, 0, 9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#555c4c';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.fillStyle = d.t > 0 ? '#666' : Math.sin(this.clock * 8) > 0 ? '#ff3020' : '#701010';
-        ctx.beginPath();
-        ctx.arc(0, 0, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (d.kind === 'barricade') {
-        // A curved row of sandbags facing where you put it down.
-        ctx.rotate(d.angle);
-        for (let row = 0; row < 2; row++)
-          for (let i = -2; i <= 2; i++) {
-            const a = i * 0.32;
-            const rr = 8 + row * 9;
-            ctx.save();
-            ctx.translate(Math.cos(a) * rr - 6, Math.sin(a) * (rr + 22));
-            ctx.rotate(a);
-            ctx.fillStyle = row ? '#b8975e' : '#9a7c4a';
-            ctx.fillRect(-7, -9, 14, 18);
-            ctx.strokeStyle = '#5e4a2a';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(-7, -9, 14, 18);
-            ctx.restore();
-          }
-      } else if (d.kind === 'turret') {
-        ctx.fillStyle = '#3a4038';
-        ctx.fillRect(-14, -14, 28, 28);
-        ctx.strokeStyle = '#1c201a';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-14, -14, 28, 28);
-        ctx.rotate(d.angle);
-        ctx.fillStyle = '#8a9298';
-        ctx.fillRect(0, -3.5, 24, 7);
-        ctx.fillStyle = '#c9d1d8';
-        ctx.beginPath();
-        ctx.arc(0, 0, 9, 0, Math.PI * 2);
-        ctx.fill();
+      const age = d.age ?? 1;
+      // Dropped from the hand: a little big at first, then flat on the floor.
+      const drop = age < 0.16 ? 1 - age / 0.16 : 0;
+      const s = 1 + drop * 0.35;
+      const h = drop * 14;
+      const hurt = d.hp / d.maxHp;
+      if (d.kind === 'mine') this.putTool('mine', d.x, d.y, d.x, h, s);
+      else if (d.kind === 'barricade') this.putTool(hurt < 0.5 ? 'sandbags_torn' : 'sandbags', d.x, d.y, d.angle, h, s);
+      else if (d.kind === 'turret') {
+        const a = d.look ?? d.angle;
+        const kick = (d.kick ?? 0) ** 2 * 2.6;
+        this.putTool('turret_base', d.x, d.y, 0, h, s);
+        this.putTool('turret_gun', d.x - Math.cos(a) * kick, d.y - Math.sin(a) * kick, a, h + 5, s);
       } else {
-        const pulse = 1 + Math.sin(this.clock * 3) * 0.06;
-        ctx.strokeStyle = 'rgba(93,255,122,0.35)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 8]);
-        ctx.beginPath();
-        ctx.arc(0, 0, 90 * pulse, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#eee';
-        ctx.fillRect(-13, -11, 26, 22);
-        ctx.fillStyle = '#d0302a';
-        ctx.fillRect(-3.5, -8, 7, 16);
-        ctx.fillRect(-8, -3.5, 16, 7);
+        // The reach of the healing, with a wave that runs out to its edge.
+        const q = (this.clock * 0.7) % 1;
+        for (const [r, alpha] of [[90, 0.5 + 0.1 * Math.sin(this.clock * 3)], [90 * q, 0.45 * (1 - q)]] as const) {
+          this.turnTo(d.x, d.y, this.clock * 0.25);
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(healField(), -r, -r, r * 2, r * 2);
+        }
+        this.putTool('medstation', d.x, d.y, 0, h, s);
       }
-      ctx.restore();
       // Health or time left
-      const frac = d.kind === 'mine' ? 1 : d.life !== Infinity ? Math.min(d.hp / d.maxHp, d.life / (d.kind === 'turret' ? 60 : 40)) : d.hp / d.maxHp;
-      if (d.kind !== 'mine' && frac < 0.999) {
-        ctx.fillStyle = 'rgba(0,0,0,0.6)';
-        ctx.fillRect(d.x - 16, d.y - d.r - 12, 32, 4);
-        ctx.fillStyle = frac > 0.4 ? '#5dff7a' : '#ff5a4a';
-        ctx.fillRect(d.x - 16, d.y - d.r - 12, 32 * frac, 4);
-      }
+      if (d.kind === 'mine') continue;
+      const frac = d.life !== Infinity ? Math.min(hurt, d.life / (d.kind === 'turret' ? 60 : 40)) : hurt;
+      if (frac >= 0.999) continue;
+      this.unturn();
+      bar(ctx, d.x - 16, d.y - d.r - 14, 32, 3, frac, frac > 0.4 ? '#5dff7a' : '#ff5a4a');
     }
+    this.unturn();
+    ctx.globalAlpha = 1;
   }
 
   private gainCash(v: number) {
@@ -6748,7 +7073,8 @@ export class Game {
     if (this.buzzT > 0) this.buzzT -= rawDt;
     for (const t of this.toasts) t.t -= rawDt;
     this.toasts = this.toasts.filter((t) => t.t > 0);
-    if (this.flash.t > 0) this.flash.t -= rawDt;
+    if (this.glare.t > 0) this.glare.t -= rawDt;
+    if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
 
   private spawnParticle(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, drag: number, decal: boolean, glow: boolean, grow = 0) {
@@ -6911,7 +7237,21 @@ export class Game {
     this.spawnParticle(x, y, Math.cos(angle) * s, Math.sin(angle) * s, rand(0.2, 0.5), rand(2, 5) * Math.min(scale, 1.6), color, 7, true, false);
   }
 
+  /** Lights up the screen from a spot in the world, or tints its edges when there is none. */
+  private flare(color: string, life: number, at: { x: number; y: number } | null = null, power = 0.6) {
+    this.glare = { t: life, max: life, color, at: at && { x: at.x, y: at.y }, power };
+  }
+
   private addLight(x: number, y: number, r: number, life: number, color: string) {
+    // Lights of one color on one spot melt into one: added up, a chain of blasts would burn the screen white.
+    for (const l of this.lights)
+      if (l.color === color && Math.hypot(l.x - x, l.y - y) < Math.min(l.r, r) * 0.45) {
+        l.r = Math.min(Math.max(l.r, r) * 1.05, Math.max(l.r, r * 1.6));
+        l.x += (x - l.x) * 0.5;
+        l.y += (y - l.y) * 0.5;
+        if (life >= l.life) l.life = l.max = life;
+        return;
+      }
     if (this.lights.length > 70) this.lights.shift();
     this.lights.push({ x, y, r, life, max: life, color });
   }
@@ -6971,6 +7311,11 @@ export class Game {
   private pointInWall(x: number, y: number) {
     for (const w of this.map.walls) if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return true;
     return false;
+  }
+
+  /** Where you are on the screen. */
+  heroAt() {
+    return this.toScreen(this.p.x, this.p.y);
   }
 
   private toScreen(x: number, y: number) {
@@ -7092,7 +7437,7 @@ export class Game {
   /** A zombie the host told us about, built just well enough to draw and to shoot at. */
   private mirrorZombie(id: number, kind: ZombieKind, x: number, y: number): Zombie {
     const def = ZOMBIES[kind];
-    const z: Zombie = { id, def, x, y, kx: 0, ky: 0, hp: 1, maxHp: 1, speed: 0, dmg: 0, r: def.radius, flash: 0, slow: 0, burn: 0, attackCd: 0, bladeCd: 0, phase: Math.random() * 10, face: 0, dead: false, spitCd: 0, buff: 0, abilityCd: 0, chill: 0, frozenT: 0, plates: 0, plateHp: 0, zapT: 0, ghostT: 0, fuse: 0, psi: 0, charm: 0, regenT: 0 };
+    const z: Zombie = { id, def, x, y, kx: 0, ky: 0, hp: 1, maxHp: 1, speed: 0, dmg: 0, r: def.radius, flash: 0, slow: 0, burn: 0, attackCd: 0, bladeCd: 0, phase: Math.random() * 10, gait: { flank: 0, lead: 0 }, sx: 0, sy: 0, face: 0, dead: false, spitCd: 0, buff: 0, abilityCd: 0, chill: 0, frozenT: 0, plates: 0, plateHp: 0, zapT: 0, ghostT: 0, fuse: 0, psi: 0, charm: 0, regenT: 0 };
     if (kind === 'psyker') z.yank = { cd: 0, windup: 0, tx: 0, ty: 0 };
     if (kind === 'zero') z.zero = { phase: 1, trans: 0, tendril: 0, summon: 0, yank: 0, yankT: 0, laser: 0, laserW: 0, laserT: 0, laserA: 0, laserDir: 1, laserHit: [] };
     if (kind === 'burrower') z.dig = { state: 'walk', t: 0 };
@@ -7212,7 +7557,10 @@ export class Game {
       if (v) v.phase = (['idle', 'warn', 'blast'] as const)[ph] ?? 'idle';
     });
     this.vortexes = [...this.vortexes.filter((v) => !v.remote), ...((s.vx as Row[]) ?? []).map(([x, y, t]) => ({ x, y, t: t / 100, max: 1.5, dmg: 0, tick: 0, remote: true }))];
-    this.deploys = (s.dp as Row[]).map(([k, x, y, a, hp, maxHp, life, r, arming]) => ({ kind: DEPLOY_KINDS[k], x, y, angle: a / 100, hp, maxHp, life: life < 0 ? Infinity : life / 10, r, t: arming ? 1 : 0 }));
+    this.deploys = (s.dp as Row[]).map(([k, x, y, a, hp, maxHp, life, r, arming]) => {
+      const { age, look, kick, shots } = this.deploys.find((d) => d.x === x && d.y === y) ?? {};
+      return { kind: DEPLOY_KINDS[k], x, y, angle: a / 100, hp, maxHp, life: life < 0 ? Infinity : life / 10, r, t: arming ? 1 : 0, age, look, kick, shots };
+    });
     (s.tr as Row[]).forEach(([ph, x], i) => {
       const tr = this.trains[i];
       if (!tr) return;
@@ -7545,7 +7893,7 @@ export class Game {
         const f = this.heliCam();
         tx = f.x;
         ty = f.y;
-      }
+      } else if (this.ride && this.ride.off < 0) ty = p.y - 85;
       const k = 1 - Math.exp(-dt * 6);
       this.cam.x += (tx - this.cam.x) * k;
       this.cam.y += (ty - this.cam.y) * k;
@@ -7561,10 +7909,17 @@ export class Game {
       c.translate(-this.cam.x, -this.cam.y);
     };
 
+    const k = zoom * this.dpr;
+    this.base = { k, e: (this.w / 2 + sx) * this.dpr - this.cam.x * k, f: (this.h / 2 + sy) * this.dpr - this.cam.y * k };
+
     // 1. The world, lit normally
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#07080a';
-    ctx.fillRect(0, 0, this.w, this.h);
+    const { e, f } = this.base;
+    if (e > 0 || f > 0 || e + WORLD_W * k < this.canvas.width || f + WORLD_H * k < this.canvas.height) {
+      // Something past the map's edge is in sight. Anywhere else the floor covers the whole screen.
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.fillStyle = '#07080a';
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
     world(ctx, this.dpr);
     const hd = this.world.hd;
     const v = this.view;
@@ -7573,6 +7928,7 @@ export class Game {
     v.hw = this.w / 2 / zoom + 20;
     v.hh = this.h / 2 / zoom + 20;
     v.px = zoom * this.dpr;
+    fxDetail(this.zoom * this.dpr);
     v.lite = settings.quality === 'low';
     if (hd) this.world.drawOutside(ctx, v);
     ctx.drawImage(this.ground, 0, 0, WORLD_W, WORLD_H);
@@ -7582,16 +7938,19 @@ export class Game {
     this.drawLabFloor();
     this.drawPuddles();
     if (hd) this.world.drawLow(ctx, v);
+    this.storm.blow(this.clock, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase], this.blizzard.dir);
+    this.storm.overGround(ctx, v);
     this.drawPickups();
     this.drawBarrels();
     this.drawDeploys();
     this.drawTossed();
-    this.drawDropShadows();
+    for (const { c } of this.choppers()) drawChopperGround(ctx, c, this.clock, v.lite || this.liteZombies);
     this.drawSurvivor();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
+    this.unturn();
     if (this.state !== 'over' && playing) {
       this.drawAllies();
-      if (this.drop.phase === 'heli') this.drawRappel();
+      this.drawRopeFoot();
     }
     this.drawTrains();
     this.drawGrenades();
@@ -7629,13 +7988,14 @@ export class Game {
 
     // 3. Additive glow pass: tracers, fire, eyes, explosions
     world(ctx, this.dpr);
+    this.drawShells();
     ctx.globalCompositeOperation = 'lighter';
     if (hd) this.world.drawLights(ctx, v, this.clock, this.lampLevel);
     this.drawGlow();
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
     this.drawSpits();
-    this.drawDropChoppers();
+    this.drawChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     for (const t of this.texts) {
@@ -7645,19 +8005,18 @@ export class Game {
       const a = Math.min(1, t.life * 3, (s.y - t.size - clear) / 14);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
-      ctx.font = `800 ${t.size}px system-ui, sans-serif`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(t.text, t.x + 1, t.y + 1);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      // Whole sizes only: every new size makes the browser draw its digits from scratch.
+      ctx.font = `700 ${Math.round(t.size) + 1}px ${TEXT}`;
+      line(ctx, t.text, t.x, t.y, t.size, t.color);
     }
     ctx.globalAlpha = 1;
     // You, on top of the horde, the dark, the glow and the damage numbers: nothing in the fight may cover the soldier.
-    if (playing && this.state !== 'over' && this.drop.phase !== 'heli') {
+    if (playing && this.state !== 'over' && this.ropeHeight() === 0) {
       this.drawPlayer();
       this.drawHitMarks();
       // Parasites riding you sit on top of you.
       for (const z of this.zombies) if (z.latch) this.drawZombie(z);
+      this.unturn();
     }
     if (playing && this.state !== 'over') this.drawAllyTags();
 
@@ -7666,7 +8025,8 @@ export class Game {
     if (this.clean) return;
     this.drawScreenFx();
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
-    else if (playing) {
+    else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
+    else if (playing && this.state !== 'paused') {
       this.drawHud();
       this.drawSurvivorMarker();
       this.drawCoach();
@@ -7676,7 +8036,12 @@ export class Game {
   /** The current scene without HUD or screen flashes, for the share card. */
   snapshot(): HTMLCanvasElement {
     this.clean = true;
+    // Of the way home, the picture to keep is you on the rope.
+    const R = this.ride;
+    const up = R?.up ?? 0;
+    if (R && up > 0) R.up = (CLIP_ON + ABOARD) / 2;
     this.render(0);
+    if (R) R.up = up;
     this.clean = false;
     const c = document.createElement('canvas');
     c.width = this.canvas.width;
@@ -7696,8 +8061,8 @@ export class Game {
     const l = this.lctx;
     const p = this.p;
     l.setTransform(1, 0, 0, 1, 0, 0);
-    l.globalCompositeOperation = 'source-over';
-    l.clearRect(0, 0, this.light.width, this.light.height);
+    // 'copy' wipes the last frame in the same stroke.
+    l.globalCompositeOperation = 'copy';
     const env = mapLight(this.map.id);
     const tint = this.active.freeze > 0 ? '6,18,40' : this.active.rage > 0 ? '30,6,8' : this.power.out > 0 ? '18,3,6' : env.night;
     const dark = this.has('dark') ? DARK_MUTATOR : this.power.out > 0 ? 0.68 : env.dark;
@@ -7706,6 +8071,7 @@ export class Game {
     l.globalCompositeOperation = 'destination-out';
     world(l, 0.5);
     const hole = (x: number, y: number, r: number, a: number) => {
+      if (!this.sees(x, y, r)) return;
       l.globalAlpha = clamp(a, 0, 1);
       l.drawImage(glowSprite('#000000'), x - r, y - r, r * 2, r * 2);
       l.globalAlpha = 1;
@@ -7723,7 +8089,10 @@ export class Game {
     // Hot Drop: the survivor carries a torch, and each chopper sweeps a spotlight below it.
     const sv = this.drop.survivor;
     if (sv && sv.state !== 'dead') hole(sv.x, sv.y, 170, 0.75);
-    for (const c of this.dropChoppers()) hole(c.x, c.y + ROPE, 280, 0.65 * c.alpha);
+    for (const { c, spot } of this.choppers()) {
+      hole(c.x, c.y + c.high, 260, 0.45 * c.alpha);
+      drawPool(l, spot, SPOT, 0.92 * c.alpha);
+    }
     for (const pw of this.powers) hole(pw.x, pw.y, 90, 0.7);
     for (const c of this.consoles) {
       if (!powerOut) hole(c.x, c.y, 90, 0.5);
@@ -7753,8 +8122,11 @@ export class Game {
         hole(a.x, a.y, 120, 0.7);
         if (!a.down) torches.push({ x: a.x, y: a.y, a: a.angle, len: fl, power: 0.8 });
       }
-      hole(p.x, p.y, 190, 0.8);
-      if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
+      // Your torch comes on when your boots hit the floor.
+      if (this.ropeHeight() === 0) {
+        hole(p.x, p.y, 190, 0.8);
+        if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
+      }
     }
     const b = this.bctx;
     b.setTransform(1, 0, 0, 1, 0, 0);
@@ -7774,7 +8146,51 @@ export class Game {
       world(l, 0.5);
       this.world.drawLightMap(l, this.view, this.clock, this.lampLevel);
     }
-    void zoom;
+    // The corners of the screen sink into the dark. In this small layer that costs a fraction of a full screen pass.
+    l.setTransform(1, 0, 0, 1, 0, 0);
+    l.globalCompositeOperation = 'source-over';
+    this.vignette ??= this.bakeVignette();
+    l.drawImage(this.vignette, 0, 0, this.light.width, this.light.height);
+    l.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    this.storm.inAir(l, this.w, this.h, this.cam.x * zoom, this.cam.y * zoom);
+  }
+
+  /** Clear in the middle, darker toward the corners. */
+  private bakeVignette(): HTMLCanvasElement {
+    const v = document.createElement('canvas');
+    v.width = Math.ceil(this.w / 4);
+    v.height = Math.ceil(this.h / 4);
+    const c = v.getContext('2d')!;
+    const R = Math.max(v.width, v.height);
+    const g = c.createRadialGradient(v.width / 2, v.height / 2, R * 0.25, v.width / 2, v.height / 2, R * 0.72);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.34)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, v.width, v.height);
+    return v;
+  }
+
+  /** Is any of a circle on the screen? */
+  private sees(x: number, y: number, r: number) {
+    const v = this.view;
+    return Math.abs(x - v.x) < v.hw + r && Math.abs(y - v.y) < v.hh + r;
+  }
+
+  /** Moves the canvas to a spot in the world and turns it: far fewer steps than save, translate, rotate and restore. */
+  private turnTo(x: number, y: number, a: number) {
+    const { k, e, f } = this.base;
+    const c = Math.cos(a) * k;
+    const s = Math.sin(a) * k;
+    this.ctx.setTransform(c, s, -s, c, x * k + e, y * k + f);
+    this.turned = true;
+  }
+
+  /** Back to plain world coordinates, if a sprite left the canvas turned. */
+  private unturn() {
+    if (!this.turned) return;
+    const { k, e, f } = this.base;
+    this.ctx.setTransform(k, 0, 0, k, e, f);
+    this.turned = false;
   }
 
   /** A bullet's tracer: a tapered streak with a hot head (crossbow bolts get a real bolt). */
@@ -7841,47 +8257,98 @@ export class Game {
       }
       ctx.restore();
     }
-    for (const b of this.booms) {
+    const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
+    this.booms.forEach((b, i) => {
       const t = 1 - b.life / b.max;
-      const e = 1 - (1 - t) ** 3;
-      const R = b.r * (0.4 + 0.6 * e);
-      const [hot, mid, edge] = b.toxic ? ['#f0ffc0', '#9aff3a', '#3a8a10'] : ['#fff6d8', '#ffb347', '#ff4a1a'];
-      glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t));
-      glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5);
-      glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2);
-      if (t < 0.4) {
+      const film = b.max === BOOM_LIFE;
+      if (film) {
+        // Solid, not added on top: a chain of blasts stays fire instead of turning white.
+        this.unturn();
+        ctx.globalCompositeOperation = 'source-over';
+        drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies);
+        ctx.globalCompositeOperation = 'lighter';
+        const q = (b.max - b.life) / 0.14;
+        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i]);
+      } else {
+        const e = 1 - (1 - t) ** 3;
+        const R = b.r * (0.4 + 0.6 * e);
+        const [hot, mid, edge] = b.toxic ? ['#f0ffc0', '#9aff3a', '#3a8a10'] : ['#fff6d8', '#ffb347', '#ff4a1a'];
+        glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t));
+        glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5);
+        glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2);
+      }
+      const reach = film ? 0.2 : 0.4;
+      if (t < reach) {
         // Shockwave: a thin bright ring that outruns the fireball.
-        const q = t / 0.4;
-        ctx.globalAlpha = (1 - q) * 0.75;
+        const q = t / reach;
+        ctx.globalAlpha = (1 - q) * (film ? 0.5 : 0.75);
         ctx.strokeStyle = b.toxic ? '#e0ffb0' : '#fff2d0';
         ctx.lineWidth = 1 + 4 * (1 - q);
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.r * (0.25 + 1.15 * q), 0, Math.PI * 2);
         ctx.stroke();
       }
-    }
+    });
     ctx.globalAlpha = 1;
+  }
+
+  /** Rockets, blades and spears in flight. They are solid, so they go down before the light is added on top. */
+  private drawShells() {
+    for (const b of this.bullets) {
+      const a = Math.atan2(b.vy, b.vx);
+      if (b.kind === 'rocket') this.putTool(b.homing ? 'missile' : 'rocket', b.x, b.y, a, 12, b.homing ? 1 : 0.9);
+      else if (b.boomerang) this.putTool('glaive', b.x, b.y, this.clock * 24, 12);
+      else if (b.harpoon) this.putTool('harpoon', b.x - Math.cos(a) * 6, b.y - Math.sin(a) * 6, a, 12);
+      else if (b.bounce !== undefined) this.putTool('saw', b.x, b.y, this.clock * 30, 8, 0.72);
+    }
+    this.unturn();
+    // A black hole eats the light around it.
+    for (const v of this.vortexes) {
+      const r = 150 * Math.min(1, (v.max - v.t) * 4);
+      this.ctx.globalAlpha = 0.8;
+      this.ctx.drawImage(glowSprite('#000000'), v.x - r, v.y - r, r * 2, r * 2);
+    }
+    this.ctx.globalAlpha = 1;
   }
 
   private drawGlow() {
     const ctx = this.ctx;
     const hd = this.world.hd;
+    const lite = this.view.lite || this.liteZombies;
+    if (this.poison) {
+      // Poison shines a little by itself, so you see it in the dark too.
+      ctx.globalAlpha = 0.13 + 0.03 * Math.sin(this.clock * 2.6);
+      ctx.fillStyle = `rgb(${DANGER.poison})`;
+      ctx.fill(this.poison);
+      ctx.globalAlpha = 1;
+    }
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
+      this.unturn();
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
     };
     // Colored light tints
-    for (const lt of this.lights) {
+    const takes = this.world.takes;
+    const power = shareLight(this.lights, this.lights.map((lt) => 0.5 * takes * (lt.life / lt.max)), MOST_LIGHT * takes);
+    this.lights.forEach((lt, i) => {
       const R = lt.r * (this.liteZombies ? 0.6 : 0.8);
-      ctx.globalAlpha = 0.5 * (lt.life / lt.max);
+      ctx.globalAlpha = power[i];
       ctx.drawImage(lightSprite(lt.color), lt.x - R, lt.y - R, R * 2, R * 2);
+    });
+    for (const { c, spot } of this.choppers()) {
+      drawPool(ctx, spot, SPOT, 0.15 * c.alpha);
+      drawBeam(ctx, c, spot, SPOT * 0.8, c.alpha);
     }
     for (const lamp of this.map.lamps) {
       if (this.power.out > 0) glowDot(lamp.x + Math.cos(this.clock * 3 + lamp.x) * 40, lamp.y + Math.sin(this.clock * 3 + lamp.x) * 40, 140, '#ff2020', 0.2);
       else if (!this.world.hd) glowDot(lamp.x, lamp.y, 120, '#ffcf7a', 0.12);
     }
     for (const c of this.consoles) if (c.phase === 'idle' && c.cd <= 0 && this.power.out <= 0) glowDot(c.x, c.y, 70, '#ff3a5a', 0.2 + 0.1 * Math.sin(this.clock * 5));
-    for (const dv of this.opS.drives) glowDot(dv.x, dv.y, 40, '#5dff7a', 0.3 + 0.2 * (Math.floor(this.clock * 4) % 2));
+    for (const dv of this.opS.drives) {
+      // A light on its corner blinks, its glow shows you where to go.
+      glowDot(dv.x, dv.y, 70, '#5dff7a', 0.13 + 0.05 * Math.sin(this.clock * 4));
+      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, '#5dff7a', 1);
+    }
     for (const v of this.vents) {
       if (v.phase === 'blast') {
         glowDot(v.x, v.y, VENT_R * 1.7, '#e8f4ff', (this.world.hd ? 0.16 : 0.45) + 0.15 * Math.sin(this.clock * 40) * (this.world.hd ? 0.3 : 1));
@@ -7891,70 +8358,69 @@ export class Game {
     ctx.globalAlpha = 1;
 
     // Zombie eyes glow in the dark
-    for (const z of this.zombies) {
+    const share = crowdShare(this.zombies);
+    for (const [i, z] of this.zombies.entries()) {
       const r = z.r;
-      const c = Math.cos(z.face);
-      const s = Math.sin(z.face);
+      if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6) continue;
+      const icy = this.active.freeze > 0;
       const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
-      const bugEyes = rigE ? swarmEyeSpot(z.def.kind) : swarmOn() && hasSwarm(z.def.kind) ? swarmEyeSpot(z.def.kind) : null;
-      const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
-      // Rigged bosses: the eyes follow the animated head.
-      const hc = rigE ? Math.cos(rigE[2]) : c;
-      const hs = rigE ? Math.sin(rigE[2]) : s;
-      const ex = rigE ? rigE[0] : z.x + c * r * fwd;
-      const ey = rigE ? rigE[1] : z.y + s * r * fwd;
-      const ox = -hs * r * side;
-      const oy = hc * r * side;
-      if (this.crawlerAlpha(z) < 0.6 || z.lurk) continue;
-      if (rigE && !this.liteZombies) {
-        ctx.globalAlpha = 0.85;
-        drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
-      }
-      // Swarm bio-lights: the emission-only frame, added over the darkness.
-      const glowF = !rigE && bugEyes && !this.liteZombies && z.bugF !== undefined ? swarmGlow(z.def.kind, z.bugF) : null;
-      if (glowF) {
-        const span = swarmSpan(z.def.kind) * r;
-        ctx.save();
-        ctx.translate(z.x, z.y);
-        ctx.rotate(z.face);
-        ctx.globalAlpha = 0.85;
-        ctx.drawImage(glowF, -span / 2, -span / 2, span, span);
-        ctx.restore();
-      }
-      if (z.def.kind !== 'egg') {
+      const bugEyes = rigE || (swarmOn() && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
+      // Swarm bio-lights: what glows on it and its eyes, in one picture, added over the darkness.
+      const lit = !rigE && bugEyes && z.bugF !== undefined ? (this.liteZombies ? swarmEyes(z.def.kind, icy) : swarmGlow(z.def.kind, z.bugF, icy)) : null;
+      if (lit) {
+        const span = (this.liteZombies ? EYE_HALO * 2 : swarmSpan(z.def.kind)) * r;
+        this.turnTo(z.x, z.y, z.face);
+        ctx.globalAlpha = 0.85 * Math.sqrt(share[i]);
+        ctx.drawImage(lit, (this.liteZombies ? bugEyes![0] * r : 0) - span / 2, -span / 2, span, span);
+      } else if (z.def.kind !== 'egg') {
+        this.unturn();
+        const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
+        if (rigE && !this.liteZombies) {
+          ctx.globalAlpha = 0.85;
+          drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
+        }
+        // Rigged bosses: the eyes follow the animated head.
+        const hc = Math.cos(rigE ? rigE[2] : z.face);
+        const hs = Math.sin(rigE ? rigE[2] : z.face);
+        const ex = rigE ? rigE[0] : z.x + hc * r * fwd;
+        const ey = rigE ? rigE[1] : z.y + hs * r * fwd;
+        const ox = -hs * r * side;
+        const oy = hc * r * side;
         // Two hot pinpricks in the eye sockets
-        ctx.fillStyle = this.active.freeze > 0 ? '#9fe8ff' : z.def.eye;
+        ctx.fillStyle = icy ? '#9fe8ff' : z.def.eye;
         const es = Math.max(1, r * (bugEyes ? 0.045 : 0.065));
         ctx.fillRect(ex + ox - es, ey + oy - es, es * 2, es * 2);
         ctx.fillRect(ex - ox - es, ey - oy - es, es * 2, es * 2);
         glowDot(ex, ey, r * 0.9, z.def.eye, 0.25);
       }
-      if (z.def.kind === 'bloater') glowDot(z.x, z.y, r * 1.8, '#9aff3a', 0.18 + 0.08 * Math.sin(this.clock * 6 + z.id));
-      if (z.burn > 0) glowDot(z.x, z.y, r * 2, '#ff6a1f', 0.35);
-      if (z.elite) glowDot(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
-      if (z.buff > 0) glowDot(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
-      if (z.def.kind === 'necro') glowDot(z.x, z.y, r * 2.4, '#5dffb0', 0.2);
-      if (z.def.kind === 'electric') glowDot(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22);
-      if (z.def.kind === 'bomber') glowDot(z.x, z.y, r * (z.fuse > 0 ? 3 : 1.6), '#ff4a2a', z.fuse > 0 ? 0.35 + 0.25 * (Math.floor(this.clock * 24) % 2) : 0.15);
-      if (z.def.kind === 'wraith') glowDot(z.x, z.y, r * 2.2, '#7affea', 0.16);
-      if (z.def.kind === 'reaper') glowDot(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
-      if (z.def.kind === 'medic') glowDot(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
-      if (z.def.kind === 'icer') glowDot(z.x, z.y, r * 2, '#bfe8ff', 0.16);
-      if (z.def.kind === 'titan') glowDot(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
-      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') glowDot(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
-      if (z.def.kind === 'juggernaut') glowDot(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
-      if (z.frozenT > 0) glowDot(z.x, z.y, r * 2, '#9fe8ff', 0.25);
-      if (z.charm > 0) glowDot(z.x, z.y, r * 2.2, '#b060ff', 0.3 + 0.1 * Math.sin(this.clock * 8 + z.id));
-      if (z.healing) glowDot(z.x, z.y, r * 2.2, '#7aff5a', 0.2 + 0.12 * Math.sin(this.clock * 10 + z.id));
-      if (z.def.kind === 'psyker') glowDot(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18);
-      if (z.def.kind === 'blob') glowDot(z.x, z.y, r * 1.6, '#7ad8b0', 0.12);
+      const aura = (x: number, y: number, ar: number, color: string, a: number) => glowDot(x, y, ar, color, a * share[i]);
+      if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', 0.18 + 0.08 * Math.sin(this.clock * 6 + z.id));
+      if (z.burn > 0) aura(z.x, z.y, r * 2, '#ff6a1f', 0.35);
+      if (z.elite) aura(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
+      if (z.buff > 0) aura(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
+      if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2);
+      if (z.def.kind === 'electric') aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22);
+      if (z.def.kind === 'bomber') aura(z.x, z.y, r * (z.fuse > 0 ? 3 : 1.6), '#ff4a2a', z.fuse > 0 ? 0.35 + 0.25 * (Math.floor(this.clock * 24) % 2) : 0.15);
+      if (z.def.kind === 'wraith') aura(z.x, z.y, r * 2.2, '#7affea', 0.16);
+      if (z.def.kind === 'reaper') aura(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
+      if (z.def.kind === 'medic') aura(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
+      if (z.def.kind === 'icer') aura(z.x, z.y, r * 2, '#bfe8ff', 0.16);
+      if (z.def.kind === 'titan') aura(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
+      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') aura(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
+      if (z.def.kind === 'juggernaut') aura(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
+      if (z.frozenT > 0) aura(z.x, z.y, r * 2, '#9fe8ff', 0.25);
+      if (z.charm > 0) aura(z.x, z.y, r * 2.2, '#b060ff', 0.3 + 0.1 * Math.sin(this.clock * 8 + z.id));
+      if (z.healing) aura(z.x, z.y, r * 2.2, '#7aff5a', 0.2 + 0.12 * Math.sin(this.clock * 10 + z.id));
+      if (z.def.kind === 'psyker') aura(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18);
+      if (z.def.kind === 'blob') aura(z.x, z.y, r * 1.6, '#7ad8b0', 0.12);
       if (z.zero) {
-        glowDot(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', 0.35 + 0.15 * Math.sin(this.clock * 4));
-        if (z.zero.trans > 0) glowDot(z.x, z.y, r * 3, '#ff5adc', 0.4);
-        if (z.zero.phase === 3) glowDot(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
+        aura(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', 0.35 + 0.15 * Math.sin(this.clock * 4));
+        if (z.zero.trans > 0) aura(z.x, z.y, r * 3, '#ff5adc', 0.4);
+        if (z.zero.phase === 3) aura(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
       }
-      if (z.def.kind === 'brood' && this.countKind('egg') > 0) glowDot(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
+      if (z.def.kind === 'brood' && this.countKind('egg') > 0) aura(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
     }
+    this.unturn();
     ctx.globalAlpha = 1;
 
     // Bullets, flames, rockets
@@ -7976,23 +8442,16 @@ export class Game {
       if (b.kind === 'rocket') {
         const a = Math.atan2(b.vy, b.vx);
         ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(a);
-        ctx.fillStyle = b.homing ? '#ffd0b0' : '#c8c8c8';
-        if (b.homing) ctx.fillRect(-6, -2, 11, 4);
-        else ctx.fillRect(-9, -3, 16, 6);
-        ctx.restore();
         // Flickering exhaust flame out of the back.
-        const ex = b.x - Math.cos(a) * (b.homing ? 6 : 9);
-        const ey = b.y - Math.sin(a) * (b.homing ? 6 : 9);
+        const ex = b.x - Math.cos(a) * (b.homing ? 11 : 17);
+        const ey = b.y - Math.sin(a) * (b.homing ? 11 : 17);
         const k = (b.homing ? 0.17 : 0.26) * rand(0.8, 1.25);
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(a + Math.PI);
         ctx.drawImage(flashSprite('cone', b.homing ? '#ff8a4a' : '#ffb347', Math.floor(Math.random() * 3)), -FLASH_OX * k, (-FLASH_H / 2) * k * 0.6, FLASH_W * k, FLASH_H * k * 0.6);
         ctx.restore();
-        glowDot(ex, ey, b.homing ? 16 : 26, b.homing ? '#ff8a4a' : '#ffb347', 0.75);
+        glowDot(ex, ey, b.homing ? 14 : 22, b.homing ? '#ff8a4a' : '#ffb347', 0.7);
         continue;
       }
       if (b.charm) {
@@ -8018,25 +8477,6 @@ export class Game {
       if (b.boomerang) {
         // Ghost images of the blade a moment behind it.
         for (let i = 3; i >= 1; i--) glowDot(b.x - b.vx * 0.014 * i, b.y - b.vy * 0.014 * i, 16 - i * 2, '#9fd8ff', 0.28 - i * 0.06);
-        // Spinning glaive: three curved blades.
-        ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(this.clock * 24);
-        ctx.fillStyle = b.color;
-        for (let i = 0; i < 3; i++) {
-          ctx.rotate((Math.PI * 2) / 3);
-          ctx.beginPath();
-          ctx.moveTo(0, -2.5);
-          ctx.quadraticCurveTo(9, -8, 15, 0);
-          ctx.quadraticCurveTo(8, -2, 0, 2.5);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#5a6a78';
-        ctx.beginPath();
-        ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
         glowDot(b.x, b.y, 20, '#bfe8ff', 0.4);
         continue;
       }
@@ -8050,42 +8490,15 @@ export class Game {
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(p.x + Math.cos(p.angle) * 30, p.y + Math.sin(p.angle) * 30);
-          ctx.quadraticCurveTo((p.x + b.x) / 2 + Math.sin(a) * 14, (p.y + b.y) / 2 - Math.cos(a) * 14, b.x, b.y);
+          const tx = b.x - Math.cos(a) * 32;
+          const ty = b.y - Math.sin(a) * 32;
+          ctx.quadraticCurveTo((p.x + tx) / 2 + Math.sin(a) * 14, (p.y + ty) / 2 - Math.cos(a) * 14, tx, ty);
           ctx.stroke();
         }
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(a);
-        ctx.fillStyle = '#8a6a4a';
-        ctx.fillRect(-26, -1.5, 24, 3);
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        ctx.moveTo(6, 0);
-        ctx.lineTo(-4, -5);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-4, 5);
-        ctx.fill();
-        ctx.restore();
         glowDot(b.x, b.y, 12, '#ffffff', 0.35);
         continue;
       }
       if (b.bounce !== undefined) {
-        // Spinning saw disc
-        ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(this.clock * 30);
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        for (let i = 0; i < 16; i++) {
-          const rr = i % 2 ? 5 : 8;
-          const a = (i / 16) * Math.PI * 2;
-          ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-        }
-        ctx.fill();
-        ctx.fillStyle = '#555';
-        ctx.fillRect(-1.5, -1.5, 3, 3);
-        ctx.restore();
         glowDot(b.x, b.y, 16, '#ffffff', 0.35);
         continue;
       }
@@ -8093,49 +8506,10 @@ export class Game {
     }
     ctx.globalAlpha = 1;
 
-    // Lightning: a fresh jagged path every frame so it flickers.
-    for (const bo of this.bolts) {
-      const dx = bo.x2 - bo.x1;
-      const dy = bo.y2 - bo.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const segs = Math.max(3, Math.round(len / 22));
-      ctx.beginPath();
-      ctx.moveTo(bo.x1, bo.y1);
-      for (let i = 1; i < segs; i++) {
-        const t = i / segs;
-        const off = rand(-14, 14);
-        ctx.lineTo(bo.x1 + dx * t + nx * off, bo.y1 + dy * t + ny * off);
-      }
-      ctx.lineTo(bo.x2, bo.y2);
-      // Forks: short side branches that crackle off the main arc.
-      if (!this.liteZombies)
-        for (let f = 0; f < (len > 90 ? 2 : 1); f++) {
-          const t = rand(0.2, 0.8);
-          let fx = bo.x1 + dx * t;
-          let fy = bo.y1 + dy * t;
-          ctx.moveTo(fx, fy);
-          const fa = Math.atan2(dy, dx) + (Math.random() < 0.5 ? -1 : 1) * rand(0.5, 1.1);
-          for (let k = 0; k < 3; k++) {
-            fx += Math.cos(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            fy += Math.sin(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            ctx.lineTo(fx, fy);
-          }
-        }
-      ctx.globalAlpha = 0.28;
-      ctx.strokeStyle = bo.color;
-      ctx.lineWidth = 11;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      glowDot(bo.x2, bo.y2, 30, bo.color, 0.7);
-      glowDot(bo.x1, bo.y1, 16, '#ffffff', 0.4);
-    }
+    this.bolts.forEach((bo, i) => {
+      glowDot(bo.x2, bo.y2, 30, bo.color, 0.3);
+      drawBolt(ctx, bo, i, this.clock, clamp(bo.life / 0.06, 0, 1));
+    });
     ctx.globalAlpha = 1;
 
     // Railgun slugs and plasma beams
@@ -8172,16 +8546,14 @@ export class Game {
       glowDot(bm.x2, bm.y2, bm.width * 3, bm.color, 0.6 * k);
     }
     ctx.globalAlpha = 1;
-    // Lab laser sweeps: a wall of red light crossing the map.
+    // Lab laser sweeps: a wall of red light crossing the map. Only the stretch in sight.
     for (const c of this.consoles) {
       if (c.phase !== 'sweep') continue;
-      const w = 20 + Math.sin(this.clock * 50) * 3;
-      ctx.fillStyle = 'rgba(255,40,70,0.35)';
-      if (c.axis === 'x') ctx.fillRect(c.pos - w, BORDER, w * 2, WORLD_H - BORDER * 2);
-      else ctx.fillRect(BORDER, c.pos - w, WORLD_W - BORDER * 2, w * 2);
-      ctx.fillStyle = 'rgba(255,220,230,0.9)';
-      if (c.axis === 'x') ctx.fillRect(c.pos - 2.5, BORDER, 5, WORLD_H - BORDER * 2);
-      else ctx.fillRect(BORDER, c.pos - 2.5, WORLD_W - BORDER * 2, 5);
+      const v = this.view;
+      const l = c.axis === 'x'
+        ? { x1: c.pos, x2: c.pos, y1: Math.max(BORDER, v.y - v.hh), y2: Math.min(WORLD_H - BORDER, v.y + v.hh) }
+        : { y1: c.pos, y2: c.pos, x1: Math.max(BORDER, v.x - v.hw), x2: Math.min(WORLD_W - BORDER, v.x + v.hw) };
+      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, '#ff2442', this.clock);
     }
     // Patient Zero's eye beam
     for (const z of this.zombies) {
@@ -8192,19 +8564,11 @@ export class Game {
       const len = this.rayWall(ex, ey, Z.laserA, 760);
       const x2 = ex + Math.cos(Z.laserA) * len;
       const y2 = ey + Math.sin(Z.laserA) * len;
-      ctx.strokeStyle = '#ff3ad0';
-      ctx.lineWidth = 26 + Math.sin(this.clock * 60) * 4;
-      ctx.globalAlpha = 0.4;
-      ctx.beginPath();
-      ctx.moveTo(ex, ey);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = '#ffd0f4';
-      ctx.stroke();
-      glowDot(x2, y2, 50, '#ff5adc', 0.8);
-      glowDot(ex, ey, 40, '#ffffff', 0.6);
+      glowDot(ex, ey, 54, '#ff5adc', 0.8);
+      glowDot(x2, y2, 80, '#ff3ad0', 0.7);
+      drawBeamOf(ctx, { x1: ex, y1: ey, x2, y2 }, 50 + Math.sin(this.clock * 60) * 5, '#ff30cc', this.clock);
+      drawZap(ctx, x2, y2, 46, '#ff5adc', this.clock);
+      drawZap(ctx, ex, ey, 26, '#ff9aee', this.clock + 3);
     }
     // Erupting tendrils glow at the tips
     for (const s of this.spikes) if (s.t <= 0) glowDot(s.x2, s.y2, 30, '#ff5adc', 0.4 * (1 + s.t / SPIKE_LIFE));
@@ -8216,31 +8580,19 @@ export class Game {
 
     // Spit
     for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 26 : s.shard ? 18 : 22, SPIT_HEX[spitDanger(s)], 0.75);
-    for (const n of this.novas) {
-      // Frost nova: a bright ring of cold rolling outward.
-      const fade = 1 - n.r / n.max;
-      ctx.globalAlpha = 0.25 + 0.6 * fade;
-      ctx.strokeStyle = '#dff6ff';
-      ctx.lineWidth = NOVA_W * 1.4;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.9 * fade + 0.1;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    for (const v of this.vortexes) {
-      const k = Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? 1.6 : 1);
-      glowDot(v.x, v.y, 90 * k, '#a060ff', 0.55);
-      glowDot(v.x, v.y, 40 * k, '#ffffff', 0.35);
-    }
+    for (const n of this.novas) drawRime(ctx, n.x, n.y, n.r, 0.35 + 0.55 * (1 - n.r / n.max), lite);
+    this.vortexes.forEach((v, i) => {
+      const k = Math.min(1, (v.max - v.t) * 4);
+      const last = v.t < 0.2 ? 1.6 : 1;
+      glowDot(v.x, v.y, 130 * k * last, '#6a28ff', 0.26 * last);
+      // Only the newest in full: with three at once they would cost more than the horde.
+      drawSwirl(ctx, v.x, v.y, k * (v.t < 0.2 ? v.t / 0.2 : 1), this.clock, lite || i < this.vortexes.length - 1);
+    });
     // Grenades in flight: a hot fuse light that blinks faster as it burns down.
     for (const g of this.grenades) {
       const col = g.vortex ? '#c08aff' : g.cluster || g.bomblet ? '#ffcf5a' : '#b0ff7a';
       glowDot(g.x, g.y - g.z * 0.6, g.bomblet ? 8 : 14, col, 0.45);
-      if (Math.floor(g.fuse * 12) % 2 === 0) glowDot(g.x, g.y - g.z * 0.6 - 6, 8, '#ff4030', 0.9);
+      if (Math.floor(g.fuse * 12) % 2 === 0) glowDot(g.x, g.y - g.z * 0.6, g.bomblet ? 7 : 11, '#ff4030', 0.85);
     }
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
@@ -8277,46 +8629,38 @@ export class Game {
       else if (hd) glowDot(pk.x, pk.y, 46, '#ffc13a', 0.24 + 0.08 * Math.sin(this.clock * 6));
     }
 
-    // Power-ups
+    // The plate under a power-up is lit in the color of what it holds.
     for (const pw of this.powers) {
-      if (pw.life < 3 && Math.floor(pw.life * 8) % 2 === 0) continue;
-      const def = POWERUPS[pw.kind];
-      const bob = Math.sin(this.clock * 4 + pw.x) * 4;
-      glowDot(pw.x, pw.y + bob, 60, def.color, 0.55);
+      if (this.powerBlinks(pw)) continue;
+      const col = POWERUPS[pw.kind].color;
+      glowDot(pw.x, pw.y, 84, col, 0.2 + 0.06 * Math.sin(this.clock * 5));
       ctx.globalAlpha = 1;
-      ctx.save();
-      ctx.translate(pw.x, pw.y + bob);
-      ctx.rotate(this.clock * 1.5);
-      ctx.strokeStyle = def.color;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) ctx.lineTo(Math.cos((i / 6) * Math.PI * 2) * 20, Math.sin((i / 6) * Math.PI * 2) * 20);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = '#fff';
-      ctx.font = `900 18px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(def.icon, pw.x, pw.y + bob + 1);
+      ctx.strokeStyle = col;
+      for (const [w, a] of [[4.5, 0.3], [1.7, 1]]) {
+        ctx.lineWidth = w;
+        ctx.globalAlpha = a;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) ctx.lineTo(pw.x + Math.cos((i / 6) * Math.PI * 2) * 18.9, pw.y + Math.sin((i / 6) * Math.PI * 2) * 18.9);
+        ctx.closePath();
+        ctx.stroke();
+      }
     }
+    ctx.globalAlpha = 1;
 
-    // Shock rings
-    for (const r of this.rings) {
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = `${r.color}${Math.max(0, r.life * 2).toFixed(2)})`;
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
-      ctx.stroke();
+    for (const r of this.rings) if (this.sees(r.x, r.y, r.r)) drawShock(ctx, r.x, r.y, r.r, `${r.color}1)`, clamp(r.life * 2.2, 0, 1), lite);
+    ctx.globalAlpha = 1;
+
+    // Lights on your machines: an armed mine blinks, the turret's eye, the healing station's lamps.
+    for (const d of this.deploys) {
+      if (d.kind === 'mine') {
+        if (d.t <= 0 && Math.sin(this.clock * 8 + d.x) > 0) glowDot(d.x, d.y, 11, '#ff3020', 0.9);
+      } else if (d.kind === 'turret') {
+        const c = Math.cos(d.look ?? d.angle);
+        const n = Math.sin(d.look ?? d.angle);
+        glowDot(d.x + c * 1.6 - n * 11.8, d.y + n * 1.6 + c * 11.8, 8, '#45d0ff', 0.6);
+      } else if (d.kind === 'medic') for (const side of [-9, 9]) glowDot(d.x + side, d.y, 8, '#5dff7a', 0.4 + 0.25 * Math.sin(this.clock * 4));
     }
-
-    // Saw blades glint, drones, rage aura
     const p = this.p;
-    for (let i = 0; i < this.stats.drones; i++) {
-      const d = this.dronePos(i);
-      glowDot(d.x, d.y, 16, '#7ef0ff', 0.6);
-    }
     if (this.active.rage > 0 && this.state === 'playing') glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
     ctx.globalAlpha = 1;
     // Laser sight
@@ -8418,124 +8762,51 @@ export class Game {
       ctx.beginPath();
       ctx.arc(m.x, m.y, R * q, 0, Math.PI * 2);
       ctx.stroke();
-      // The glob (or boulder) itself, arcing in.
-      const gx = m.sx + (m.x - m.sx) * q;
-      const gy = m.sy + (m.y - m.sy) * q - Math.sin(q * Math.PI) * (m.ice ? 300 : 240);
-      ctx.fillStyle = m.ice ? '#a8c8dc' : '#7a9a20';
-      ctx.beginPath();
-      if (m.ice) {
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 7) * Math.PI * 2 + q * 6;
-          const rr = 17 + (i % 2) * 5;
-          ctx.lineTo(gx + Math.cos(a) * rr, gy + Math.sin(a) * rr);
-        }
-      } else ctx.arc(gx, gy, 11, 0, Math.PI * 2);
-      ctx.fill();
+      drawThrown(ctx, m.ice ? 'boulder' : 'glob', { x: m.sx, y: m.sy }, m, q, m.ice ? 300 : 240);
     }
+    for (const n of this.novas) iceWave(this.putPiece, n.x, n.y, n.r, n.max, NOVA_W);
     for (const z of this.zombies) {
       if (!z.titan || z.titan.windup <= 0) continue;
-      // Frost gathering before a nova: the ring that's about to roll out.
+      // Frost gathering before a nova: the ring that's about to roll out, and crystals pushing up inside it.
+      const r = z.r * 1.5 + 10 * Math.sin(this.clock * 20);
+      iceRing(this.putPiece, z.x, z.y, z.r * 1.15, 13, 0.55 + 0.35 * Math.abs(Math.sin(this.clock * 9)), 1);
+      this.unturn();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = `rgba(${DANGER.ice},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(z.x, z.y, z.r * 1.5 + 10 * Math.sin(this.clock * 20), 0, Math.PI * 2);
+      ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (this.chillT > 0 && this.state === 'playing' && !this.down) {
-      // Frost creeping over you while you're chilled.
-      const p = this.p;
-      ctx.strokeStyle = `rgba(200,236,255,${Math.min(0.7, this.chillT)})`;
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + this.clock * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(p.x + Math.cos(a) * 14, p.y + Math.sin(a) * 14);
-        ctx.lineTo(p.x + Math.cos(a) * 26, p.y + Math.sin(a) * 26);
-        ctx.moveTo(p.x + Math.cos(a) * 21, p.y + Math.sin(a) * 21);
-        ctx.lineTo(p.x + Math.cos(a + 0.25) * 25, p.y + Math.sin(a + 0.25) * 25);
-        ctx.stroke();
-      }
-    }
-    for (const v of this.vortexes) {
-      const k = Math.min(1, (v.max - v.t) * 4);
-      ctx.fillStyle = '#05000a';
-      ctx.strokeStyle = '#d0a0ff';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(v.x, v.y, 18 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(192,138,255,0.35)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath();
-        ctx.arc(v.x, v.y, VORTEX_R * k * (1 - ((this.clock * 1.5 + i / 3) % 1)), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    if (this.webT > 0 && this.state === 'playing' && !this.down) {
-      // Sticky strands around you while you're webbed.
-      const p = this.p;
-      ctx.strokeStyle = `rgba(235,235,255,${Math.min(0.7, this.webT)})`;
-      ctx.lineWidth = 1.5;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x + Math.cos(a) * 30, p.y + Math.sin(a) * 30);
-        ctx.stroke();
-      }
-      for (const rr of [12, 22]) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    // Tendrils: a cracked red line first, then a row of bone spikes.
+    const held = this.state === 'playing' && !this.down;
+    // Frozen to the floor, or stuck in a web.
+    if (this.chillT > 0 && held) iceRing(this.putPiece, this.p.x, this.p.y, 27, 9, 0.62 * Math.min(1, this.chillT * 3), 1);
+    if (this.webT > 0 && held) this.putPiece('web', this.p.x, this.p.y, 0.3, 1.3, Math.min(1, this.webT * 2.5));
+    this.unturn();
+    for (const v of this.vortexes) drawCore(ctx, v.x, v.y, Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? v.t / 0.2 : 1));
+    this.drawPowers();
+    // Tendrils: the floor splits open along a line, then bone bursts out of it.
     for (const s of this.spikes) {
-      const dx = s.x2 - s.x1;
-      const dy = s.y2 - s.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
       if (s.t > 0) {
         const q = 1 - s.t / SPIKE_WARN;
-        // A crack that widens and brightens until the bone bursts out.
-        ctx.strokeStyle = `rgba(255,40,80,${0.12 + 0.38 * q + 0.1 * Math.sin(this.clock * 40)})`;
-        ctx.lineWidth = SPIKE_W * (0.3 + 0.7 * q);
+        const far = Math.min(1, q * 2.5);
+        ctx.strokeStyle = `rgba(${DANGER.impact},${0.08 + 0.2 * q + 0.06 * Math.sin(this.clock * 40)})`;
+        ctx.lineWidth = SPIKE_W * (0.4 + 0.6 * q);
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x1 + dx * Math.min(1, q * 2.5), s.y1 + dy * Math.min(1, q * 2.5));
+        ctx.lineTo(s.x1 + (s.x2 - s.x1) * far, s.y1 + (s.y2 - s.y1) * far);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(40,0,10,0.6)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let k = 0; k <= len * Math.min(1, q * 2.5); k += 18) ctx.lineTo(s.x1 + (dx / len) * k + nx * Math.sin(k * 0.7) * 6, s.y1 + (dy / len) * k + ny * Math.sin(k * 0.7) * 6);
-        ctx.stroke();
+        ctx.globalAlpha = Math.min(1, 0.4 + q);
+        drawCrack(ctx, s, far, 0.45 + 0.75 * q);
+        ctx.globalAlpha = 1;
         continue;
       }
       const up = Math.min(1, -s.t / 0.08) * Math.min(1, (SPIKE_LIFE + s.t) / 0.15);
-      for (let k = 14; k < len; k += 22) {
-        const cx = s.x1 + (dx / len) * k;
-        const cy = s.y1 + (dy / len) * k;
-        const h = (22 + ((k * 7) % 13)) * up;
-        const side = (k / 22) % 2 ? 1 : -1;
-        const tx = cx + nx * side * 6 + (dx / len) * 4;
-        const ty = cy + ny * side * 6 + (dy / len) * 4;
-        ctx.fillStyle = '#5a1a24';
-        ctx.beginPath();
-        ctx.moveTo(cx - (dx / len) * 9, cy - (dy / len) * 9);
-        ctx.lineTo(tx + nx * side * h * 0.3, ty + ny * side * h * 0.3 - h * 0.9);
-        ctx.lineTo(cx + (dx / len) * 9, cy + (dy / len) * 9);
-        ctx.fill();
-        ctx.fillStyle = '#f0e4c8';
-        ctx.beginPath();
-        ctx.moveTo(tx + nx * side * h * 0.3 - 3, ty + ny * side * h * 0.3 - h * 0.55);
-        ctx.lineTo(tx + nx * side * h * 0.3, ty + ny * side * h * 0.3 - h * 0.9);
-        ctx.lineTo(tx + nx * side * h * 0.3 + 3, ty + ny * side * h * 0.3 - h * 0.55);
-        ctx.fill();
-      }
+      drawCrack(ctx, s, 1, 0.9);
+      boneRow(this.putPiece, s, up);
+      this.unturn();
+      ctx.globalAlpha = 1;
     }
     // Psychic tethers while a Psyker (or Patient Zero) gets ready to yank.
     for (const z of this.zombies) {
@@ -8623,26 +8894,10 @@ export class Game {
     }
   }
 
-  /** Snowfall over the screen: light flurries on the Frozen Outpost, a white-out in a blizzard. */
+  /** Snow right in front of the camera: flurries on the Frozen Outpost, streaks and frost in a blizzard. */
   private drawSnow() {
-    const B = this.blizzard;
-    const outpost = !!this.map.blizzard;
-    if (!outpost && B.phase !== 'blow') return;
     if (this.state === 'menu') return;
-    const ctx = this.ctx;
-    const blow = B.phase === 'blow';
-    const n = blow ? 210 : B.phase === 'warn' ? 120 : 66;
-    const wx = blow ? Math.cos(B.dir) * 900 : B.phase === 'warn' ? Math.cos(B.dir) * 260 : 30;
-    const wy = blow ? Math.sin(B.dir) * 900 + 120 : 90;
-    if (blow) {
-      const R = Math.max(this.w, this.h);
-      const rg = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.12, this.w / 2, this.h / 2, R * 0.6);
-      rg.addColorStop(0, 'rgba(225,235,245,0.08)');
-      rg.addColorStop(1, 'rgba(225,235,245,0.5)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, this.w, this.h);
-    }
-    drawSnowfall(ctx, this.w, this.h, this.clock, wx, wy, n, blow);
+    this.storm.upClose(this.ctx, this.w, this.h, this.cam.x * this.zoom, this.cam.y * this.zoom, !!this.map.blizzard, this.view.lite || this.liteZombies);
   }
 
   /** Where a hit came from: a small wedge just outside your ring, pointing at the biter. */
@@ -8715,26 +8970,21 @@ export class Game {
       ctx.fillRect(0, 0, this.w, this.h);
     }
     this.drawSnow();
-    if (this.flash.t > 0) {
-      ctx.globalAlpha = clamp(this.flash.t / this.flash.max, 0, 1) * 0.8;
-      ctx.fillStyle = this.flash.color;
+    const G = this.glare;
+    if (G.t > 0 && this.state !== 'paused') {
+      const c = G.at ? this.toScreen(G.at.x, G.at.y) : { x: this.w / 2, y: this.h / 2 };
+      const rg = ctx.createRadialGradient(c.x, c.y, G.at ? 0 : R * 0.22, c.x, c.y, R * (G.at ? 0.5 + G.max : 0.62));
+      rg.addColorStop(0, G.color + (G.at ? '' : '00'));
+      if (G.at) rg.addColorStop(0.35, G.color + '70');
+      rg.addColorStop(1, G.color + (G.at ? '00' : ''));
+      ctx.globalAlpha = G.power * (G.t / G.max) ** 2;
+      // Light adds to what is there, so the horde stays readable under it.
+      if (G.at) ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
-    // Mood vignette, rendered once per screen size
-    if (!this.vignette) {
-      const v = document.createElement('canvas');
-      v.width = Math.ceil(this.w / 4);
-      v.height = Math.ceil(this.h / 4);
-      const c = v.getContext('2d')!;
-      const vg = c.createRadialGradient(v.width / 2, v.height / 2, (R / 4) * 0.25, v.width / 2, v.height / 2, (R / 4) * 0.72);
-      vg.addColorStop(0, 'rgba(0,0,0,0)');
-      vg.addColorStop(1, 'rgba(0,0,0,0.34)');
-      c.fillStyle = vg;
-      c.fillRect(0, 0, v.width, v.height);
-      this.vignette = v;
-    }
-    ctx.drawImage(this.vignette, 0, 0, this.w, this.h);
   }
 
   private drawGates() {
@@ -8844,51 +9094,22 @@ export class Game {
     }
     const S = this.opS;
     if (!this.op) return;
-    for (const dv of S.drives) {
-      const b = Math.sin(this.clock * 4 + dv.x) * 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      ctx.fillRect(dv.x - 11, dv.y - 5, 24, 14);
-      ctx.fillStyle = '#2a3036';
-      ctx.fillRect(dv.x - 12, dv.y - 8 + b, 24, 14);
-      ctx.fillStyle = '#8a9298';
-      ctx.fillRect(dv.x - 12, dv.y - 8 + b, 24, 3);
-      ctx.fillStyle = Math.floor(this.clock * 4) % 2 ? '#5dff7a' : '#1a5a2a';
-      ctx.fillRect(dv.x + 5, dv.y - 2 + b, 4, 4);
-    }
+    for (const dv of S.drives) this.putProp('drive', dv.x, dv.y, 3 + Math.sin(this.clock * 4 + dv.x) * 2);
     const G = S.gen;
     if (G) {
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(G.x - 40, G.y - 26, 88, 62);
-      ctx.fillStyle = G.hurt > 0 ? '#ffffff' : '#4a5a3a';
-      ctx.fillRect(G.x - 44, G.y - 30, 88, 60);
-      ctx.fillStyle = '#5a6a48';
-      ctx.fillRect(G.x - 40, G.y - 26, 80, 52);
-      ctx.strokeStyle = '#2a3020';
-      ctx.lineWidth = 3;
-      for (let i = -30; i <= 30; i += 10) {
-        ctx.beginPath();
-        ctx.moveTo(G.x + i, G.y - 22);
-        ctx.lineTo(G.x + i, G.y + 22);
-        ctx.stroke();
+      this.putProp('gen', G.x, G.y, 8);
+      this.putPiece('gen_fan', G.x + 22, G.y, this.clock * 20, 1, 1);
+      this.unturn();
+      if (G.hurt > 0) {
+        // Hit: it flashes.
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(G.x, G.y);
+        ctx.globalAlpha = Math.min(0.6, G.hurt * 3);
+        drawPiece(ctx, 'gen');
+        ctx.translate(-G.x, -G.y);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
       }
-      // Spinning fan
-      ctx.save();
-      ctx.translate(G.x + 22, G.y);
-      ctx.fillStyle = '#1a1e14';
-      ctx.beginPath();
-      ctx.arc(0, 0, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.rotate(this.clock * 20);
-      ctx.fillStyle = '#8a9a78';
-      for (let i = 0; i < 4; i++) {
-        ctx.rotate(Math.PI / 2);
-        ctx.fillRect(-2, 2, 4, 12);
-      }
-      ctx.restore();
-      ctx.fillStyle = '#c8a020';
-      ctx.fillRect(G.x - 44, G.y + 22, 88, 8);
-      ctx.fillStyle = G.hp < G.max * 0.3 && Math.floor(this.clock * 6) % 2 ? '#ff3a3a' : '#5dff7a';
-      ctx.fillRect(G.x - 34, G.y - 18, 8, 8);
     }
     const Z = S.zone;
     if (Z) {
@@ -8910,103 +9131,48 @@ export class Game {
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r - 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, Z.hold / hold));
       ctx.stroke();
-      ctx.fillStyle = 'rgba(230,240,230,0.5)';
-      ctx.font = `bold 70px ${FONT}`;
+      ctx.fillStyle = 'rgba(230,240,230,0.34)';
+      ctx.font = `400 128px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('H', Z.x, Z.y + 4);
-      // The chopper's shadow circles lower as you hold the zone.
-      const k = Math.min(1, Z.hold / hold);
-      const a = this.clock * 0.9;
-      const cx = Z.x + Math.cos(a) * 220 * (1 - k);
-      const cy = Z.y + Math.sin(a) * 220 * (1 - k);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(a + Math.PI / 2);
-      ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.25 * k})`;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 30, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillRect(-70, -4, 50, 8);
-      ctx.rotate(this.clock * 25);
-      ctx.fillRect(-80, -3, 160, 6);
-      ctx.fillRect(-3, -80, 6, 160);
-      ctx.restore();
+      ctx.fillText('H', Z.x, Z.y + 6);
+      // Lamps around it, their light running in circles.
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const on = 1 - ((this.clock * 1.4 + i / 12) % 1);
+        ctx.globalAlpha = 0.25 + 0.75 * on * on;
+        ctx.drawImage(glowSprite('#5dff7a'), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      if (g.type === 'evac' && Z.hold < hold - CHOPPER_IN) {
+        // The chopper's shadow circles lower as you hold the zone.
+        const k = Z.hold / hold;
+        const a = this.clock * 0.7;
+        const high = 420 - 220 * k;
+        const far = 250 - 90 * k;
+        drawChopperGround(ctx, { x: Z.x + Math.cos(a) * far - high * 0.2, y: Z.y + Math.sin(a) * far - high * 1.25, angle: a + Math.PI / 2, high, scale: 1, lean: 0, alpha: 1 }, this.clock, true);
+      }
     }
   }
 
   private drawPuddles() {
     const ctx = this.ctx;
-    const goo = this.goos.map((g) => ({ x: g.x, y: g.y, r: g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), a: Math.min(1, g.life / 0.6) * 0.62 }));
-    const liquid = this.world.drawAcid(ctx, goo, this.clock, '#d6ce3c');
-    if (!liquid) for (const g of this.goos) {
-      // Your own acid: a flat, unlit yellow. Enemy pools have a dark middle and a bright rim.
-      const a = Math.min(1, g.life / 0.6) * 0.4;
-      ctx.fillStyle = `rgba(214,206,60,${a})`;
-      ctx.beginPath();
-      ctx.arc(g.x, g.y, g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgba(255,248,170,${a})`;
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.arc(g.x + Math.cos(this.clock * 3 + i * 1.6) * g.r * 0.5, g.y + Math.sin(this.clock * 2.4 + i * 1.6) * g.r * 0.5, 3 + Math.sin(this.clock * 9 + i) * 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    // Pools that burn you share one look: a bright poison-green rim around a dark middle. All rims go
-    // down first, so overlapping pools (the Sludge King's trail) merge into one outline.
-    ctx.fillStyle = `rgb(${DANGER.poison})`;
+    const lite = this.view.lite || this.liteZombies;
+    const near = (q: { x: number; y: number; r: number }) => this.sees(q.x, q.y, q.r * 1.4);
+    // A sheet of ice: pale, cracked and slippery.
     for (const pd of this.puddles) {
-      if (pd.kind === 'ice') continue;
-      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
+      if (pd.kind !== 'ice' || !near(pd)) continue;
+      const a = Math.min(1, pd.life / 0.8);
+      if (this.world.drawFrost(ctx, pd.x, pd.y, pd.r, a * 0.85)) continue;
+      ctx.fillStyle = `rgba(160,205,235,${0.45 * a})`;
       ctx.beginPath();
-      ctx.arc(pd.x, pd.y, pd.r + 1.5, 0, Math.PI * 2);
+      ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#1f3d0c';
-    for (const pd of this.puddles) {
-      if (pd.kind === 'ice') continue;
-      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
-      ctx.beginPath();
-      ctx.arc(pd.x, pd.y, pd.r - 1.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    const burning = this.puddles.filter((q) => q.kind !== 'ice').map((q) => ({ x: q.x, y: q.y, r: q.r - 1.5, a: Math.min(1, q.life / 0.6) }));
-    const churning = this.world.drawAcid(ctx, burning, this.clock);
-    for (const pd of this.puddles) {
-      const a = Math.min(1, pd.life / 0.6) * 0.55;
-      if (pd.kind === 'ice') {
-        // A sheet of ice: pale, cracked and slippery.
-        const a2 = Math.min(1, pd.life / 0.8);
-        if (this.world.drawFrost(ctx, pd.x, pd.y, pd.r, a2 * 0.85)) continue;
-        ctx.fillStyle = `rgba(160,205,235,${0.45 * a2})`;
-        ctx.beginPath();
-        ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(255,255,255,${0.55 * a2})`;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.lineWidth = 1;
-        for (let i = 0; i < 5; i++) {
-          const ang = i * 1.26 + pd.x * 0.01;
-          ctx.beginPath();
-          ctx.moveTo(pd.x, pd.y);
-          ctx.lineTo(pd.x + Math.cos(ang) * pd.r * 0.8, pd.y + Math.sin(ang) * pd.r * 0.8);
-          ctx.stroke();
-        }
-        continue;
-      }
-      if (churning) continue;
-      ctx.fillStyle = `rgba(${DANGER.poison},${a * 1.5})`;
-      for (let i = 0; i < 3; i++) {
-        const bx = pd.x + Math.cos(this.clock * 2 + i * 2) * pd.r * 0.5;
-        const by = pd.y + Math.sin(this.clock * 2.5 + i * 2) * pd.r * 0.5;
-        ctx.beginPath();
-        ctx.arc(bx, by, 3 + Math.sin(this.clock * 8 + i) * 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    drawPools(ctx, this.goos.filter(near), OWN_ACID, this.clock, lite);
+    this.poison = drawPools(ctx, this.puddles.filter((pd) => pd.kind !== 'ice' && near(pd)), POISON, this.clock, lite);
   }
 
   private drawWalls() {
@@ -9429,26 +9595,35 @@ export class Game {
   }
 
   private drawGrenades() {
-    const ctx = this.ctx;
     for (const g of this.grenades) {
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath();
-      ctx.arc(g.x + 2, g.y + 3, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = g.vortex ? '#6a3aa0' : g.cluster || g.bomblet ? '#b08a2a' : '#3d5a2a';
-      ctx.beginPath();
-      ctx.arc(g.x, g.y - g.z * 0.6, g.bomblet ? 3.5 : g.cluster ? 7 : 6, 0, Math.PI * 2);
-      ctx.fill();
-      if (Math.floor(g.fuse * 12) % 2 === 0) {
-        ctx.fillStyle = '#ff4030';
-        ctx.fillRect(g.x - 1.5, g.y - g.z * 0.6 - 7, 3, 3);
-      }
+      const name = g.vortex ? 'nade_vortex' : g.cluster ? 'nade_cluster' : g.bomblet ? 'bomblet' : g.impact ? 'shell' : 'nade';
+      // Launcher rounds fly nose first. Thrown ones tumble as far as they roll.
+      const a = g.impact && !g.cluster ? Math.atan2(g.vy, g.vx) : (g.x + g.y) * 0.05 + g.z * 0.04;
+      this.putTool(name, g.x, g.y - g.z * 0.6, a, g.z * 0.9, 1 + Math.min(0.5, g.z / 110));
+    }
+    this.unturn();
+  }
+
+  /** About to run out: it blinks. */
+  private powerBlinks = (pw: PowerDrop) => pw.life < 3 && Math.floor(pw.life * 8) % 2 === 0;
+
+  /** What a power-up is, hovering over its plate. */
+  private drawPowers() {
+    const ctx = this.ctx;
+    for (const pw of this.powers) {
+      if (this.powerBlinks(pw)) continue;
+      const up = 7 + Math.sin(this.clock * 4 + pw.x) * 3;
+      ctx.globalAlpha = 0.6 - up * 0.02;
+      ctx.drawImage(glowSprite('#000000'), pw.x - 13 + up * 0.4, pw.y - 12 + up * 0.5, 30, 30);
+      ctx.globalAlpha = 1;
+      drawIcon(ctx, POWERUPS[pw.kind].icon, pw.x, pw.y - up, 35);
     }
   }
 
   private drawPickups() {
     const ctx = this.ctx;
     const hd = this.world.hd;
+    for (const pw of this.powers) this.putProp('pod', pw.x, pw.y, 1);
     for (const pk of this.pickups) {
       if (hd) {
         const bob = pk.pulled ? 4 : 2.5 + Math.sin(this.clock * 4 + pk.x) * 1.5;
@@ -9584,7 +9759,46 @@ export class Game {
     }
   }
 
+  /** What state a zombie is in, for its looks. */
+  private lookOf(z: Zombie) {
+    const hit = z.flash > 0;
+    const windup = z.boss?.state === 'windup' || z.leap?.state === 'crouch' || (z.jug?.windup ?? 0) > 0 || (z.titan?.windup ?? 0) > 0 || z.zapT > 0 || (z.yank?.windup ?? 0) > 0 || (z.zero ? z.zero.yankT > 0 || z.zero.laserW > 0 || z.zero.trans > 0 : false);
+    const icy = this.active.freeze > 0 || z.frozenT > 0;
+    const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
+    const tint = hit ? Tint.Hit : z.charm > 0 ? Tint.Charm : blink ? (z.zapT > 0 ? Tint.Zap : (z.yank?.windup ?? 0) > 0 ? Tint.Charm : Tint.Windup) : icy || z.slow > 0 ? Tint.Icy : z.burn > 0 ? Tint.Burn : Tint.None;
+    const hurt = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
+    return { hit, windup, icy, tint, hurt, alpha: this.crawlerAlpha(z) };
+  }
+
+  /** How wide its swarm sprite is right now, in world units: some pulse, bob or crouch. */
+  private bugSize(z: Zombie) {
+    const kind = z.def.kind;
+    const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
+    const bob = kind === 'psyker' || kind === 'wraith' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
+    const lunge = z.leap?.state === 'crouch' ? 0.9 : 1;
+    return swarmSpan(kind) * z.r * pulse * bob * lunge;
+  }
+
+  /** The short way to draw most of the horde: one picture, nothing moving on top. False if it takes more than that. */
+  private drawPlain(z: Zombie): boolean {
+    const kind = z.def.kind;
+    if (!swarmOn() || !hasSwarm(kind) || hasRig(kind) || LIVE_PARTS.has(kind) || z.lurk || (z.dig && z.dig.state !== 'walk') || (kind === 'roller' && z.leap?.state === 'leap')) return false;
+    const { tint, windup, hurt, alpha } = this.lookOf(z);
+    const bug = this.swarmSprite(z, tint, windup, hurt);
+    if (!bug) return false;
+    const s = this.bugSize(z);
+    this.turnTo(z.x, z.y, z.face);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(bug, -s / 2, -s / 2, s, s);
+    this.ctx.globalAlpha = 1;
+    return true;
+  }
+
   private drawZombie(z: Zombie) {
+    // Bosses go through even out of sight: their limbs keep walking.
+    if (!isBoss(z) && !this.sees(z.x, z.y, z.r * 3.4)) return;
+    if (this.drawPlain(z)) return this.drawMarks(z);
+    this.unturn();
     const ctx = this.ctx;
     const r = z.r;
     const def = z.def;
@@ -9640,29 +9854,18 @@ export class Game {
     ctx.save();
     ctx.translate(z.x, z.y);
     ctx.rotate(z.face);
-    const hit = z.flash > 0;
-    const frozen = this.active.freeze > 0;
-    const windup = z.boss?.state === 'windup' || z.leap?.state === 'crouch' || (z.jug?.windup ?? 0) > 0 || (z.titan?.windup ?? 0) > 0 || z.zapT > 0 || (z.yank?.windup ?? 0) > 0 || (z.zero ? z.zero.yankT > 0 || z.zero.laserW > 0 || z.zero.trans > 0 : false);
-    const alpha = this.crawlerAlpha(z);
+    const { hit, windup, icy, tint, hurt: hurtLvl, alpha } = this.lookOf(z);
     ctx.globalAlpha = alpha;
-    const icy = frozen || z.frozenT > 0;
-    const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
-    const tint = hit ? Tint.Hit : z.charm > 0 ? Tint.Charm : blink ? (z.zapT > 0 ? Tint.Zap : (z.yank?.windup ?? 0) > 0 ? Tint.Charm : Tint.Windup) : icy || z.slow > 0 ? Tint.Icy : z.burn > 0 ? Tint.Burn : Tint.None;
     const flat = (c: string) => (hit ? '#ffffff' : c);
     const swing = Math.sin(z.phase);
     const variant = z.id % VARIANTS;
 
     // Blender "swarm" bugs: one pre-rendered frame replaces feet, arms and body.
-    const hurtLvl = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
     const rigged = swarmOn() && hasRig(kind) && this.drawBossRig(z, tint, windup, hurtLvl, alpha);
     z.rigOn = rigged;
     const bug = !rigged && swarmOn() && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
     if (bug) {
-      const span = swarmSpan(kind) * r;
-      const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
-      const bob = kind === 'psyker' || kind === 'wraith' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
-      const lunge = z.leap?.state === 'crouch' ? 0.9 : 1;
-      const s = span * pulse * bob * lunge;
+      const s = this.bugSize(z);
       ctx.drawImage(bug, -s / 2, -s / 2, s, s);
     }
     // 1. What sits under the body: feet, legs, shrouds.
@@ -10019,6 +10222,16 @@ export class Game {
     }
     ctx.restore();
     ctx.globalAlpha = 1;
+    this.drawMarks(z);
+  }
+
+  /** What shows a zombie's state around it: stars, ice, rings and its health bar. */
+  private drawMarks(z: Zombie) {
+    const bar = z.hp < z.maxHp && !isBoss(z) && !z.latch && this.crawlerAlpha(z) > 0.5;
+    if (!bar && !((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && !z.elite) return;
+    this.unturn();
+    const ctx = this.ctx;
+    const r = z.r;
     if ((z.stun ?? 0) > 0) {
       // Dizzy stars
       ctx.fillStyle = '#ffd23f';
@@ -10073,7 +10286,7 @@ export class Game {
       ctx.fillRect(z.x - w / 2, z.y - r - 6, w, 3);
       ctx.fillStyle = '#c77dff';
       ctx.fillRect(z.x - w / 2, z.y - r - 6, w * Math.min(1, z.charm / 7), 3);
-    } else if (z.hp < z.maxHp && !isBoss(z) && this.crawlerAlpha(z) > 0.5 && !z.latch) {
+    } else if (bar) {
       const w = r * 2;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(z.x - w / 2, z.y - r - 10, w, 4);
@@ -10086,8 +10299,14 @@ export class Game {
   private drawMimicCrate(z: Zombie) {
     const ctx = this.ctx;
     const twitch = Math.sin(this.clock * 1.3 + z.id) > 0.97 ? rand(-1.5, 1.5) : 0;
-    const bob = Math.sin(this.clock * 4) * 2;
     const x = z.x + twitch;
+    if (this.world.hd) {
+      this.world.drawItem(ctx, this.view, 'lootbox', x, z.y, 1, 2.5 + Math.sin(this.clock * 4 + z.x) * 1.5);
+      if (z.flash > 0) this.addFlash(x, z.y, 0, 'glint', '#ffffff', 0.9, 0.05);
+      if (Math.random() < 0.1) this.addLight(x, z.y, 120, 0.3, '#ffd23f');
+      return;
+    }
+    const bob = Math.sin(this.clock * 4) * 2;
     ctx.fillStyle = 'rgba(255,210,63,0.25)';
     ctx.beginPath();
     ctx.arc(x, z.y, 22 + Math.sin(this.clock * 6) * 3, 0, Math.PI * 2);
@@ -10224,8 +10443,8 @@ export class Game {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance.
-    if (!this.down) {
+    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance. Not in mid-air.
+    if (!this.down && this.ropeHeight() === 0) {
       const low = p.hp < this.stats.maxHp * 0.3;
       // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
       const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
@@ -10256,7 +10475,7 @@ export class Game {
     const ctx = this.ctx;
     ctx.textAlign = 'center';
     for (const a of this.allies) {
-      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.font = `700 11px ${TEXT}`;
       ctx.fillStyle = '#000';
       ctx.fillText(a.name, a.x + 1, a.y - 33);
       ctx.fillStyle = a.down ? '#ff5a4a' : SUITS[a.slot][2];
@@ -10274,7 +10493,7 @@ export class Game {
     const ctx = this.ctx;
     const suit = (slot === this.slot && this.skin) || SUITS[slot] || SUITS[0];
     // Blender-rendered operator sprites (falls back to the flat shapes until the atlas loads).
-    const jacket = hurt ? '#ffe4de' : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
+    const jacket = hurt ? HURT_JACKET : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
     let st = this.strides.get(who);
     if (!st) this.strides.set(who, (st = { x, y, d: 0, moving: 0 }));
     const step = Math.hypot(x - st.x, y - st.y);
@@ -10338,7 +10557,12 @@ export class Game {
     ctx.fill();
     ctx.rotate(angle);
     const half = CELL_UNITS / 2;
+    const gl = def.length;
+    const kind = def.id;
+    const jump = kick * kick * fxFor(kind).recoil.back;
     if (lower) ctx.drawImage(lower, -half, -half, CELL_UNITS, CELL_UNITS);
+    // Arms and head; a shot kicks them back a touch.
+    if (upper) ctx.drawImage(upper, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
     // Pulling a gun: it swings up from the hip into the aim.
     ctx.save();
     if (draw < 1) {
@@ -10347,130 +10571,31 @@ export class Game {
       ctx.rotate(e * 1.4);
       ctx.globalAlpha = Math.min(1, draw * 2.5);
     }
-    const gl = def.length;
-    const kind = def.id;
-    const jump = kick * kick * fxFor(kind).recoil.back;
     if (kick > 0) {
       ctx.translate(-jump, 0);
       ctx.rotate(this.kickTwist * kick);
     }
-    ctx.fillStyle = '#1c1c1c';
-    ctx.fillRect(6, kind === 'minigun' || kind === 'rocket' ? -5 : -3.5, gl, kind === 'minigun' || kind === 'rocket' ? 10 : 7);
+    drawGunTop(ctx, kind, gl);
     if (kind === 'minigun') {
-      ctx.fillStyle = '#555';
+      // Light sliding over the barrels as they spin.
       const spinOff = (this.clock * 60 * spin) % 3;
-      for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3 - 1 + spinOff * 0.3, gl - 8, 1.5);
+      if (spin > 0.05) {
+        ctx.fillStyle = `rgba(255,255,255,${0.3 * spin})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(18, i * 3 - 1.4 + spinOff, gl - 14, 0.9);
+      }
       if (heat > 0.3) {
         // Barrels glow as the loaner heats up, flickering near the end.
         const k = (heat - 0.3) / 0.7;
         const fl = heat > 0.85 ? 0.75 + 0.25 * Math.sin(this.clock * 40) : 1;
-        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.7 * k) * fl})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.45, i * 3 - 1 + spinOff * 0.3, gl * 0.55 - 8, 1.5);
+        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.6 * k) * fl})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.55, i * 3 - 1 + spinOff * 0.3, gl * 0.45 + 4, 1.7);
         if (k > 0.5) this.addLight(x + Math.cos(angle) * gl * 0.8, y + Math.sin(angle) * gl * 0.8, 30 + 40 * k, 0.03, '#ff5a2a');
       }
-    } else if (kind === 'flamer') {
-      ctx.fillStyle = '#8a2c1a';
-      ctx.fillRect(-14, -6, 8, 12);
-      ctx.fillStyle = '#ff8a2b';
-      ctx.fillRect(gl + 3, -1.5, 3, 3);
-    } else if (kind === 'rocket') {
-      ctx.fillStyle = '#4a5a3a';
-      ctx.fillRect(2, -6, gl + 2, 12);
-    } else if (kind === 'crossbow') {
-      ctx.strokeStyle = '#6a4a2a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(gl - 4, -12);
-      ctx.quadraticCurveTo(gl + 6, 0, gl - 4, 12);
-      ctx.stroke();
-      ctx.strokeStyle = '#ddd';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(gl - 4, -12);
-      ctx.lineTo(10, 0);
-      ctx.lineTo(gl - 4, 12);
-      ctx.stroke();
-    } else if (kind === 'acid') {
-      ctx.fillStyle = '#3a5a1a';
-      ctx.fillRect(4, -7, 14, 14);
-      ctx.fillStyle = '#9aff3a';
-      ctx.fillRect(7, -5, 8, 10);
-      ctx.fillStyle = '#2a2a2a';
-      ctx.fillRect(gl - 6, -5, 8, 10);
-    } else if (kind === 'swarm') {
-      ctx.fillStyle = '#5a4a3a';
-      ctx.fillRect(6, -8, gl - 4, 16);
-      ctx.fillStyle = '#1a1a1a';
-      for (const o of [-5, 0, 5]) {
-        ctx.beginPath();
-        ctx.arc(gl + 1, o, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (kind === 'glaive') {
-      ctx.fillStyle = '#4a5a68';
-      ctx.fillRect(6, -5, gl - 12, 10);
-      ctx.fillStyle = '#e0f4ff';
-      ctx.beginPath();
-      ctx.moveTo(gl - 8, -9);
-      ctx.quadraticCurveTo(gl + 4, 0, gl - 8, 9);
-      ctx.quadraticCurveTo(gl - 2, 0, gl - 8, -9);
-      ctx.fill();
-    } else if (kind === 'harpoon') {
-      ctx.fillStyle = '#4a4f54';
-      ctx.fillRect(4, -6, gl - 12, 12);
-      ctx.fillStyle = '#8a6a4a';
-      ctx.fillRect(gl - 14, -1.5, 16, 3);
-      ctx.fillStyle = '#c8d0d8';
-      ctx.beginPath();
-      ctx.moveTo(gl + 6, 0);
-      ctx.lineTo(gl - 2, -5);
-      ctx.lineTo(gl, 0);
-      ctx.lineTo(gl - 2, 5);
-      ctx.fill();
-    } else if (kind === 'cluster') {
-      ctx.fillStyle = '#5a4a2a';
-      ctx.fillRect(6, -8, gl - 6, 16);
-      ctx.fillStyle = '#ffcf5a';
-      for (const o of [-4, 4]) {
-        ctx.beginPath();
-        ctx.arc(gl - 6, o, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = '#1a1a1a';
-      ctx.fillRect(gl - 2, -7, 4, 14);
-    } else if (kind === 'singularity') {
-      ctx.fillStyle = '#2a2040';
-      ctx.fillRect(6, -6, gl - 6, 12);
-      for (const o of [0.35, 0.6, 0.85]) {
-        ctx.strokeStyle = '#c08aff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(gl * o, -7);
-        ctx.lineTo(gl * o, 7);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#e0c8ff';
-      ctx.beginPath();
-      ctx.arc(gl, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (kind === 'ripper') {
-      ctx.fillStyle = '#5a6068';
-      ctx.beginPath();
-      ctx.arc(gl - 6, 0, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#c8d0d8';
-      ctx.beginPath();
-      ctx.arc(gl - 6, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#353535';
-      ctx.fillRect(6, -2, gl - 6, 2);
     }
     ctx.restore();
     if (upper) {
-      // Arms, gloves and head on top of the gun; a shot kicks them back a touch.
-      const k = -jump * 0.45;
-      ctx.drawImage(upper, -half + k, -half, CELL_UNITS, CELL_UNITS);
+      // The head leans over the stock.
+      ctx.drawImage(playerFrame('head', jacket)!, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
       ctx.restore();
       return;
     }
@@ -10501,40 +10626,35 @@ export class Game {
     const ctx = this.ctx;
     const p = this.p;
     const n = this.stats.blades;
+    const R = this.bladeRadius();
+    const ice = this.stats.bladeFrost > 0;
+    if (n) {
+      // The streak each blade cuts through the air, fading out behind it.
+      this.unturn();
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = ice ? '#9fe4ff' : '#dfe8f0';
+      ctx.lineWidth = 17;
+      for (let k = 0; k < 4; k++) {
+        ctx.globalAlpha = 0.13 - k * 0.03;
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const a = this.bladeAngle + (i * Math.PI * 2) / n - k * 0.17;
+          ctx.moveTo(p.x + Math.cos(a - 0.17) * R, p.y + Math.sin(a - 0.17) * R);
+          ctx.arc(p.x, p.y, R, a - 0.17, a);
+        }
+        ctx.stroke();
+      }
+    }
     for (let i = 0; i < n; i++) {
       const a = this.bladeAngle + (i * Math.PI * 2) / n;
-      const bx = p.x + Math.cos(a) * this.bladeRadius();
-      const by = p.y + Math.sin(a) * this.bladeRadius();
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.rotate(this.clock * 20);
-      ctx.fillStyle = this.stats.bladeFrost ? '#9fe8ff' : '#c8ccd0';
-      ctx.beginPath();
-      for (let t = 0; t < 8; t++) {
-        const aa = (t / 8) * Math.PI * 2;
-        ctx.lineTo(Math.cos(aa) * 13, Math.sin(aa) * 13);
-        ctx.lineTo(Math.cos(aa + 0.4) * 8, Math.sin(aa + 0.4) * 8);
-      }
-      ctx.fill();
-      ctx.fillStyle = '#555';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this.putTool(ice ? 'saw_ice' : 'saw', p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, this.clock * 20, 9);
     }
     for (let i = 0; i < this.stats.drones; i++) {
       const d = this.dronePos(i);
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      ctx.beginPath();
-      ctx.ellipse(d.x + 4, d.y + 14, 8, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#3a4a5a';
-      ctx.fillRect(d.x - 9, d.y - 4, 18, 8);
-      ctx.fillStyle = '#7ef0ff';
-      ctx.beginPath();
-      ctx.arc(d.x, d.y, 4, 0, Math.PI * 2);
-      ctx.fill();
+      this.putTool(Math.floor(this.clock * 30 + i) % 2 ? 'drone_a' : 'drone_b', d.x, d.y + Math.sin(this.clock * 3 + i * 2) * 1.5, this.droneLook[i] ?? p.angle, 24, 0.9);
     }
+    this.unturn();
+    ctx.globalAlpha = 1;
   }
 
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */
@@ -10574,7 +10694,7 @@ export class Game {
       ctx.font = `20px ${FONT}`;
       ctx.fillStyle = '#ff5a4a';
       ctx.fillText(this.reviveProg > 0 ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, this.h * 0.7);
-      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.font = `600 12px ${TEXT}`;
       ctx.fillStyle = '#fff';
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -10658,7 +10778,7 @@ export class Game {
     const ctx = this.ctx;
     const maxW = Math.min(400, this.w * 0.56);
     top = Math.max(top, 54); // clear of the gun label
-    ctx.font = `600 13px ${RADIO_FONT}`;
+    ctx.font = `600 13px ${TEXT}`;
     const lines: string[] = [];
     let cur = '';
     for (const word of sb.text.split(' ')) {
@@ -10679,7 +10799,7 @@ export class Game {
     ctx.fillRect(x, top + 2, 3, bh);
     ctx.textAlign = 'left';
     label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
-    ctx.font = `600 13px ${RADIO_FONT}`;
+    ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
     lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
     ctx.globalAlpha = 1;
@@ -10706,7 +10826,7 @@ export class Game {
     let lx = pad;
     const ly = pad + 28;
     lx += label(ctx, `$${Math.floor(this.cash)}`, lx, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
-    lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' ✚' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
+    lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
     if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
 
     // Squad, then the combo, stacked down the left edge.
@@ -10774,7 +10894,7 @@ export class Game {
       act.forEach((k, i) => {
         const def = POWERUPS[k];
         const x = mid + (i - (act.length - 1) / 2) * 42;
-        label(ctx, def.icon, x, top + 11, 16, def.color, 'system-ui, sans-serif');
+        label(ctx, def.icon, x, top + 11, 16, def.color, TEXT);
         bar(ctx, x - 14, top + 22, 28, 3, this.active[k] / def.duration, def.color);
       });
       top += 30;
@@ -10785,9 +10905,10 @@ export class Game {
     const right = this.w - 66;
     const canSwap = this.weapons.length > 1;
     const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
-    ctx.font = `13px ${FONT}`;
+    ctx.font = `12px ${FONT}`;
     const nameW = Math.min(ctx.measureText(wName).width, this.w * 0.2);
-    const boxW = Math.max(92, nameW) + 16;
+    const swap = touch && canSwap ? 20 : 0;
+    const boxW = Math.max(118, nameW + swap) + 16;
     this.plateW = boxW;
     if (touch && canSwap) {
       ctx.fillStyle = 'rgba(8,10,7,0.3)';
@@ -10798,10 +10919,11 @@ export class Game {
       ctx.fill();
       ctx.stroke();
       ctx.textAlign = 'left';
-      label(ctx, '⇄', this.w - 50 - boxW, 32, 17, HUD_AMBER);
+      label(ctx, '⇄', this.w - 51 - boxW, 16, 15, HUD_AMBER);
     }
+    drawGunSide(ctx, w.def.id, right - boxW + 48, 32, 70);
     ctx.textAlign = 'right';
-    label(ctx, wName, right, 17, 13, '#fff', FONT, nameW);
+    label(ctx, wName, right, 15, 12, '#fff', FONT, nameW);
     const mag = this.weaponMag(w);
     const barW = boxW - 16;
     if (w.loaner && this.drop.borrowed) {
@@ -10893,7 +11015,7 @@ export class Game {
           ctx.stroke();
         }
       } else {
-        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', 'system-ui, sans-serif');
+        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', TEXT);
         if (this.kit.length > 1) label(ctx, `x${this.kit.length}`, b.x, b.y + 14, 11, '#fff');
       }
     }

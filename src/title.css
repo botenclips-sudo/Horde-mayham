@@ -1,0 +1,610 @@
+/*
+ * Title screen. The picture does the talking: logo and level top left, purse top right, HQ bottom left,
+ * PLAY under the right thumb. Everything is sized in --u (one pixel on a 740 x 360 phone), so the same
+ * layout fits small phones, tablets and a desktop window.
+ */
+:root {
+  --u: clamp(0.8px, min(0.27778vh, 0.13514vw), 2px);
+}
+
+@supports (height: 1dvh) {
+  :root {
+    --u: clamp(0.8px, min(0.27778dvh, 0.13514vw), 2px);
+  }
+}
+
+/* ---------------------------------------------------------------- the picture */
+
+#key-art {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #070d15;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+#key-art.on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.5s;
+}
+
+/* As big as it takes to cover the screen, plus a little to move in. */
+.ka-stage {
+  --w: max(100vw, 222.23vh);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--w) * 1.05);
+  height: calc(var(--w) * 0.45 * 1.05);
+  transform: translate(-50%, -50%);
+}
+
+.ka-stage > * {
+  position: absolute;
+}
+
+.ka-tilt {
+  inset: 0;
+  transform: translate3d(calc(var(--tx, 0) * var(--deep)), calc(var(--ty, 0) * var(--deep)), 0);
+}
+
+.ka-back {
+  --deep: 1.1vw;
+}
+
+.ka-front {
+  --deep: -0.8vw;
+}
+
+.ka-bg {
+  width: 100%;
+  height: 100%;
+  animation: ka-bg 22s ease-in-out infinite alternate;
+}
+
+.ka-hero {
+  position: absolute;
+  animation: ka-hero 22s ease-in-out infinite alternate;
+}
+
+@keyframes ka-bg {
+  from {
+    transform: translate3d(-0.75%, 0.2%, 0) scale(1.012);
+  }
+  to {
+    transform: translate3d(0.75%, -0.2%, 0) scale(1.03);
+  }
+}
+
+@keyframes ka-hero {
+  from {
+    transform: translate3d(1.1%, 0.3%, 0) scale(1.01);
+  }
+  to {
+    transform: translate3d(-1.4%, -0.3%, 0) scale(1.045);
+  }
+}
+
+/* A low bank of fog that rolls between the soldier and the horde. */
+.ka-fog {
+  left: -60%;
+  bottom: 14%;
+  width: 220%;
+  height: 34%;
+  opacity: 0.5;
+  background:
+    radial-gradient(26% 50% at 18% 60%, rgba(120, 190, 220, 0.34), transparent 100%),
+    radial-gradient(22% 42% at 46% 48%, rgba(110, 180, 215, 0.26), transparent 100%),
+    radial-gradient(30% 50% at 78% 58%, rgba(120, 190, 220, 0.3), transparent 100%);
+  animation: ka-fog 46s linear infinite alternate;
+}
+
+@keyframes ka-fog {
+  from {
+    transform: translate3d(-14%, 0, 0);
+  }
+  to {
+    transform: translate3d(14%, 0, 0);
+  }
+}
+
+/* Embers from the burning cars. */
+.ka-ember {
+  bottom: 24%;
+  width: 0.3vw;
+  height: 0.3vw;
+  min-width: 2px;
+  min-height: 2px;
+  border-radius: 50%;
+  background: #ffc36a;
+  box-shadow: 0 0 6px 2px rgba(255, 120, 30, 0.75);
+  opacity: 0;
+  animation: ka-ember 7s linear infinite;
+}
+
+@keyframes ka-ember {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--dx), -34vw, 0) scale(0.35);
+    opacity: 0;
+  }
+}
+
+#key-art:not(.on) * {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ka-stage * {
+    animation: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------- layout */
+
+.overlay.title {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background:
+    linear-gradient(90deg, rgba(4, 8, 14, 0.62) 0, rgba(4, 8, 14, 0.28) 30%, transparent 46%),
+    linear-gradient(0deg, rgba(3, 6, 11, 0.86) 0, rgba(3, 6, 11, 0.4) 24%, transparent 44%);
+}
+
+.overlay.title.hidden {
+  display: none;
+}
+
+.tt-brand,
+.tt-top,
+.tt-left,
+.tt-right {
+  --edge-x: calc(14 * var(--u));
+  position: absolute;
+}
+
+.tt-brand,
+.tt-left {
+  left: max(var(--edge-x), env(safe-area-inset-left));
+}
+
+.tt-top,
+.tt-right {
+  right: max(var(--edge-x), env(safe-area-inset-right));
+}
+
+.tt-brand,
+.tt-top {
+  top: max(calc(10 * var(--u)), env(safe-area-inset-top));
+}
+
+.tt-left,
+.tt-right {
+  bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom));
+}
+
+/* ---------------------------------------------------------------- the first time it shows */
+
+.arrive .profile,
+.arrive .tt-top,
+.arrive .next-goal,
+.arrive .base-row > *,
+.arrive .play-row > * {
+  animation: tt-arrive 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.15) var(--wait, 0.3s) backwards;
+}
+
+.arrive .profile {
+  --wait: 0.55s;
+}
+
+.arrive .base-row > :nth-child(2) {
+  --wait: 0.36s;
+}
+
+.arrive .base-row > :nth-child(3) {
+  --wait: 0.42s;
+}
+
+.arrive .base-row > :nth-child(4) {
+  --wait: 0.48s;
+}
+
+.arrive .base-row > :nth-child(5) {
+  --wait: 0.54s;
+}
+
+.arrive .play-row > #play {
+  --wait: 0.6s;
+}
+
+@keyframes tt-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(calc(22 * var(--u)));
+  }
+}
+
+/* ---------------------------------------------------------------- logo and level */
+
+.tt-brand {
+  width: calc(252 * var(--u));
+}
+
+h1.tt-logo {
+  width: calc(100% + 16 * var(--u));
+  margin: calc(-6 * var(--u)) 0 0 calc(-12 * var(--u));
+  aspect-ratio: var(--logo-shape);
+  background: var(--logo) center / contain no-repeat;
+  animation: none;
+}
+
+.title .profile {
+  position: relative;
+  max-width: none;
+  margin: calc(-2 * var(--u)) 0 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  background: none;
+  border: 0;
+  font: calc(14 * var(--u)) var(--mono);
+  color: #cfdbe2;
+  text-shadow: 0 1px 3px #000;
+}
+
+.title .profile::before,
+.title .profile::after {
+  content: none;
+}
+
+.title .profile .lvl {
+  padding: calc(2 * var(--u)) calc(7 * var(--u));
+  background: var(--accent);
+  color: #14100a;
+  font: 700 calc(13 * var(--u)) var(--body);
+  text-shadow: none;
+}
+
+.title .profile .lvl b {
+  color: inherit;
+}
+
+.title .profile .xpbar {
+  flex: 1;
+  height: calc(7 * var(--u));
+  background: rgba(200, 225, 240, 0.2);
+}
+
+.title .profile .xpbar > div {
+  background: linear-gradient(90deg, #f0b429, #ffd76a);
+}
+
+.tt-best {
+  white-space: nowrap;
+}
+
+.tt-best b {
+  color: #fff;
+  font-weight: 400;
+}
+
+/* ---------------------------------------------------------------- purse and small buttons */
+
+.tt-top {
+  display: flex;
+  gap: calc(7 * var(--u));
+}
+
+.title .tt-purse,
+.title .tt-ic {
+  min-height: 0;
+  height: calc(44 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(24, 37, 50, 0.84), rgba(8, 14, 22, 0.9));
+  border: 1px solid rgba(150, 200, 225, 0.22);
+  color: #fff;
+  cursor: pointer;
+}
+
+.title .tt-ic {
+  width: calc(44 * var(--u));
+  padding: 0;
+  font-size: calc(25 * var(--u));
+}
+
+.title .tt-purse {
+  gap: calc(6 * var(--u));
+  padding: 0 calc(11 * var(--u)) 0 calc(8 * var(--u));
+  font: calc(18 * var(--u)) var(--mono);
+}
+
+.title .tt-purse .pi {
+  font-size: calc(23 * var(--u));
+}
+
+.title .tt-purse b {
+  font-weight: 400;
+  color: #ffb3e6;
+}
+
+.title .tt-purse.dia b {
+  color: #8fe9ff;
+}
+
+.title .tt-purse i {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: #14100a;
+  font: 700 calc(16 * var(--u)) / 1 var(--body);
+}
+
+/* ---------------------------------------------------------------- HQ */
+
+.tt-left {
+  width: calc(414 * var(--u));
+}
+
+.title .next-goal {
+  width: calc(272 * var(--u));
+  min-height: calc(52 * var(--u));
+  margin: 0 0 calc(8 * var(--u));
+  padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u));
+  gap: calc(9 * var(--u));
+  background: linear-gradient(90deg, rgba(10, 18, 27, 0.9), rgba(10, 18, 27, 0.66));
+  border: 1px solid rgba(150, 200, 225, 0.18);
+  border-left: calc(3 * var(--u)) solid var(--accent);
+  box-shadow: none;
+  position: relative;
+  overflow: visible;
+}
+
+.title .next-goal.ready {
+  border-left-color: #5dff7a;
+}
+
+.title .ng-icon .pk-pic {
+  width: 100%;
+}
+
+.title .ng-icon {
+  width: calc(46 * var(--u));
+  font-size: calc(27 * var(--u));
+}
+
+.title .ng-line {
+  white-space: normal;
+}
+
+.title .ng-line b {
+  font-size: calc(14.5 * var(--u));
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+/* A tag on the box's top edge, so the goal gets the whole line. */
+.title .ng-label {
+  position: absolute;
+  left: calc(8 * var(--u));
+  top: calc(-8 * var(--u));
+  padding: calc(2 * var(--u)) calc(7 * var(--u));
+  background: var(--accent);
+  color: #14100a;
+  font: 700 calc(10.5 * var(--u)) / 1.1 var(--body);
+  letter-spacing: 1px;
+}
+
+.title .next-goal.ready .ng-label {
+  background: #5dff7a;
+}
+
+.title .ng-sub {
+  font-size: calc(12 * var(--u));
+}
+
+.title .base-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - 24 * var(--u)) / 5);
+  gap: calc(6 * var(--u));
+  margin: 0;
+}
+
+.title .base-row .base-btn {
+  min-height: 0;
+  height: calc(68 * var(--u));
+  padding: 0;
+  gap: calc(3 * var(--u));
+  background: linear-gradient(180deg, rgba(24, 37, 50, 0.86), rgba(7, 12, 19, 0.92));
+  border: 1px solid rgba(150, 200, 225, 0.2);
+  border-bottom: calc(3 * var(--u)) solid rgba(150, 200, 225, 0.24);
+  color: #eef4f7;
+  font: 600 calc(12.5 * var(--u)) var(--body);
+  letter-spacing: 0.4px;
+}
+
+.title .base-row .base-btn:active {
+  border-bottom-color: var(--accent);
+}
+
+.title .base-btn .bi {
+  height: calc(36 * var(--u));
+  display: grid;
+  place-items: center;
+  font-size: calc(33 * var(--u));
+}
+
+.title .base-btn .bi .gunpic {
+  width: calc(72 * var(--u));
+}
+
+.title .base-btn .dot {
+  top: calc(6 * var(--u));
+  right: calc(6 * var(--u));
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+}
+
+/* ---------------------------------------------------------------- the way in */
+
+.tt-right {
+  width: calc(250 * var(--u));
+}
+
+.title .play-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: calc(8 * var(--u));
+  margin: 0;
+}
+
+.title .today-run {
+  min-width: 0;
+  min-height: 0;
+  height: calc(46 * var(--u));
+  margin: 0;
+  padding: 0 calc(4 * var(--u)) 0 calc(9 * var(--u));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: calc(1 * var(--u));
+  background: linear-gradient(180deg, rgba(64, 86, 103, 0.92), rgba(33, 47, 60, 0.94));
+  border: 0;
+  border-left: calc(4 * var(--u)) solid rgba(150, 200, 225, 0.3);
+}
+
+.title .today-run.hidden {
+  display: none;
+}
+
+.title .today-run.fresh {
+  border-left-color: var(--accent);
+}
+
+.title .today-run b {
+  font: 600 calc(15 * var(--u)) / 1.1 var(--body);
+  color: #fff;
+}
+
+.title .today-run .today-sub {
+  font: calc(12 * var(--u)) / 1.2 var(--body);
+  color: #c9d6dd;
+  white-space: nowrap;
+}
+
+.title .play-row > button.big {
+  min-height: 0;
+  height: calc(46 * var(--u));
+  margin: 0;
+  padding: 0 calc(8 * var(--u));
+  font-size: calc(18 * var(--u));
+  letter-spacing: 1px;
+}
+
+.title .play-row > button.coop-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(16 * var(--u));
+  background: linear-gradient(180deg, rgba(64, 86, 103, 0.92), rgba(33, 47, 60, 0.94));
+}
+
+.title .today-run.hidden + .coop-btn,
+.title .play-row > .continue-btn {
+  grid-column: 1 / -1;
+}
+
+.title .play-row > .continue-btn:not(.hidden) {
+  gap: 0;
+  justify-content: center;
+}
+
+.title .continue-btn .c-main {
+  font-size: calc(17 * var(--u));
+}
+
+.title .continue-btn .c-sub {
+  font-size: calc(10.5 * var(--u));
+}
+
+.title .play-row > #play {
+  position: relative;
+  grid-column: 1 / -1;
+  height: calc(68 * var(--u));
+  overflow: hidden;
+  font-size: calc(37 * var(--u));
+  letter-spacing: calc(6 * var(--u));
+  text-indent: calc(6 * var(--u));
+}
+
+/* A slow glint, so the eye lands on it. */
+.title #play::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  transform: translateX(-120%);
+  animation: tt-glint 5s ease-in-out infinite;
+}
+
+@keyframes tt-glint {
+  0%,
+  62% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(420%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title #play::after {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------- settings: links and the how-to */
+
+.set-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: 1px solid var(--edge-hi);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: 14px var(--mono);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.set-help p {
+  margin: 0 0 8px;
+  font: 13px/1.45 var(--body);
+  color: var(--muted);
+  text-align: left;
+}
+
+.set-help b {
+  color: var(--text);
+}

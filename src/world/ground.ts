@@ -54,13 +54,19 @@ export class Painter {
     return p;
   }
 
+  private paints = new Map<string, HTMLCanvasElement>();
+
   /** Road paint with the wear already rubbed out of it. */
   worn(color: string, scale = 1): CanvasPattern {
-    const [t, x] = canvas(512, 512);
-    x.fillStyle = color;
-    x.fillRect(0, 0, 512, 512);
-    x.globalCompositeOperation = 'destination-out';
-    x.drawImage(sheet('mat-wear'), 0, 0);
+    let t = this.paints.get(color);
+    if (!t) {
+      const [cv, x] = canvas(512, 512);
+      this.paints.set(color, (t = cv));
+      x.fillStyle = color;
+      x.fillRect(0, 0, 512, 512);
+      x.globalCompositeOperation = 'destination-out';
+      x.drawImage(sheet('mat-wear'), 0, 0);
+    }
     return this.pattern(t, scale, 0);
   }
 
@@ -165,6 +171,30 @@ export class Painter {
     }
   }
 
+  /** A trench that was dug and closed again: newer tarmac with ragged edges and a bead of tar around it. */
+  trench(pts: [x: number, y: number][]) {
+    const { c } = this;
+    const shape = this.wobbly(pts, 1.3, 9);
+    const xs = pts.map((q) => q[0]);
+    const ys = pts.map((q) => q[1]);
+    const x = Math.min(...xs) - 5;
+    const y = Math.min(...ys) - 5;
+    this.area('asphalt', shape, [x, y, Math.max(...xs) + 5 - x, Math.max(...ys) + 5 - y], 0.8);
+    c.fillStyle = 'rgba(7,9,14,0.34)';
+    c.fill(shape);
+    c.lineJoin = 'round';
+    c.strokeStyle = 'rgba(4,5,8,0.62)';
+    c.lineWidth = 2.6;
+    c.stroke(shape);
+    // The bead catches a little light on its upper edge.
+    c.save();
+    c.translate(-0.8, -0.9);
+    c.strokeStyle = 'rgba(160,176,198,0.13)';
+    c.lineWidth = 0.8;
+    c.stroke(shape);
+    c.restore();
+  }
+
   /** Lettering in worn paint. */
   text(str: string, x: number, y: number, size: number, color: string, alpha = 0.7, angle = 0) {
     const { c } = this;
@@ -172,8 +202,9 @@ export class Painter {
     c.translate(x, y);
     c.rotate(angle);
     c.globalAlpha = alpha;
-    c.fillStyle = this.worn(color);
-    c.font = `900 ${size}px "Arial Black", Impact, sans-serif`;
+    // Small letters get finer wear, or nothing would be left to read.
+    c.fillStyle = this.worn(color, Math.min(1, Math.max(0.35, size / 46)));
+    c.font = `${size}px "Black Ops One", "Arial Black", Impact, sans-serif`;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(str, 0, 0);

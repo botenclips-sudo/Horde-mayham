@@ -1,0 +1,52 @@
+/**
+ * Gun pictures rendered in Blender (art/guns): side views for the menus and the HUD, top views
+ * for the player's hands. Until they are loaded, menus show an empty display case and the game
+ * draws a plain dark gun.
+ */
+import { SIDE, SIDE_CELL, SIDE_COLS, TOP } from './gunAtlas';
+import sideUrl from './assets/guns.webp?url';
+import topUrl from './assets/guns_top.webp?url';
+import { picture, RUN } from './load';
+
+const rows = Math.ceil(SIDE.length / SIDE_COLS);
+
+function sheet(url: string) {
+  const s = { img: picture(url, RUN, () => (s.ready = true)), ready: false };
+  return s;
+}
+
+/** The guns as you carry them, for the loading screen. */
+export const gunSheet = topUrl;
+const top = sheet(topUrl);
+const side = sheet(sideUrl);
+// One copy of the address for every picture in the menus (see .gunpic in art.css).
+document.documentElement.style.setProperty('--guns', `url("${sideUrl}")`);
+
+/** A gun's picture for the menus. It takes its height from CSS and keeps its shape. */
+export function gunPic(id: string): string {
+  const i = SIDE.indexOf(id);
+  if (i < 0) return '';
+  const x = ((i % SIDE_COLS) / (SIDE_COLS - 1)) * 100;
+  const y = (Math.floor(i / SIDE_COLS) / (rows - 1)) * 100;
+  return `<i class="gunpic" style="background-position:${x.toFixed(3)}% ${y.toFixed(3)}%"></i>`;
+}
+
+/** Draws a gun's side view on a canvas, `w` wide, centred on `cx, cy`. */
+export function drawGunSide(c: CanvasRenderingContext2D, id: string, cx: number, cy: number, w: number) {
+  const i = SIDE.indexOf(id);
+  if (i < 0 || !side.ready) return;
+  const [cw, ch] = SIDE_CELL;
+  const h = (w * ch) / cw;
+  c.drawImage(side.img, (i % SIDE_COLS) * cw, Math.floor(i / SIDE_COLS) * ch, cw, ch, cx - w / 2, cy - h / 2, w, h);
+}
+
+/** Draws the gun as seen from above: origin at the player, x toward the muzzle, world units. */
+export function drawGunTop(c: CanvasRenderingContext2D, id: string, length: number) {
+  const g = TOP[id];
+  if (g && top.ready) {
+    c.drawImage(top.img, ...g.s, ...g.d);
+    return;
+  }
+  c.fillStyle = '#1c1c1c';
+  c.fillRect(6, -3.5, length, 7);
+}

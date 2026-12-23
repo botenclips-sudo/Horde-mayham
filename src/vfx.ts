@@ -1,6 +1,8 @@
 // Weapon visual effects: a look for every gun (muzzle flash, tracer, impact sparks, brass) and the
 // cached sprites those effects are drawn with. Sprites are painted once per color and reused, so the
 // glow pass stays a handful of drawImage calls even with a minigun going.
+import { bake, type Recipe } from './bakery';
+import type { WeaponDef } from './data';
 
 export type FlashStyle = 'star' | 'cross' | 'cone' | 'long' | 'energy' | 'blast' | 'puff' | 'snap' | 'none';
 export type TrailStyle = 'tracer' | 'slug' | 'pellet' | 'bolt' | 'none';
@@ -129,6 +131,16 @@ function blob(x: CanvasRenderingContext2D, cx: number, cy: number, r: number, in
   x.arc(0, 0, r, 0, Math.PI * 2);
   x.fill();
   x.restore();
+}
+
+/** A gun is about to be fired: paints its flash and tracer in quiet moments, not on the first shot. */
+export function wantFlash(def: WeaponDef) {
+  bake(`flash ${def.id}`, function* (): Recipe {
+    const fx = fxFor(def.id);
+    for (let i = 0; i < 3; i++) yield flashSprite(fx.flash, fx.glow, i);
+    yield lightSprite(fx.glow);
+    yield tracerSprite(def.color);
+  });
 }
 
 /** Muzzle flash sprite for a style and color. Variant 0-2 gives each shot a slightly different shape. */

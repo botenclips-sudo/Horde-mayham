@@ -1,6 +1,7 @@
 /** Gas Station: pumps on their islands, a road past the forecourt, and a looted store. */
 import { BORDER, WORLD_H, WORLD_W } from '../../maps';
 import { around, BRICK, common, CRACKS, type Dress, LITTER, OIL, PUDDLES, TUBE_LAMP, tufts } from '../dress';
+import type { Painter } from '../ground';
 import { fit, STREET_LAMP } from '../scene';
 
 const W = WORLD_W;
@@ -9,8 +10,54 @@ const H = WORLD_H;
 const ROAD = [BORDER, 300] as const;
 const STORE = [1490, 220, 370, 260] as const;
 
+type Dot = [x: number, y: number];
+
+/** A pump's hose, thrown on the ground: a black tube with a shine along its upper side. */
+function hose(p: Painter, ...[a, b, d, e]: [Dot, Dot, Dot, Dot]) {
+  const { c } = p;
+  c.lineCap = 'round';
+  for (const [o, color, w] of [[2, 'rgba(0,0,0,0.5)', 6], [0, '#0b0c0e', 4.6], [-0.9, 'rgba(150,165,185,0.32)', 1.1]] as const) {
+    c.strokeStyle = color;
+    c.lineWidth = w;
+    c.beginPath();
+    c.moveTo(a[0] + o, a[1] + o);
+    c.bezierCurveTo(b[0] + o, b[1] + o, d[0] + o, d[1] + o, e[0] + o, e[1] + o);
+    c.stroke();
+  }
+}
+
+/** The last hours of the station: everybody wanted fuel, and somebody had a plan for the rest of it. */
+function whatWasLeft(p: Painter) {
+  p.put('nogas', 905, 612, -0.03, 1, 0.74);
+  p.put('fuel', 838, 1172, -0.02, 1.05);
+  hose(p, [990, 1006], [1080, 1040], [930, 1070], [962, 1124]);
+  p.put('nozzle', 956, 1138, 1.9);
+  hose(p, [770, 806], [690, 850], [820, 880], [742, 872]);
+  p.put('nozzle', 728, 870, 3.3);
+
+  // The silver car was being packed.
+  p.put('suitcase_open', 524, 408, -0.4);
+  p.put('suitcase', 452, 262, 0.5);
+  p.put('backpack', 618, 392, 2);
+
+  // The store, after the third night.
+  p.put('drag', 1702, 604, 1.45, 0.9, 0.95);
+  p.put('cart', 1590, 584, 0.5);
+  p.put('cart', 1432, 604, 2.3);
+  p.put('pallet', 1424, 268, 0.06);
+  p.put('pallet', 1420, 330, -0.2, 0.96);
+
+  // Whoever closed the road, and what is left of them.
+  p.put('sawhorse', 128, 250, 0.16);
+  p.put('sawhorse', 238, 262, -0.12);
+  p.put('spikes', 178, 1436, 0.06);
+  p.put('shells', 1330, 1318, 0.8);
+  p.put('shells', 1448, 1312, 3);
+  p.put('shells', 206, 316, 1.7);
+}
+
 export const gas: Dress = {
-  art: ['street', 'blood', 'lot', 'gas', 'mat-asphalt', 'mat-concrete', 'mat-tiles', 'mat-wear'],
+  art: ['street', 'blood', 'lot', 'evac', 'gas', 'mat-asphalt', 'mat-concrete', 'mat-tiles', 'mat-wear'],
   wall: BRICK,
   mist: { rgb: '132,136,146', a: 0.16 },
   // The store has a ceiling light, the forecourt has masts.
@@ -45,7 +92,6 @@ export const gas: Dress = {
     p.floor('asphalt', rx, 0, rw, H);
     c.fillStyle = 'rgba(8,10,16,0.3)';
     c.fillRect(rx, 0, rw, H);
-    p.scatter(['patch_a', 'patch_b'], 5, { r: 60, turn: false, a: [0.6, 0.95] });
     p.floor('concrete', rx + rw, 0, 16, H, 0.7);
     c.fillStyle = 'rgba(0,0,0,0.6)';
     c.fillRect(rx + rw - 3, 0, 4, H);
@@ -76,6 +122,11 @@ export const gas: Dress = {
     // Parking bays by the store.
     for (let x = 1450; x <= 1900; x += 112) c.fillRect(x, 540, 5, 120);
     c.globalAlpha = 1;
+    // The fuel line was dug up right across the road.
+    p.trench([[rx + 4, 588], [rx + 150, 596], [rx + rw - 8, 584], [rx + rw - 8, 636], [rx + 140, 646], [rx + 4, 640]]);
+    p.trench([[rx + 176, 1240], [rx + 226, 1236], [rx + 230, 1390], [rx + 222, H - 46], [rx + 172, H - 46], [rx + 170, 1380]]);
+    p.put('pothole_a', rx + 92, 330, 0.8, 0.9);
+    p.put('pothole_b', rx + 214, 860, 2.2, 0.95);
     p.text('PUMP 1', 660, 724, 20, '#c9a227');
     p.text('PUMP 2', 660, 1080, 20, '#c9a227');
     p.text('KEEP CLEAR', 1995, 916, 22, '#b9b9ae', 0.6);
@@ -110,10 +161,11 @@ export const gas: Dress = {
     p.scatter(CRACKS, 34, { r: 20, s: [0.7, 1.3], a: [0.6, 1] });
     p.scatter(OIL, 10, { r: 20, s: [0.6, 1.2], a: [0.6, 0.9] });
     p.grimeAll(0.95);
-    p.keep.push([STORE[0], STORE[1], STORE[2], STORE[3] + 60]);
+    p.keep = [[STORE[0], STORE[1], STORE[2], STORE[3] + 60], [690, 560, 430, 110], [640, 1040, 420, 230]];
     p.scatter(PUDDLES, 9, { r: 70, turn: false, s: [0.75, 1.2] });
     for (const [x, y] of [[560, 640], [1330, 1230]]) p.put('manhole', x, y);
     for (const [x, y] of [[352, 420], [352, 1180]]) p.put('drain', x, y);
+    whatWasLeft(p);
     p.scatter(['gravel_a'], 18, { r: 24, a: [0.6, 1] });
     p.scatter(['leaves_a', 'leaves_b'], 20, { r: 20, s: [0.7, 1.1] });
     p.scatter(LITTER, 34, { r: 16, s: [0.75, 1], a: [0.7, 0.9] });
