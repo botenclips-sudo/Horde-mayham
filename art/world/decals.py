@@ -440,6 +440,19 @@ def scorch(name, seed, w=420, h=340):
     save(name, rgb, np.maximum(soot * 0.90, fleck * 0.8))
 
 
+def burn(name, seed, n=150):
+    """What a blast leaves on any floor: soot in rays, darkest in the middle. Small and soft, it is stamped all the time."""
+    X, Y = grid(n, n)
+    a, q = np.arctan2(Y, X), np.hypot(X, Y) / (n / 2)
+    rng = np.random.default_rng(seed)
+    ray = sum(rng.uniform(0.3, 1.0) * np.exp(-((np.angle(np.exp(1j * (a - rng.uniform(0, 6.283)))) / rng.uniform(0.03, 0.12)) ** 2)) for _ in range(30))
+    f, ff = noise((n, n), seed, 8, 60, 1.4), noise((n, n), seed + 1, 1.2, 9, 0.9)
+    lvl = 0.62 - q + 0.30 * np.clip(ray, 0, 1.3) * (1 - q) + 0.10 * f + 0.05 * ff
+    soot = smooth(lvl, -0.05, 0.60) * (1 - smooth(q, 0.8, 0.98))
+    ash = smooth(ff + 0.7 * f, 0.5, 1.6) * smooth(lvl, 0.2, 0.5)
+    save(name, hexc('#080706') + (ash * 0.22)[..., None] * hexc('#6d6862'), soot * 0.82)
+
+
 def drag(name, seed, w=330, h=84):
     """Somebody was dragged off to the right: dried, streaky, thinner the further it goes."""
     X, Y = grid(w, h)
@@ -605,7 +618,7 @@ ALL = {
     'puddle_a': lambda n: puddle(n, 3), 'puddle_b': lambda n: puddle(n, 11, 300, 190), 'puddle_c': lambda n: puddle(n, 24, 160, 130),
     'oil_a': lambda n: oil(n, 2), 'oil_b': lambda n: oil(n, 7, 110, 100),
     'skid': lambda n: skid(n, 1),
-    'scorch': lambda n: scorch(n, 4), 'drag': lambda n: drag(n, 3), 'shells': lambda n: shells(n, 2), 'sos': lambda n: spray(n, 5, 'SOS', 390, 170, '#c4552a'), 'nogas': lambda n: spray(n, 9, 'NO GAS', 620, 128, '#b9b9ae', 0.8), 'fuel': lambda n: fuel(n, 4),
+    'burn': lambda n: burn(n, 6), 'scorch': lambda n: scorch(n, 4), 'drag': lambda n: drag(n, 3), 'shells': lambda n: shells(n, 2), 'sos': lambda n: spray(n, 5, 'SOS', 390, 170, '#c4552a'), 'nogas': lambda n: spray(n, 9, 'NO GAS', 620, 128, '#b9b9ae', 0.8), 'fuel': lambda n: fuel(n, 4),
     'pothole_a': lambda n: pothole(n, 3), 'pothole_b': lambda n: pothole(n, 11, 120, 104),
     'leaves_a': lambda n: scatter(n, 1, 150, 110, 34, 'leaf'), 'leaves_b': lambda n: scatter(n, 2, 90, 80, 13, 'leaf'),
     'glass_a': lambda n: scatter(n, 3, 110, 90, 90, 'glass'),

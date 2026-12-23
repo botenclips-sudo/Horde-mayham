@@ -14,6 +14,7 @@ import { playerSheet } from './playerArt';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
 import { toolSheet } from './toolArt';
+import { boomSheets } from './boom';
 import { pictures } from './world/assets';
 import { dressFor } from './world/places';
 
@@ -33,6 +34,7 @@ const runPictures = (map: string) => [
   playerSheet,
   gunSheet,
   toolSheet,
+  ...boomSheets,
   chopperSheet,
   ...(swarmOn() ? swarmPictures(FIRST) : []),
 ];
