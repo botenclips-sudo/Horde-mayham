@@ -13,3 +13,4 @@ python pack.py out ../../src/assets/tools.webp ../../src/toolAtlas.ts
   in the game (`True`) is lit from above, one that never turns from the upper left like the maps.
 - `pack.py`: cuts them out, trails the spin behind the blades and adds a soft shadow for each.
 - `src/toolArt.ts` draws them, `putTool()` in `src/game.ts` puts them in the world with their shadow.
+- `FROM=../fx/pieces.py python render.py out` renders the boss attacks of `../fx` with the same light.

@@ -938,11 +938,6 @@ class Meta {
     return res;
   }
 
-  /** Story mode: an op is open once the one before it is cleared. */
-  /**
-   * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
-   * otherwise the next level that unlocks something, otherwise a new best wave.
-   */
   /**
    * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
    * `wave` is how far that run got, in `mode`.
@@ -973,6 +968,10 @@ class Meta {
     return (now.frac >= 1 ? [now, ...out] : out).slice(0, n);
   }
 
+  /**
+   * The one thing to aim for next, shown under PLAY: spend brains you can already afford first,
+   * otherwise the next level that unlocks something, otherwise a new best wave.
+   */
   nextGoal(): NextGoal {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);
@@ -998,6 +997,7 @@ class Meta {
     return { icon: '🏆', text: `Beat wave ${d.best + 1}`, sub: `Your best is wave ${d.best}`, frac: 0 };
   }
 
+  /** Story mode: an op is open once the one before it is cleared. */
   opUnlocked(i: number) {
     return i === 0 || (this.data.campaign[OPS[i - 1]?.id] ?? 0) > 0;
   }

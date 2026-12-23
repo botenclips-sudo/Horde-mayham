@@ -33,6 +33,7 @@ import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, wal
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
+import { boneRow, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece } from './fx';
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
@@ -234,6 +235,8 @@ interface Console {
   hit: object[];
 }
 const CONSOLE_R = 48;
+/** Story: how many seconds before the landing zone is held the chopper shows up. */
+const CHOPPER_IN = 3;
 const CONSOLE_CD = 32;
 const SWEEP_TIME = 2.6;
 
@@ -2137,9 +2140,17 @@ export class Game {
   private choppers(): { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] {
     const D = this.drop;
     const R = this.ride;
-    if (D.phase === 'off' && !R) return [];
+    const goal = this.op?.goal;
+    const Z = this.opS.zone;
+    if (D.phase === 'off' && !R && !Z) return [];
     const out: { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] = [];
     const t = this.clock;
+    if (Z && goal?.type === 'evac') {
+      // Story: it comes in while you hold the landing zone for the last seconds, and waits there for you.
+      const k = 1 - (goal.hold - Z.hold) / CHOPPER_IN;
+      if (k > 0) out.push({ c: arriving(Z.x, Z.y, t, Math.min(1, k)), spot: Z, load: k >= 1 ? Z : null });
+      return out;
+    }
     const p = this.p;
     /** Its light leaves the spot it was on for the way ahead. */
     const ahead = (c: Chopper, x: number, y: number, k: number) => {
@@ -2437,6 +2448,19 @@ export class Game {
     return out;
   }
 
+  /** The spot closest to (x, y) with no wall or cover within `r`. */
+  private openCircle(x: number, y: number, r: number): { x: number; y: number } {
+    const free = (cx: number, cy: number) =>
+      cx > BORDER + r && cx < WORLD_W - BORDER - r && cy > BORDER + r && cy < WORLD_H - BORDER - r
+      && !this.map.walls.some((w) => Math.hypot(clamp(cx, w.x, w.x + w.w) - cx, clamp(cy, w.y, w.y + w.h) - cy) < r);
+    for (let d = 0; d < 700; d += 20)
+      for (let i = 0; i < Math.max(1, d / 10); i++) {
+        const a = (i / Math.max(1, d / 10)) * Math.PI * 2;
+        if (free(x + Math.cos(a) * d, y + Math.sin(a) * d)) return { x: x + Math.cos(a) * d, y: y + Math.sin(a) * d };
+      }
+    return { x, y };
+  }
+
   private opGoalLine() {
     const g = this.op!.goal;
     switch (g.type) {
@@ -2497,16 +2521,15 @@ export class Game {
       if (S.n >= g.n) this.winOp();
     } else if (g.type === 'evac') {
       if (!S.zone && S.t >= g.after) {
-        // The landing zone is the far corner from wherever you are.
+        // The landing zone is near the far corner from wherever you are, where a chopper has room to come down.
         const spots = [
           { x: 330, y: 300 },
           { x: WORLD_W - 330, y: 300 },
           { x: 330, y: WORLD_H - 300 },
           { x: WORLD_W - 330, y: WORLD_H - 300 },
-        ].filter((s) => !this.pointInWall(s.x, s.y));
+        ].map((c) => this.openCircle(c.x, c.y, 118));
         spots.sort((a, b) => Math.hypot(b.x - this.p.x, b.y - this.p.y) - Math.hypot(a.x - this.p.x, a.y - this.p.y));
-        const s = spots[0] ?? { x: 330, y: 300 };
-        S.zone = { x: s.x, y: s.y, r: 110, hold: 0 };
+        S.zone = { x: spots[0].x, y: spots[0].y, r: 110, hold: 0 };
         this.showShout('LANDING ZONE MARKED!', '#5dff7a');
         this.sfx.play('alarm');
       }
@@ -6905,6 +6928,28 @@ export class Game {
     drawTool(ctx, name, scale);
   }
 
+  /** Something a boss put in the world (src/fx.ts). Leaves the canvas turned, like putTool. */
+  private putPiece = (name: Piece, x: number, y: number, a: number, scale: number, alpha: number) => {
+    if (!this.sees(x, y, 40)) return;
+    this.turnTo(x, y, a);
+    this.ctx.globalAlpha = alpha;
+    drawPiece(this.ctx, name, scale);
+  };
+
+  /** A thing standing on the floor that never turns, with its shadow. */
+  private putProp(name: 'pod' | 'drive' | 'gen', x: number, y: number, h: number) {
+    if (!this.sees(x, y, 80)) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x + 1.5 + h * 0.6, y + 2 + h * 0.7);
+    ctx.globalAlpha = 0.55;
+    drawPieceShadow(ctx, name);
+    ctx.translate(-1.5 - h * 0.6, -2 - h * 0.7);
+    ctx.globalAlpha = 1;
+    drawPiece(ctx, name);
+    ctx.restore();
+  }
+
   private drawDeploys() {
     const ctx = this.ctx;
     for (const d of this.deploys) {
@@ -7879,6 +7924,7 @@ export class Game {
     v.hw = this.w / 2 / zoom + 20;
     v.hh = this.h / 2 / zoom + 20;
     v.px = zoom * this.dpr;
+    fxDetail(this.zoom * this.dpr);
     v.lite = settings.quality === 'low';
     if (hd) this.world.drawOutside(ctx, v);
     ctx.drawImage(this.ground, 0, 0, WORLD_W, WORLD_H);
@@ -8248,11 +8294,19 @@ export class Game {
       else if (b.bounce !== undefined) this.putTool('saw', b.x, b.y, this.clock * 30, 8, 0.72);
     }
     this.unturn();
+    // A black hole eats the light around it.
+    for (const v of this.vortexes) {
+      const r = 150 * Math.min(1, (v.max - v.t) * 4);
+      this.ctx.globalAlpha = 0.8;
+      this.ctx.drawImage(glowSprite('#000000'), v.x - r, v.y - r, r * 2, r * 2);
+    }
+    this.ctx.globalAlpha = 1;
   }
 
   private drawGlow() {
     const ctx = this.ctx;
     const hd = this.world.hd;
+    const lite = this.view.lite || this.liteZombies;
     if (this.poison) {
       // Poison shines a little by itself, so you see it in the dark too.
       ctx.globalAlpha = 0.13 + 0.03 * Math.sin(this.clock * 2.6);
@@ -8280,7 +8334,11 @@ export class Game {
       else if (!this.world.hd) glowDot(lamp.x, lamp.y, 120, '#ffcf7a', 0.12);
     }
     for (const c of this.consoles) if (c.phase === 'idle' && c.cd <= 0 && this.power.out <= 0) glowDot(c.x, c.y, 70, '#ff3a5a', 0.2 + 0.1 * Math.sin(this.clock * 5));
-    for (const dv of this.opS.drives) glowDot(dv.x, dv.y, 40, '#5dff7a', 0.3 + 0.2 * (Math.floor(this.clock * 4) % 2));
+    for (const dv of this.opS.drives) {
+      // A light on its corner blinks, its glow shows you where to go.
+      glowDot(dv.x, dv.y, 70, '#5dff7a', 0.13 + 0.05 * Math.sin(this.clock * 4));
+      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, '#5dff7a', 1);
+    }
     for (const v of this.vents) {
       if (v.phase === 'blast') {
         glowDot(v.x, v.y, VENT_R * 1.7, '#e8f4ff', (this.world.hd ? 0.16 : 0.45) + 0.15 * Math.sin(this.clock * 40) * (this.world.hd ? 0.3 : 1));
@@ -8436,49 +8494,10 @@ export class Game {
     }
     ctx.globalAlpha = 1;
 
-    // Lightning: a fresh jagged path every frame so it flickers.
-    for (const bo of this.bolts) {
-      const dx = bo.x2 - bo.x1;
-      const dy = bo.y2 - bo.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-      const segs = Math.max(3, Math.round(len / 22));
-      ctx.beginPath();
-      ctx.moveTo(bo.x1, bo.y1);
-      for (let i = 1; i < segs; i++) {
-        const t = i / segs;
-        const off = rand(-14, 14);
-        ctx.lineTo(bo.x1 + dx * t + nx * off, bo.y1 + dy * t + ny * off);
-      }
-      ctx.lineTo(bo.x2, bo.y2);
-      // Forks: short side branches that crackle off the main arc.
-      if (!this.liteZombies)
-        for (let f = 0; f < (len > 90 ? 2 : 1); f++) {
-          const t = rand(0.2, 0.8);
-          let fx = bo.x1 + dx * t;
-          let fy = bo.y1 + dy * t;
-          ctx.moveTo(fx, fy);
-          const fa = Math.atan2(dy, dx) + (Math.random() < 0.5 ? -1 : 1) * rand(0.5, 1.1);
-          for (let k = 0; k < 3; k++) {
-            fx += Math.cos(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            fy += Math.sin(fa + rand(-0.5, 0.5)) * rand(10, 18);
-            ctx.lineTo(fx, fy);
-          }
-        }
-      ctx.globalAlpha = 0.28;
-      ctx.strokeStyle = bo.color;
-      ctx.lineWidth = 11;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      glowDot(bo.x2, bo.y2, 30, bo.color, 0.7);
-      glowDot(bo.x1, bo.y1, 16, '#ffffff', 0.4);
-    }
+    this.bolts.forEach((bo, i) => {
+      glowDot(bo.x2, bo.y2, 30, bo.color, 0.3);
+      drawBolt(ctx, bo, i, this.clock, clamp(bo.life / 0.06, 0, 1));
+    });
     ctx.globalAlpha = 1;
 
     // Railgun slugs and plasma beams
@@ -8515,16 +8534,14 @@ export class Game {
       glowDot(bm.x2, bm.y2, bm.width * 3, bm.color, 0.6 * k);
     }
     ctx.globalAlpha = 1;
-    // Lab laser sweeps: a wall of red light crossing the map.
+    // Lab laser sweeps: a wall of red light crossing the map. Only the stretch in sight.
     for (const c of this.consoles) {
       if (c.phase !== 'sweep') continue;
-      const w = 20 + Math.sin(this.clock * 50) * 3;
-      ctx.fillStyle = 'rgba(255,40,70,0.35)';
-      if (c.axis === 'x') ctx.fillRect(c.pos - w, BORDER, w * 2, WORLD_H - BORDER * 2);
-      else ctx.fillRect(BORDER, c.pos - w, WORLD_W - BORDER * 2, w * 2);
-      ctx.fillStyle = 'rgba(255,220,230,0.9)';
-      if (c.axis === 'x') ctx.fillRect(c.pos - 2.5, BORDER, 5, WORLD_H - BORDER * 2);
-      else ctx.fillRect(BORDER, c.pos - 2.5, WORLD_W - BORDER * 2, 5);
+      const v = this.view;
+      const l = c.axis === 'x'
+        ? { x1: c.pos, x2: c.pos, y1: Math.max(BORDER, v.y - v.hh), y2: Math.min(WORLD_H - BORDER, v.y + v.hh) }
+        : { y1: c.pos, y2: c.pos, x1: Math.max(BORDER, v.x - v.hw), x2: Math.min(WORLD_W - BORDER, v.x + v.hw) };
+      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, '#ff2442', this.clock);
     }
     // Patient Zero's eye beam
     for (const z of this.zombies) {
@@ -8535,19 +8552,11 @@ export class Game {
       const len = this.rayWall(ex, ey, Z.laserA, 760);
       const x2 = ex + Math.cos(Z.laserA) * len;
       const y2 = ey + Math.sin(Z.laserA) * len;
-      ctx.strokeStyle = '#ff3ad0';
-      ctx.lineWidth = 26 + Math.sin(this.clock * 60) * 4;
-      ctx.globalAlpha = 0.4;
-      ctx.beginPath();
-      ctx.moveTo(ex, ey);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = '#ffd0f4';
-      ctx.stroke();
-      glowDot(x2, y2, 50, '#ff5adc', 0.8);
-      glowDot(ex, ey, 40, '#ffffff', 0.6);
+      glowDot(ex, ey, 54, '#ff5adc', 0.8);
+      glowDot(x2, y2, 80, '#ff3ad0', 0.7);
+      drawBeamOf(ctx, { x1: ex, y1: ey, x2, y2 }, 50 + Math.sin(this.clock * 60) * 5, '#ff30cc', this.clock);
+      drawZap(ctx, x2, y2, 46, '#ff5adc', this.clock);
+      drawZap(ctx, ex, ey, 26, '#ff9aee', this.clock + 3);
     }
     // Erupting tendrils glow at the tips
     for (const s of this.spikes) if (s.t <= 0) glowDot(s.x2, s.y2, 30, '#ff5adc', 0.4 * (1 + s.t / SPIKE_LIFE));
@@ -8559,26 +8568,14 @@ export class Game {
 
     // Spit
     for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 26 : s.shard ? 18 : 22, SPIT_HEX[spitDanger(s)], 0.75);
-    for (const n of this.novas) {
-      // Frost nova: a bright ring of cold rolling outward.
-      const fade = 1 - n.r / n.max;
-      ctx.globalAlpha = 0.25 + 0.6 * fade;
-      ctx.strokeStyle = '#dff6ff';
-      ctx.lineWidth = NOVA_W * 1.4;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = 0.9 * fade + 0.1;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    for (const v of this.vortexes) {
-      const k = Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? 1.6 : 1);
-      glowDot(v.x, v.y, 90 * k, '#a060ff', 0.55);
-      glowDot(v.x, v.y, 40 * k, '#ffffff', 0.35);
-    }
+    for (const n of this.novas) drawRime(ctx, n.x, n.y, n.r, 0.35 + 0.55 * (1 - n.r / n.max), lite);
+    this.vortexes.forEach((v, i) => {
+      const k = Math.min(1, (v.max - v.t) * 4);
+      const last = v.t < 0.2 ? 1.6 : 1;
+      glowDot(v.x, v.y, 130 * k * last, '#6a28ff', 0.26 * last);
+      // Only the newest in full: with three at once they would cost more than the horde.
+      drawSwirl(ctx, v.x, v.y, k * (v.t < 0.2 ? v.t / 0.2 : 1), this.clock, lite || i < this.vortexes.length - 1);
+    });
     // Grenades in flight: a hot fuse light that blinks faster as it burns down.
     for (const g of this.grenades) {
       const col = g.vortex ? '#c08aff' : g.cluster || g.bomblet ? '#ffcf5a' : '#b0ff7a';
@@ -8620,35 +8617,26 @@ export class Game {
       else if (hd) glowDot(pk.x, pk.y, 46, '#ffc13a', 0.24 + 0.08 * Math.sin(this.clock * 6));
     }
 
-    // Power-ups
+    // The plate under a power-up is lit in the color of what it holds.
     for (const pw of this.powers) {
-      if (pw.life < 3 && Math.floor(pw.life * 8) % 2 === 0) continue;
-      const def = POWERUPS[pw.kind];
-      const bob = Math.sin(this.clock * 4 + pw.x) * 4;
-      glowDot(pw.x, pw.y + bob, 60, def.color, 0.55);
+      if (this.powerBlinks(pw)) continue;
+      const col = POWERUPS[pw.kind].color;
+      glowDot(pw.x, pw.y, 84, col, 0.2 + 0.06 * Math.sin(this.clock * 5));
       ctx.globalAlpha = 1;
-      ctx.save();
-      ctx.translate(pw.x, pw.y + bob);
-      ctx.rotate(this.clock * 1.5);
-      ctx.strokeStyle = def.color;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) ctx.lineTo(Math.cos((i / 6) * Math.PI * 2) * 20, Math.sin((i / 6) * Math.PI * 2) * 20);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
-      drawIcon(ctx, def.icon, pw.x, pw.y + bob, 25);
+      ctx.strokeStyle = col;
+      for (const [w, a] of [[4.5, 0.3], [1.7, 1]]) {
+        ctx.lineWidth = w;
+        ctx.globalAlpha = a;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) ctx.lineTo(pw.x + Math.cos((i / 6) * Math.PI * 2) * 18.9, pw.y + Math.sin((i / 6) * Math.PI * 2) * 18.9);
+        ctx.closePath();
+        ctx.stroke();
+      }
     }
+    ctx.globalAlpha = 1;
 
-    // Shock rings
-    for (const r of this.rings) {
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = `${r.color}${Math.max(0, r.life * 2).toFixed(2)})`;
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    for (const r of this.rings) if (this.sees(r.x, r.y, r.r)) drawShock(ctx, r.x, r.y, r.r, `${r.color}1)`, clamp(r.life * 2.2, 0, 1), lite);
+    ctx.globalAlpha = 1;
 
     // Lights on your machines: an armed mine blinks, the turret's eye, the healing station's lamps.
     for (const d of this.deploys) {
@@ -8762,124 +8750,51 @@ export class Game {
       ctx.beginPath();
       ctx.arc(m.x, m.y, R * q, 0, Math.PI * 2);
       ctx.stroke();
-      // The glob (or boulder) itself, arcing in.
-      const gx = m.sx + (m.x - m.sx) * q;
-      const gy = m.sy + (m.y - m.sy) * q - Math.sin(q * Math.PI) * (m.ice ? 300 : 240);
-      ctx.fillStyle = m.ice ? '#a8c8dc' : '#7a9a20';
-      ctx.beginPath();
-      if (m.ice) {
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 7) * Math.PI * 2 + q * 6;
-          const rr = 17 + (i % 2) * 5;
-          ctx.lineTo(gx + Math.cos(a) * rr, gy + Math.sin(a) * rr);
-        }
-      } else ctx.arc(gx, gy, 11, 0, Math.PI * 2);
-      ctx.fill();
+      drawThrown(ctx, m.ice ? 'boulder' : 'glob', { x: m.sx, y: m.sy }, m, q, m.ice ? 300 : 240);
     }
+    for (const n of this.novas) iceWave(this.putPiece, n.x, n.y, n.r, n.max, NOVA_W);
     for (const z of this.zombies) {
       if (!z.titan || z.titan.windup <= 0) continue;
-      // Frost gathering before a nova: the ring that's about to roll out.
+      // Frost gathering before a nova: the ring that's about to roll out, and crystals pushing up inside it.
+      const r = z.r * 1.5 + 10 * Math.sin(this.clock * 20);
+      iceRing(this.putPiece, z.x, z.y, z.r * 1.15, 13, 0.55 + 0.35 * Math.abs(Math.sin(this.clock * 9)), 1);
+      this.unturn();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = `rgba(${DANGER.ice},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(z.x, z.y, z.r * 1.5 + 10 * Math.sin(this.clock * 20), 0, Math.PI * 2);
+      ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (this.chillT > 0 && this.state === 'playing' && !this.down) {
-      // Frost creeping over you while you're chilled.
-      const p = this.p;
-      ctx.strokeStyle = `rgba(200,236,255,${Math.min(0.7, this.chillT)})`;
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + this.clock * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(p.x + Math.cos(a) * 14, p.y + Math.sin(a) * 14);
-        ctx.lineTo(p.x + Math.cos(a) * 26, p.y + Math.sin(a) * 26);
-        ctx.moveTo(p.x + Math.cos(a) * 21, p.y + Math.sin(a) * 21);
-        ctx.lineTo(p.x + Math.cos(a + 0.25) * 25, p.y + Math.sin(a + 0.25) * 25);
-        ctx.stroke();
-      }
-    }
-    for (const v of this.vortexes) {
-      const k = Math.min(1, (v.max - v.t) * 4);
-      ctx.fillStyle = '#05000a';
-      ctx.strokeStyle = '#d0a0ff';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(v.x, v.y, 18 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(192,138,255,0.35)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath();
-        ctx.arc(v.x, v.y, VORTEX_R * k * (1 - ((this.clock * 1.5 + i / 3) % 1)), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    if (this.webT > 0 && this.state === 'playing' && !this.down) {
-      // Sticky strands around you while you're webbed.
-      const p = this.p;
-      ctx.strokeStyle = `rgba(235,235,255,${Math.min(0.7, this.webT)})`;
-      ctx.lineWidth = 1.5;
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(p.x + Math.cos(a) * 30, p.y + Math.sin(a) * 30);
-        ctx.stroke();
-      }
-      for (const rr of [12, 22]) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    // Tendrils: a cracked red line first, then a row of bone spikes.
+    const held = this.state === 'playing' && !this.down;
+    // Frozen to the floor, or stuck in a web.
+    if (this.chillT > 0 && held) iceRing(this.putPiece, this.p.x, this.p.y, 27, 9, 0.62 * Math.min(1, this.chillT * 3), 1);
+    if (this.webT > 0 && held) this.putPiece('web', this.p.x, this.p.y, 0.3, 1.3, Math.min(1, this.webT * 2.5));
+    this.unturn();
+    for (const v of this.vortexes) drawCore(ctx, v.x, v.y, Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? v.t / 0.2 : 1));
+    this.drawPowers();
+    // Tendrils: the floor splits open along a line, then bone bursts out of it.
     for (const s of this.spikes) {
-      const dx = s.x2 - s.x1;
-      const dy = s.y2 - s.y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
       if (s.t > 0) {
         const q = 1 - s.t / SPIKE_WARN;
-        // A crack that widens and brightens until the bone bursts out.
-        ctx.strokeStyle = `rgba(255,40,80,${0.12 + 0.38 * q + 0.1 * Math.sin(this.clock * 40)})`;
-        ctx.lineWidth = SPIKE_W * (0.3 + 0.7 * q);
+        const far = Math.min(1, q * 2.5);
+        ctx.strokeStyle = `rgba(${DANGER.impact},${0.08 + 0.2 * q + 0.06 * Math.sin(this.clock * 40)})`;
+        ctx.lineWidth = SPIKE_W * (0.4 + 0.6 * q);
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x1 + dx * Math.min(1, q * 2.5), s.y1 + dy * Math.min(1, q * 2.5));
+        ctx.lineTo(s.x1 + (s.x2 - s.x1) * far, s.y1 + (s.y2 - s.y1) * far);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(40,0,10,0.6)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let k = 0; k <= len * Math.min(1, q * 2.5); k += 18) ctx.lineTo(s.x1 + (dx / len) * k + nx * Math.sin(k * 0.7) * 6, s.y1 + (dy / len) * k + ny * Math.sin(k * 0.7) * 6);
-        ctx.stroke();
+        ctx.globalAlpha = Math.min(1, 0.4 + q);
+        drawCrack(ctx, s, far, 0.45 + 0.75 * q);
+        ctx.globalAlpha = 1;
         continue;
       }
       const up = Math.min(1, -s.t / 0.08) * Math.min(1, (SPIKE_LIFE + s.t) / 0.15);
-      for (let k = 14; k < len; k += 22) {
-        const cx = s.x1 + (dx / len) * k;
-        const cy = s.y1 + (dy / len) * k;
-        const h = (22 + ((k * 7) % 13)) * up;
-        const side = (k / 22) % 2 ? 1 : -1;
-        const tx = cx + nx * side * 6 + (dx / len) * 4;
-        const ty = cy + ny * side * 6 + (dy / len) * 4;
-        ctx.fillStyle = '#5a1a24';
-        ctx.beginPath();
-        ctx.moveTo(cx - (dx / len) * 9, cy - (dy / len) * 9);
-        ctx.lineTo(tx + nx * side * h * 0.3, ty + ny * side * h * 0.3 - h * 0.9);
-        ctx.lineTo(cx + (dx / len) * 9, cy + (dy / len) * 9);
-        ctx.fill();
-        ctx.fillStyle = '#f0e4c8';
-        ctx.beginPath();
-        ctx.moveTo(tx + nx * side * h * 0.3 - 3, ty + ny * side * h * 0.3 - h * 0.55);
-        ctx.lineTo(tx + nx * side * h * 0.3, ty + ny * side * h * 0.3 - h * 0.9);
-        ctx.lineTo(tx + nx * side * h * 0.3 + 3, ty + ny * side * h * 0.3 - h * 0.55);
-        ctx.fill();
-      }
+      drawCrack(ctx, s, 1, 0.9);
+      boneRow(this.putPiece, s, up);
+      this.unturn();
+      ctx.globalAlpha = 1;
     }
     // Psychic tethers while a Psyker (or Patient Zero) gets ready to yank.
     for (const z of this.zombies) {
@@ -9183,51 +9098,22 @@ export class Game {
     }
     const S = this.opS;
     if (!this.op) return;
-    for (const dv of S.drives) {
-      const b = Math.sin(this.clock * 4 + dv.x) * 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      ctx.fillRect(dv.x - 11, dv.y - 5, 24, 14);
-      ctx.fillStyle = '#2a3036';
-      ctx.fillRect(dv.x - 12, dv.y - 8 + b, 24, 14);
-      ctx.fillStyle = '#8a9298';
-      ctx.fillRect(dv.x - 12, dv.y - 8 + b, 24, 3);
-      ctx.fillStyle = Math.floor(this.clock * 4) % 2 ? '#5dff7a' : '#1a5a2a';
-      ctx.fillRect(dv.x + 5, dv.y - 2 + b, 4, 4);
-    }
+    for (const dv of S.drives) this.putProp('drive', dv.x, dv.y, 3 + Math.sin(this.clock * 4 + dv.x) * 2);
     const G = S.gen;
     if (G) {
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(G.x - 40, G.y - 26, 88, 62);
-      ctx.fillStyle = G.hurt > 0 ? '#ffffff' : '#4a5a3a';
-      ctx.fillRect(G.x - 44, G.y - 30, 88, 60);
-      ctx.fillStyle = '#5a6a48';
-      ctx.fillRect(G.x - 40, G.y - 26, 80, 52);
-      ctx.strokeStyle = '#2a3020';
-      ctx.lineWidth = 3;
-      for (let i = -30; i <= 30; i += 10) {
-        ctx.beginPath();
-        ctx.moveTo(G.x + i, G.y - 22);
-        ctx.lineTo(G.x + i, G.y + 22);
-        ctx.stroke();
+      this.putProp('gen', G.x, G.y, 8);
+      this.putPiece('gen_fan', G.x + 22, G.y, this.clock * 20, 1, 1);
+      this.unturn();
+      if (G.hurt > 0) {
+        // Hit: it flashes.
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(G.x, G.y);
+        ctx.globalAlpha = Math.min(0.6, G.hurt * 3);
+        drawPiece(ctx, 'gen');
+        ctx.translate(-G.x, -G.y);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
       }
-      // Spinning fan
-      ctx.save();
-      ctx.translate(G.x + 22, G.y);
-      ctx.fillStyle = '#1a1e14';
-      ctx.beginPath();
-      ctx.arc(0, 0, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.rotate(this.clock * 20);
-      ctx.fillStyle = '#8a9a78';
-      for (let i = 0; i < 4; i++) {
-        ctx.rotate(Math.PI / 2);
-        ctx.fillRect(-2, 2, 4, 12);
-      }
-      ctx.restore();
-      ctx.fillStyle = '#c8a020';
-      ctx.fillRect(G.x - 44, G.y + 22, 88, 8);
-      ctx.fillStyle = G.hp < G.max * 0.3 && Math.floor(this.clock * 6) % 2 ? '#ff3a3a' : '#5dff7a';
-      ctx.fillRect(G.x - 34, G.y - 18, 8, 8);
     }
     const Z = S.zone;
     if (Z) {
@@ -9249,28 +9135,29 @@ export class Game {
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r - 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, Z.hold / hold));
       ctx.stroke();
-      ctx.fillStyle = 'rgba(230,240,230,0.5)';
-      ctx.font = `bold 70px ${FONT}`;
+      ctx.fillStyle = 'rgba(230,240,230,0.34)';
+      ctx.font = `400 128px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('H', Z.x, Z.y + 4);
-      // The chopper's shadow circles lower as you hold the zone.
-      const k = Math.min(1, Z.hold / hold);
-      const a = this.clock * 0.9;
-      const cx = Z.x + Math.cos(a) * 220 * (1 - k);
-      const cy = Z.y + Math.sin(a) * 220 * (1 - k);
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(a + Math.PI / 2);
-      ctx.fillStyle = `rgba(0,0,0,${0.25 + 0.25 * k})`;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 30, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillRect(-70, -4, 50, 8);
-      ctx.rotate(this.clock * 25);
-      ctx.fillRect(-80, -3, 160, 6);
-      ctx.fillRect(-3, -80, 6, 160);
-      ctx.restore();
+      ctx.fillText('H', Z.x, Z.y + 6);
+      // Lamps around it, their light running in circles.
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const on = 1 - ((this.clock * 1.4 + i / 12) % 1);
+        ctx.globalAlpha = 0.25 + 0.75 * on * on;
+        ctx.drawImage(glowSprite('#5dff7a'), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      if (g.type === 'evac' && Z.hold < hold - CHOPPER_IN) {
+        // The chopper's shadow circles lower as you hold the zone.
+        const k = Z.hold / hold;
+        const a = this.clock * 0.7;
+        const high = 420 - 220 * k;
+        const far = 250 - 90 * k;
+        drawChopperGround(ctx, { x: Z.x + Math.cos(a) * far - high * 0.2, y: Z.y + Math.sin(a) * far - high * 1.25, angle: a + Math.PI / 2, high, scale: 1, lean: 0, alpha: 1 }, this.clock, true);
+      }
     }
   }
 
@@ -9721,9 +9608,26 @@ export class Game {
     this.unturn();
   }
 
+  /** About to run out: it blinks. */
+  private powerBlinks = (pw: PowerDrop) => pw.life < 3 && Math.floor(pw.life * 8) % 2 === 0;
+
+  /** What a power-up is, hovering over its plate. */
+  private drawPowers() {
+    const ctx = this.ctx;
+    for (const pw of this.powers) {
+      if (this.powerBlinks(pw)) continue;
+      const up = 7 + Math.sin(this.clock * 4 + pw.x) * 3;
+      ctx.globalAlpha = 0.6 - up * 0.02;
+      ctx.drawImage(glowSprite('#000000'), pw.x - 13 + up * 0.4, pw.y - 12 + up * 0.5, 30, 30);
+      ctx.globalAlpha = 1;
+      drawIcon(ctx, POWERUPS[pw.kind].icon, pw.x, pw.y - up, 35);
+    }
+  }
+
   private drawPickups() {
     const ctx = this.ctx;
     const hd = this.world.hd;
+    for (const pw of this.powers) this.putProp('pod', pw.x, pw.y, 1);
     for (const pk of this.pickups) {
       if (hd) {
         const bob = pk.pulled ? 4 : 2.5 + Math.sin(this.clock * 4 + pk.x) * 1.5;

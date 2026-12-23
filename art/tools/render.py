@@ -1,11 +1,17 @@
-"""Renders the tools from straight above. Usage: SMP=48 python render.py <out dir> [name...]"""
+"""Renders the tools from straight above. Usage: SMP=48 python render.py <out dir> [name...]
+FROM=../fx/pieces.py renders the things in that file instead."""
+import importlib.util
 import json
 import math
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from things import THINGS, kit  # noqa: E402  (brings bpy along)
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+spec = importlib.util.spec_from_file_location('pieces', os.path.join(here, os.environ.get('FROM', 'things.py')))
+pieces = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pieces)  # brings bpy along
+THINGS, kit = pieces.THINGS, pieces.kit
 import bpy  # noqa: E402
 from mathutils import Vector  # noqa: E402
 
