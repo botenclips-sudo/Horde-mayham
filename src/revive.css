@@ -1,0 +1,255 @@
+/*
+ * The revive question: the same scene as the results screen (results.css), with a heart that has ten
+ * beats left. Every beat throbs through the ring, the number and the red around the screen.
+ */
+
+#revive {
+  padding-bottom: calc(6 * var(--u));
+}
+
+#revive .rs-top {
+  grid-template-columns: calc(300 * var(--u)) minmax(0, 1fr);
+  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - 6 * var(--u));
+}
+
+@supports (height: 1dvh) {
+  #revive .rs-top {
+    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - 6 * var(--u));
+  }
+}
+
+/* Closer than on the results: it still stands over you. */
+#revive .rs-face {
+  left: calc(-26 * var(--u));
+  bottom: calc(-6 * var(--u));
+  width: calc(326 * var(--u));
+  height: calc(246 * var(--u));
+}
+
+#revive .rs-face .portrait {
+  inset: auto auto calc(-96 * var(--u)) calc(6 * var(--u));
+  height: calc(326 * var(--u));
+}
+
+#revive h2 {
+  font-size: calc(38 * var(--fit, 1) * var(--u));
+  color: #fff;
+}
+
+#revive h2 small {
+  font-size: calc(14 * var(--u));
+  letter-spacing: calc(1.2 * var(--u));
+}
+
+.rv-pulse {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse at 50% 55%, transparent 52%, rgba(255, 24, 8, 0.42));
+  pointer-events: none;
+}
+
+.rv-ask {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(9 * var(--u));
+  min-width: 0;
+}
+
+.rv-say {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: calc(14 * var(--u));
+  text-align: left;
+}
+
+.rv-say h3 {
+  margin: 0 0 calc(4 * var(--u));
+  font: 400 calc(23 * var(--u)) / 1 var(--display);
+  letter-spacing: calc(0.5 * var(--u));
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.rv-say p {
+  margin: 0;
+  max-width: calc(280 * var(--u));
+  font: 500 calc(13.5 * var(--u)) / 1.3 var(--body);
+  color: var(--text);
+  text-shadow: 0 1px 3px #000;
+}
+
+/* The heart: a ring that runs down and the seconds in it. */
+.rv-clock {
+  --heart: #ff5a4a;
+  position: relative;
+  width: calc(92 * var(--u));
+  height: calc(92 * var(--u));
+}
+
+#revive.last .rv-clock {
+  --heart: #ffd23f;
+}
+
+.rv-clock svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 calc(7 * var(--u)) color-mix(in srgb, var(--heart) 60%, transparent));
+}
+
+.rv-clock circle {
+  fill: rgba(8, 12, 18, 0.72);
+  stroke: rgba(255, 255, 255, 0.13);
+  stroke-width: 7;
+}
+
+.rv-clock #rv-ring {
+  fill: none;
+  stroke: var(--heart);
+  stroke-dasharray: 1;
+  transition: stroke-dashoffset 0.1s linear;
+}
+
+.rv-clock b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 400 calc(43 * var(--u)) / 1 var(--display);
+  color: #fff;
+}
+
+#revive .big {
+  width: 100%;
+  margin: 0;
+  min-height: max(48px, calc(52 * var(--u)));
+  font-size: calc(20 * var(--u));
+}
+
+.rv-pay {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(9 * var(--u));
+}
+
+.rv-pay button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: calc(9 * var(--u));
+  min-height: max(46px, calc(52 * var(--u)));
+  padding: calc(5 * var(--u)) calc(10 * var(--u));
+  text-align: left;
+  color: #fff;
+  background: linear-gradient(180deg, rgba(34, 54, 72, 0.92), rgba(16, 27, 38, 0.92));
+  border: 1px solid rgba(150, 200, 225, 0.4);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.rv-pay x-label {
+  grid-row: 1 / 3;
+}
+
+.rv-pay x-icon {
+  display: block;
+  width: calc(38 * var(--u));
+  height: calc(38 * var(--u));
+  margin: 0;
+}
+
+.rv-pay b {
+  align-self: end;
+  font: 700 calc(15 * var(--u)) / 1.1 var(--body);
+}
+
+.rv-pay i {
+  align-self: start;
+  font: 500 calc(12 * var(--u)) / 1.2 var(--body);
+  color: var(--muted);
+}
+
+.rv-pay button:active {
+  filter: brightness(1.3);
+}
+
+.rv-pay button:disabled {
+  opacity: 0.45;
+}
+
+#rv-msg {
+  margin: 0;
+  min-height: calc(14 * var(--u));
+  font-size: calc(12 * var(--u));
+  text-align: left;
+}
+
+@media (max-width: 560px) {
+  #revive .rs-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #revive .rs-back {
+    animation: rs-in 0.18s ease-out backwards, rs-drift 11s cubic-bezier(0.2, 0.6, 0.3, 1);
+  }
+
+  #revive h2 {
+    animation: rs-slam 0.34s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+  }
+
+  #revive .rs-face {
+    animation: rs-lunge 0.5s 0.05s cubic-bezier(0.16, 0.9, 0.24, 1.08) backwards;
+  }
+
+  .rv-say {
+    animation: rs-side 0.35s 0.2s ease-out backwards;
+  }
+
+  #rv-ad {
+    animation: rs-side 0.35s 0.28s ease-out backwards;
+  }
+
+  .rv-pay {
+    animation: rs-side 0.35s 0.36s ease-out backwards;
+  }
+
+  #revive.beat .rv-clock {
+    animation: rv-throb 0.75s ease-out;
+  }
+
+  #revive.beat .rv-pulse {
+    animation: rv-red 0.9s ease-out;
+  }
+}
+
+/* Two thumps, like a heart. */
+@keyframes rv-throb {
+  12% {
+    transform: scale(1.12);
+  }
+  28% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes rv-red {
+  12% {
+    opacity: 1;
+  }
+  28% {
+    opacity: 0.45;
+  }
+  42% {
+    opacity: 0.8;
+  }
+}

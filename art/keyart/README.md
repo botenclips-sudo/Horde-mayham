@@ -27,3 +27,12 @@ the game. Run it again after changing the title.
 - `hero.py` poses the soldier from `art/operator` with the minigun from `art/guns`
 - `scene.py` builds the street and the swarm from `art/swarm`, lights them, renders the layers
 - `logo.py` cuts the letters, makes them steel and amber, and adds the claw marks
+
+`front.py` shows the same soldier from the front, for the results screen, the skin cards and the picture
+to share. It needs the `scene.blend` from above:
+
+```sh
+W=640 SMP=96 python front.py scene.blend front.png
+W=640 SMP=16 python front.py scene.blend front-jacket.png mask
+python pack_front.py front.png front-jacket.png ../../src/assets
+```

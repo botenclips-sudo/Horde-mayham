@@ -6,7 +6,9 @@ import bgUrl from './assets/title-bg.webp?url';
 import heroUrl from './assets/title-hero.webp?url';
 import jacketUrl from './assets/title-jacket.webp?url';
 import logoUrl from './assets/logo.webp?url';
-import { picture, TITLE } from './load';
+import frontUrl from './assets/soldier.webp?url';
+import frontJacketUrl from './assets/soldier-jacket.webp?url';
+import { LATER, picture, type Stage, TITLE } from './load';
 
 /** Where the soldier's layer sits in the picture (left, top, right, bottom), from art/keyart/pack.py. */
 const HERO_BOX = [0.35, 0.18889, 1, 1];
@@ -19,15 +21,12 @@ export const logoImage = picture(logoUrl, TITLE);
 export const titlePictures = [logoUrl, bgUrl, heroUrl, jacketUrl];
 
 /** Never settles if the picture can't be loaded: the live game then stays visible behind the menu. */
-const load = (url: string) => new Promise<HTMLImageElement>((ok) => picture(url, TITLE, () => ok(picture(url, TITLE))));
+const load = (url: string, stage: Stage = TITLE) => new Promise<HTMLImageElement>((ok) => picture(url, stage, () => ok(picture(url, stage))));
 
-/** Where the soldier and the gun are in their layer (width, height), without the tracers far right. */
-const BUST = [0.44, 0.66];
-
-/** Draws the top left `cut` of the soldier's layer with the jacket in `tint`; '' keeps the white it was rendered in. */
-function dress(c: HTMLCanvasElement, im: HTMLImageElement, jacket: HTMLImageElement, tint: string, cut = [1, 1]) {
-  c.width = im.naturalWidth * cut[0];
-  c.height = im.naturalHeight * cut[1];
+/** Draws the soldier with the jacket in `tint`; '' keeps the white it was rendered in. */
+function dress(c: HTMLCanvasElement, im: HTMLImageElement, jacket: HTMLImageElement, tint: string) {
+  c.width = im.naturalWidth;
+  c.height = im.naturalHeight;
   const [w, h] = [im.naturalWidth, im.naturalHeight];
   const g = c.getContext('2d')!;
   g.drawImage(im, 0, 0, w, h);
@@ -65,7 +64,7 @@ export class TitleArt {
     this.root.id = 'key-art';
     this.root.setAttribute('aria-hidden', 'true');
     before.before(this.root);
-    this.ready = Promise.all([bgUrl, heroUrl, jacketUrl].map(load));
+    this.ready = Promise.all([bgUrl, heroUrl, jacketUrl].map((u) => load(u)));
     void this.ready.then((l) => {
       this.layers = l;
       this.build(l[0]);
@@ -119,11 +118,13 @@ export class TitleArt {
     dress(this.hero, im, jacket, this.tint);
   }
 
-  /** The soldier in another jacket, for the skin cards. */
+  private front = Promise.all([frontUrl, frontJacketUrl].map((u) => load(u, LATER)));
+
+  /** The soldier from the front in a jacket of this color: for the skin cards, and when you make it out. */
   portrait(tint: string) {
     const c = document.createElement('canvas');
     c.className = 'portrait';
-    void this.ready.then(([, im, jacket]) => dress(c, im, jacket, tint, BUST));
+    void this.front.then(([im, jacket]) => dress(c, im, jacket, tint));
     return c;
   }
 

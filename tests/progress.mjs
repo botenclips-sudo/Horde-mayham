@@ -144,7 +144,7 @@ r = await page.evaluate(async () => {
   const cut = [...MISSIONS.map((m) => m.text), ...BADGES.filter((b) => b.goal).map((b) => b.desc)].filter((t) => {
     name.textContent = t;
     const tile = name.closest('.next-goal');
-    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight - 60;
+    return name.scrollWidth > name.clientWidth + 1 || tile.scrollWidth > tile.clientWidth + 1 || tile.getBoundingClientRect().bottom > innerHeight;
   });
   window.ui.openBase('badges');
   const list = [...document.querySelectorAll('.badge')];

@@ -27,7 +27,7 @@ ICONS = {
     '🛸': ('delivery-drone', TEAL), '🔋': ('battery-pack-alt', GREEN), '💨': ('sprint', CYAN), '🚀': ('missile-swarm', ORANGE),
     '🔥': ('flame', ORANGE), '☄': ('cluster-bomb', ORANGE), '💠': ('ice-bolt', ICE), '🛰': ('defense-satellite', TEAL),
     '🩸': ('droplets', RED), '⚡': ('power-lightning', YELLOW), '👑': ('queen-crown', YELLOW), '🌩': ('heavy-lightning', YELLOW),
-    '🛡': ('checked-shield', BLUE), '💣': ('flash-grenade', OLIVE), '👼': ('heart-wings', PINK), '☢': ('radioactive', YELLOW),
+    '🛡': ('checked-shield', BLUE), '💣': ('flash-grenade', OLIVE), '👼': ('heart-beats', YELLOW), '☢': ('radioactive', YELLOW),
     # shop and kit
     '🩹': ('medical-pack', RED), '⛑': ('first-aid-kit', GREEN), '🚑': ('first-aid-kit', RED), '🤖': ('sentry-gun', OLIVE),
     '💢': ('land-mine', ORANGE), '🧱': ('brick-wall', BROWN), '📦': ('wooden-crate', BROWN), '💡': ('light-bulb', YELLOW),

@@ -252,53 +252,75 @@
     </div>
 
     <div id="revive" class="overlay hidden">
+      <canvas class="rs-back" aria-hidden="true"></canvas>
+      <div class="rv-pulse" aria-hidden="true"></div>
       <header class="topbar">
         <button id="rv-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>DOWN</b> // Second chance</div>
-        <div class="topbar-right"></div>
+        <div class="topbar-right"><button id="rv-no" class="ghost">Give up</button></div>
       </header>
-      <div class="panel revive" data-code="MED-08 // REVIVE">
-        <h2 class="red">You're going down!</h2>
-        <p id="rv-by" class="tag">One more chance this run</p>
-        <div class="rv-bar"><div id="rv-bar"></div></div>
-        <button id="rv-ad" class="big">📺 WATCH AD TO REVIVE</button>
-        <div class="row2">
-          <button id="rv-token" class="buy pay"></button>
-          <button id="rv-dia" class="buy pay dia-buy"></button>
-        </div>
-        <p id="rv-msg" class="tiny"></p>
-        <button id="rv-no" class="ghost">Give up</button>
+      <div class="rs-top">
+        <section class="rs-story">
+          <div class="rs-face" aria-hidden="true"></div>
+          <h2>You're down</h2>
+        </section>
+        <section class="rv-ask">
+          <div class="rv-say">
+            <div class="rv-clock" role="timer">
+              <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44" /><circle id="rv-ring" cx="50" cy="50" r="44" pathLength="1" /></svg>
+              <b id="rv-left">10</b>
+            </div>
+            <div>
+              <h3>Get back up?</h3>
+              <p>Half your health, and a blast that clears the crowd around you. Once per run.</p>
+            </div>
+          </div>
+          <button id="rv-ad" class="big">📺 WATCH AD TO REVIVE</button>
+          <div class="rv-pay">
+            <button id="rv-token"></button>
+            <button id="rv-dia"></button>
+          </div>
+          <p id="rv-msg" class="tiny"></p>
+        </section>
       </div>
     </div>
 
     <div id="over" class="overlay hidden">
+      <canvas class="rs-back" aria-hidden="true"></canvas>
       <header class="topbar">
         <button id="over-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>KIA</b> // After action report</div>
         <div class="topbar-right"><button id="to-base" class="ghost">Upgrades</button><button id="again" class="big">PLAY AGAIN</button></div>
       </header>
-      <div class="panel wide over" data-code="AAR-07 // DEBRIEF">
-        <h2 class="red">You got eaten</h2>
-        <p id="over-tip" class="death-tip"></p>
-        <div id="over-goals" class="over-goals"></div>
-        <div class="over-cols">
-          <div>
-            <p id="over-stats" class="stats"></p>
-            <div id="over-rewards" class="rewards"></div>
-            <button id="over-ad" class="ad-btn hidden"></button>
-            <div id="lb-box" class="lb-box hidden"></div>
+      <div class="rs-top">
+        <section class="rs-story">
+          <div class="rs-face" aria-hidden="true"></div>
+          <h2 class="red">You got eaten</h2>
+          <div class="rs-mark"></div>
+          <div id="over-stats" class="rs-stats"></div>
+          <p id="over-tip" class="death-tip"></p>
+        </section>
+        <section class="rs-haul">
+          <div id="over-rewards" class="rewards"></div>
+          <div id="over-goals" class="over-goals"></div>
+          <button id="over-ad" class="ad-btn hidden"></button>
+        </section>
+      </div>
+      <button id="rs-peek" class="rs-peek"><span>Share your run</span></button>
+      <div class="rs-more">
+        <div class="share">
+          <img id="share-img" alt="Your run as a share card" />
+          <video id="share-vid" class="hidden" muted loop playsinline></video>
+        </div>
+        <div class="rs-send">
+          <div id="clip-row" class="clip-row hidden"></div>
+          <div class="row2">
+            <button id="share" class="share-btn">📤 Share your run</button>
+            <button id="challenge-btn" class="share-btn alt">⚔ Challenge a friend</button>
           </div>
-          <div class="share">
-            <img id="share-img" alt="Your run as a share card" />
-            <video id="share-vid" class="hidden" muted loop playsinline></video>
-            <div id="clip-row" class="clip-row hidden"></div>
-            <div class="row2">
-              <button id="share" class="share-btn">📤 Share your run</button>
-              <button id="challenge-btn" class="share-btn alt">⚔ Challenge a friend</button>
-            </div>
-            <p id="share-msg" class="tiny"></p>
-            <div id="challenge-out" class="hidden"><input id="challenge-code" readonly onclick="this.select()" /></div>
-          </div>
+          <p id="share-msg" class="tiny"></p>
+          <div id="challenge-out" class="hidden"><input id="challenge-code" readonly onclick="this.select()" /></div>
+          <div id="lb-box" class="lb-box hidden"></div>
         </div>
       </div>
     </div>

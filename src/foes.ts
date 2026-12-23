@@ -1,0 +1,62 @@
+/**
+ * The enemies as villains: one picture each, posed and lit in Blender (art/swarm/portraits.py), for the
+ * screens that say who got you. With the classic zombies switched on, it is the painted zombie instead.
+ */
+import { ZOMBIES, type ZombieKind } from './data';
+import { LATER, picture } from './load';
+import { swarmOn } from './swarmArt';
+import { armsSprite, bodySprite, stamp, Tint } from './zombieArt';
+
+const urls = import.meta.glob('./assets/foes/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const urlOf = (name: string) => urls[`./assets/foes/${name}.webp`];
+for (const u of Object.values(urls)) picture(u, LATER);
+
+/** Whose work it is when what hit you was not the enemy itself (see Game.lastHitBy). */
+const BEHIND: Record<string, string> = {
+  pool: 'bloater',
+  toxic: 'bloater',
+  spit: 'spitter',
+  shard: 'icer',
+  web: 'webber',
+  nova: 'titan',
+  slam: 'zero',
+  spikes: 'zero',
+  blast: 'barrel',
+};
+
+/** The picture for a cause of death. `boss` = the boss that was on the field: some hazards are theirs. */
+export function killerOf(cause: string, boss?: string): string | null {
+  const kind = cause.replace(' mini', '');
+  if ((kind === 'mortar' || kind === 'laser') && boss) return boss;
+  const name = BEHIND[kind] ?? kind;
+  return urlOf(name) ? name : null;
+}
+
+/** That picture as an element, or null when there is none. */
+export function foePic(name: string): HTMLElement | null {
+  const def = ZOMBIES[name as ZombieKind];
+  if (def && !swarmOn()) return painted(name as ZombieKind);
+  const url = urlOf(name);
+  if (!url) return null;
+  const im = document.createElement('img');
+  im.src = url;
+  im.alt = '';
+  im.className = 'foe';
+  return im;
+}
+
+/** A classic zombie, seen from above, arms out toward you. */
+function painted(kind: ZombieKind): HTMLElement {
+  const def = ZOMBIES[kind];
+  const c = document.createElement('canvas');
+  c.className = 'foe painted';
+  c.width = c.height = 420;
+  const x = c.getContext('2d')!;
+  const R = 420 / 3.4;
+  x.translate(210, 180);
+  x.rotate(Math.PI / 2 - 0.35);
+  const arms = armsSprite(def, 2, Tint.None);
+  if (arms) stamp(x, arms, R);
+  stamp(x, bodySprite(def, 0, Tint.None), R);
+  return c;
+}

@@ -50,7 +50,7 @@ export function deathCause(id: string): { by: string; tip: string } | null {
   const mini = id.endsWith(' mini');
   const kind = mini ? id.slice(0, -5) : id;
   const d = DEATHS[kind];
-  if (d) return { by: mini ? `a small ${d[0].replace(/^(The|the|a) /, '')}` : d[0], tip: d[1] };
+  if (d) return { by: mini ? `a small ${d[0].replace(/^(The|the|an?) /, '')}` : d[0], tip: d[1] };
   // Newer zombies without a line of their own still get a name.
   return kind && kind !== 'hazard' ? { by: `a ${kind[0].toUpperCase()}${kind.slice(1)}`, tip: 'Your dash makes you untouchable for a moment. Use it to get out.' } : null;
 }

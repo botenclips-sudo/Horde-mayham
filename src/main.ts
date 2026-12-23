@@ -9,10 +9,12 @@ import './missions.css';
 import './hq.css';
 import './loading.css';
 import './exfil.css';
+import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
+import { foePic, killerOf } from './foes';
 import { PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
@@ -22,7 +24,7 @@ import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL
 import { MAPS, mapById } from './maps';
 import { evolutionFor, type PerkDef, WEAPONS } from './data';
 import { goalText, type OpDef, OPS, star3Text } from './campaign';
-import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
+import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { spare } from './bakery';
@@ -427,26 +429,46 @@ function showShop() {
 }
 
 let shareCanvas: HTMLCanvasElement | null = null;
+let shareFacts: CardFacts | null = null;
+
+/** Paints the picture to share: not while the results are still coming in, but before anyone sees its place. */
+function sharePicture() {
+  if (!shareFacts) return;
+  shareCanvas = makeShareCard(shareFacts);
+  shareFacts = null;
+  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.85);
+}
+
+function shareLater(f: CardFacts) {
+  shareFacts = f;
+  shareCanvas = null;
+  $('share-img').removeAttribute('src');
+  setTimeout(() => shareFacts === f && sharePicture(), 3200);
+}
+$('over').addEventListener('scroll', sharePicture, { passive: true });
 let lastRes: RunResult | null = null;
 let lastBadges: BadgeDef[] = [];
 /** The 2x brains ad was already used on this game-over screen. */
 let doubled = false;
 let lastRun: RunSummary | null = null;
 
+/** Whoever got you, for the results screen. */
+function killerPic() {
+  const k = killerOf(game.lastHitBy, game.bossHere());
+  return k ? foePic(k) : null;
+}
+/** The player's soldier in the jacket they wear. */
+const soldierPic = () => titleArt.portrait(jacketLight(meta.skinColors()?.[0]));
+
 function showGameOver(s: RunSummary) {
   overMode(null);
-  (document.querySelector('#over .topbar-title') as HTMLElement).innerHTML = `<b>${s.report.extracted ? 'EXFIL' : 'KIA'}</b> // After action report`;
-  if (s.report.extracted) {
-    const h = document.querySelector('#over h2') as HTMLElement;
-    h.textContent = 'Extracted!';
-    h.className = 'green';
-  }
+  const out = !!s.report.extracted;
   // Say what did it and how to beat it: a death you understand is one you want to put right.
-  const cause = s.report.extracted ? null : deathCause(game.lastHitBy);
-  if (cause) (document.querySelector('#over h2') as HTMLElement).textContent = `Killed by ${cause.by}`;
+  const cause = out ? null : deathCause(game.lastHitBy);
   $('over-tip').textContent = cause ? cause.tip : '';
   const scene = game.snapshot();
-  clips.finish(s.report.extracted ? 'Extraction' : 'Last stand');
+  clips.finish(out ? 'Extraction' : 'Last stand');
+  const from = { level: meta.data.level, xp: meta.data.xp };
   const res = meta.finishRun(s.report, game.mode, game.map.id, game.challenge, game.danger);
   if (dangerOpened) res.rewards.push(`☠️ Danger ${dangerOpened} unlocked: harder runs, +${Math.round(dangerOpened * DANGER_PAY * 100)}% 🧠`);
   dangerOpened = 0;
@@ -455,29 +477,30 @@ function showGameOver(s: RunSummary) {
   lastBadges = badges;
   doubled = false;
   runBadges = [];
-  if (res.levelsGained.length) sfx.play('levelup');
   lastRun = s;
-  const m = Math.floor(s.time / 60);
-  const sec = Math.floor(s.time % 60)
-    .toString()
-    .padStart(2, '0');
-  $('over-stats').innerHTML =
-    `${esc(runLabel())}<br>` +
-    `Reached <b>wave ${s.wave}</b>${res.newBest ? ' 🏆 new best!' : ` (best: wave ${meta.data.bests[game.mode] ?? 0})`}<br>` +
-    `<b>${s.kills}</b> kills · combo <b>x${s.bestCombo}</b> · <b>${m}:${sec}</b>`;
-  $('over-rewards').innerHTML = rewardsHtml(res, badges);
+  const mood = out ? 'out' : 'death';
+  const who = (!out && killerPic()) || soldierPic();
+  setResults({
+    mood,
+    scene,
+    portrait: who,
+    code: out ? 'EXFIL' : 'KIA',
+    where: runLabel(),
+    over: cause ? 'Killed by' : '',
+    title: out ? 'Extracted!' : cause ? cause.by : 'You got eaten',
+  });
+  markWave(s.wave, meta.data.bests[game.mode] ?? 0, res.newBest);
+  const notes: string[] = [];
+  if (game.challenge) notes.push(res.challengeBeaten ? '<p class="green">⚔ Challenge beaten!</p>' : `<p class="red">⚔ Challenge failed: needed wave ${game.challenge.wave + 1}</p>`);
+  if (out) notes.push(`<p class="green">🚁 Got out at wave ${s.wave} with the whole haul</p>`);
+  else if (s.report.haulLost) notes.push(`<p class="red">🚁 Missed the chopper: lost ${s.report.haulLost} 🧠</p>`);
+  $('over-stats').innerHTML = runTiles(s) + notes.join('');
+  showRewards();
   renderCloseGoals(s.wave, game.mode, s.report);
   renderDoubleAd();
-  if (s.report.extracted) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="green">🚁 Got out at wave ${s.wave} with the whole haul</span><br>`);
-  else if (s.report.haulLost) $('over-stats').insertAdjacentHTML('afterbegin', `<span class="red">🚁 Missed the chopper: lost 🧠 ${s.report.haulLost}</span><br>`);
-  shareCanvas = makeShareCard(s, scene, meta.data.level, res.newBest, runLabel().toUpperCase(), badges);
-  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
+  shareLater({ run: s, scene, mood, who, by: cause?.by, level: meta.data.level, newBest: res.newBest, label: runLabel(), badges });
   $('share-msg').textContent = '';
   $('challenge-out').classList.add('hidden');
-  if (game.challenge) {
-    const beat = res.challengeBeaten;
-    $('over-stats').insertAdjacentHTML('afterbegin', `<span class="${beat ? 'green' : 'red'}">⚔ ${beat ? 'Challenge beaten!' : `Challenge failed: needed wave ${game.challenge.wave + 1}`}</span><br>`);
-  }
   showing = null;
   renderClips();
   renderPostScore(s);
@@ -485,7 +508,26 @@ function showGameOver(s: RunSummary) {
   $('challenge-btn').classList.toggle('hidden', !!game.net);
   coopOverButtons();
   show('over');
+  play(from, res);
 }
+
+/** The run in four small numbers. */
+const runTiles = (s: RunSummary) =>
+  tiles([
+    ['💀', count(s.kills), 'Kills'],
+    ['⛓', count(s.bestCombo, 'x'), 'Combo'],
+    ['⏱', clock(s.time), 'Time'],
+    ...(s.report.bosses ? ([['👑', count(s.report.bosses), s.report.bosses === 1 ? 'Boss' : 'Bosses']] as [string, string, string][]) : []),
+  ]);
+
+function play(from: { level: number; xp: number }, res: RunResult) {
+  playResults({ from, gained: res.xpGained, tick: () => sfx.play('tick', 0.3), levelUp: () => sfx.play('levelup') });
+}
+
+$('rs-peek').addEventListener('click', () => {
+  sfx.play('ui');
+  $('rs-peek').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 /** Bar chart of a gun's damage, fire rate, magazine and range, scaled against the whole arsenal. */
 type Gun = (typeof WEAPONS)[number];
@@ -553,14 +595,9 @@ function beginOp(op: OpDef, i: number) {
   clips.start();
 }
 
-/** Switches the game over screen between a normal run and a story op. */
-function overMode(r: { won: boolean; next: boolean; died: boolean } | null) {
-  const h = document.querySelector('#over h2') as HTMLElement;
-  h.textContent = r ? (r.won ? 'Mission complete' : 'Mission failed') : 'You got eaten';
-  h.className = r?.won ? 'green' : 'red';
+/** Switches the results screen's big button between a normal run and a story op. */
+function overMode(r: { won: boolean; next: boolean } | null) {
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
-  // A lost op can also be a broken generator; only talk about your death if you died.
-  $('over-tip').textContent = r?.died ? (deathCause(game.lastHitBy)?.tip ?? '') : '';
   if (!r) opAfter = null;
 }
 
@@ -572,6 +609,7 @@ function showOpOver(r: OpResult) {
   const s3 = r.op.star3;
   const third = r.won && (s3.type === 'time' ? r.time <= s3.s : r.hits <= s3.n);
   const got = r.won ? 1 + (r.hpFrac >= 0.5 ? 1 : 0) + (third ? 1 : 0) : 0;
+  const from = { level: meta.data.level, xp: meta.data.xp };
   const clear = r.won ? meta.clearOp(r.op.id, got) : { brains: 0, first: false, newStars: 0 };
   const res = meta.finishRun(r.summary.report, 'campaign', game.map.id, null);
   if (clear.brains) {
@@ -580,33 +618,53 @@ function showOpOver(r: OpResult) {
   }
   const badges = [...runBadges, ...res.badges];
   runBadges = [];
-  if (res.levelsGained.length || r.won) sfx.play('levelup');
+  lastRes = res;
+  lastBadges = badges;
+  doubled = false;
+  if (r.won) sfx.play('levelup');
   lastRun = r.summary;
-  const m = Math.floor(r.time / 60);
-  const sec = Math.floor(r.time % 60)
-    .toString()
-    .padStart(2, '0');
-  const row = (ok: boolean, text: string) => `<span class="${ok ? 'gold' : 'dim'}">${ok ? '★' : '☆'} ${esc(text)}</span>`;
+  // A lost op can also be a broken generator; only talk about your death if you died.
+  const died = !r.won && r.hpFrac <= 0;
+  const cause = died ? deathCause(game.lastHitBy) : null;
+  const mood = r.won ? 'won' : 'lost';
+  const who = (died && killerPic()) || soldierPic();
+  setResults({
+    mood,
+    scene,
+    portrait: who,
+    code: `OP ${i + 1}`,
+    where: `${r.op.name} · ${game.map.name}`,
+    over: r.op.name,
+    title: r.won ? 'Mission complete' : 'Mission failed',
+  });
+  $('over-tip').textContent = cause?.tip ?? '';
+  markStars(got, meta.data.campaign[r.op.id] ?? 0);
+  const row = (ok: boolean, text: string) => `<p class="${ok ? 'gold' : 'dim'}">${ok ? '★' : '☆'} ${esc(text)}</p>`;
   $('over-stats').innerHTML =
-    `<b>Op ${i + 1}: ${esc(r.op.name)}</b> · ${esc(game.map.name)}<br>` +
-    `<span class="op-stars">${stars(got)}</span>${(meta.data.campaign[r.op.id] ?? 0) > got ? ` <span class="dim">(best ${stars(meta.data.campaign[r.op.id])})</span>` : ''}<br>` +
-    `${row(r.won, goalText(r.op.goal))}<br>${row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more')}<br>${row(third, star3Text(s3))}<br>` +
-    `<span class="dim">${m}:${sec} · ${r.hits} hits taken · ${r.summary.kills} kills</span>`;
-  $('over-rewards').innerHTML = rewardsHtml(res, badges);
+    row(r.won, goalText(r.op.goal)) +
+    row(r.won && r.hpFrac >= 0.5, 'Finish with half your health or more') +
+    row(third, star3Text(s3)) +
+    tiles([
+      ['💀', count(r.summary.kills), 'Kills'],
+      ['⏱', clock(r.time), 'Time'],
+      ['💢', count(r.hits), r.hits === 1 ? 'Hit taken' : 'Hits taken'],
+    ]);
+  showRewards();
   renderCloseGoals(0, 'campaign');
-  shareCanvas = makeShareCard(r.summary, scene, meta.data.level, false, `STORY · ${r.op.name.toUpperCase()} ${stars(got)}`, badges);
-  $<HTMLImageElement>('share-img').src = shareCanvas.toDataURL('image/jpeg', 0.8);
+  shareLater({ run: r.summary, scene, mood, who, by: cause?.by, level: meta.data.level, newBest: false, label: `Story · ${game.map.name}`, badges, op: { name: r.op.name, won: r.won, stars: got } });
   $('share-msg').textContent = '';
   $('challenge-out').classList.add('hidden');
   $('lb-box').classList.add('hidden');
+  $('over-ad').classList.add('hidden');
   $('challenge-btn').classList.add('hidden');
   const hasNext = i + 1 < OPS.length && meta.opUnlocked(i + 1);
-  overMode({ won: r.won, next: hasNext, died: !r.won && r.hpFrac <= 0 });
+  overMode({ won: r.won, next: hasNext });
   opAfter = { retry: i, next: r.won && hasNext ? i + 1 : i };
   showing = null;
   renderClips();
   refreshMenu();
   show('over');
+  play(from, res);
 }
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
@@ -638,21 +696,22 @@ function badgeProgress(): BadgeCtx {
   return { r: { ...last, wave: Math.max(d.best, last.wave ?? 0) }, mode: '', totals: d.totals, challengeBeaten: false };
 }
 
-function rewardsHtml(r: RunResult, badges: BadgeDef[]) {
-  const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
+/** What the last run paid, on the results screen. */
+function showRewards() {
+  const r = lastRes!;
+  const badges = lastBadges;
   const brains = r.brainsGained * (doubled ? 2 : 1) + badges.reduce((a, b) => a + b.reward, 0);
-  const lines = [`<div class="gain"><span>+${r.xpGained} XP${r.xpBoosted ? ' (2x)' : ''}</span><span class="pink">+${brains} 🧠${doubled ? ' (2x)' : ''}</span>${dia ? `<span class="cyan">+${dia} 💎</span>` : ''}</div>`];
-  for (const it of game.loot) {
+  const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
+  const list: Gain[] = [
+    { symbol: '⭐', cls: 'xp', label: r.xpBoosted ? 'XP, doubled' : 'XP', n: r.xpGained },
+    { symbol: '🧠', cls: 'pink', label: doubled ? 'Brains, doubled' : 'Brains', n: brains },
+  ];
+  if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
+  const loot = game.loot.map((it) => {
     const g = gearDef(it.id)!;
-    lines.push(`<div class="badge-got" style="color:${RARITY_COLOR[it.rarity]}">📦 Loot: ${g.icon} <b>${it.rarity} ${esc(g.name)}</b></div>`);
-  }
-  for (const b of badges) lines.push(`<div class="badge-got">${b.icon} Badge: <b>${esc(b.name)}</b> <span class="pink">+${b.reward} 🧠</span></div>`);
-  for (const lv of r.levelsGained) if (!r.rewards.some((x) => x.startsWith(`Level ${lv}:`))) lines.push(`<div class="lvup">LEVEL ${lv}!</div>`);
-  for (const t of r.rewards) lines.push(`<div class="lvup">⬆ ${esc(t)}</div>`);
-  for (const mi of r.missionsDone) lines.push(`<div class="mission-done">✔ ${esc(mi.text)} <span class="pink">+${mi.reward} 🧠</span>${mi.diamonds ? ` <span class="cyan">+${mi.diamonds} 💎</span>` : ''}</div>`);
-  const d = meta.data;
-  lines.push(`<div class="xpline">LV ${d.level} <div class="xpbar"><div style="width:${Math.round((d.xp / xpToNext(d.level)) * 100)}%"></div></div></div>`);
-  return lines.join('');
+    return { icon: g.icon, name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
+  });
+  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot);
 }
 
 // ------------------------------------------------------------------ base screen
@@ -877,7 +936,7 @@ function renderStore(body: HTMLElement) {
   const br = storeCard(`🧠 ${BRAIN_BUNDLE} brains`, 'Skip some grinding for guns and training.');
   br.appendChild(dbtn('Buy', DIAMOND_PRICE.brains, () => meta.buyBrains() && sfx.play('buy')));
   bo.appendChild(br);
-  const rt = storeCard('✚ Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
+  const rt = storeCard('👼 Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
   if (d.reviveTokens < REVIVE_TOKEN_MAX) rt.appendChild(dbtn('Buy', DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && sfx.play('buy')));
   bo.appendChild(rt);
   const xp = storeCard('⭐ Double XP', `2x XP for your next ${XP_BOOST_RUNS} runs.${d.xpBoost ? ` ${d.xpBoost} runs left.` : ''}`);
@@ -937,7 +996,7 @@ $('over-ad').addEventListener('click', async () => {
     renderCloseGoals(lastRun?.wave ?? 0, game.mode, lastRun?.report);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
-    $('over-rewards').innerHTML = rewardsHtml(lastRes, lastBadges);
+    showRewards();
     refreshMenu();
   }
   renderDoubleAd();
@@ -952,28 +1011,49 @@ let rvTimer = 0;
 function offerRevive() {
   rvLeft = REVIVE_SECONDS;
   $('rv-msg').textContent = ads.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
-  const cause = deathCause(game.lastHitBy);
-  $('rv-by').textContent = cause ? `${cause.by[0].toUpperCase()}${cause.by.slice(1)} got you. One more chance this run` : 'One more chance this run';
+  const by = deathCause(game.lastHitBy)?.by;
+  setScene($('revive'), {
+    mood: 'death',
+    scene: game.snapshot(),
+    portrait: killerPic() ?? soldierPic(),
+    over: by ? `${by[0].toUpperCase()}${by.slice(1)} got you` : '',
+    title: "You're down",
+  });
   renderRevive();
   show('revive');
   clearInterval(rvTimer);
   rvTimer = window.setInterval(() => {
     if (adBusy) return; // the clock stops while an ad plays
     rvLeft -= 0.1;
-    $('rv-bar').style.width = `${Math.max(0, (rvLeft / REVIVE_SECONDS) * 100)}%`;
+    showReviveClock();
     if (rvLeft <= 0) giveUp();
   }, 100);
+}
+
+/** The ring runs down, and every second is a heartbeat. */
+function showReviveClock() {
+  const s = Math.max(0, Math.ceil(rvLeft - 0.001));
+  $('rv-ring').style.strokeDashoffset = String(1 - Math.max(0, rvLeft / REVIVE_SECONDS));
+  if ($('rv-left').textContent === String(s)) return;
+  $('rv-left').textContent = String(s);
+  sfx.play('heart');
+  const box = $('revive');
+  box.classList.toggle('last', s <= 3);
+  box.classList.remove('beat');
+  void box.offsetWidth; // so the same animation starts over
+  box.classList.add('beat');
 }
 
 function renderRevive() {
   const d = meta.data;
   const tok = $<HTMLButtonElement>('rv-token');
-  tok.textContent = `✚ Use revive token (${d.reviveTokens})`;
+  tok.innerHTML = `👼<b>Revive token</b><i>You have ${d.reviveTokens}</i>`;
   tok.disabled = d.reviveTokens <= 0;
   const dia = $<HTMLButtonElement>('rv-dia');
-  dia.innerHTML = `Revive <span>💎 ${DIAMOND_PRICE.reviveNow}</span>`;
+  dia.innerHTML = `💎<b>${DIAMOND_PRICE.reviveNow} diamonds</b><i>You have ${d.diamonds}</i>`;
   dia.disabled = d.diamonds < DIAMOND_PRICE.reviveNow;
-  $('rv-bar').style.width = `${(rvLeft / REVIVE_SECONDS) * 100}%`;
+  $('rv-left').textContent = '';
+  showReviveClock();
 }
 
 function revived() {
@@ -1296,6 +1376,7 @@ function leaveResults(to: string) {
 }
 $('to-base').addEventListener('click', () => leaveResults('armory'));
 $('share').addEventListener('click', async () => {
+  sharePicture();
   if (!shareCanvas || !lastRun) return;
   let r: SaveOutcome;
   if (showing) {
@@ -2385,10 +2466,10 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  const covered = titleArt.frame(game.state === 'menu', dt);
+  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers();
   game.update(dt);
   game.netTick(dt);
-  // The title picture hides the game: don't draw what nobody sees.
+  // The title picture and the results screen hide the game: don't draw what nobody sees.
   if (!covered) game.render(dt);
   // No fight going on: a good moment to make the pictures for the next one.
   if (game.state !== 'playing') spare(6);

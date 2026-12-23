@@ -1014,6 +1014,10 @@ export class Game {
   op: OpDef | null = null;
   /** What last hurt the player (zombie kind, or 'hazard'), for the death analytics. */
   lastHitBy = '';
+  /** The boss on the field, if there is one: some of the things that hit you are its work. */
+  bossHere(): ZombieKind | undefined {
+    return this.zombies.find((z) => BOSS_KINDS.has(z.def.kind))?.def.kind;
+  }
   private opS: OpState = Game.emptyOp();
   private barrels: Barrel[] = [];
   private toSpawn = 0;
@@ -10922,7 +10926,7 @@ export class Game {
     let lx = pad;
     const ly = pad + 28;
     lx += label(ctx, `$${Math.floor(this.cash)}`, lx, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
-    lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' ✚' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
+    lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
     if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
 
     // Squad, then the combo, stacked down the left edge.
