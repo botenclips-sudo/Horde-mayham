@@ -13,6 +13,7 @@ import { mapById } from './maps';
 import { playerSheet } from './playerArt';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
+import { toolSheet } from './toolArt';
 import { pictures } from './world/assets';
 import { dressFor } from './world/places';
 
@@ -31,6 +32,7 @@ const runPictures = (map: string) => [
   ...pictures(dressFor(mapById(map))?.art ?? []),
   playerSheet,
   gunSheet,
+  toolSheet,
   chopperSheet,
   ...(swarmOn() ? swarmPictures(FIRST) : []),
 ];

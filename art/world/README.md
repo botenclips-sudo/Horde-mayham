@@ -6,7 +6,7 @@ decals are baked with numpy. The light always comes from the upper left.
 
 ```bash
 python build_world.py out/props car_red crypt     # render props by name (SMP=28 samples; DRAFT=1 keeps the old shadow)
-python ground.py out/ground snow ice              # floor materials, 512 px tiles
+python ground.py out/ground snow ice acid foam    # floor materials and liquids, tiles without a seam
 python decals.py out/decals puddle_a frost        # cracks, puddles, stains, litter, signs
 python pack.py out/props out/decals out/ground ../../src/assets/world ../../src/world/atlas.ts
 ```

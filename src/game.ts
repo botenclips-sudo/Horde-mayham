@@ -10,6 +10,7 @@ import { drawTorches, type Torch } from './world/light';
 import { drawSnowfall } from './world/fx';
 import type { View } from './world/scene';
 import { dried, GORE, splat, wantBlood } from './world/blood';
+import { drawPools, type Liquid, wantPools } from './world/pools';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
 export { WORLD_H, WORLD_W };
@@ -30,6 +31,7 @@ import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
+import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
@@ -349,6 +351,11 @@ interface Deployable {
   life: number; // seconds left (Infinity for barricades and mines)
   angle: number;
   r: number;
+  // Only for show: seconds since it was put down, where a turret's gun points, its recoil and its shot count.
+  age?: number;
+  look?: number;
+  kick?: number;
+  shots?: number;
 }
 
 export const DEPLOYS: Record<DeployKind, { icon: string; name: string; desc: string; price: (wave: number) => number }> = {
@@ -472,6 +479,11 @@ interface Puddle {
 }
 
 const PUDDLE_KINDS: Puddle['kind'][] = ['acid', 'toxic', 'sludge', 'ice'];
+
+/** Everything that burns you: a bright rim around a dark middle. */
+const POISON: Liquid = { rim: `rgb(${DANGER.poison})`, deep: '#0c1f05', shine: '#a5e04e', bubble: '#dcff9c', alpha: 1 };
+/** Your own acid: see-through yellow without the bright rim. */
+const OWN_ACID: Liquid = { rim: '#8d8420', deep: '#5c5610', shine: '#fff3a0', bubble: '#fffbd0', tint: '#ffe92e', alpha: 0.72 };
 
 /** Acid Cannon pools: yours, they only hurt zombies. Each player's own game owns its pools. */
 interface Goo {
@@ -822,6 +834,8 @@ const LAB_KINDS: [ZombieKind, number, string][] = [
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+/** Turns an angle toward another the short way round, at most `step`. */
+const swing = (from: number, to: number, step: number) => from + clamp(Math.atan2(Math.sin(to - from), Math.cos(to - from)), -step, step);
 /** Distance from a point to a line segment. */
 function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
   const dx = x2 - x1;
@@ -967,6 +981,8 @@ export class Game {
   private grenades: Grenade[] = [];
   private spits: Spit[] = [];
   private puddles: Puddle[] = [];
+  /** The outline of all poison on screen this frame. */
+  private poison: Path2D | null = null;
   private goos: Goo[] = [];
   private vortexes: Vortex[] = [];
   private mortars: Mortar[] = [];
@@ -1014,6 +1030,8 @@ export class Game {
   private nextId = 1;
   private bladeAngle = 0;
   private droneT: number[] = [];
+  /** Where each drone looks, for show. */
+  private droneLook: number[] = [];
   private banner = { text: '', sub: '', t: 0, color: '#fff', subColor: '#e0483e' };
   private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
   /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
@@ -1303,6 +1321,7 @@ export class Game {
     if (this.hotDropOn()) wantJacket(SURVIVOR_JACKET);
     wantJacket(HURT_JACKET);
     this.getReady(this.op?.level ?? this.nextWave());
+    wantPools();
     if (this.has('glass')) {
       this.stats.damage *= 2;
       this.stats.maxHp = Math.round(this.stats.maxHp * 0.5);
@@ -6634,14 +6653,18 @@ export class Game {
     while (this.droneT.length < this.stats.drones) this.droneT.push(Math.random() * 0.5);
     for (let i = 0; i < this.stats.drones; i++) {
       this.droneT[i] -= dt;
+      // Nothing to shoot for a while: it looks where you look.
+      if (this.droneT[i] < -0.4) this.droneLook[i] = swing(this.droneLook[i] ?? p.angle, p.angle, dt * 5);
       if (this.droneT[i] > 0) continue;
       const d = this.dronePos(i);
       const t = this.nearestZombie(d.x, d.y, 480);
       if (!t) continue;
       this.droneT[i] = 0.5 / this.stats.droneRate;
       const a = Math.atan2(t.y - d.y, t.x - d.x);
+      this.droneLook[i] = a;
       this.bullets.push({ kind: 'bullet', x: d.x, y: d.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, dmg: 16 * this.stats.damage, life: 0.6, max: 0.6, pierce: 0, ricochet: 0, hits: [], color: '#7ef0ff', width: 2, canExplode: false });
       this.addLight(d.x, d.y, 80, 0.06, '#7ef0ff');
+      this.addFlash(d.x + Math.cos(a) * 13, d.y + Math.sin(a) * 13, a, 'star', '#7ef0ff', 0.32, 0.06);
       this.sfx.play('smg', 0.4);
     }
   }
@@ -6741,6 +6764,7 @@ export class Game {
 
   /** Puts a deployable down in front of someone (you, or a co-op guest on the host). */
   private placeDeploy(kind: DeployKind, p: { x: number; y: number; angle: number }) {
+    const before = this.deploys.length;
     const at = (dist: number) => {
       const o = { x: p.x + Math.cos(p.angle) * dist, y: p.y + Math.sin(p.angle) * dist };
       this.collideWalls(o, 24);
@@ -6758,6 +6782,14 @@ export class Game {
     } else if (kind === 'turret') this.deploys.push({ ...base, kind, ...at(44), hp: 260, maxHp: 260, life: 60, r: 16 });
     else if (kind === 'barricade') this.deploys.push({ ...base, kind, ...at(56), hp: 700 + this.wave * 25, maxHp: 700 + this.wave * 25, r: 30 });
     else this.deploys.push({ ...base, kind, ...at(40), hp: 200, maxHp: 200, life: 40, r: 16 });
+    // It lands with a thump of dust.
+    for (const d of this.deploys.slice(before)) {
+      const n = kind === 'mine' ? 5 : 12;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + rand(-0.2, 0.2);
+        this.spawnParticle(d.x + Math.cos(a) * d.r * 0.8, d.y + Math.sin(a) * d.r * 0.8, Math.cos(a) * rand(50, 110), Math.sin(a) * rand(50, 110), rand(0.4, 0.7), rand(5, 8), 'rgba(150,142,128,0.35)', 4, false, false, 16);
+      }
+    }
   }
 
   private pushOut(o: { x: number; y: number }, r: number, d: Deployable) {
@@ -6776,6 +6808,13 @@ export class Game {
     for (const d of this.deploys) {
       if (d.life !== Infinity) d.life -= dt;
       d.t -= dt;
+      d.age = (d.age ?? 0) + dt;
+      if (d.kind === 'turret') {
+        // The gun swings round to its target. With nobody in reach it looks about.
+        d.kick = Math.max(0, (d.kick ?? 0) - dt * 9);
+        const scan = d.t < -0.8 ? Math.sin(d.age * 1.1) * 0.7 : 0;
+        d.look = swing(d.look ?? d.angle, d.angle + scan, dt * (scan ? 2.5 : 16));
+      }
       if (client && d.kind !== 'medic') continue;
       if (d.kind === 'turret' && d.t <= 0) {
         const t = this.nearestZombie(d.x, d.y, 380);
@@ -6783,6 +6822,7 @@ export class Game {
           d.t = 0.16;
           const want = Math.atan2(t.y - d.y, t.x - d.x);
           d.angle = want;
+          this.turretFx(d);
           const a = want + rand(-0.05, 0.05);
           const mx = d.x + Math.cos(a) * 22;
           const my = d.y + Math.sin(a) * 22;
@@ -6810,84 +6850,79 @@ export class Game {
     const gone = this.deploys.filter((d) => d.hp <= 0 || d.life <= 0);
     for (const d of gone) {
       if (d.kind === 'mine') continue;
-      for (let i = 0; i < 12; i++) this.spawnParticle(d.x, d.y, rand(-200, 200), rand(-200, 200), rand(0.3, 0.7), rand(3, 7), d.kind === 'barricade' ? '#a8885a' : '#6a7078', 4, true, false);
+      const sand = d.kind === 'barricade';
+      for (let i = 0; i < 12; i++) this.spawnParticle(d.x, d.y, rand(-200, 200), rand(-200, 200), rand(0.3, 0.7), rand(3, 7), sand ? '#a8885a' : '#6a7078', 4, !sand, false);
+      for (let i = 0; i < 8; i++) this.spawnParticle(d.x + rand(-12, 12), d.y + rand(-d.r, d.r), rand(-70, 70), rand(-70, 70), rand(0.6, 1.1), rand(8, 13), sand ? 'rgba(176,148,104,0.4)' : 'rgba(70,72,76,0.45)', 3, false, false, 22);
       if (d.hp <= 0) this.sfx.play('plate');
+      // A machine that is torn apart shorts out.
+      if (d.hp <= 0 && !sand) {
+        this.addLight(d.x, d.y, 150, 0.3, '#ffb060');
+        this.addFlash(d.x, d.y, 0, 'glint', '#ffe0a0', 1.6, 0.16);
+        for (let i = 0; i < 14; i++) this.spark(d.x, d.y, rand(0, Math.PI * 2), rand(160, 460), rand(0.2, 0.5), rand(1.4, 2.4), '#ffd080', 3);
+      }
     }
     if (gone.length) this.deploys = this.deploys.filter((d) => !gone.includes(d));
+  }
+
+  /** One shot of a turret, for the eye: it fires its two barrels in turn. */
+  private turretFx(d: Deployable) {
+    d.shots = (d.shots ?? 0) + 1;
+    d.kick = 1;
+    const a = (d.look = swing(d.look ?? d.angle, d.angle, 0.9));
+    const side = d.shots % 2 ? 3.2 : -3.2;
+    const c = Math.cos(a);
+    const n = Math.sin(a);
+    this.addFlash(d.x + c * 29 - n * side, d.y + n * 29 + c * side, a, 'star', '#ffd080', 0.5, 0.055);
+    if (d.shots % (this.liteZombies ? 6 : 2) === 0) this.dropCasing({ x: d.x - c * 12, y: d.y - n * 12 }, a, WEAPON_BY_ID.get('smg')!);
+  }
+
+  /** A solid thing `h` above the floor, turned by `a`, with the shadow it throws. Ends with the canvas turned: call unturn() after the last. */
+  private putTool(name: Tool, x: number, y: number, a = 0, h = 0, scale = 1, shade: Tool = name) {
+    if (!this.sees(x, y, 50)) return;
+    const ctx = this.ctx;
+    this.turnTo(x + 1.5 + h * 0.6, y + 2 + h * 0.7, a);
+    ctx.globalAlpha = 0.55;
+    drawToolShadow(ctx, shade, scale);
+    ctx.globalAlpha = 1;
+    this.turnTo(x, y, a);
+    drawTool(ctx, name, scale);
   }
 
   private drawDeploys() {
     const ctx = this.ctx;
     for (const d of this.deploys) {
-      ctx.save();
-      ctx.translate(d.x, d.y);
-      if (d.kind === 'mine') {
-        ctx.fillStyle = '#2a2e26';
-        ctx.beginPath();
-        ctx.arc(0, 0, 9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#555c4c';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.fillStyle = d.t > 0 ? '#666' : Math.sin(this.clock * 8) > 0 ? '#ff3020' : '#701010';
-        ctx.beginPath();
-        ctx.arc(0, 0, 3, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (d.kind === 'barricade') {
-        // A curved row of sandbags facing where you put it down.
-        ctx.rotate(d.angle);
-        for (let row = 0; row < 2; row++)
-          for (let i = -2; i <= 2; i++) {
-            const a = i * 0.32;
-            const rr = 8 + row * 9;
-            ctx.save();
-            ctx.translate(Math.cos(a) * rr - 6, Math.sin(a) * (rr + 22));
-            ctx.rotate(a);
-            ctx.fillStyle = row ? '#b8975e' : '#9a7c4a';
-            ctx.fillRect(-7, -9, 14, 18);
-            ctx.strokeStyle = '#5e4a2a';
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(-7, -9, 14, 18);
-            ctx.restore();
-          }
-      } else if (d.kind === 'turret') {
-        ctx.fillStyle = '#3a4038';
-        ctx.fillRect(-14, -14, 28, 28);
-        ctx.strokeStyle = '#1c201a';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-14, -14, 28, 28);
-        ctx.rotate(d.angle);
-        ctx.fillStyle = '#8a9298';
-        ctx.fillRect(0, -3.5, 24, 7);
-        ctx.fillStyle = '#c9d1d8';
-        ctx.beginPath();
-        ctx.arc(0, 0, 9, 0, Math.PI * 2);
-        ctx.fill();
+      const age = d.age ?? 1;
+      // Dropped from the hand: a little big at first, then flat on the floor.
+      const drop = age < 0.16 ? 1 - age / 0.16 : 0;
+      const s = 1 + drop * 0.35;
+      const h = drop * 14;
+      const hurt = d.hp / d.maxHp;
+      if (d.kind === 'mine') this.putTool('mine', d.x, d.y, d.x, h, s);
+      else if (d.kind === 'barricade') this.putTool(hurt < 0.5 ? 'sandbags_torn' : 'sandbags', d.x, d.y, d.angle, h, s);
+      else if (d.kind === 'turret') {
+        const a = d.look ?? d.angle;
+        const kick = (d.kick ?? 0) ** 2 * 2.6;
+        this.putTool('turret_base', d.x, d.y, 0, h, s);
+        this.putTool('turret_gun', d.x - Math.cos(a) * kick, d.y - Math.sin(a) * kick, a, h + 5, s);
       } else {
-        const pulse = 1 + Math.sin(this.clock * 3) * 0.06;
-        ctx.strokeStyle = 'rgba(93,255,122,0.35)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 8]);
-        ctx.beginPath();
-        ctx.arc(0, 0, 90 * pulse, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#eee';
-        ctx.fillRect(-13, -11, 26, 22);
-        ctx.fillStyle = '#d0302a';
-        ctx.fillRect(-3.5, -8, 7, 16);
-        ctx.fillRect(-8, -3.5, 16, 7);
+        // The reach of the healing, with a wave that runs out to its edge.
+        const q = (this.clock * 0.7) % 1;
+        for (const [r, alpha] of [[90, 0.5 + 0.1 * Math.sin(this.clock * 3)], [90 * q, 0.45 * (1 - q)]] as const) {
+          this.turnTo(d.x, d.y, this.clock * 0.25);
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(healField(), -r, -r, r * 2, r * 2);
+        }
+        this.putTool('medstation', d.x, d.y, 0, h, s);
       }
-      ctx.restore();
       // Health or time left
-      const frac = d.kind === 'mine' ? 1 : d.life !== Infinity ? Math.min(d.hp / d.maxHp, d.life / (d.kind === 'turret' ? 60 : 40)) : d.hp / d.maxHp;
-      if (d.kind !== 'mine' && frac < 0.999) {
-        ctx.fillStyle = 'rgba(0,0,0,0.6)';
-        ctx.fillRect(d.x - 16, d.y - d.r - 12, 32, 4);
-        ctx.fillStyle = frac > 0.4 ? '#5dff7a' : '#ff5a4a';
-        ctx.fillRect(d.x - 16, d.y - d.r - 12, 32 * frac, 4);
-      }
+      if (d.kind === 'mine') continue;
+      const frac = d.life !== Infinity ? Math.min(hurt, d.life / (d.kind === 'turret' ? 60 : 40)) : hurt;
+      if (frac >= 0.999) continue;
+      this.unturn();
+      bar(ctx, d.x - 16, d.y - d.r - 14, 32, 3, frac, frac > 0.4 ? '#5dff7a' : '#ff5a4a');
     }
+    this.unturn();
+    ctx.globalAlpha = 1;
   }
 
   private gainCash(v: number) {
@@ -7447,7 +7482,10 @@ export class Game {
       if (v) v.phase = (['idle', 'warn', 'blast'] as const)[ph] ?? 'idle';
     });
     this.vortexes = [...this.vortexes.filter((v) => !v.remote), ...((s.vx as Row[]) ?? []).map(([x, y, t]) => ({ x, y, t: t / 100, max: 1.5, dmg: 0, tick: 0, remote: true }))];
-    this.deploys = (s.dp as Row[]).map(([k, x, y, a, hp, maxHp, life, r, arming]) => ({ kind: DEPLOY_KINDS[k], x, y, angle: a / 100, hp, maxHp, life: life < 0 ? Infinity : life / 10, r, t: arming ? 1 : 0 }));
+    this.deploys = (s.dp as Row[]).map(([k, x, y, a, hp, maxHp, life, r, arming]) => {
+      const { age, look, kick, shots } = this.deploys.find((d) => d.x === x && d.y === y) ?? {};
+      return { kind: DEPLOY_KINDS[k], x, y, angle: a / 100, hp, maxHp, life: life < 0 ? Infinity : life / 10, r, t: arming ? 1 : 0, age, look, kick, shots };
+    });
     (s.tr as Row[]).forEach(([ph, x], i) => {
       const tr = this.trains[i];
       if (!tr) return;
@@ -7872,6 +7910,7 @@ export class Game {
 
     // 3. Additive glow pass: tracers, fire, eyes, explosions
     world(ctx, this.dpr);
+    this.drawShells();
     ctx.globalCompositeOperation = 'lighter';
     if (hd) this.world.drawLights(ctx, v, this.clock, this.lampLevel);
     this.drawGlow();
@@ -8161,9 +8200,28 @@ export class Game {
     ctx.globalAlpha = 1;
   }
 
+  /** Rockets, blades and spears in flight. They are solid, so they go down before the light is added on top. */
+  private drawShells() {
+    for (const b of this.bullets) {
+      const a = Math.atan2(b.vy, b.vx);
+      if (b.kind === 'rocket') this.putTool(b.homing ? 'missile' : 'rocket', b.x, b.y, a, 12, b.homing ? 1 : 0.9);
+      else if (b.boomerang) this.putTool('glaive', b.x, b.y, this.clock * 24, 12);
+      else if (b.harpoon) this.putTool('harpoon', b.x - Math.cos(a) * 6, b.y - Math.sin(a) * 6, a, 12);
+      else if (b.bounce !== undefined) this.putTool('saw', b.x, b.y, this.clock * 30, 8, 0.72);
+    }
+    this.unturn();
+  }
+
   private drawGlow() {
     const ctx = this.ctx;
     const hd = this.world.hd;
+    if (this.poison) {
+      // Poison shines a little by itself, so you see it in the dark too.
+      ctx.globalAlpha = 0.13 + 0.03 * Math.sin(this.clock * 2.6);
+      ctx.fillStyle = `rgb(${DANGER.poison})`;
+      ctx.fill(this.poison);
+      ctx.globalAlpha = 1;
+    }
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
       this.unturn();
       ctx.globalAlpha = clamp(a, 0, 1);
@@ -8276,23 +8334,16 @@ export class Game {
       if (b.kind === 'rocket') {
         const a = Math.atan2(b.vy, b.vx);
         ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(a);
-        ctx.fillStyle = b.homing ? '#ffd0b0' : '#c8c8c8';
-        if (b.homing) ctx.fillRect(-6, -2, 11, 4);
-        else ctx.fillRect(-9, -3, 16, 6);
-        ctx.restore();
         // Flickering exhaust flame out of the back.
-        const ex = b.x - Math.cos(a) * (b.homing ? 6 : 9);
-        const ey = b.y - Math.sin(a) * (b.homing ? 6 : 9);
+        const ex = b.x - Math.cos(a) * (b.homing ? 11 : 17);
+        const ey = b.y - Math.sin(a) * (b.homing ? 11 : 17);
         const k = (b.homing ? 0.17 : 0.26) * rand(0.8, 1.25);
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(a + Math.PI);
         ctx.drawImage(flashSprite('cone', b.homing ? '#ff8a4a' : '#ffb347', Math.floor(Math.random() * 3)), -FLASH_OX * k, (-FLASH_H / 2) * k * 0.6, FLASH_W * k, FLASH_H * k * 0.6);
         ctx.restore();
-        glowDot(ex, ey, b.homing ? 16 : 26, b.homing ? '#ff8a4a' : '#ffb347', 0.75);
+        glowDot(ex, ey, b.homing ? 14 : 22, b.homing ? '#ff8a4a' : '#ffb347', 0.7);
         continue;
       }
       if (b.charm) {
@@ -8318,25 +8369,6 @@ export class Game {
       if (b.boomerang) {
         // Ghost images of the blade a moment behind it.
         for (let i = 3; i >= 1; i--) glowDot(b.x - b.vx * 0.014 * i, b.y - b.vy * 0.014 * i, 16 - i * 2, '#9fd8ff', 0.28 - i * 0.06);
-        // Spinning glaive: three curved blades.
-        ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(this.clock * 24);
-        ctx.fillStyle = b.color;
-        for (let i = 0; i < 3; i++) {
-          ctx.rotate((Math.PI * 2) / 3);
-          ctx.beginPath();
-          ctx.moveTo(0, -2.5);
-          ctx.quadraticCurveTo(9, -8, 15, 0);
-          ctx.quadraticCurveTo(8, -2, 0, 2.5);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#5a6a78';
-        ctx.beginPath();
-        ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
         glowDot(b.x, b.y, 20, '#bfe8ff', 0.4);
         continue;
       }
@@ -8350,42 +8382,15 @@ export class Game {
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(p.x + Math.cos(p.angle) * 30, p.y + Math.sin(p.angle) * 30);
-          ctx.quadraticCurveTo((p.x + b.x) / 2 + Math.sin(a) * 14, (p.y + b.y) / 2 - Math.cos(a) * 14, b.x, b.y);
+          const tx = b.x - Math.cos(a) * 32;
+          const ty = b.y - Math.sin(a) * 32;
+          ctx.quadraticCurveTo((p.x + tx) / 2 + Math.sin(a) * 14, (p.y + ty) / 2 - Math.cos(a) * 14, tx, ty);
           ctx.stroke();
         }
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(a);
-        ctx.fillStyle = '#8a6a4a';
-        ctx.fillRect(-26, -1.5, 24, 3);
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        ctx.moveTo(6, 0);
-        ctx.lineTo(-4, -5);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-4, 5);
-        ctx.fill();
-        ctx.restore();
         glowDot(b.x, b.y, 12, '#ffffff', 0.35);
         continue;
       }
       if (b.bounce !== undefined) {
-        // Spinning saw disc
-        ctx.globalAlpha = 1;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(this.clock * 30);
-        ctx.fillStyle = b.color;
-        ctx.beginPath();
-        for (let i = 0; i < 16; i++) {
-          const rr = i % 2 ? 5 : 8;
-          const a = (i / 16) * Math.PI * 2;
-          ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
-        }
-        ctx.fill();
-        ctx.fillStyle = '#555';
-        ctx.fillRect(-1.5, -1.5, 3, 3);
-        ctx.restore();
         glowDot(b.x, b.y, 16, '#ffffff', 0.35);
         continue;
       }
@@ -8540,7 +8545,7 @@ export class Game {
     for (const g of this.grenades) {
       const col = g.vortex ? '#c08aff' : g.cluster || g.bomblet ? '#ffcf5a' : '#b0ff7a';
       glowDot(g.x, g.y - g.z * 0.6, g.bomblet ? 8 : 14, col, 0.45);
-      if (Math.floor(g.fuse * 12) % 2 === 0) glowDot(g.x, g.y - g.z * 0.6 - 6, 8, '#ff4030', 0.9);
+      if (Math.floor(g.fuse * 12) % 2 === 0) glowDot(g.x, g.y - g.z * 0.6, g.bomblet ? 7 : 11, '#ff4030', 0.85);
     }
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
@@ -8607,12 +8612,17 @@ export class Game {
       ctx.stroke();
     }
 
-    // Saw blades glint, drones, rage aura
-    const p = this.p;
-    for (let i = 0; i < this.stats.drones; i++) {
-      const d = this.dronePos(i);
-      glowDot(d.x, d.y, 16, '#7ef0ff', 0.6);
+    // Lights on your machines: an armed mine blinks, the turret's eye, the healing station's lamps.
+    for (const d of this.deploys) {
+      if (d.kind === 'mine') {
+        if (d.t <= 0 && Math.sin(this.clock * 8 + d.x) > 0) glowDot(d.x, d.y, 11, '#ff3020', 0.9);
+      } else if (d.kind === 'turret') {
+        const c = Math.cos(d.look ?? d.angle);
+        const n = Math.sin(d.look ?? d.angle);
+        glowDot(d.x + c * 1.6 - n * 11.8, d.y + n * 1.6 + c * 11.8, 8, '#45d0ff', 0.6);
+      } else if (d.kind === 'medic') for (const side of [-9, 9]) glowDot(d.x + side, d.y, 8, '#5dff7a', 0.4 + 0.25 * Math.sin(this.clock * 4));
     }
+    const p = this.p;
     if (this.active.rage > 0 && this.state === 'playing') glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
     ctx.globalAlpha = 1;
     // Laser sight
@@ -9228,76 +9238,20 @@ export class Game {
 
   private drawPuddles() {
     const ctx = this.ctx;
-    const goo = this.goos.map((g) => ({ x: g.x, y: g.y, r: g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), a: Math.min(1, g.life / 0.6) * 0.62 }));
-    const liquid = this.world.drawAcid(ctx, goo, this.clock, '#d6ce3c');
-    if (!liquid) for (const g of this.goos) {
-      // Your own acid: a flat, unlit yellow. Enemy pools have a dark middle and a bright rim.
-      const a = Math.min(1, g.life / 0.6) * 0.4;
-      ctx.fillStyle = `rgba(214,206,60,${a})`;
-      ctx.beginPath();
-      ctx.arc(g.x, g.y, g.r * (0.85 + 0.15 * Math.min(1, (g.max - g.life) * 6)), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgba(255,248,170,${a})`;
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.arc(g.x + Math.cos(this.clock * 3 + i * 1.6) * g.r * 0.5, g.y + Math.sin(this.clock * 2.4 + i * 1.6) * g.r * 0.5, 3 + Math.sin(this.clock * 9 + i) * 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    // Pools that burn you share one look: a bright poison-green rim around a dark middle. All rims go
-    // down first, so overlapping pools (the Sludge King's trail) merge into one outline.
-    ctx.fillStyle = `rgb(${DANGER.poison})`;
+    const lite = this.view.lite || this.liteZombies;
+    const near = (q: { x: number; y: number; r: number }) => this.sees(q.x, q.y, q.r * 1.4);
+    // A sheet of ice: pale, cracked and slippery.
     for (const pd of this.puddles) {
-      if (pd.kind === 'ice') continue;
-      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
+      if (pd.kind !== 'ice' || !near(pd)) continue;
+      const a = Math.min(1, pd.life / 0.8);
+      if (this.world.drawFrost(ctx, pd.x, pd.y, pd.r, a * 0.85)) continue;
+      ctx.fillStyle = `rgba(160,205,235,${0.45 * a})`;
       ctx.beginPath();
-      ctx.arc(pd.x, pd.y, pd.r + 1.5, 0, Math.PI * 2);
+      ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#1f3d0c';
-    for (const pd of this.puddles) {
-      if (pd.kind === 'ice') continue;
-      ctx.globalAlpha = Math.min(1, pd.life / 0.6);
-      ctx.beginPath();
-      ctx.arc(pd.x, pd.y, pd.r - 1.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    const burning = this.puddles.filter((q) => q.kind !== 'ice').map((q) => ({ x: q.x, y: q.y, r: q.r - 1.5, a: Math.min(1, q.life / 0.6) }));
-    const churning = this.world.drawAcid(ctx, burning, this.clock);
-    for (const pd of this.puddles) {
-      const a = Math.min(1, pd.life / 0.6) * 0.55;
-      if (pd.kind === 'ice') {
-        // A sheet of ice: pale, cracked and slippery.
-        const a2 = Math.min(1, pd.life / 0.8);
-        if (this.world.drawFrost(ctx, pd.x, pd.y, pd.r, a2 * 0.85)) continue;
-        ctx.fillStyle = `rgba(160,205,235,${0.45 * a2})`;
-        ctx.beginPath();
-        ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(255,255,255,${0.55 * a2})`;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.lineWidth = 1;
-        for (let i = 0; i < 5; i++) {
-          const ang = i * 1.26 + pd.x * 0.01;
-          ctx.beginPath();
-          ctx.moveTo(pd.x, pd.y);
-          ctx.lineTo(pd.x + Math.cos(ang) * pd.r * 0.8, pd.y + Math.sin(ang) * pd.r * 0.8);
-          ctx.stroke();
-        }
-        continue;
-      }
-      if (churning) continue;
-      ctx.fillStyle = `rgba(${DANGER.poison},${a * 1.5})`;
-      for (let i = 0; i < 3; i++) {
-        const bx = pd.x + Math.cos(this.clock * 2 + i * 2) * pd.r * 0.5;
-        const by = pd.y + Math.sin(this.clock * 2.5 + i * 2) * pd.r * 0.5;
-        ctx.beginPath();
-        ctx.arc(bx, by, 3 + Math.sin(this.clock * 8 + i) * 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+    drawPools(ctx, this.goos.filter(near), OWN_ACID, this.clock, lite);
+    this.poison = drawPools(ctx, this.puddles.filter((pd) => pd.kind !== 'ice' && near(pd)), POISON, this.clock, lite);
   }
 
   private drawWalls() {
@@ -9720,21 +9674,13 @@ export class Game {
   }
 
   private drawGrenades() {
-    const ctx = this.ctx;
     for (const g of this.grenades) {
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath();
-      ctx.arc(g.x + 2, g.y + 3, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = g.vortex ? '#6a3aa0' : g.cluster || g.bomblet ? '#b08a2a' : '#3d5a2a';
-      ctx.beginPath();
-      ctx.arc(g.x, g.y - g.z * 0.6, g.bomblet ? 3.5 : g.cluster ? 7 : 6, 0, Math.PI * 2);
-      ctx.fill();
-      if (Math.floor(g.fuse * 12) % 2 === 0) {
-        ctx.fillStyle = '#ff4030';
-        ctx.fillRect(g.x - 1.5, g.y - g.z * 0.6 - 7, 3, 3);
-      }
+      const name = g.vortex ? 'nade_vortex' : g.cluster ? 'nade_cluster' : g.bomblet ? 'bomblet' : g.impact ? 'shell' : 'nade';
+      // Launcher rounds fly nose first. Thrown ones tumble as far as they roll.
+      const a = g.impact && !g.cluster ? Math.atan2(g.vy, g.vx) : (g.x + g.y) * 0.05 + g.z * 0.04;
+      this.putTool(name, g.x, g.y - g.z * 0.6, a, g.z * 0.9, 1 + Math.min(0.5, g.z / 110));
     }
+    this.unturn();
   }
 
   private drawPickups() {
@@ -10415,8 +10361,14 @@ export class Game {
   private drawMimicCrate(z: Zombie) {
     const ctx = this.ctx;
     const twitch = Math.sin(this.clock * 1.3 + z.id) > 0.97 ? rand(-1.5, 1.5) : 0;
-    const bob = Math.sin(this.clock * 4) * 2;
     const x = z.x + twitch;
+    if (this.world.hd) {
+      this.world.drawItem(ctx, this.view, 'lootbox', x, z.y, 1, 2.5 + Math.sin(this.clock * 4 + z.x) * 1.5);
+      if (z.flash > 0) this.addFlash(x, z.y, 0, 'glint', '#ffffff', 0.9, 0.05);
+      if (Math.random() < 0.1) this.addLight(x, z.y, 120, 0.3, '#ffd23f');
+      return;
+    }
+    const bob = Math.sin(this.clock * 4) * 2;
     ctx.fillStyle = 'rgba(255,210,63,0.25)';
     ctx.beginPath();
     ctx.arc(x, z.y, 22 + Math.sin(this.clock * 6) * 3, 0, Math.PI * 2);
@@ -10736,40 +10688,35 @@ export class Game {
     const ctx = this.ctx;
     const p = this.p;
     const n = this.stats.blades;
+    const R = this.bladeRadius();
+    const ice = this.stats.bladeFrost > 0;
+    if (n) {
+      // The streak each blade cuts through the air, fading out behind it.
+      this.unturn();
+      ctx.lineCap = 'butt';
+      ctx.strokeStyle = ice ? '#9fe4ff' : '#dfe8f0';
+      ctx.lineWidth = 17;
+      for (let k = 0; k < 4; k++) {
+        ctx.globalAlpha = 0.13 - k * 0.03;
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const a = this.bladeAngle + (i * Math.PI * 2) / n - k * 0.17;
+          ctx.moveTo(p.x + Math.cos(a - 0.17) * R, p.y + Math.sin(a - 0.17) * R);
+          ctx.arc(p.x, p.y, R, a - 0.17, a);
+        }
+        ctx.stroke();
+      }
+    }
     for (let i = 0; i < n; i++) {
       const a = this.bladeAngle + (i * Math.PI * 2) / n;
-      const bx = p.x + Math.cos(a) * this.bladeRadius();
-      const by = p.y + Math.sin(a) * this.bladeRadius();
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.rotate(this.clock * 20);
-      ctx.fillStyle = this.stats.bladeFrost ? '#9fe8ff' : '#c8ccd0';
-      ctx.beginPath();
-      for (let t = 0; t < 8; t++) {
-        const aa = (t / 8) * Math.PI * 2;
-        ctx.lineTo(Math.cos(aa) * 13, Math.sin(aa) * 13);
-        ctx.lineTo(Math.cos(aa + 0.4) * 8, Math.sin(aa + 0.4) * 8);
-      }
-      ctx.fill();
-      ctx.fillStyle = '#555';
-      ctx.beginPath();
-      ctx.arc(0, 0, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this.putTool(ice ? 'saw_ice' : 'saw', p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, this.clock * 20, 9);
     }
     for (let i = 0; i < this.stats.drones; i++) {
       const d = this.dronePos(i);
-      ctx.fillStyle = 'rgba(0,0,0,0.3)';
-      ctx.beginPath();
-      ctx.ellipse(d.x + 4, d.y + 14, 8, 5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#3a4a5a';
-      ctx.fillRect(d.x - 9, d.y - 4, 18, 8);
-      ctx.fillStyle = '#7ef0ff';
-      ctx.beginPath();
-      ctx.arc(d.x, d.y, 4, 0, Math.PI * 2);
-      ctx.fill();
+      this.putTool(Math.floor(this.clock * 30 + i) % 2 ? 'drone_a' : 'drone_b', d.x, d.y + Math.sin(this.clock * 3 + i * 2) * 1.5, this.droneLook[i] ?? p.angle, 24, 0.9);
     }
+    this.unturn();
+    ctx.globalAlpha = 1;
   }
 
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */

@@ -350,29 +350,50 @@ def clinic():
 
 
 def acid():
-    """Poison: dark liquid with slow swirls, rafts of foam and popping bubbles. Quarter size, it is always moving."""
+    """Poison: a deep, glossy liquid with slow swirls. Quarter size, it is always moving."""
     n = 256
-    a, b = spectrum(n, 141, 14, 90, 1.4), spectrum(n, 142, 14, 90, 1.4)
+    a, b = spectrum(n, 141, 26, 150, 1.6), spectrum(n, 142, 26, 150, 1.6)
     y, x = np.mgrid[0:n, 0:n]
-    f = spectrum(n, 143, 7, 60, 1.3)[(y + (b * 9).astype(int)) % n, (x + (a * 9).astype(int)) % n]
-    f = blur(f, 0.8)
-    base = mix(hexc('#142a08'), hexc('#2f5c10'), smooth(f, -1.6, 1.2))
-    vein = np.clip(1 - np.abs(f - 0.25) / 0.16, 0, 1)
-    base = mix(base, hexc('#5f9c1e'), vein * 0.55)
-    d, ids = voronoi(n, 22, 144)
-    rng = np.random.default_rng(145)
-    r = (1.2 + rng.random(484) ** 3 * 5.5).astype(np.float32)[ids]
-    on = (rng.random(484) < 0.42)[ids]
-    q = n / 22 * 0.5 - d
-    ring = np.clip(1 - np.abs(q - r) / 1.0, 0, 1) * on
-    cap = smooth(r - q, 0, 2) * on
-    s = lit(f * 2.0 + cap * 2.2, 0.8)
-    base = mix(base, hexc('#3f7a14'), cap * 0.5)
-    base = mix(base, hexc('#a9dc4a'), ring * 0.6)
-    save('acid', base * (0.55 + 0.45 * s[..., None]) + (smooth(s, 1.35, 2.0) * 0.22)[..., None])
+    f = spectrum(n, 143, 12, 110, 1.6)[(y + (b * 14).astype(int)) % n, (x + (a * 14).astype(int)) % n]
+    f = blur(f, 1.6)
+    base = mix(hexc('#10240a'), hexc('#2c5a12'), smooth(f, -1.7, 1.5))
+    # Two currents that don't quite mix, and the sky mirrored on the swells.
+    vein = np.exp(-((f - 0.35) / 0.13) ** 2) + 0.6 * np.exp(-((f + 0.75) / 0.10) ** 2)
+    base = mix(base, hexc('#78b829'), np.clip(vein, 0, 1) * 0.42)
+    s = lit(f * 5.0, 0.8)
+    save('acid', base * (0.72 + 0.28 * s[..., None]) + (smooth(s, 1.25, 1.75) * 0.30)[..., None] * hexc('#c4f07a'))
 
 
-ALL = {f.__name__: f for f in (asphalt, concrete, wear, grass, gravel, deck, snow, ice, tiles, clinic, acid)}
+def foam():
+    """What swims on the poison: strings and rafts of small bubbles, on a clear ground."""
+    n = 256
+    warp = (spectrum(n, 151, 20, 90, 1.4), spectrum(n, 152, 20, 90, 1.4))
+    d, _ = voronoi(n, 5, 153, warp, 9.0)
+    band = np.exp(-(d / 7.0) ** 2) * smooth(spectrum(n, 154, 26, 120, 1.4), -0.5, 0.9)
+    rng = np.random.default_rng(155)
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
+    light, al = np.zeros((n, n), np.float32), np.zeros((n, n), np.float32)
+    left = 520
+    for _ in range(30000):
+        cx, cy = rng.random(2) * n
+        if rng.random() > band[int(cy) % n, int(cx) % n] * 0.9 + 0.004:
+            continue
+        r = 0.9 + rng.random() ** 3 * 4.2
+        dx, dy = (x - cx + n / 2) % n - n / 2, (y - cy + n / 2) % n - n / 2
+        q = np.hypot(dx, dy)
+        inside = smooth(-q, -r - 0.6, -r + 0.4)
+        rim = np.clip(1 - np.abs(q - r + 0.7) / 0.95, 0, 1)
+        shine = np.clip(1 - np.hypot(dx + r * 0.38, dy + r * 0.42) / max(0.7, r * 0.34), 0, 1)
+        shade = np.clip(rim * (0.55 + 0.45 * np.clip((-dx - dy) / (r * 1.2) + 0.4, 0, 1)) + shine, 0, 1)
+        light = light * (1 - inside) + np.maximum(shade, 0.25) * inside
+        al = np.maximum(al * (1 - inside), np.maximum(rim * 0.8, np.maximum(shine, inside * 0.28)))
+        left -= 1
+        if not left:
+            break
+    save('foam', mix(hexc('#4c8c1a'), hexc('#dcff9c'), light), al)
+
+
+ALL = {f.__name__: f for f in (asphalt, concrete, wear, grass, gravel, deck, snow, ice, tiles, clinic, acid, foam)}
 if __name__ == '__main__':
     for k, f in ALL.items():
         if not ONLY or k in ONLY:

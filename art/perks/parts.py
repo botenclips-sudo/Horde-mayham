@@ -341,8 +341,8 @@ def bomb(r=7.0, seed=1):
     put(cap, rot=(12, 18, 0))
 
 
-def drone(eye='G_RED'):
-    """The gun drone, looking at you."""
+def drone(eye='G_RED', blades=True):
+    """The gun drone, looking at you. Without blades when the game spins them itself."""
     loft([(-8.5, 0, 0, 1.5, 1.2), (-6.5, 0, 0.3, 5.4, 3.2), (0, 0, 0.8, 6.8, 4.0), (6.5, 0, 0.3, 5.4, 3.2), (8.5, 0, 0, 1.5, 1.2)], 'GREY', 2.6)
     P([(-4, 3.6), (4, 3.6), (3, 5.6), (-3, 5.6)], 7, 'ORANGE', 0.5)
     S(0, 0.2, 3.1, 'BLACK', y=-5.6)
@@ -354,6 +354,6 @@ def drone(eye='G_RED'):
             T([(s * 5, q * 3, 1), (x, y, 2.6)], 1.0, 'BLACK')
             CZ(x, 0.4, 4.4, 1.7, 'GUN', y=y)
             ring(x, 4.4, 7.2, 0.5, 'GREY', axis='z', y=y)
-            for a in (0.5 + s, 0.5 + s + math.pi):
+            for a in (0.5 + s, 0.5 + s + math.pi) if blades else ():
                 F([(x + math.cos(a) * 1 - math.sin(a) * 0.5, y + math.sin(a) * 1 + math.cos(a) * 0.5), (x + math.cos(a - 0.12) * 6.6, y + math.sin(a - 0.12) * 6.6), (x + math.cos(a + 0.12) * 6.6, y + math.sin(a + 0.12) * 6.6)], 4.9, 5.2, 'STEEL', 0)
         put(lambda: (C(0, 11, 0, 0.9, 'GUN'), C(-3, 3, 0, 1.6, 'BLACK'), C(10.6, 11.2, 0, 0.6, 'DARK')), (s * 4.4, -4.0, -4.2), (0, 0, -90))
