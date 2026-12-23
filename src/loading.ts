@@ -3,6 +3,7 @@
  * pictures aren't in yet or whose floor still has to be painted.
  */
 import { bakeNow, openBakery } from './bakery';
+import { chopperSheet } from './chopper';
 import { loadingTip } from './deaths';
 import { gunSheet } from './gunArt';
 import { iconSheet } from './icons';
@@ -30,6 +31,7 @@ const runPictures = (map: string) => [
   ...pictures(dressFor(mapById(map))?.art ?? []),
   playerSheet,
   gunSheet,
+  chopperSheet,
   ...(swarmOn() ? swarmPictures(FIRST) : []),
 ];
 

@@ -26,7 +26,8 @@ export function gaitOf(kind: string, boss: boolean, wave: number): Gait {
   return { flank, lead };
 }
 
-const smooth = (v: number) => {
+/** 0 to 1 with a soft start and a soft end. */
+export const smooth = (v: number) => {
   const t = Math.max(0, Math.min(1, v));
   return t * t * (3 - 2 * t);
 };

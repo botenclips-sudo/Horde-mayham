@@ -36,7 +36,8 @@ async function career(seed) {
   page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
   await page.addInitScript(botScript, { seed, skill: SKILL });
   await page.goto(url);
-  await page.waitForFunction(() => window.game && window.ui);
+  // On a timer: the bot has stopped the frame clock that Playwright would check on.
+  await page.waitForFunction(() => window.ui, null, { polling: 50 });
   await page.evaluate(async () => {
     window.metaMod = (await import('/src/meta.ts')).meta;
     window.weaponsMod = (await import('/src/data.ts')).WEAPONS;

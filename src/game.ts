@@ -27,11 +27,11 @@ import { type OpDef, OKAFOR } from './campaign';
 import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
-import { drawChopper, drawChopperShadow } from './chopper';
+import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawIcon } from './icons';
-import { bend, clearWalk, gaitOf, type Gait } from './steer';
+import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -688,7 +688,8 @@ interface HotDrop {
   borrowed: { weapons: OwnedWeapon[]; wi: number } | null;
   /** Countdown from the rescue to the perk pick. */
   perkT: number;
-  /** Seconds since touchdown (the chopper peels away). */
+  /** Where you came down, and seconds since (the chopper peels away). */
+  at: { x: number; y: number };
   out: number;
   /** The chopper coming back to winch the rescued survivor out. */
   lift: { x: number; y: number; t: number } | null;
@@ -702,11 +703,8 @@ const SURVIVOR_HP = 60;
 /** Seconds after touchdown the survivor shrugs off most hits (a first-time player is still reading the screen). */
 const SURVIVOR_GRACE = 1.2;
 const SURVIVOR_SPEED = 100;
-/** Approach heading of the insertion chopper, and its scale (it hangs above the action). */
-const HELI_DIR = 0.42;
-const HELI_SCALE = 1.3;
-/** How far up-screen the chopper's door hangs above the drop point (its altitude, faked top-down). */
-const ROPE = 120;
+/** How wide a chopper's searchlight is on the floor. */
+const SPOT = 105;
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
@@ -1106,6 +1104,7 @@ export class Game {
     this.newRun();
     this.state = 'menu';
     loadPlayerArt();
+    loadChopper();
     // Paint the detailed zombie sprites a kind at a time while the title screen is up,
     // so the first wave doesn't hitch painting them mid-fight.
     const defs = Object.values(ZOMBIES);
@@ -1676,7 +1675,7 @@ export class Game {
   // ---------------------------------------------------------------- hot drop
 
   static emptyDrop(): HotDrop {
-    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, out: 9, lift: null, heat: 0, warnT: 0 };
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
   }
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
@@ -1759,6 +1758,9 @@ export class Game {
     const D = this.drop;
     D.t += dt;
     const inp = this.input;
+    // You come down with your eyes on the survivor.
+    const s = D.survivor;
+    if (s) this.p.angle = Math.atan2(s.y - this.p.y, s.x - this.p.x);
     if (D.t > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size)) D.t = D.dur;
     this.updateZombies(dt);
     this.updateSurvivor(dt);
@@ -1770,6 +1772,7 @@ export class Game {
     const D = this.drop;
     const p = this.p;
     D.phase = 'live';
+    D.at = { x: p.x, y: p.y };
     D.out = 0;
     this.invT = Math.max(this.invT, 1);
     this.addShake(0.45);
@@ -1812,7 +1815,7 @@ export class Game {
   private rotorSound() {
     if (this.drop.phase === 'off') return;
     let lvl = 0;
-    for (const c of this.dropChoppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
+    for (const { c } of this.choppers()) lvl = Math.max(lvl, c.alpha * clamp(1.2 - Math.hypot(c.x - this.cam.x, c.y - this.cam.y) / 1100, 0, 1));
     if (lvl > 0.01) this.sfx.loop('rotor', lvl * 0.9);
   }
 
@@ -2027,15 +2030,15 @@ export class Game {
     }
   }
 
-  /** During the fly-in: open on the chase, then pan to the drop zone. */
+  /** During the fly-in: open on the chase, then pan to the drop zone, with the chopper above it in the picture. */
   private heliCam() {
     const D = this.drop;
     const p = this.p;
     const s = D.survivor;
-    if (!s || D.dur < 2) return { x: p.x, y: p.y };
     const k = D.t / D.dur;
-    const w = k < 0.3 ? 0.85 : 0.85 * Math.max(0, 1 - (k - 0.3) / 0.4);
-    return { x: p.x + (s.x - p.x) * w, y: p.y + (s.y - p.y) * w };
+    const w = !s || D.dur < 2 ? 0 : k < 0.3 ? 0.85 : 0.85 * Math.max(0, 1 - (k - 0.3) / 0.4);
+    const up = p.y - 80;
+    return { x: p.x + ((s?.x ?? p.x) - p.x) * w, y: up + ((s?.y ?? up) - up) * w };
   }
 
   /** Pulled-back camera during the fly-in, easing in to the normal view by touchdown. */
@@ -2047,63 +2050,48 @@ export class Game {
     return 0.62 + 0.38 * e;
   }
 
-  /** Every chopper on screen: the insertion (flying in, hovering, peeling away) and the extraction. */
-  private dropChoppers(): { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] {
+  /**
+   * Every chopper in the air: the one that drops you off (flying in, hovering, peeling away) and the one
+   * that picks the survivor up. `spot` is what its searchlight is on.
+   */
+  private choppers(): { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] {
     const D = this.drop;
     if (D.phase === 'off') return [];
-    const out: { x: number; y: number; scale: number; alpha: number; door: number; rope: { x: number; y: number } | null }[] = [];
-    const dx = Math.cos(HELI_DIR);
-    const dy = Math.sin(HELI_DIR);
-    // Hover so the side door sits ROPE units up-screen of the rope's foot: top-down, height reads as "further up".
-    const door = { x: -7 * HELI_SCALE, y: 20 * HELI_SCALE };
-    const hover = (x: number, y: number) => ({ x: x - (door.x * dx - door.y * dy), y: y - ROPE - (door.x * dy + door.y * dx) });
-    const ease = (k: number) => 1 - (1 - k) * (1 - k);
+    const out: { c: Chopper; spot: { x: number; y: number }; load: { x: number; y: number } | null }[] = [];
+    const t = this.clock;
     const p = this.p;
+    const s = D.survivor;
     if (D.phase === 'heli') {
       const k = clamp(D.t / D.dur, 0, 1);
-      const a = ease(Math.min(1, k / 0.45));
-      const h = hover(p.x, p.y);
-      out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.rappelHeight() } : null });
+      // The light finds the survivor first, then swings over to where you come down.
+      const w = s && D.dur > 2 ? 1 - smooth((k - 0.22) / 0.3) : 0;
+      const spot = { x: p.x + ((s?.x ?? p.x) - p.x) * w + Math.sin(t * 2.3) * 14 * w, y: p.y + ((s?.y ?? p.y) - p.y) * w + Math.cos(t * 1.9) * 10 * w };
+      out.push({ c: arriving(p.x, p.y, t, Math.min(1, k / 0.45)), spot, load: k >= 0.45 ? { x: p.x, y: p.y - ROPE * this.rappelHeight() } : null });
     } else if (D.out < 2.4) {
-      const e = D.out / 2.4;
-      const h = hover(p.x, p.y);
-      out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+      const c = leaving(D.at.x, D.at.y, t, D.out / 2.4);
+      // Lifting its light off you and on to the way ahead.
+      const e = smooth(D.out / 1.1);
+      out.push({ c, spot: { x: D.at.x + (c.x + 230 - D.at.x) * e, y: D.at.y + (c.y + c.high + 90 - D.at.y) * e }, load: null });
     }
     const L = D.lift;
     if (L && L.t < 2.8) {
-      const h = hover(L.x, L.y);
-      if (L.t < 0.9) {
-        const a = ease(L.t / 0.9);
-        out.push({ x: h.x - dx * (1 - a) * 900, y: h.y - dy * (1 - a) * 900, scale: HELI_SCALE, alpha: 1, door: a, rope: null });
-      } else if (L.t < 1.7) out.push({ x: h.x, y: h.y, scale: HELI_SCALE, alpha: 1, door: 1, rope: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
+      if (L.t < 0.9) out.push({ c: arriving(L.x, L.y, t, L.t / 0.9), spot: L, load: null });
+      else if (L.t < 1.7) out.push({ c: hovering(L.x, L.y, t), spot: L, load: { x: L.x, y: L.y - ROPE * clamp((L.t - 0.9) / 0.8, 0, 1) } });
       else {
-        const e = (L.t - 1.7) / 1.1;
-        out.push({ x: h.x + dx * e * e * 1100, y: h.y + dy * e * e * 1100, scale: HELI_SCALE + e * 0.3, alpha: 1 - Math.max(0, (e - 0.75) / 0.25), door: 1 - e, rope: null });
+        const c = leaving(L.x, L.y, t, (L.t - 1.7) / 1.1);
+        const e = smooth((L.t - 1.7) / 0.6);
+        out.push({ c, spot: { x: L.x + (c.x + 230 - L.x) * e, y: L.y + (c.y + c.high + 90 - L.y) * e }, load: null });
       }
     }
     return out;
   }
 
-  private drawDropShadows() {
-    for (const c of this.dropChoppers()) drawChopperShadow(this.ctx, c.x, c.y, HELI_DIR, 0.5 + (c.scale - HELI_SCALE), c.alpha);
-  }
-
-  private drawDropChoppers() {
+  private drawChoppers() {
     const ctx = this.ctx;
-    for (const c of this.dropChoppers()) {
-      if (c.rope) {
-        const dx = Math.cos(HELI_DIR);
-        const dy = Math.sin(HELI_DIR);
-        const ox = c.x + (-7 * dx - 20 * dy) * c.scale;
-        const oy = c.y + (-7 * dy + 20 * dx) * c.scale;
-        ctx.strokeStyle = 'rgba(30,28,24,0.9)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(ox, oy);
-        ctx.quadraticCurveTo((ox + c.rope.x) / 2 + Math.sin(this.clock * 7) * 6, (oy + c.rope.y) / 2, c.rope.x, c.rope.y);
-        ctx.stroke();
-      }
-      drawChopper(ctx, c.x, c.y, HELI_DIR, c.scale, this.clock, c.door, c.alpha);
+    if (this.drop.phase === 'heli') this.drawRappel();
+    for (const { c, load } of this.choppers()) {
+      if (load) drawRope(ctx, hoistOf(c), load, this.clock);
+      drawChopper(ctx, c, this.clock);
     }
   }
 
@@ -2113,21 +2101,34 @@ export class Game {
     return k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
   }
 
-  /** You, sliding down the rope: drawn higher up and bigger (closer to the camera) until your boots hit the floor. */
+  /** The rest of the rope under you and your shadow, waiting on the floor. */
+  private drawRopeFoot() {
+    const D = this.drop;
+    if (D.t / D.dur < 0.45) return;
+    const a = this.rappelHeight();
+    const p = this.p;
+    const ctx = this.ctx;
+    ctx.fillStyle = `rgba(0,0,0,${0.5 - a * 0.25})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x + 4 + a * 14, p.y + 6 + a * 18, 17, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // It hangs down to the floor and lies in a loop there.
+    drawRope(ctx, { x: p.x, y: p.y - ROPE * a }, { x: p.x, y: p.y + 2 }, this.clock);
+    ctx.beginPath();
+    ctx.ellipse(p.x + 5, p.y + 5, 8, 5, 0.3, 0, Math.PI * 1.7);
+    ctx.stroke();
+  }
+
+  /** You, sliding down it, a little closer to the camera until your boots hit the floor. */
   private drawRappel() {
     const D = this.drop;
     if (D.t / D.dur < 0.45) return;
     const a = this.rappelHeight();
     const p = this.p;
     const ctx = this.ctx;
-    // Your shadow waits on the floor.
-    ctx.fillStyle = `rgba(0,0,0,${0.45 - a * 0.25})`;
-    ctx.beginPath();
-    ctx.ellipse(p.x + 3, p.y + 5, 16 - a * 6, 14 - a * 5, 0, 0, Math.PI * 2);
-    ctx.fill();
     ctx.save();
     ctx.translate(p.x, p.y - ROPE * a);
-    ctx.scale(1 + 0.8 * a, 1 + 0.8 * a);
+    ctx.scale(1 + 0.2 * a, 1 + 0.2 * a);
     ctx.translate(-p.x, -p.y);
     this.drawPlayer();
     ctx.restore();
@@ -2170,8 +2171,8 @@ export class Game {
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
     if (lift) {
-      ctx.globalAlpha = 1 - lift;
-      ctx.scale(1 + lift * 0.7, 1 + lift * 0.7);
+      ctx.globalAlpha = Math.min(1, (1 - lift) * 5);
+      ctx.scale(1 + lift * 0.2, 1 + lift * 0.2);
     }
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.beginPath();
@@ -2204,25 +2205,29 @@ export class Game {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, this.w, bar);
     ctx.fillRect(0, this.h - bar, this.w, bar);
+    // The words fade with the bars instead of riding out of the picture.
+    const y = this.h * 0.055;
+    const seen = clamp((bar / this.h - 0.07) / 0.04, 0, 1);
+    ctx.globalAlpha = seen;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.font = `600 14px ${MONO}`;
     ctx.fillStyle = '#ffd23f';
-    ctx.fillText(D.dur > 2 ? 'HOT DROP // INSERTION' : 'HOT DROP', 18, bar / 2 || 20);
+    ctx.fillText(D.dur > 2 ? 'HOT DROP // INSERTION' : 'HOT DROP', 18, y);
     if (D.survivor && k < 0.55) {
       ctx.textAlign = 'center';
       ctx.font = `600 15px ${MONO}`;
       ctx.fillStyle = '#ff8a2b';
-      ctx.fillText('SURVIVOR SPOTTED · HORDE ON THEIR HEELS', this.w / 2, this.h - bar / 2 - (bar ? 0 : 24));
+      ctx.fillText('SURVIVOR SPOTTED · HORDE ON THEIR HEELS', this.w / 2, this.h - y);
     }
     if (D.dur > 2) {
       ctx.textAlign = 'right';
       ctx.font = `13px ${MONO}`;
-      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(this.clock * 5);
+      ctx.globalAlpha = seen * (0.7 + 0.3 * Math.sin(this.clock * 5));
       ctx.fillStyle = '#f2f2e8';
-      ctx.fillText('TAP TO SKIP ▸', this.w - 18, bar / 2 || 20);
-      ctx.globalAlpha = 1;
+      ctx.fillText('TAP TO SKIP ▸', this.w - 18, y);
     }
+    ctx.globalAlpha = 1;
   }
 
   /** While the survivor runs: their health over their head, or an arrow at the screen edge pointing to them. */
@@ -2237,8 +2242,9 @@ export class Game {
     ctx.save();
     if (onScreen) {
       const w = 44;
-      // Above the floating HELP! shouts.
-      const y = sp.y - 58 * this.zoom - 8;
+      // Above the floating HELP! shouts, or under their feet when a banner is up there.
+      const over = sp.y - 58 * this.zoom - 8;
+      const y = over < this.textTop + 14 ? sp.y + 30 * this.zoom + 14 : over;
       ctx.fillStyle = HUD_PLATE;
       ctx.fillRect(sp.x - w / 2 - 2, y - 2, w + 4, 8);
       ctx.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e';
@@ -7713,13 +7719,13 @@ export class Game {
     this.drawBarrels();
     this.drawDeploys();
     this.drawTossed();
-    this.drawDropShadows();
+    for (const { c } of this.choppers()) drawChopperGround(ctx, c, this.clock, v.lite || this.liteZombies);
     this.drawSurvivor();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
     this.unturn();
     if (this.state !== 'over' && playing) {
       this.drawAllies();
-      if (this.drop.phase === 'heli') this.drawRappel();
+      if (this.drop.phase === 'heli') this.drawRopeFoot();
     }
     this.drawTrains();
     this.drawGrenades();
@@ -7763,7 +7769,7 @@ export class Game {
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
     this.drawSpits();
-    this.drawDropChoppers();
+    this.drawChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     for (const t of this.texts) {
@@ -7851,7 +7857,10 @@ export class Game {
     // Hot Drop: the survivor carries a torch, and each chopper sweeps a spotlight below it.
     const sv = this.drop.survivor;
     if (sv && sv.state !== 'dead') hole(sv.x, sv.y, 170, 0.75);
-    for (const c of this.dropChoppers()) hole(c.x, c.y + ROPE, 280, 0.65 * c.alpha);
+    for (const { c, spot } of this.choppers()) {
+      hole(c.x, c.y + c.high, 260, 0.45 * c.alpha);
+      drawPool(l, spot, SPOT, 0.92 * c.alpha);
+    }
     for (const pw of this.powers) hole(pw.x, pw.y, 90, 0.7);
     for (const c of this.consoles) {
       if (!powerOut) hole(c.x, c.y, 90, 0.5);
@@ -8047,6 +8056,10 @@ export class Game {
       const R = lt.r * (this.liteZombies ? 0.6 : 0.8);
       ctx.globalAlpha = 0.5 * (lt.life / lt.max);
       ctx.drawImage(lightSprite(lt.color), lt.x - R, lt.y - R, R * 2, R * 2);
+    }
+    for (const { c, spot } of this.choppers()) {
+      drawPool(ctx, spot, SPOT, 0.15 * c.alpha);
+      drawBeam(ctx, c, spot, SPOT * 0.8, c.alpha);
     }
     for (const lamp of this.map.lamps) {
       if (this.power.out > 0) glowDot(lamp.x + Math.cos(this.clock * 3 + lamp.x) * 40, lamp.y + Math.sin(this.clock * 3 + lamp.x) * 40, 140, '#ff2020', 0.2);
@@ -10413,8 +10426,8 @@ export class Game {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance.
-    if (!this.down) {
+    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance. Not in mid-air.
+    if (!this.down && this.drop.phase !== 'heli') {
       const low = p.hp < this.stats.maxHp * 0.3;
       // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
       const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
