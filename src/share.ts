@@ -1,6 +1,7 @@
 // Game-over share card: a 1200x630 image of the death scene with the run's stats,
 // shared through the phone's share sheet (or downloaded where that isn't available).
 
+import { drawIcon } from './icons';
 import type { RunSummary } from './game';
 import type { BadgeDef } from './achievements';
 import { MAPS } from './maps';
@@ -71,8 +72,7 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
   });
 
   if (s.perks.length) {
-    x.font = '30px system-ui, sans-serif';
-    x.fillText(s.perks.slice(0, 22).join(''), 60, 572);
+    s.perks.slice(0, 22).forEach((p, i) => drawIcon(x, p, 76 + i * 38, 561, 34));
   }
   // Badges earned this run, top right.
   badges.slice(0, 4).forEach((b, i) => {
@@ -82,10 +82,8 @@ export function makeShareCard(s: RunSummary, scene: HTMLCanvasElement, level: nu
     x.strokeStyle = '#ffd23f';
     x.lineWidth = 2;
     x.strokeRect(W - 360, by, 320, 52);
-    x.font = '30px system-ui, sans-serif';
     x.textAlign = 'left';
-    x.fillStyle = '#fff';
-    x.fillText(b.icon, W - 350, by + 37);
+    drawIcon(x, b.icon, W - 332, by + 26, 38);
     let size = 17;
     x.font = `${size}px ${FONT}`;
     while (size > 11 && x.measureText(b.name.toUpperCase()).width > 255) x.font = `${--size}px ${FONT}`;

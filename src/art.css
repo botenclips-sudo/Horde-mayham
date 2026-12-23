@@ -1,3 +1,13 @@
+/* Pictures instead of emoji inside any text (see src/icons.ts). */
+x-icon {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  vertical-align: -0.3em;
+  background: var(--icons) no-repeat;
+  background-size: 1200% auto;
+}
+
 /* Gun pictures: one cell of the atlas (see src/gunArt.ts), and the lit display case they sit in. */
 
 .gunpic {
@@ -194,4 +204,15 @@
 
 .op-guns .gunpic {
   width: 56px;
+}
+
+/* Required by the icons' license. */
+.credits {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.credits a {
+  color: inherit;
 }

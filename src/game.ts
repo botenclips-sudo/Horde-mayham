@@ -21,7 +21,7 @@ import { tuneWeapon } from './upgrades';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
-import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, MONO, topShade, warningStrip } from './hud';
+import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, topShade, warningStrip } from './hud';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
@@ -29,6 +29,7 @@ import { drawRig, drawRigGlow, hasRig, hitRig, newRig, RIG_GOO, rigEyes, rigRead
 import { drawChopper, drawChopperShadow } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
+import { drawIcon } from './icons';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -343,8 +344,8 @@ interface Deployable {
 }
 
 export const DEPLOYS: Record<DeployKind, { icon: string; name: string; desc: string; price: (wave: number) => number }> = {
-  turret: { icon: '🔫', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
-  mine: { icon: '💥', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
+  turret: { icon: '🤖', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
+  mine: { icon: '💢', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
   barricade: { icon: '🧱', name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
   medic: { icon: '⛑️', name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
 };
@@ -7632,10 +7633,7 @@ export class Game {
       if (a <= 0) continue;
       ctx.globalAlpha = a;
       ctx.font = `800 ${t.size}px system-ui, sans-serif`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(t.text, t.x + 1, t.y + 1);
-      ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      line(ctx, t.text, t.x, t.y, t.size, t.color);
     }
     ctx.globalAlpha = 1;
     // You, on top of the horde, the dark, the glow and the damage numbers: nothing in the fight may cover the soldier.
@@ -8280,11 +8278,7 @@ export class Game {
       ctx.closePath();
       ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = '#fff';
-      ctx.font = `900 18px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(def.icon, pw.x, pw.y + bob + 1);
+      drawIcon(ctx, def.icon, pw.x, pw.y + bob, 25);
     }
 
     // Shock rings

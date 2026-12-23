@@ -18,7 +18,7 @@ function picture(url: string) {
 
 const top = picture(topUrl);
 const side = picture(sideUrl);
-// One copy of the address for every picture in the menus (see .gunpic in guns.css).
+// One copy of the address for every picture in the menus (see .gunpic in art.css).
 document.documentElement.style.setProperty('--guns', `url("${sideUrl}")`);
 
 /** A gun's picture for the menus. It takes its height from CSS and keeps its shape. */

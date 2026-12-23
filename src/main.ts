@@ -2,7 +2,7 @@ import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
 import './shop.css';
-import './guns.css';
+import './art.css';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
@@ -19,6 +19,7 @@ import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseC
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { gunPic } from './gunArt';
+import { watchIcons } from './icons';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
@@ -30,6 +31,7 @@ import { FORCE_MOCK_PAY } from './monetize/config';
 import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+watchIcons(document.body);
 
 initAnalytics();
 
@@ -890,7 +892,7 @@ function renderDoubleAd() {
   const n = lastRes?.brainsGained ?? 0;
   b.classList.toggle('hidden', doubled || n < 10);
   b.disabled = false;
-  b.textContent = `📺 Watch an ad: double your brains (+${n} 🧠)`;
+  b.textContent = `📺 Watch an ad: double your brains, +${n} 🧠`;
 }
 
 $('over-ad').addEventListener('click', async () => {

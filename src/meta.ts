@@ -88,7 +88,7 @@ export const TRAINING: TrainingDef[] = [
   { id: 'cash', name: 'Savings', icon: '💵', desc: (l) => `Start runs with $${l * 75}`, max: 5, base: 30 },
   { id: 'armor', name: 'Kevlar', icon: '🛡️', desc: (l) => `Take ${l * 3}% less damage`, max: 5, base: 50 },
   { id: 'nades', name: 'Demolitions', icon: '💣', desc: (l) => `+${l} grenade${l === 1 ? '' : 's'} per wave`, max: 3, base: 60 },
-  { id: 'revive', name: 'Second Wind', icon: '✚', desc: (l) => (l ? 'Once per run, get back up when you die' : 'Get back up once per run when you die'), max: 1, base: 400 },
+  { id: 'revive', name: 'Second Wind', icon: '👼', desc: (l) => (l ? 'Once per run, get back up when you die' : 'Get back up once per run when you die'), max: 1, base: 400 },
 ];
 
 export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * Math.pow(1.5, lv));
