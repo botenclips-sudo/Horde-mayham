@@ -18,9 +18,9 @@ import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { WEAPONS, evolutionFor } from './data';
+import { evolutionFor, type PerkDef, WEAPONS } from './data';
 import { goalText, type OpDef, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
@@ -30,6 +30,8 @@ import { deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
 import { watchIcons } from './icons';
+import { dealPerks, perkKey, perkPic } from './perkCards';
+import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
@@ -296,8 +298,6 @@ function hideBreather() {
 
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   $('perks-title').textContent = title;
-  const wrap = $('perk-cards');
-  wrap.innerHTML = '';
   const roll = game.rollPerks(3);
   // Every perk already maxed: nothing to pick, carry straight on.
   if (!roll.length) {
@@ -305,26 +305,14 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     after();
     return;
   }
-  for (const perk of roll) {
-    const have = game.perkCounts.get(perk.id) ?? 0;
-    const card = document.createElement('button');
-    card.className = `card ${perk.rarity}`;
-    card.innerHTML = `<div class="icon"></div><div class="name"></div><div class="desc"></div><div class="evo-hint"></div><div class="rarity"></div>`;
-    (card.children[0] as HTMLElement).textContent = perk.icon;
-    (card.children[1] as HTMLElement).textContent = perk.name;
-    // How deep this perk goes, with the pick on offer lit up.
-    if (perk.max > 1) card.children[1].insertAdjacentHTML('beforeend', `<span class="pk-pips">${Array.from({ length: perk.max }, (_, i) => `<i class="${i < have ? 'on' : i === have ? 'next' : ''}"></i>`).join('')}</span>`);
-    (card.children[2] as HTMLElement).textContent = perk.desc;
-    (card.children[3] as HTMLElement).textContent = evoHint(perk.id);
-    (card.children[4] as HTMLElement).textContent = perk.rarity === 'evolution' ? '★ evolution ★' : perk.rarity;
-    card.addEventListener('click', () => {
-      perkPending = false;
-      track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
-      game.pickPerk(perk);
-      after();
-    });
-    wrap.appendChild(card);
-  }
+  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, hint: evoHint(perk) }));
+  const hero = () => (after === showShop ? null : game.heroAt());
+  dealPerks($('perk-cards'), offers, hero, (perk) => {
+    perkPending = false;
+    track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
+    game.pickPerk(perk);
+    after();
+  });
   renderPerkSlots();
   // Reroll: a couple per run, to chase a build.
   const rr = $<HTMLButtonElement>('perk-reroll');
@@ -344,25 +332,25 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
 /** The strip over the perk cards: what this run is made of, and how much room is left. */
 function renderPerkSlots() {
   const el = $('perk-build');
-  if (!game.flowRun) {
-    el.textContent = 'Pick a perk';
-    return;
-  }
+  el.classList.toggle('hidden', !game.flowRun);
   const build = game.build();
   const slots = Array.from({ length: Math.max(PERK_SLOTS, build.length) }, (_, i) => {
     const p = build[i];
-    return p ? `<i class="on">${p.icon}<b>${game.perkCounts.get(p.id)! >= p.max ? 'MAX' : game.perkCounts.get(p.id)}</b></i>` : '<i></i>';
+    if (!p) return '<i></i>';
+    const n = game.perkCounts.get(p.id)!;
+    return `<i class="on" style="--c:${PERK_LIGHT[p.id]}">${perkPic(p.id)}<b class="${n >= p.max ? 'max' : ''}">${n >= p.max ? 'MAX' : n}</b></i>`;
   });
   el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
 }
 
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */
-function evoHint(id: string) {
-  const e = evolutionFor(id);
-  if (!e) return '';
-  const owned = (p: { id: string }) => (game.perkCounts.get(p.id) ?? 0) > 0;
-  if (owned(e.evo)) return '';
-  return e.maxed ? `Max it + ${e.other.icon} → ${e.evo.icon} ${e.evo.name}` : `With max ${e.other.icon} → ${e.evo.icon} ${e.evo.name}`;
+function evoHint(perk: PerkDef) {
+  const max = '<b class="max">MAX</b>';
+  const pic = (id: string, maxed = false) => `<i>${perkPic(id)}${maxed ? max : ''}</i>`;
+  if (perk.recipe) return `${pic(perk.recipe[0], true)}+${pic(perk.recipe[1])}`;
+  const e = evolutionFor(perk.id);
+  if (!e || game.perkCounts.get(e.evo.id)) return '';
+  return `${e.maxed ? `${max} +` : '+'}${pic(e.other.id, !e.maxed)}→${pic(e.evo.id)}<span>${e.evo.name}</span>`;
 }
 
 /** The whole gun list is unfolded in the shop. */
@@ -623,13 +611,15 @@ function showOpOver(r: OpResult) {
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
+const goalPic = (g: NextGoal) => (g.gun ? gunPic(g.gun) : g.perk ? perkPic(g.perk) : g.icon);
+
 /** The top of the end screen: what is almost yours, so there's a reason for one more run. */
 function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null) {
   $('over-goals').replaceChildren(
     ...meta.closeGoals(wave, mode, r).map((g) => {
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
-      el.innerHTML = `<span class="ng-icon">${g.gun ? gunPic(g.gun) : g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      el.innerHTML = `<span class="ng-icon">${goalPic(g)}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
       if (g.tab)
         el.addEventListener('click', () => {
           sfx.play('ui');
@@ -685,7 +675,7 @@ function refreshMenu() {
   renderToday();
   // One clear thing to aim for, right under PLAY.
   const g = meta.nextGoal();
-  $('ng-icon').innerHTML = g.gun ? gunPic(g.gun) : g.icon;
+  $('ng-icon').innerHTML = goalPic(g);
   $('ng-text').textContent = g.text;
   $('ng-sub').textContent = g.sub;
   $('ng-bar').style.width = `${Math.round(g.frac * 100)}%`;
@@ -2142,6 +2132,10 @@ $('over-back').addEventListener('click', () => {
 });
 // Escape works like the on-screen back button of whichever screen is open.
 window.addEventListener('keydown', (e) => {
+  if (/^[1-3]$/.test(e.key) && !$('perks').classList.contains('hidden')) {
+    perkKey(e.key);
+    input.clearPressed(); // it picked a card, not a gun
+  }
   if (e.key !== 'Escape') return;
   const open = screens.find((s) => !$(s).classList.contains('hidden'));
   if (!open) return;

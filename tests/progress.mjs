@@ -27,6 +27,7 @@ const title = (patch) =>
   page.evaluate(async (patch) => {
     const { meta } = await import('/src/meta.ts');
     Object.assign(meta.data, patch);
+    document.querySelector('#menu').classList.remove('arrive'); // the first second, its buttons still slide in
     window.ui.show('menu');
     // refreshMenu runs on the back button of any HQ screen; call it through a base round trip.
     window.ui.openBase('armory');

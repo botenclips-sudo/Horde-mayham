@@ -46,9 +46,28 @@ export async function openTitle() {
     Promise.race([Promise.all(FONTS.map((f) => document.fonts.load(f))), wait(4000)]),
   ]);
   await painted();
-  box.classList.add('done');
-  setTimeout(() => box.remove(), 600);
+  uncover(box);
   setTimeout(openBakery, 800);
+}
+
+/** The loading screen's logo moves to its place on the title, and the title puts itself together around it. */
+function uncover(box: HTMLElement) {
+  const logo = box.querySelector<HTMLElement>('.bt-logo')!;
+  const home = document.querySelector<HTMLElement>('.tt-logo')!;
+  const title = $('menu');
+  const a = logo.getBoundingClientRect();
+  const b = home.getBoundingClientRect();
+  // Opened from an invite link, there is no title under it: the logo just fades.
+  const end = b.width ? { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(${b.width / a.width})` } : { opacity: 0 };
+  box.classList.add('done');
+  title.classList.add('arrive');
+  home.style.visibility = 'hidden';
+  logo.animate(end, { duration: 620, easing: 'cubic-bezier(0.6, 0, 0.15, 1)', fill: 'forwards' });
+  setTimeout(() => {
+    home.style.visibility = '';
+    box.remove();
+  }, 640);
+  setTimeout(() => title.classList.remove('arrive'), 1500);
 }
 
 /** Starts loading what a run on this map needs, so the deploy card is short or not needed at all. */

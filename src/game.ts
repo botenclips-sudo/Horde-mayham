@@ -31,6 +31,7 @@ import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope,
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawIcon } from './icons';
+import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
@@ -705,6 +706,8 @@ const SURVIVOR_GRACE = 1.2;
 const SURVIVOR_SPEED = 100;
 /** How wide a chopper's searchlight is on the floor. */
 const SPOT = 105;
+/** Seconds a picked perk's card takes to fly from the screen into you. */
+export const PERK_FLIGHT = 0.3;
 /** The ride home, in seconds: how long it takes to get here, then after you say yes: clip on, up the rope, away. */
 const CALL = 1.5;
 const CLIP_ON = 0.3;
@@ -1004,7 +1007,10 @@ export class Game {
   private trauma = 0;
   private slowT = 0;
   private hitstop = 0;
-  private flash = { t: 0, color: '#fff', max: 1 };
+  /** Light over the whole screen, from a spot in the world or in from the edges. */
+  private glare: { t: number; max: number; color: string; at: { x: number; y: number } | null; power: number } = { t: 0, max: 1, color: '#ffffff', at: null, power: 0 };
+  /** A picked perk whose card is still on its way to you. `evo` = the name of an evolution. */
+  private perkFx = { t: 0, color: '', evo: '' };
   private nextId = 1;
   private bladeAngle = 0;
   private droneT: number[] = [];
@@ -1622,7 +1628,7 @@ export class Game {
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
-      this.flash = { t: 0.4, color: '#ffd23f', max: 0.35 };
+      this.flare('#ffd23f', 0.4);
       this.sfx.play('levelup');
       this.buzz([40, 60, 40]);
     }
@@ -1928,7 +1934,7 @@ export class Game {
     this.invT = Math.max(this.invT, 1.5);
     this.showShout('SURVIVOR RESCUED!', '#5dff7a');
     this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
-    this.flash = { t: 0.3, color: '#5dff7a', max: 0.25 };
+    this.flare('#5dff7a', 0.35, s);
     this.sfx.play('levelup');
     this.buzz([40, 50, 40]);
     this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
@@ -2502,7 +2508,7 @@ export class Game {
     this.spits = [];
     this.spikes = [];
     this.mortars = [];
-    this.flash = { t: 0.5, color: '#ffffff', max: 0.5 };
+    this.flare('#ffffff', 0.5, this.p);
     this.slowT = 1;
     this.showBanner('MISSION COMPLETE', this.op!.goal.type === 'evac' ? 'THE CHOPPER IS HERE' : 'AREA SECURED', '#5dff7a');
     this.sfx.play('levelup');
@@ -2639,6 +2645,17 @@ export class Game {
     this.p.hp += this.stats.maxHp - oldMax;
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.sfx.play(p.rarity === 'evolution' ? 'evolve' : 'pick');
+    this.perkFx = { t: PERK_FLIGHT, color: PERK_LIGHT[p.id] ?? '#ffffff', evo: p.rarity === 'evolution' ? p.name : '' };
+  }
+
+  /** The card you picked reaches you and goes off in its own light. */
+  private perkLands() {
+    const { color, evo } = this.perkFx;
+    const { x, y } = this.p;
+    this.rings.push({ x, y, r: 8, max: evo ? 260 : 100, life: evo ? 0.6 : 0.4, color: `rgba(${[1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)).join()},` });
+    this.addLight(x, y, evo ? 420 : 220, 0.4, color);
+    for (let i = 0; i < (evo ? 28 : 12); i++) this.spark(x, y, rand(0, Math.PI * 2), rand(160, evo ? 560 : 340), rand(0.2, 0.5), rand(1.4, 2.4), color);
+    if (evo) this.showShout(`${evo.toUpperCase()}!`, '#ffb020');
   }
 
   shopItems(): ShopItem[] {
@@ -4639,7 +4656,7 @@ export class Game {
       this.showBanner(ph === 2 ? 'IT EVOLVES' : 'FINAL FORM', ph === 2 ? 'PATIENT ZERO TEARS OFF ITS RESTRAINTS' : 'ITS EYE OPENS', '#ff5adc', true);
       this.wsfx('roar');
       this.slowT = Math.max(this.slowT, 0.6);
-      this.flash = { t: 0.3, color: '#ff5adc', max: 0.3 };
+      this.flare('#ff5adc', 0.4, z);
       this.ring({ x: z.x, y: z.y, r: 0, max: 320, life: 0.6, color: 'rgba(255,90,220,' });
       this.ring({ x: z.x, y: z.y, r: 0, max: 200, life: 0.45, color: 'rgba(255,255,255,' });
       this.addShake(0.9);
@@ -5329,7 +5346,7 @@ export class Game {
       this.p.hp = 0;
       this.state = 'paused';
       this.addShake(0.6);
-      this.flash = { t: 0.4, color: '#a00000', max: 0.4 };
+      this.flare('#a00000', 0.4);
       this.input.reset();
       this.hooks.onReviveOffer();
       return;
@@ -5341,7 +5358,7 @@ export class Game {
       this.reviveProg = 0;
       this.hurtFlash = 0;
       this.addShake(0.8);
-      this.flash = { t: 0.4, color: '#a00000', max: 0.4 };
+      this.flare('#a00000', 0.4);
       for (let i = 0; i < 20; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.3);
       this.showBanner("YOU'RE DOWN", 'A TEAMMATE CAN REVIVE YOU', '#ff5a4a');
       this.sfx.play('hurt');
@@ -5357,7 +5374,7 @@ export class Game {
     this.p.hp = this.stats.maxHp * 0.5;
     this.slowT = 1.2;
     this.invT = Math.max(this.invT, 1.5);
-    this.flash = { t: 0.6, color: '#ffffff', max: 0.6 };
+    this.flare('#ffffff', 0.6, this.p);
     this.showBanner(title, 'GET BACK UP', '#5dff7a');
     this.explode(this.p.x, this.p.y, 300 * this.stats.damage, 280, 0);
     this.sfx.play('power');
@@ -5381,7 +5398,7 @@ export class Game {
     this.down = false;
     this.state = 'over';
     this.addShake(1);
-    this.flash = { t: 0.5, color: '#a00000', max: 0.5 };
+    this.flare('#a00000', 0.5);
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);
     this.input.reset();
     this.returnBorrowed();
@@ -5768,7 +5785,7 @@ export class Game {
         if (b.big) {
           // Fuel pump: a fireball that clears the whole forecourt.
           this.explode(b.x, b.y, 450 * this.stats.damage, 230, 30, true);
-          this.flash = { t: 0.3, color: '#ffb050', max: 0.3 };
+          this.flare('#ffb050', 0.35, b);
           this.slowT = Math.max(this.slowT, 0.4);
         } else this.explode(b.x, b.y, 240 * this.stats.damage, 150, 20, true);
       }
@@ -5828,7 +5845,7 @@ export class Game {
       }
       if (v.t <= 0) {
         this.explode(v.x, v.y, v.dmg, 150, 0);
-        this.flash = { t: 0.15, color: '#c08aff', max: 0.2 };
+        this.flare('#c08aff', 0.2, v);
         continue;
       }
       keep.push(v);
@@ -6337,7 +6354,7 @@ export class Game {
       this.hooks.onHighlight?.(`${BOSS_NAMES[kind]} kill`);
       this.explode(z.x, z.y, 0, 160, 0);
       this.showBanner('BOSS DOWN', `${BOSS_NAMES[kind]} SLAIN`, BOSS_COLORS[kind] ?? '#c065ff', true);
-      this.flash = { t: 0.4, color: '#ffffff', max: 0.4 };
+      this.flare('#ffffff', 0.5, z);
       // Her unhatched eggs die with her.
       if (kind === 'brood') for (const e of this.zombies) if (e.def.kind === 'egg') this.killZombie(e, rand(0, Math.PI * 2));
       if (kind === 'zero') this.spikes = [];
@@ -6573,10 +6590,10 @@ export class Game {
     if (this.net === 'host') this.netSend?.(null, { t: 'pw', k: kind });
     this.showBanner(def.name, '', def.color);
     this.sfx.play('power');
-    this.flash = { t: 0.25, color: def.color, max: 0.25 };
+    this.flare(def.color, 0.35);
     if (kind === 'nuke') {
       this.sfx.play('nuke');
-      this.flash = { t: 0.9, color: '#ffffff', max: 0.9 };
+      this.flare('#ffffff', 1.1, this.p, 1);
       this.addShake(1);
       this.zoomKick = 0.1;
       for (const z of this.zombies) {
@@ -6955,7 +6972,8 @@ export class Game {
     if (this.buzzT > 0) this.buzzT -= rawDt;
     for (const t of this.toasts) t.t -= rawDt;
     this.toasts = this.toasts.filter((t) => t.t > 0);
-    if (this.flash.t > 0) this.flash.t -= rawDt;
+    if (this.glare.t > 0) this.glare.t -= rawDt;
+    if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
 
   private spawnParticle(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, drag: number, decal: boolean, glow: boolean, grow = 0) {
@@ -7118,6 +7136,11 @@ export class Game {
     this.spawnParticle(x, y, Math.cos(angle) * s, Math.sin(angle) * s, rand(0.2, 0.5), rand(2, 5) * Math.min(scale, 1.6), color, 7, true, false);
   }
 
+  /** Lights up the screen from a spot in the world, or tints its edges when there is none. */
+  private flare(color: string, life: number, at: { x: number; y: number } | null = null, power = 0.6) {
+    this.glare = { t: life, max: life, color, at: at && { x: at.x, y: at.y }, power };
+  }
+
   private addLight(x: number, y: number, r: number, life: number, color: string) {
     if (this.lights.length > 70) this.lights.shift();
     this.lights.push({ x, y, r, life, max: life, color });
@@ -7178,6 +7201,11 @@ export class Game {
   private pointInWall(x: number, y: number) {
     for (const w of this.map.walls) if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return true;
     return false;
+  }
+
+  /** Where you are on the screen. */
+  heroAt() {
+    return this.toScreen(this.p.x, this.p.y);
   }
 
   private toScreen(x: number, y: number) {
@@ -7881,7 +7909,7 @@ export class Game {
     this.drawScreenFx();
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
     else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
-    else if (playing) {
+    else if (playing && this.state !== 'paused') {
       this.drawHud();
       this.drawSurvivorMarker();
       this.drawCoach();
@@ -8983,10 +9011,19 @@ export class Game {
       ctx.fillRect(0, 0, this.w, this.h);
     }
     this.drawSnow();
-    if (this.flash.t > 0) {
-      ctx.globalAlpha = clamp(this.flash.t / this.flash.max, 0, 1) * 0.8;
-      ctx.fillStyle = this.flash.color;
+    const G = this.glare;
+    if (G.t > 0 && this.state !== 'paused') {
+      const c = G.at ? this.toScreen(G.at.x, G.at.y) : { x: this.w / 2, y: this.h / 2 };
+      const rg = ctx.createRadialGradient(c.x, c.y, G.at ? 0 : R * 0.22, c.x, c.y, R * (G.at ? 0.5 + G.max : 0.62));
+      rg.addColorStop(0, G.color + (G.at ? '' : '00'));
+      if (G.at) rg.addColorStop(0.35, G.color + '70');
+      rg.addColorStop(1, G.color + (G.at ? '00' : ''));
+      ctx.globalAlpha = G.power * (G.t / G.max) ** 2;
+      // Light adds to what is there, so the horde stays readable under it.
+      if (G.at) ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
   }

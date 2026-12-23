@@ -1,0 +1,96 @@
+/**
+ * The level-up cards: a lit 3D object per perk (art/perks), what it does, and what it can turn into.
+ */
+import './perkCards.css';
+import url from './assets/perks.webp?url';
+import { type PerkDef, PERKS } from './data';
+import { PERK_FLIGHT } from './game';
+import { LATER, picture } from './load';
+import { PERK_COLS, PERK_LIGHT, PERK_ROWS } from './perkAtlas';
+
+const ids = Object.keys(PERK_LIGHT);
+let ready = false;
+picture(url, LATER, () => {
+  document.documentElement.style.setProperty('--perks', `url("${url}")`);
+  ready = true;
+  for (const el of document.querySelectorAll<HTMLElement>('.pk-icon')) el.outerHTML = perkPic(el.dataset.perk!);
+});
+
+/** A perk's picture (its small icon until the big ones are in). */
+export function perkPic(id: string): string {
+  const i = ids.indexOf(id);
+  if (!ready || i < 0) return `<span class="pk-icon" data-perk="${id}">${PERKS.find((p) => p.id === id)?.icon ?? ''}</span>`;
+  return `<span class="pk-pic" style="background-position:${((i % PERK_COLS) / (PERK_COLS - 1)) * 100}% ${(Math.floor(i / PERK_COLS) / (PERK_ROWS - 1)) * 100}%"></span>`;
+}
+
+export interface PerkOffer {
+  perk: PerkDef;
+  /** How many of it you have already. */
+  have: number;
+  /** The evolution it leads to, or what it was made of (HTML). */
+  hint: string;
+}
+
+/** Taps this soon after the cards came up were meant for the fight. */
+const TOO_SOON = 350;
+let dealt = 0;
+
+type Point = { x: number; y: number };
+
+/**
+ * Deals the cards into `wrap`. The chosen one goes to `pick` and flies to where `hero` says the soldier is,
+ * or fades on the spot if that says null.
+ */
+export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Point | null, pick: (p: PerkDef) => void) {
+  dealt = performance.now();
+  wrap.replaceChildren(
+    ...offers.map(({ perk, have, hint }, i) => {
+      const evo = perk.rarity === 'evolution';
+      const card = document.createElement('button');
+      card.className = `card pk ${perk.rarity}`;
+      card.style.setProperty('--c', PERK_LIGHT[perk.id] ?? '#c9d6de');
+      card.style.setProperty('--i', String(i));
+      const level = evo ? '' : have ? `LV ${have} ▸ ${have + 1}` : 'NEW';
+      const pips = Array.from({ length: perk.max }, (_, n) => `<i class="${n < have || evo ? 'on' : n === have ? 'next' : ''}"></i>`).join('');
+      card.innerHTML =
+        `<span class="pk-art">${perkPic(perk.id)}</span>` +
+        `<span class="pk-top"><span class="rarity">${perk.rarity}</span>${level ? `<span class="pk-level${have ? '' : ' new'}">${level}</span>` : ''}</span>` +
+        `<span class="name">${perk.name}</span><span class="pk-pips">${pips}</span>` +
+        `<span class="desc">${perk.desc.replace(/[+-]?\d+(\.\d+)?(%|x\b)?/g, '<b>$&</b>')}</span>` +
+        `<span class="evo-hint">${hint}</span><kbd>${i + 1}</kbd>`;
+      card.addEventListener('click', (e) => {
+        if (e.isTrusted && performance.now() - dealt < TOO_SOON) return;
+        flyOff(card, hero());
+        pick(perk);
+      });
+      return card;
+    }),
+  );
+}
+
+/** On a keyboard, 1, 2 and 3 pick a card. */
+export function perkKey(key: string) {
+  if (performance.now() - dealt > TOO_SOON) document.querySelectorAll<HTMLElement>('#perk-cards .card')[Number(key) - 1]?.click();
+}
+
+/** The chosen card flares up and shrinks into the soldier while the fight is already going again. */
+function flyOff(card: HTMLElement, to: Point | null) {
+  const r = card.getBoundingClientRect();
+  const rows = `${card.querySelector<HTMLElement>('.name')!.offsetTop - 3}px repeat(4, auto)`;
+  const ghost = card.cloneNode(true) as HTMLElement;
+  ghost.classList.add('pk-ghost');
+  Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, gridTemplateRows: rows });
+  document.body.append(ghost);
+  const end = to
+    ? { transform: `translate(${to.x - r.left - r.width / 2}px, ${to.y - r.top - r.height / 2}px) scale(0.1)`, opacity: 0.35 }
+    : { transform: 'scale(1.2)', opacity: 0 };
+  const flight = ghost.animate(
+    [
+      { transform: 'none', filter: 'brightness(1)' },
+      { transform: 'scale(1.05)', filter: 'brightness(1.7)', opacity: 0.9, offset: 0.2 },
+      { ...end, filter: 'brightness(2.4)' },
+    ],
+    { duration: PERK_FLIGHT * 1000, easing: 'cubic-bezier(0.35, 0, 0.8, 0.7)' },
+  );
+  flight.onfinish = () => ghost.remove();
+}

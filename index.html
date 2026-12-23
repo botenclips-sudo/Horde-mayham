@@ -23,9 +23,12 @@
     <!-- The first loading screen: here and not in a style sheet, so it shows before anything else has loaded. -->
     <style>
       body { margin: 0; background: #070d15; }
-      #boot { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.5vh; background: radial-gradient(ellipse at 50% 42%, #182836, #070d15 68%); transition: opacity 0.5s; }
-      #boot.done { opacity: 0; pointer-events: none; }
-      .bt-logo { width: min(52vw, 110vh); aspect-ratio: 821 / 360; }
+      #boot { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.5vh; }
+      #boot::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse at 50% 42%, #182836, #070d15 68%); transition: opacity 0.5s; }
+      #boot.done { pointer-events: none; }
+      #boot.done::before { opacity: 0; }
+      #boot.done :is(.bt-bar, .bt-msg) { visibility: hidden; }
+      .bt-logo { width: min(52vw, 110vh); aspect-ratio: 821 / 360; transform-origin: 0 0; }
       .bt-bar { position: relative; width: min(38vw, 80vh); height: 4px; background: #1b2936; overflow: hidden; }
       .bt-bar i, .bt-bar b { position: absolute; inset: 0; background: #f0b429; transform: scaleX(0); transform-origin: 0 50%; }
       .bt-bar i { transition: transform 0.35s; }
@@ -179,14 +182,11 @@
     <div id="perks" class="overlay hidden">
       <header class="topbar">
         <button id="perks-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
-        <div class="topbar-title"><b>INTEL</b> // Perk drop</div>
+        <div class="topbar-title"><b id="perks-title">Wave cleared!</b> // Pick a perk</div>
         <div class="topbar-right"><button id="perk-reroll" class="reroll-btn hidden">🎲 REROLL</button></div>
       </header>
-      <div class="panel wide perks" data-code="INT-04 // FIELD UPGRADE">
-        <h2 id="perks-title">Wave cleared!</h2>
-        <p id="perk-build" class="tag perk-build">Pick a perk</p>
-        <div id="perk-cards" class="cards"></div>
-      </div>
+      <p id="perk-build" class="perk-build"></p>
+      <div id="perk-cards" class="pk-cards"></div>
     </div>
 
     <div id="breather" class="breather hidden" aria-live="polite">

@@ -1,0 +1,408 @@
+/* The level-up screen: three big cards straight on the frozen fight, no window around them. */
+
+#perks {
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+
+.pk-cards {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, max(290px, 46vh));
+  grid-template-rows: minmax(56px, 1fr) repeat(4, auto);
+  justify-content: center;
+  gap: 0 12px;
+  flex: 0 1 max(380px, 62vh);
+  width: 100%;
+  min-height: 0;
+  perspective: 900px;
+}
+
+/* What this run is made of so far. */
+.perk-build {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  margin: 0;
+  font: 12px var(--mono);
+  letter-spacing: 1px;
+  color: var(--muted);
+}
+
+.perk-build > span {
+  margin: 0 4px;
+}
+
+.perk-build i {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 34px;
+  background: rgba(10, 17, 24, 0.7);
+  border: 1px solid #24333f;
+  font: normal 18px/1 var(--body);
+}
+
+.perk-build i.on {
+  background: radial-gradient(circle at 50% 60%, color-mix(in srgb, var(--c) 34%, #0c141c), #0c141c 75%);
+  border-color: color-mix(in srgb, var(--c) 55%, #24333f);
+}
+
+.perk-build i b {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font: 700 11px/1 var(--body);
+  letter-spacing: 0;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000;
+}
+
+.perk-build i b.max {
+  color: var(--accent);
+}
+
+.pk-pic {
+  display: block;
+  aspect-ratio: 4 / 3;
+  height: 100%;
+  background: var(--perks) no-repeat;
+  background-size: 600% 500%;
+}
+
+.pk-icon {
+  font-size: 1.6em;
+}
+
+/* ---------------------------------------------------------------- a card */
+
+.card.pk {
+  --r: #93a7b3;
+  position: relative;
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: minmax(56px, 1fr) repeat(4, auto);
+  justify-items: center;
+  min-height: 0;
+  padding: 0 12px 9px;
+  overflow: hidden;
+  text-align: center;
+  color: var(--text);
+  background: linear-gradient(180deg, #16232f, #0b131b 70%);
+  border: 1px solid color-mix(in srgb, var(--r) 50%, #20303c);
+  border-top: 3px solid var(--r);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  animation: pk-in 0.36s cubic-bezier(0.2, 0.9, 0.3, 1.2) calc(var(--i) * 70ms) backwards;
+}
+
+/* The three cards share their rows, so names and texts line up. */
+@supports (grid-template-rows: subgrid) {
+  .card.pk {
+    grid-template-rows: subgrid;
+  }
+}
+
+.card.pk.rare {
+  --r: #4d9dff;
+}
+
+.card.pk.epic {
+  --r: #c065ff;
+}
+
+.card.pk.evolution {
+  --r: #ffb020;
+}
+
+@keyframes pk-in {
+  from {
+    opacity: 0;
+    transform: translateY(46px) rotateX(-28deg) scale(0.9);
+  }
+}
+
+/* The object, standing in its own light. */
+.pk-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  grid-row: 1;
+  justify-self: stretch;
+  container-type: size;
+  margin: 0 -12px 6px;
+  overflow: hidden;
+  font-size: 40px;
+  background: radial-gradient(ellipse 62% 78% at 50% 52%, color-mix(in srgb, var(--c) 46%, transparent), transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--r) 30%, transparent);
+}
+
+.pk-art::before {
+  content: '';
+  position: absolute;
+  left: -10%;
+  width: 120%;
+  aspect-ratio: 1;
+  background: repeating-conic-gradient(from 4deg, color-mix(in srgb, var(--c) 17%, transparent) 0 7deg, transparent 9deg 22.5deg);
+  mask: radial-gradient(closest-side, #000 15%, transparent 92%);
+}
+
+.epic .pk-art::before,
+.evolution .pk-art::before {
+  animation: pk-rays 24s linear infinite;
+}
+
+@keyframes pk-rays {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* Its shadow on the floor. */
+.pk-art::after {
+  content: '';
+  position: absolute;
+  left: 27%;
+  right: 27%;
+  bottom: 4%;
+  height: 13%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.6), transparent);
+}
+
+.pk-art .pk-pic {
+  position: absolute;
+  z-index: 1;
+  width: min(100cqw, 125cqh);
+  height: auto;
+  animation: pk-pop 0.42s cubic-bezier(0.2, 1.3, 0.4, 1.25) calc(var(--i) * 70ms + 90ms) backwards;
+}
+
+@keyframes pk-pop {
+  from {
+    transform: scale(0.45) rotate(-14deg);
+    opacity: 0;
+  }
+}
+
+.pk-top {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.card.pk .rarity,
+.pk-level {
+  padding: 3px 9px;
+  font: 700 11px/1.3 var(--body);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+.card.pk .rarity {
+  color: #0a1016;
+  background: var(--r);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  padding-right: 16px;
+}
+
+.pk-level {
+  color: var(--text);
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 3px #000;
+}
+
+.pk-level.new {
+  color: #7dff95;
+}
+
+.card.pk .name {
+  grid-row: 2;
+  font: 400 19px/1.1 var(--display);
+  letter-spacing: 1px;
+}
+
+.card.pk .desc {
+  grid-row: 4;
+  margin-top: 5px;
+  font: 500 14px/1.25 var(--body);
+  color: #c3d0d8;
+}
+
+.card.pk .desc b {
+  font-weight: 700;
+  color: #fff;
+}
+
+/* What it turns into: the same pictures as on the cards themselves. */
+.card.pk .evo-hint {
+  grid-row: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  margin-top: 4px;
+  font: 600 12px/1.1 var(--body);
+  color: #ffcf6a;
+}
+
+.evo-hint i {
+  position: relative;
+  height: 22px;
+}
+
+.evo-hint .max {
+  font: 700 10px/1 var(--body);
+  color: var(--accent);
+}
+
+.evo-hint i .max {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000;
+}
+
+.evolution .evo-hint i {
+  height: 30px;
+}
+
+/* The key that picks it, for players with a keyboard. */
+.card.pk kbd {
+  display: none;
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 20px;
+  border: 1px solid currentColor;
+  font: 700 12px/18px var(--body);
+  color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card.pk {
+    transition: transform 0.15s;
+  }
+  .card.pk:hover {
+    transform: translateY(-5px);
+  }
+  .card.pk kbd {
+    display: block;
+  }
+}
+
+.pk-pips {
+  grid-row: 3;
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.pk-pips i {
+  width: 16px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  transform: skewX(-24deg);
+}
+
+.pk-pips i.on {
+  background: var(--accent);
+}
+
+.evolution .pk-pips i {
+  width: 72px;
+}
+
+.pk-pips i.next {
+  background: #5dff7a;
+  animation: pk-next 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes pk-next {
+  to {
+    opacity: 0.35;
+  }
+}
+
+/* The good ones shine: a glint runs over them, and an evolution burns gold. */
+.card.pk.epic::after,
+.card.pk.evolution::after {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: -20% -60%;
+  background: linear-gradient(112deg, transparent 44%, rgba(255, 255, 255, 0.2) 50%, transparent 56%);
+  pointer-events: none;
+  animation: pk-glint 2.6s ease-in-out calc(var(--i) * 70ms + 0.4s) infinite backwards;
+}
+
+@keyframes pk-glint {
+  from {
+    transform: translateX(-60%);
+  }
+  45%,
+  to {
+    transform: translateX(60%);
+  }
+}
+
+.card.pk.epic {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), 0 0 22px rgba(192, 101, 255, 0.28);
+}
+
+.card.pk.evolution {
+  background: linear-gradient(180deg, #33240c, #120d06 70%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55), 0 0 26px rgba(255, 176, 32, 0.5);
+}
+
+.card.pk.evolution .name {
+  color: #ffd35e;
+}
+
+/* The chosen card on its way to the soldier. */
+.card.pk.pk-ghost {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.pk-ghost,
+.pk-ghost *,
+.pk-ghost::after {
+  animation: none !important;
+}
+
+.card.pk:active {
+  transform: scale(0.97);
+}
+
+@media (max-width: 700px) {
+  .evo-hint span:not(.pk-pic, .pk-icon) {
+    display: none;
+  }
+}
+
+@media (max-height: 340px) {
+  #perks {
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+  .perk-build i {
+    width: 38px;
+    height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.pk,
+  .card.pk *,
+  .card.pk::after {
+    animation: none;
+  }
+}

@@ -195,6 +195,47 @@
   bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom));
 }
 
+/* ---------------------------------------------------------------- the first time it shows */
+
+.arrive .profile,
+.arrive .tt-top,
+.arrive .next-goal,
+.arrive .base-row > *,
+.arrive .play-row > * {
+  animation: tt-arrive 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.15) var(--wait, 0.3s) backwards;
+}
+
+.arrive .profile {
+  --wait: 0.55s;
+}
+
+.arrive .base-row > :nth-child(2) {
+  --wait: 0.36s;
+}
+
+.arrive .base-row > :nth-child(3) {
+  --wait: 0.42s;
+}
+
+.arrive .base-row > :nth-child(4) {
+  --wait: 0.48s;
+}
+
+.arrive .base-row > :nth-child(5) {
+  --wait: 0.54s;
+}
+
+.arrive .play-row > #play {
+  --wait: 0.6s;
+}
+
+@keyframes tt-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(calc(22 * var(--u)));
+  }
+}
+
 /* ---------------------------------------------------------------- logo and level */
 
 .tt-brand {
@@ -323,8 +364,7 @@ h1.tt-logo {
 
 .title .next-goal {
   width: calc(272 * var(--u));
-  min-height: 0;
-  height: calc(52 * var(--u));
+  min-height: calc(52 * var(--u));
   margin: 0 0 calc(8 * var(--u));
   padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u));
   gap: calc(9 * var(--u));
@@ -340,13 +380,23 @@ h1.tt-logo {
   border-left-color: #5dff7a;
 }
 
+.title .ng-icon .pk-pic {
+  width: 100%;
+}
+
 .title .ng-icon {
   width: calc(46 * var(--u));
   font-size: calc(27 * var(--u));
 }
 
+.title .ng-line {
+  white-space: normal;
+}
+
 .title .ng-line b {
   font-size: calc(14.5 * var(--u));
+  line-height: 1.12;
+  text-wrap: balance;
 }
 
 /* A tag on the box's top edge, so the goal gets the whole line. */

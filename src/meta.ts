@@ -96,8 +96,9 @@ export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * 
 /** The title screen's "next goal" (see Meta.nextGoal). */
 export interface NextGoal {
   icon: string;
-  /** Gun to show instead of the icon. */
+  /** Gun or perk to show instead of the icon. */
   gun?: string;
+  perk?: string;
   text: string;
   sub: string;
   /** HQ tab that gets you there, when there is one. */
@@ -955,8 +956,9 @@ class Meta {
       const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
       out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
     }
-    const next = LEVEL_REWARDS.find((r) => r.level === d.level + 1)?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
-    out.push({ icon: '⭐', text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
+    const reward = LEVEL_REWARDS.find((r) => r.level === d.level + 1);
+    const next = reward?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
+    out.push({ icon: '⭐', perk: reward?.perk, text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
     const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
     if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
@@ -990,7 +992,7 @@ class Meta {
       for (let l = d.level; l < next.level; l++) total += xpToNext(l);
       const left = total - d.xp;
       const what = unlocks.filter((u) => u.level === next.level).map((u) => u.what.replace(' unlocked', '')).join(' + ');
-      return { icon: '⭐', text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
+      return { icon: '⭐', perk: LEVEL_REWARDS.find((r) => r.level === next.level)?.perk, text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
     }
     if (gun) return { icon: '🔫', gun: gun.id, text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
     return { icon: '🏆', text: `Beat wave ${d.best + 1}`, sub: `Your best is wave ${d.best}`, frac: 0 };

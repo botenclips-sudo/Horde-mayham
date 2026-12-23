@@ -355,7 +355,6 @@ button.link {
 
 /* ---------------------------------------------------------------- cards and rows */
 
-.card,
 .shop-item,
 .meta-card,
 .mission,
@@ -367,32 +366,12 @@ button.link {
   border: 1px solid var(--edge);
 }
 
-.card {
-  border-width: 1px;
-  border-top: 3px solid var(--common);
-}
-
-.card.rare {
-  border-top-color: var(--rare);
-}
-
-.card.epic {
-  border-top-color: var(--epic);
-  box-shadow: inset 0 0 22px rgba(192, 101, 255, 0.18);
-}
-
-.card .name,
 .meta-card .name,
 .badge .name,
 .gear-slot .name,
 .shop-item .label {
   text-transform: uppercase;
   letter-spacing: 1px;
-}
-
-.card .rarity {
-  font-family: var(--mono);
-  letter-spacing: 3px;
 }
 
 .meta-card.equipped {
@@ -406,7 +385,6 @@ button.link {
 }
 
 .shop-item:active:not(:disabled),
-.card:active,
 .base-btn:active {
   border-color: var(--accent);
 }
@@ -1188,26 +1166,7 @@ button:not(:disabled):active {
   }
 }
 
-/* Perk evolutions: the card that shows up once a recipe is complete. */
-.card.evolution {
-  border-top-color: #ffb020;
-  box-shadow: inset 0 0 26px rgba(255, 176, 32, 0.28), 0 0 18px rgba(255, 176, 32, 0.25);
-  animation: evo-glow 1.2s ease-in-out infinite alternate;
-}
-.card.evolution .rarity {
-  color: #ffb020;
-}
-@keyframes evo-glow {
-  to {
-    box-shadow: inset 0 0 34px rgba(255, 176, 32, 0.4), 0 0 28px rgba(255, 176, 32, 0.45);
-  }
-}
-.card .evo-hint {
-  font-size: 11px;
-  color: #ffcf6a;
-  min-height: 1em;
-  opacity: 0.9;
-}
+/* Perk screen: a few second chances per run. */
 .reroll-btn {
   display: block;
   margin: 10px auto 0;
@@ -1248,6 +1207,10 @@ button:not(:disabled):active {
 }
 .ng-icon {
   font-size: 22px;
+}
+.ng-icon .pk-pic {
+  width: 46px;
+  height: auto;
 }
 .ng-body {
   display: flex;
