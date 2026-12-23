@@ -22,6 +22,7 @@ export const outpost: Dress = {
   wall: LOGS,
   lamp: { ...STREET_LAMP, pool: '255,190,120', halo: '255,205,150' },
   mist: { rgb: '190,210,232', a: 0.2 },
+  pale: 0.5,
   drum: 'drum_snow',
   gate: '48,52,60',
   solid: (w) => {

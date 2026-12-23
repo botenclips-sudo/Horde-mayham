@@ -155,36 +155,6 @@ x-icon {
   gap: 5px 8px;
 }
 
-/* ---------------------------------------------------------------- field shop */
-
-.shop-item.gun {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  column-gap: 9px;
-  align-items: center;
-  padding: 6px 10px 6px 6px;
-}
-
-.shop-item.gun .gun-case {
-  width: 88px;
-  height: 100%;
-  min-height: 48px;
-}
-
-.shop-item.gun .gunpic {
-  height: auto;
-  width: 88px;
-}
-
-.shop-item.gun .top {
-  align-items: start;
-}
-
-.shop-item.gun .label {
-  min-width: 0;
-  font-size: 13px;
-}
-
 /* ---------------------------------------------------------------- goals and mission briefings */
 
 .ng-icon .gunpic {

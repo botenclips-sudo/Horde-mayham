@@ -130,7 +130,16 @@ function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint
     out = canvas(base.width, base.height);
     const g = out.getContext('2d')!;
     g.drawImage(base, 0, 0);
-    if (tint !== Tint.None) {
+    if (tint === Tint.Hit) {
+      // Flares up but keeps its shape: on something this big a plain white tint is one blank blob.
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = 0.6;
+      g.drawImage(base, 0, 0);
+      g.globalCompositeOperation = 'source-atop';
+      g.globalAlpha = 0.14;
+      g.fillStyle = '#fff1d8';
+      g.fillRect(0, 0, out.width, out.height);
+    } else if (tint !== Tint.None) {
       const [color, alpha] = TINTS[tint];
       g.globalCompositeOperation = 'source-atop';
       g.globalAlpha = alpha;

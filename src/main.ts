@@ -374,7 +374,10 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.dataset.id = item.id;
     b.disabled = !item.enabled;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    b.innerHTML = `${gun ? gunCase(gun) : ''}<div><div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div></div>`;
+    const price = '<div class="price"></div>';
+    b.innerHTML = gun
+      ? `<div class="shop-pic">${gunCase(gun)}${price}</div><div><div class="label"></div><div class="sub"></div></div>`
+      : `<div><div class="top"><div class="label"></div>${price}</div><div class="sub"></div></div>`;
     b.classList.toggle('gun', !!gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;

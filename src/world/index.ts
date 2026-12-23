@@ -34,6 +34,11 @@ export class World {
   private floorCv: HTMLCanvasElement | null = null;
   private floorOf = '';
 
+  /** How much of a bright light this ground takes: 1, less where it is pale. */
+  get takes() {
+    return 1 - ((this.hd && this.dress?.pale) || 0);
+  }
+
   private look(l: Lamp) {
     const k = this.dress!.lamp ?? STREET_LAMP;
     return typeof k === 'function' ? k(l) : k;

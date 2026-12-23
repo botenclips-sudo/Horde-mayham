@@ -19,6 +19,8 @@ export interface Dress {
   floor: (p: Painter) => void;
   /** The ground past the walls, `out` units deep on every side. */
   outside: (p: Painter, out: number) => void;
+  /** How pale the ground is, 0 to 1. On snow a blast would burn everything white, so light is turned down by this much. */
+  pale?: number;
   /** Drifting mist: color and strength. */
   mist?: { rgb: string; a: number };
   /** Street lamps unless it says otherwise. */

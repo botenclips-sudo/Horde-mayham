@@ -7,7 +7,7 @@ import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, h
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
-import { drawSnowfall } from './world/fx';
+import { Storm } from './world/storm';
 import type { View } from './world/scene';
 import { dried, GORE, splat, wantBlood } from './world/blood';
 import { drawPools, type Liquid, wantPools } from './world/pools';
@@ -37,6 +37,7 @@ import { boneRow, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
+import { crowdShare, shareLight } from './crowd';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -47,6 +48,8 @@ const FLASHLIGHT = 560;
 /** Damage multiplier for mini-boss attacks. */
 const MINI_DMG = 0.6;
 const DARK_MUTATOR = 0.84; // "Lights out" stays properly dark; every other run uses the map's own level (readability.ts)
+/** The most light that explosions, muzzle flashes and the like may add up to on one spot. */
+const MOST_LIGHT = 0.8;
 /** The soldier is drawn bigger than the hit circle so your eye finds them first. Hits are unchanged. */
 const HERO_SCALE = 1.28;
 
@@ -1001,6 +1004,7 @@ export class Game {
   private novas: Nova[] = [];
   private blizzard: Blizzard = { phase: 'calm', t: 30, dir: 0 };
   private blizzardWarned = false;
+  private storm = new Storm();
   private spikes: Spike[] = [];
   private consoles: Console[] = [];
   private consoleWarned = false;
@@ -7934,6 +7938,8 @@ export class Game {
     this.drawLabFloor();
     this.drawPuddles();
     if (hd) this.world.drawLow(ctx, v);
+    this.storm.blow(this.clock, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase], this.blizzard.dir);
+    this.storm.overGround(ctx, v);
     this.drawPickups();
     this.drawBarrels();
     this.drawDeploys();
@@ -8145,7 +8151,8 @@ export class Game {
     l.globalCompositeOperation = 'source-over';
     this.vignette ??= this.bakeVignette();
     l.drawImage(this.vignette, 0, 0, this.light.width, this.light.height);
-    void zoom;
+    l.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    this.storm.inAir(l, this.w, this.h, this.cam.x * zoom, this.cam.y * zoom);
   }
 
   /** Clear in the middle, darker toward the corners. */
@@ -8250,7 +8257,8 @@ export class Game {
       }
       ctx.restore();
     }
-    for (const b of this.booms) {
+    const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
+    this.booms.forEach((b, i) => {
       const t = 1 - b.life / b.max;
       const film = b.max === BOOM_LIFE;
       if (film) {
@@ -8260,7 +8268,7 @@ export class Game {
         drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies);
         ctx.globalCompositeOperation = 'lighter';
         const q = (b.max - b.life) / 0.14;
-        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', 0.75 * (1 - q) ** 2);
+        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i]);
       } else {
         const e = 1 - (1 - t) ** 3;
         const R = b.r * (0.4 + 0.6 * e);
@@ -8280,7 +8288,7 @@ export class Game {
         ctx.arc(b.x, b.y, b.r * (0.25 + 1.15 * q), 0, Math.PI * 2);
         ctx.stroke();
       }
-    }
+    });
     ctx.globalAlpha = 1;
   }
 
@@ -8320,11 +8328,13 @@ export class Game {
       ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
     };
     // Colored light tints
-    for (const lt of this.lights) {
+    const takes = this.world.takes;
+    const power = shareLight(this.lights, this.lights.map((lt) => 0.5 * takes * (lt.life / lt.max)), MOST_LIGHT * takes);
+    this.lights.forEach((lt, i) => {
       const R = lt.r * (this.liteZombies ? 0.6 : 0.8);
-      ctx.globalAlpha = 0.5 * (lt.life / lt.max);
+      ctx.globalAlpha = power[i];
       ctx.drawImage(lightSprite(lt.color), lt.x - R, lt.y - R, R * 2, R * 2);
-    }
+    });
     for (const { c, spot } of this.choppers()) {
       drawPool(ctx, spot, SPOT, 0.15 * c.alpha);
       drawBeam(ctx, c, spot, SPOT * 0.8, c.alpha);
@@ -8348,7 +8358,8 @@ export class Game {
     ctx.globalAlpha = 1;
 
     // Zombie eyes glow in the dark
-    for (const z of this.zombies) {
+    const share = crowdShare(this.zombies);
+    for (const [i, z] of this.zombies.entries()) {
       const r = z.r;
       if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6) continue;
       const icy = this.active.freeze > 0;
@@ -8359,7 +8370,7 @@ export class Game {
       if (lit) {
         const span = (this.liteZombies ? EYE_HALO * 2 : swarmSpan(z.def.kind)) * r;
         this.turnTo(z.x, z.y, z.face);
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = 0.85 * Math.sqrt(share[i]);
         ctx.drawImage(lit, (this.liteZombies ? bugEyes![0] * r : 0) - span / 2, -span / 2, span, span);
       } else if (z.def.kind !== 'egg') {
         this.unturn();
@@ -8382,31 +8393,32 @@ export class Game {
         ctx.fillRect(ex - ox - es, ey - oy - es, es * 2, es * 2);
         glowDot(ex, ey, r * 0.9, z.def.eye, 0.25);
       }
-      if (z.def.kind === 'bloater') glowDot(z.x, z.y, r * 1.8, '#9aff3a', 0.18 + 0.08 * Math.sin(this.clock * 6 + z.id));
-      if (z.burn > 0) glowDot(z.x, z.y, r * 2, '#ff6a1f', 0.35);
-      if (z.elite) glowDot(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
-      if (z.buff > 0) glowDot(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
-      if (z.def.kind === 'necro') glowDot(z.x, z.y, r * 2.4, '#5dffb0', 0.2);
-      if (z.def.kind === 'electric') glowDot(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22);
-      if (z.def.kind === 'bomber') glowDot(z.x, z.y, r * (z.fuse > 0 ? 3 : 1.6), '#ff4a2a', z.fuse > 0 ? 0.35 + 0.25 * (Math.floor(this.clock * 24) % 2) : 0.15);
-      if (z.def.kind === 'wraith') glowDot(z.x, z.y, r * 2.2, '#7affea', 0.16);
-      if (z.def.kind === 'reaper') glowDot(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
-      if (z.def.kind === 'medic') glowDot(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
-      if (z.def.kind === 'icer') glowDot(z.x, z.y, r * 2, '#bfe8ff', 0.16);
-      if (z.def.kind === 'titan') glowDot(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
-      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') glowDot(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
-      if (z.def.kind === 'juggernaut') glowDot(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
-      if (z.frozenT > 0) glowDot(z.x, z.y, r * 2, '#9fe8ff', 0.25);
-      if (z.charm > 0) glowDot(z.x, z.y, r * 2.2, '#b060ff', 0.3 + 0.1 * Math.sin(this.clock * 8 + z.id));
-      if (z.healing) glowDot(z.x, z.y, r * 2.2, '#7aff5a', 0.2 + 0.12 * Math.sin(this.clock * 10 + z.id));
-      if (z.def.kind === 'psyker') glowDot(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18);
-      if (z.def.kind === 'blob') glowDot(z.x, z.y, r * 1.6, '#7ad8b0', 0.12);
+      const aura = (x: number, y: number, ar: number, color: string, a: number) => glowDot(x, y, ar, color, a * share[i]);
+      if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', 0.18 + 0.08 * Math.sin(this.clock * 6 + z.id));
+      if (z.burn > 0) aura(z.x, z.y, r * 2, '#ff6a1f', 0.35);
+      if (z.elite) aura(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
+      if (z.buff > 0) aura(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
+      if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2);
+      if (z.def.kind === 'electric') aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22);
+      if (z.def.kind === 'bomber') aura(z.x, z.y, r * (z.fuse > 0 ? 3 : 1.6), '#ff4a2a', z.fuse > 0 ? 0.35 + 0.25 * (Math.floor(this.clock * 24) % 2) : 0.15);
+      if (z.def.kind === 'wraith') aura(z.x, z.y, r * 2.2, '#7affea', 0.16);
+      if (z.def.kind === 'reaper') aura(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
+      if (z.def.kind === 'medic') aura(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
+      if (z.def.kind === 'icer') aura(z.x, z.y, r * 2, '#bfe8ff', 0.16);
+      if (z.def.kind === 'titan') aura(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
+      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') aura(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
+      if (z.def.kind === 'juggernaut') aura(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
+      if (z.frozenT > 0) aura(z.x, z.y, r * 2, '#9fe8ff', 0.25);
+      if (z.charm > 0) aura(z.x, z.y, r * 2.2, '#b060ff', 0.3 + 0.1 * Math.sin(this.clock * 8 + z.id));
+      if (z.healing) aura(z.x, z.y, r * 2.2, '#7aff5a', 0.2 + 0.12 * Math.sin(this.clock * 10 + z.id));
+      if (z.def.kind === 'psyker') aura(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18);
+      if (z.def.kind === 'blob') aura(z.x, z.y, r * 1.6, '#7ad8b0', 0.12);
       if (z.zero) {
-        glowDot(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', 0.35 + 0.15 * Math.sin(this.clock * 4));
-        if (z.zero.trans > 0) glowDot(z.x, z.y, r * 3, '#ff5adc', 0.4);
-        if (z.zero.phase === 3) glowDot(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
+        aura(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', 0.35 + 0.15 * Math.sin(this.clock * 4));
+        if (z.zero.trans > 0) aura(z.x, z.y, r * 3, '#ff5adc', 0.4);
+        if (z.zero.phase === 3) aura(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
       }
-      if (z.def.kind === 'brood' && this.countKind('egg') > 0) glowDot(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
+      if (z.def.kind === 'brood' && this.countKind('egg') > 0) aura(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
     }
     this.unturn();
     ctx.globalAlpha = 1;
@@ -8882,26 +8894,10 @@ export class Game {
     }
   }
 
-  /** Snowfall over the screen: light flurries on the Frozen Outpost, a white-out in a blizzard. */
+  /** Snow right in front of the camera: flurries on the Frozen Outpost, streaks and frost in a blizzard. */
   private drawSnow() {
-    const B = this.blizzard;
-    const outpost = !!this.map.blizzard;
-    if (!outpost && B.phase !== 'blow') return;
     if (this.state === 'menu') return;
-    const ctx = this.ctx;
-    const blow = B.phase === 'blow';
-    const n = blow ? 210 : B.phase === 'warn' ? 120 : 66;
-    const wx = blow ? Math.cos(B.dir) * 900 : B.phase === 'warn' ? Math.cos(B.dir) * 260 : 30;
-    const wy = blow ? Math.sin(B.dir) * 900 + 120 : 90;
-    if (blow) {
-      const R = Math.max(this.w, this.h);
-      const rg = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.12, this.w / 2, this.h / 2, R * 0.6);
-      rg.addColorStop(0, 'rgba(225,235,245,0.08)');
-      rg.addColorStop(1, 'rgba(225,235,245,0.5)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, this.w, this.h);
-    }
-    drawSnowfall(ctx, this.w, this.h, this.clock, wx, wy, n, blow);
+    this.storm.upClose(this.ctx, this.w, this.h, this.cam.x * this.zoom, this.cam.y * this.zoom, !!this.map.blizzard, this.view.lite || this.liteZombies);
   }
 
   /** Where a hit came from: a small wedge just outside your ring, pointing at the biter. */
