@@ -5,6 +5,8 @@ import { drawIcon, iconParts } from './icons';
 
 export const FONT = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
 export const MONO = "'Share Tech Mono', ui-monospace, 'Roboto Mono', monospace";
+/** For sentences, names and damage numbers: the menus' font. Set the weight in front of the size (600 or 700). */
+export const TEXT = "'Chakra Petch', system-ui, sans-serif";
 export const HUD_AMBER = '#f0b429';
 export const HUD_PLATE = 'rgba(8,10,7,0.72)';
 const TRACK = 'rgba(0,0,0,0.55)';

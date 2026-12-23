@@ -9,7 +9,7 @@ import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
 import { drawSnowfall } from './world/fx';
 import type { View } from './world/scene';
-import { dried, GORE, splat } from './world/blood';
+import { dried, GORE, splat, wantBlood } from './world/blood';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
 
 export { WORLD_H, WORLD_W };
@@ -18,17 +18,17 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
-import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, topShade, warningStrip } from './hud';
+import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, TEXT, topShade, warningStrip } from './hud';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
-import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
-import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
+import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
+import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { drawChopper, drawChopperShadow } from './chopper';
-import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
+import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawIcon } from './icons';
 import { bend, clearWalk, gaitOf, type Gait } from './steer';
@@ -815,7 +815,6 @@ function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2:
   const t = clamp(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1);
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
-const RADIO_FONT = 'system-ui, sans-serif';
 
 /** Tactical corner brackets around a HUD box. */
 function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, len = 7, color = HUD_AMBER) {
@@ -849,6 +848,16 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
+const SURVIVOR_JACKET = '#ff8a2b';
+/** Flashes pale for a moment when you take a hit. */
+const HURT_JACKET = '#ffe4de';
+
+/** What color of blood a zombie leaves on the floor. */
+const goreOf = (kind: ZombieKind) => (kind === 'bloater' || kind === 'spitter' || kind === 'sludger' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red);
+
+/** Swarm bugs with something moving on top of their sprite: shields, plates, sparks, lights. */
+const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'electric', 'bomber', 'psyker', 'sludger']);
+
 /** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
 const AUTO_RES = [1.5, 1.2, 1];
 
@@ -873,6 +882,10 @@ export class Game {
     this.ground = this.buildGround(this.map);
   });
   private view: View = { x: 0, y: 0, hw: 0, hh: 0, px: 1, lite: false };
+  /** How the world lands on the screen this frame: canvas pixels per unit, and where (0, 0) falls. */
+  private base = { k: 1, e: 0, f: 0 };
+  /** The canvas is turned for a sprite right now (see turnTo). */
+  private turned = false;
   /** The flashlight beam with the shadows walls cut out of it. */
   private beam: HTMLCanvasElement;
   private bctx: CanvasRenderingContext2D;
@@ -1074,7 +1087,8 @@ export class Game {
     private sfx: Sfx,
     private hooks: Hooks,
   ) {
-    this.ctx = canvas.getContext('2d')!;
+    // Nothing behind the game shines through, so the browser need not blend it with the page.
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.decals = document.createElement('canvas');
     // Everything paints on it in half world units; on normal and high graphics it holds twice the detail.
     const dk = settings.quality === 'low' ? 1 : 2;
@@ -1098,11 +1112,10 @@ export class Game {
     const warm = () => {
       const d = defs.shift();
       if (!d) return;
-      warmZombieArt([d]);
       if (swarmOn()) {
         loadSwarm(d.kind, LATER);
         loadRig(d.kind, LATER);
-      }
+      } else warmZombieArt([d]);
       setTimeout(warm, 30);
     };
     setTimeout(warm, 500);
@@ -1124,6 +1137,7 @@ export class Game {
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
     this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
+    swarmDetail(this.zoom * this.dpr);
   }
 
   /** Bakes the map's ground into one big canvas (once per map). */
@@ -1264,6 +1278,10 @@ export class Game {
     this.reviveOffered = false;
     this.awaitingRevive = false;
     this.skin = meta.skinColors();
+    wantJacket(this.skin?.[0] ?? DEFAULT_JACKET);
+    if (this.hotDropOn()) wantJacket(SURVIVOR_JACKET);
+    wantJacket(HURT_JACKET);
+    this.getReady(this.op?.level ?? this.nextWave());
     if (this.has('glass')) {
       this.stats.damage *= 2;
       this.stats.maxHp = Math.round(this.stats.maxHp * 0.5);
@@ -1369,6 +1387,7 @@ export class Game {
   private makeWeapon(def: WeaponDef): OwnedWeapon {
     // Permanent Armory upgrades ride on a tuned copy of the gun.
     const tuned = tuneWeapon(def, meta.data.upgrades[def.id]);
+    wantFlash(def);
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
@@ -1512,14 +1531,26 @@ export class Game {
     this.chopperAt = s.xw ?? 0;
     this.waveSave = null;
     this.state = 'between';
+    this.getReady(this.nextWave());
     this.input.reset();
+  }
+
+  /** The boss or mini-boss of a wave, if it has one. */
+  private bossOf(wave: number): ZombieKind | '' {
+    if (wave % 10 === 5) return MINI_BOSS_ORDER[((wave - 5) / 10) % MINI_BOSS_ORDER.length];
+    if (wave % 10) return '';
+    const order = this.map.boss ? [this.map.boss, ...BOSS_ORDER.filter((k) => k !== this.map.boss)] : BOSS_ORDER;
+    return order[(wave / 10 - 1) % order.length];
+  }
+
+  /** Boss Rush jumps straight from boss wave to boss wave. */
+  private nextWave() {
+    return this.mode === 'bossrush' ? (Math.floor(this.wave / 10) + 1) * 10 : this.wave + 1;
   }
 
   startWave() {
     this.waveSave = this.canSave() ? this.runSave() : null;
-    this.wave++;
-    // Boss Rush jumps straight from boss wave to boss wave.
-    if (this.mode === 'bossrush') this.wave = Math.ceil(this.wave / 10) * 10;
+    this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
     const miniBoss = !boss && this.wave % 10 === 5;
@@ -1532,17 +1563,12 @@ export class Game {
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
     this.beginWave();
-    let kind: ZombieKind | '' = '';
-    if (boss) {
+    const kind = this.bossOf(this.wave);
+    if (kind) {
       const g = this.farthestGate();
-      const order = this.map.boss ? [this.map.boss, ...BOSS_ORDER.filter((k) => k !== this.map.boss)] : BOSS_ORDER;
-      kind = order[(this.wave / 10 - 1) % order.length];
-      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60));
-    } else if (miniBoss) {
-      const g = this.farthestGate();
-      kind = MINI_BOSS_ORDER[((this.wave - 5) / 10) % MINI_BOSS_ORDER.length];
-      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60), { mini: true });
+      this.spawnZombie(kind, g.x, g.y + (g.y < WORLD_H / 2 ? 60 : -60), miniBoss ? { mini: true } : undefined);
     }
+    this.getReady(this.nextWave());
     this.hideMimics();
     // Solo survival runs open with the Hot Drop; its banner shows on touchdown.
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
@@ -2112,7 +2138,7 @@ export class Game {
     const s = D.survivor;
     if (!s) return;
     const ctx = this.ctx;
-    const tint = '#ff8a2b';
+    const tint = SURVIVOR_JACKET;
     if (s.state === 'dead') {
       const flat = playerFrame('down', tint);
       ctx.save();
@@ -3292,33 +3318,7 @@ export class Game {
     const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
     const gate = this.op?.goal.type === 'defend' && far.length ? far[Math.floor(Math.random() * far.length)] : this.spawnPoint();
     const w = this.wave;
-    const chances: [ZombieKind, number][] = [
-      ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
-      ['bloater', w >= 3 ? Math.min(0.1, 0.05 + (w - 3) * 0.01) : 0],
-      ['spitter', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.01) : 0],
-      ['shield', w >= 5 ? Math.min(0.07, 0.035 + (w - 5) * 0.006) : 0],
-      ['leaper', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.008) : 0],
-      ['screamer', w >= 8 && this.countKind('screamer') < 3 ? Math.min(0.05, 0.03 + (w - 8) * 0.004) : 0],
-      ['necro', w >= 12 && this.countKind('necro') < 2 ? Math.min(0.035, 0.02 + (w - 12) * 0.003) : 0],
-      ['crawler', w >= 9 ? Math.min(0.08, 0.045 + (w - 9) * 0.004) : 0],
-      ['dog', w >= 11 ? Math.min(0.045, 0.025 + (w - 11) * 0.003) : 0],
-      ['soldier', w >= 13 ? Math.min(0.06, 0.035 + (w - 13) * 0.004) : 0],
-      ['electric', w >= 14 && this.countKind('electric') < 3 ? Math.min(0.05, 0.03 + (w - 14) * 0.003) : 0],
-      ['bomber', w >= 7 ? Math.min(0.06, 0.035 + (w - 7) * 0.004) : 0],
-      ['burrower', w >= 16 && this.countKind('burrower') < 3 ? Math.min(0.04, 0.025 + (w - 16) * 0.003) : 0],
-      ['wraith', w >= 18 && this.countKind('wraith') < 4 ? Math.min(0.05, 0.03 + (w - 18) * 0.003) : 0],
-      ['webber', w >= 6 && this.countKind('webber') < 4 ? Math.min(0.06, 0.04 + (w - 6) * 0.003) : 0],
-      ['medic', w >= 17 && this.countKind('medic') < 2 ? Math.min(0.035, 0.02 + (w - 17) * 0.003) : 0],
-      ['sludger', w >= 19 && this.countKind('sludger') < 4 ? Math.min(0.045, 0.03 + (w - 19) * 0.003) : 0],
-      ['roller', w >= 7 && this.countKind('roller') < 4 ? Math.min(0.05, 0.03 + (w - 7) * 0.002) : 0],
-      // Icers are locals on the Frozen Outpost; elsewhere they turn up late.
-      ['icer', this.map.id === 'outpost' ? Math.min(0.12, 0.06 + w * 0.003) : w >= 21 ? Math.min(0.05, 0.03 + (w - 21) * 0.003) : 0],
-      ...this.labChances(w),
-      ...(this.op?.mix ?? []),
-      ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
-    ];
-    // Story ops keep their hand-made mix.
-    if (!this.op) for (const c of chances) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
+    const chances = this.chances(w);
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
     if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
     if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
@@ -3356,6 +3356,51 @@ export class Game {
       }
       this.toSpawn = Math.max(0, this.toSpawn - pack);
     }
+  }
+
+  /** How likely each kind is to be the next one in, in this wave. The rest are walkers. */
+  private chances(w: number, op = this.op): [ZombieKind, number][] {
+    const out: [ZombieKind, number][] = [
+      ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
+      ['bloater', w >= 3 ? Math.min(0.1, 0.05 + (w - 3) * 0.01) : 0],
+      ['spitter', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.01) : 0],
+      ['shield', w >= 5 ? Math.min(0.07, 0.035 + (w - 5) * 0.006) : 0],
+      ['leaper', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.008) : 0],
+      ['screamer', w >= 8 && this.countKind('screamer') < 3 ? Math.min(0.05, 0.03 + (w - 8) * 0.004) : 0],
+      ['necro', w >= 12 && this.countKind('necro') < 2 ? Math.min(0.035, 0.02 + (w - 12) * 0.003) : 0],
+      ['crawler', w >= 9 ? Math.min(0.08, 0.045 + (w - 9) * 0.004) : 0],
+      ['dog', w >= 11 ? Math.min(0.045, 0.025 + (w - 11) * 0.003) : 0],
+      ['soldier', w >= 13 ? Math.min(0.06, 0.035 + (w - 13) * 0.004) : 0],
+      ['electric', w >= 14 && this.countKind('electric') < 3 ? Math.min(0.05, 0.03 + (w - 14) * 0.003) : 0],
+      ['bomber', w >= 7 ? Math.min(0.06, 0.035 + (w - 7) * 0.004) : 0],
+      ['burrower', w >= 16 && this.countKind('burrower') < 3 ? Math.min(0.04, 0.025 + (w - 16) * 0.003) : 0],
+      ['wraith', w >= 18 && this.countKind('wraith') < 4 ? Math.min(0.05, 0.03 + (w - 18) * 0.003) : 0],
+      ['webber', w >= 6 && this.countKind('webber') < 4 ? Math.min(0.06, 0.04 + (w - 6) * 0.003) : 0],
+      ['medic', w >= 17 && this.countKind('medic') < 2 ? Math.min(0.035, 0.02 + (w - 17) * 0.003) : 0],
+      ['sludger', w >= 19 && this.countKind('sludger') < 4 ? Math.min(0.045, 0.03 + (w - 19) * 0.003) : 0],
+      ['roller', w >= 7 && this.countKind('roller') < 4 ? Math.min(0.05, 0.03 + (w - 7) * 0.002) : 0],
+      // Icers are locals on the Frozen Outpost; elsewhere they turn up late.
+      ['icer', this.map.id === 'outpost' ? Math.min(0.12, 0.06 + w * 0.003) : w >= 21 ? Math.min(0.05, 0.03 + (w - 21) * 0.003) : 0],
+      ...this.labChances(w),
+      ...(op?.mix ?? []),
+      ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
+    ];
+    // Story ops keep their hand-made mix.
+    if (!op) for (const c of out) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
+    return out;
+  }
+
+  /** Makes the pictures of everyone who can show up in a wave, in quiet moments before it starts (see bakery.ts). */
+  getReady(wave: number, op = this.op) {
+    const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
+    for (const kind of ['walker' as const, ...kinds]) {
+      wantBlood(goreOf(kind));
+      if (swarmOn()) wantSwarm(kind);
+    }
+    if (!swarmOn()) return;
+    const goal = op?.goal;
+    const boss = goal ? (goal.type === 'boss' ? goal.kind : '') : this.bossOf(wave);
+    if (boss) wantRig(boss, this.zombies.map((z) => z.def.kind));
   }
 
   /** Spawn chances for the lab's zombies (early on the lab map, late everywhere else). */
@@ -6299,7 +6344,7 @@ export class Game {
       this.spawnParticle(z.x, z.y, Math.cos(a) * s, Math.sin(a) * s, rand(0.3, 0.6), rand(4, big ? 11 : 8), i % 2 ? z.def.body : z.def.dark, 5, true, false);
     }
     // A big splat on the floor, thrown the way the shot went.
-    const gore = kind === 'bloater' || kind === 'spitter' || kind === 'sludger' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red;
+    const gore = goreOf(kind);
     const d = this.dctx;
     const wide = z.r * (boss ? 5 : big ? 5.2 : 4.6);
     if (splat(d, big ? 'guts' : 'drop', z.x, z.y, wide * rand(0.8, 1.1), 0, gore, 0.9)) {
@@ -7636,10 +7681,17 @@ export class Game {
       c.translate(-this.cam.x, -this.cam.y);
     };
 
+    const k = zoom * this.dpr;
+    this.base = { k, e: (this.w / 2 + sx) * this.dpr - this.cam.x * k, f: (this.h / 2 + sy) * this.dpr - this.cam.y * k };
+
     // 1. The world, lit normally
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#07080a';
-    ctx.fillRect(0, 0, this.w, this.h);
+    const { e, f } = this.base;
+    if (e > 0 || f > 0 || e + WORLD_W * k < this.canvas.width || f + WORLD_H * k < this.canvas.height) {
+      // Something past the map's edge is in sight. Anywhere else the floor covers the whole screen.
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.fillStyle = '#07080a';
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
     world(ctx, this.dpr);
     const hd = this.world.hd;
     const v = this.view;
@@ -7664,6 +7716,7 @@ export class Game {
     this.drawDropShadows();
     this.drawSurvivor();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
+    this.unturn();
     if (this.state !== 'over' && playing) {
       this.drawAllies();
       if (this.drop.phase === 'heli') this.drawRappel();
@@ -7720,7 +7773,8 @@ export class Game {
       const a = Math.min(1, t.life * 3, (s.y - t.size - clear) / 14);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
-      ctx.font = `800 ${t.size}px system-ui, sans-serif`;
+      // Whole sizes only: every new size makes the browser draw its digits from scratch.
+      ctx.font = `700 ${Math.round(t.size) + 1}px ${TEXT}`;
       line(ctx, t.text, t.x, t.y, t.size, t.color);
     }
     ctx.globalAlpha = 1;
@@ -7730,6 +7784,7 @@ export class Game {
       this.drawHitMarks();
       // Parasites riding you sit on top of you.
       for (const z of this.zombies) if (z.latch) this.drawZombie(z);
+      this.unturn();
     }
     if (playing && this.state !== 'over') this.drawAllyTags();
 
@@ -7768,8 +7823,8 @@ export class Game {
     const l = this.lctx;
     const p = this.p;
     l.setTransform(1, 0, 0, 1, 0, 0);
-    l.globalCompositeOperation = 'source-over';
-    l.clearRect(0, 0, this.light.width, this.light.height);
+    // 'copy' wipes the last frame in the same stroke.
+    l.globalCompositeOperation = 'copy';
     const env = mapLight(this.map.id);
     const tint = this.active.freeze > 0 ? '6,18,40' : this.active.rage > 0 ? '30,6,8' : this.power.out > 0 ? '18,3,6' : env.night;
     const dark = this.has('dark') ? DARK_MUTATOR : this.power.out > 0 ? 0.68 : env.dark;
@@ -7778,6 +7833,7 @@ export class Game {
     l.globalCompositeOperation = 'destination-out';
     world(l, 0.5);
     const hole = (x: number, y: number, r: number, a: number) => {
+      if (!this.sees(x, y, r)) return;
       l.globalAlpha = clamp(a, 0, 1);
       l.drawImage(glowSprite('#000000'), x - r, y - r, r * 2, r * 2);
       l.globalAlpha = 1;
@@ -7846,7 +7902,50 @@ export class Game {
       world(l, 0.5);
       this.world.drawLightMap(l, this.view, this.clock, this.lampLevel);
     }
+    // The corners of the screen sink into the dark. In this small layer that costs a fraction of a full screen pass.
+    l.setTransform(1, 0, 0, 1, 0, 0);
+    l.globalCompositeOperation = 'source-over';
+    this.vignette ??= this.bakeVignette();
+    l.drawImage(this.vignette, 0, 0, this.light.width, this.light.height);
     void zoom;
+  }
+
+  /** Clear in the middle, darker toward the corners. */
+  private bakeVignette(): HTMLCanvasElement {
+    const v = document.createElement('canvas');
+    v.width = Math.ceil(this.w / 4);
+    v.height = Math.ceil(this.h / 4);
+    const c = v.getContext('2d')!;
+    const R = Math.max(v.width, v.height);
+    const g = c.createRadialGradient(v.width / 2, v.height / 2, R * 0.25, v.width / 2, v.height / 2, R * 0.72);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.34)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, v.width, v.height);
+    return v;
+  }
+
+  /** Is any of a circle on the screen? */
+  private sees(x: number, y: number, r: number) {
+    const v = this.view;
+    return Math.abs(x - v.x) < v.hw + r && Math.abs(y - v.y) < v.hh + r;
+  }
+
+  /** Moves the canvas to a spot in the world and turns it: far fewer steps than save, translate, rotate and restore. */
+  private turnTo(x: number, y: number, a: number) {
+    const { k, e, f } = this.base;
+    const c = Math.cos(a) * k;
+    const s = Math.sin(a) * k;
+    this.ctx.setTransform(c, s, -s, c, x * k + e, y * k + f);
+    this.turned = true;
+  }
+
+  /** Back to plain world coordinates, if a sprite left the canvas turned. */
+  private unturn() {
+    if (!this.turned) return;
+    const { k, e, f } = this.base;
+    this.ctx.setTransform(k, 0, 0, k, e, f);
+    this.turned = false;
   }
 
   /** A bullet's tracer: a tapered streak with a hot head (crossbow bolts get a real bolt). */
@@ -7939,6 +8038,7 @@ export class Game {
     const ctx = this.ctx;
     const hd = this.world.hd;
     const glowDot = (x: number, y: number, r: number, color: string, a: number) => {
+      this.unturn();
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
     };
@@ -7965,37 +8065,33 @@ export class Game {
     // Zombie eyes glow in the dark
     for (const z of this.zombies) {
       const r = z.r;
-      const c = Math.cos(z.face);
-      const s = Math.sin(z.face);
+      if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6) continue;
+      const icy = this.active.freeze > 0;
       const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
-      const bugEyes = rigE ? swarmEyeSpot(z.def.kind) : swarmOn() && hasSwarm(z.def.kind) ? swarmEyeSpot(z.def.kind) : null;
-      const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
-      // Rigged bosses: the eyes follow the animated head.
-      const hc = rigE ? Math.cos(rigE[2]) : c;
-      const hs = rigE ? Math.sin(rigE[2]) : s;
-      const ex = rigE ? rigE[0] : z.x + c * r * fwd;
-      const ey = rigE ? rigE[1] : z.y + s * r * fwd;
-      const ox = -hs * r * side;
-      const oy = hc * r * side;
-      if (this.crawlerAlpha(z) < 0.6 || z.lurk) continue;
-      if (rigE && !this.liteZombies) {
+      const bugEyes = rigE || (swarmOn() && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
+      // Swarm bio-lights: what glows on it and its eyes, in one picture, added over the darkness.
+      const lit = !rigE && bugEyes && z.bugF !== undefined ? (this.liteZombies ? swarmEyes(z.def.kind, icy) : swarmGlow(z.def.kind, z.bugF, icy)) : null;
+      if (lit) {
+        const span = (this.liteZombies ? EYE_HALO * 2 : swarmSpan(z.def.kind)) * r;
+        this.turnTo(z.x, z.y, z.face);
         ctx.globalAlpha = 0.85;
-        drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
-      }
-      // Swarm bio-lights: the emission-only frame, added over the darkness.
-      const glowF = !rigE && bugEyes && !this.liteZombies && z.bugF !== undefined ? swarmGlow(z.def.kind, z.bugF) : null;
-      if (glowF) {
-        const span = swarmSpan(z.def.kind) * r;
-        ctx.save();
-        ctx.translate(z.x, z.y);
-        ctx.rotate(z.face);
-        ctx.globalAlpha = 0.85;
-        ctx.drawImage(glowF, -span / 2, -span / 2, span, span);
-        ctx.restore();
-      }
-      if (z.def.kind !== 'egg') {
+        ctx.drawImage(lit, (this.liteZombies ? bugEyes![0] * r : 0) - span / 2, -span / 2, span, span);
+      } else if (z.def.kind !== 'egg') {
+        this.unturn();
+        const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
+        if (rigE && !this.liteZombies) {
+          ctx.globalAlpha = 0.85;
+          drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
+        }
+        // Rigged bosses: the eyes follow the animated head.
+        const hc = Math.cos(rigE ? rigE[2] : z.face);
+        const hs = Math.sin(rigE ? rigE[2] : z.face);
+        const ex = rigE ? rigE[0] : z.x + hc * r * fwd;
+        const ey = rigE ? rigE[1] : z.y + hs * r * fwd;
+        const ox = -hs * r * side;
+        const oy = hc * r * side;
         // Two hot pinpricks in the eye sockets
-        ctx.fillStyle = this.active.freeze > 0 ? '#9fe8ff' : z.def.eye;
+        ctx.fillStyle = icy ? '#9fe8ff' : z.def.eye;
         const es = Math.max(1, r * (bugEyes ? 0.045 : 0.065));
         ctx.fillRect(ex + ox - es, ey + oy - es, es * 2, es * 2);
         ctx.fillRect(ex - ox - es, ey - oy - es, es * 2, es * 2);
@@ -8027,6 +8123,7 @@ export class Game {
       }
       if (z.def.kind === 'brood' && this.countKind('egg') > 0) glowDot(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
     }
+    this.unturn();
     ctx.globalAlpha = 1;
 
     // Bullets, flames, rockets
@@ -8789,20 +8886,6 @@ export class Game {
       ctx.fillRect(0, 0, this.w, this.h);
       ctx.globalAlpha = 1;
     }
-    // Mood vignette, rendered once per screen size
-    if (!this.vignette) {
-      const v = document.createElement('canvas');
-      v.width = Math.ceil(this.w / 4);
-      v.height = Math.ceil(this.h / 4);
-      const c = v.getContext('2d')!;
-      const vg = c.createRadialGradient(v.width / 2, v.height / 2, (R / 4) * 0.25, v.width / 2, v.height / 2, (R / 4) * 0.72);
-      vg.addColorStop(0, 'rgba(0,0,0,0)');
-      vg.addColorStop(1, 'rgba(0,0,0,0.34)');
-      c.fillStyle = vg;
-      c.fillRect(0, 0, v.width, v.height);
-      this.vignette = v;
-    }
-    ctx.drawImage(this.vignette, 0, 0, this.w, this.h);
   }
 
   private drawGates() {
@@ -9652,7 +9735,46 @@ export class Game {
     }
   }
 
+  /** What state a zombie is in, for its looks. */
+  private lookOf(z: Zombie) {
+    const hit = z.flash > 0;
+    const windup = z.boss?.state === 'windup' || z.leap?.state === 'crouch' || (z.jug?.windup ?? 0) > 0 || (z.titan?.windup ?? 0) > 0 || z.zapT > 0 || (z.yank?.windup ?? 0) > 0 || (z.zero ? z.zero.yankT > 0 || z.zero.laserW > 0 || z.zero.trans > 0 : false);
+    const icy = this.active.freeze > 0 || z.frozenT > 0;
+    const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
+    const tint = hit ? Tint.Hit : z.charm > 0 ? Tint.Charm : blink ? (z.zapT > 0 ? Tint.Zap : (z.yank?.windup ?? 0) > 0 ? Tint.Charm : Tint.Windup) : icy || z.slow > 0 ? Tint.Icy : z.burn > 0 ? Tint.Burn : Tint.None;
+    const hurt = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
+    return { hit, windup, icy, tint, hurt, alpha: this.crawlerAlpha(z) };
+  }
+
+  /** How wide its swarm sprite is right now, in world units: some pulse, bob or crouch. */
+  private bugSize(z: Zombie) {
+    const kind = z.def.kind;
+    const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
+    const bob = kind === 'psyker' || kind === 'wraith' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
+    const lunge = z.leap?.state === 'crouch' ? 0.9 : 1;
+    return swarmSpan(kind) * z.r * pulse * bob * lunge;
+  }
+
+  /** The short way to draw most of the horde: one picture, nothing moving on top. False if it takes more than that. */
+  private drawPlain(z: Zombie): boolean {
+    const kind = z.def.kind;
+    if (!swarmOn() || !hasSwarm(kind) || hasRig(kind) || LIVE_PARTS.has(kind) || z.lurk || (z.dig && z.dig.state !== 'walk') || (kind === 'roller' && z.leap?.state === 'leap')) return false;
+    const { tint, windup, hurt, alpha } = this.lookOf(z);
+    const bug = this.swarmSprite(z, tint, windup, hurt);
+    if (!bug) return false;
+    const s = this.bugSize(z);
+    this.turnTo(z.x, z.y, z.face);
+    this.ctx.globalAlpha = alpha;
+    this.ctx.drawImage(bug, -s / 2, -s / 2, s, s);
+    this.ctx.globalAlpha = 1;
+    return true;
+  }
+
   private drawZombie(z: Zombie) {
+    // Bosses go through even out of sight: their limbs keep walking.
+    if (!isBoss(z) && !this.sees(z.x, z.y, z.r * 3.4)) return;
+    if (this.drawPlain(z)) return this.drawMarks(z);
+    this.unturn();
     const ctx = this.ctx;
     const r = z.r;
     const def = z.def;
@@ -9708,29 +9830,18 @@ export class Game {
     ctx.save();
     ctx.translate(z.x, z.y);
     ctx.rotate(z.face);
-    const hit = z.flash > 0;
-    const frozen = this.active.freeze > 0;
-    const windup = z.boss?.state === 'windup' || z.leap?.state === 'crouch' || (z.jug?.windup ?? 0) > 0 || (z.titan?.windup ?? 0) > 0 || z.zapT > 0 || (z.yank?.windup ?? 0) > 0 || (z.zero ? z.zero.yankT > 0 || z.zero.laserW > 0 || z.zero.trans > 0 : false);
-    const alpha = this.crawlerAlpha(z);
+    const { hit, windup, icy, tint, hurt: hurtLvl, alpha } = this.lookOf(z);
     ctx.globalAlpha = alpha;
-    const icy = frozen || z.frozenT > 0;
-    const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
-    const tint = hit ? Tint.Hit : z.charm > 0 ? Tint.Charm : blink ? (z.zapT > 0 ? Tint.Zap : (z.yank?.windup ?? 0) > 0 ? Tint.Charm : Tint.Windup) : icy || z.slow > 0 ? Tint.Icy : z.burn > 0 ? Tint.Burn : Tint.None;
     const flat = (c: string) => (hit ? '#ffffff' : c);
     const swing = Math.sin(z.phase);
     const variant = z.id % VARIANTS;
 
     // Blender "swarm" bugs: one pre-rendered frame replaces feet, arms and body.
-    const hurtLvl = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
     const rigged = swarmOn() && hasRig(kind) && this.drawBossRig(z, tint, windup, hurtLvl, alpha);
     z.rigOn = rigged;
     const bug = !rigged && swarmOn() && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
     if (bug) {
-      const span = swarmSpan(kind) * r;
-      const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
-      const bob = kind === 'psyker' || kind === 'wraith' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
-      const lunge = z.leap?.state === 'crouch' ? 0.9 : 1;
-      const s = span * pulse * bob * lunge;
+      const s = this.bugSize(z);
       ctx.drawImage(bug, -s / 2, -s / 2, s, s);
     }
     // 1. What sits under the body: feet, legs, shrouds.
@@ -10087,6 +10198,16 @@ export class Game {
     }
     ctx.restore();
     ctx.globalAlpha = 1;
+    this.drawMarks(z);
+  }
+
+  /** What shows a zombie's state around it: stars, ice, rings and its health bar. */
+  private drawMarks(z: Zombie) {
+    const bar = z.hp < z.maxHp && !isBoss(z) && !z.latch && this.crawlerAlpha(z) > 0.5;
+    if (!bar && !((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && !z.elite) return;
+    this.unturn();
+    const ctx = this.ctx;
+    const r = z.r;
     if ((z.stun ?? 0) > 0) {
       // Dizzy stars
       ctx.fillStyle = '#ffd23f';
@@ -10141,7 +10262,7 @@ export class Game {
       ctx.fillRect(z.x - w / 2, z.y - r - 6, w, 3);
       ctx.fillStyle = '#c77dff';
       ctx.fillRect(z.x - w / 2, z.y - r - 6, w * Math.min(1, z.charm / 7), 3);
-    } else if (z.hp < z.maxHp && !isBoss(z) && this.crawlerAlpha(z) > 0.5 && !z.latch) {
+    } else if (bar) {
       const w = r * 2;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(z.x - w / 2, z.y - r - 10, w, 4);
@@ -10324,7 +10445,7 @@ export class Game {
     const ctx = this.ctx;
     ctx.textAlign = 'center';
     for (const a of this.allies) {
-      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.font = `700 11px ${TEXT}`;
       ctx.fillStyle = '#000';
       ctx.fillText(a.name, a.x + 1, a.y - 33);
       ctx.fillStyle = a.down ? '#ff5a4a' : SUITS[a.slot][2];
@@ -10342,7 +10463,7 @@ export class Game {
     const ctx = this.ctx;
     const suit = (slot === this.slot && this.skin) || SUITS[slot] || SUITS[0];
     // Blender-rendered operator sprites (falls back to the flat shapes until the atlas loads).
-    const jacket = hurt ? '#ffe4de' : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
+    const jacket = hurt ? HURT_JACKET : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
     let st = this.strides.get(who);
     if (!st) this.strides.set(who, (st = { x, y, d: 0, moving: 0 }));
     const step = Math.hypot(x - st.x, y - st.y);
@@ -10548,7 +10669,7 @@ export class Game {
       ctx.font = `20px ${FONT}`;
       ctx.fillStyle = '#ff5a4a';
       ctx.fillText(this.reviveProg > 0 ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, this.h * 0.7);
-      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.font = `600 12px ${TEXT}`;
       ctx.fillStyle = '#fff';
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -10632,7 +10753,7 @@ export class Game {
     const ctx = this.ctx;
     const maxW = Math.min(400, this.w * 0.56);
     top = Math.max(top, 54); // clear of the gun label
-    ctx.font = `600 13px ${RADIO_FONT}`;
+    ctx.font = `600 13px ${TEXT}`;
     const lines: string[] = [];
     let cur = '';
     for (const word of sb.text.split(' ')) {
@@ -10653,7 +10774,7 @@ export class Game {
     ctx.fillRect(x, top + 2, 3, bh);
     ctx.textAlign = 'left';
     label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
-    ctx.font = `600 13px ${RADIO_FONT}`;
+    ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
     lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
     ctx.globalAlpha = 1;
@@ -10748,7 +10869,7 @@ export class Game {
       act.forEach((k, i) => {
         const def = POWERUPS[k];
         const x = mid + (i - (act.length - 1) / 2) * 42;
-        label(ctx, def.icon, x, top + 11, 16, def.color, 'system-ui, sans-serif');
+        label(ctx, def.icon, x, top + 11, 16, def.color, TEXT);
         bar(ctx, x - 14, top + 22, 28, 3, this.active[k] / def.duration, def.color);
       });
       top += 30;
@@ -10869,7 +10990,7 @@ export class Game {
           ctx.stroke();
         }
       } else {
-        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', 'system-ui, sans-serif');
+        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', TEXT);
         if (this.kit.length > 1) label(ctx, `x${this.kit.length}`, b.x, b.y + 14, 11, '#fff');
       }
     }

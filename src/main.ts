@@ -24,6 +24,7 @@ import { goalText, type OpDef, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
+import { spare } from './bakery';
 import { deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
@@ -193,7 +194,7 @@ function continueRun() {
   sfx.unlock();
   goFullscreen();
   const map = mapById(s.map).id;
-  void deploy({ map, mode: `Continue · wave ${s.wave + 1}`, ...mapWork(map), go: () => resumeRun(s) });
+  void deploy({ map, mode: `Continue · wave ${s.wave + 1}`, ...mapWork(map, s.wave + 1), go: () => resumeRun(s) });
 }
 
 function resumeRun(s: RunSave) {
@@ -539,11 +540,17 @@ function startOp(i: number) {
   if (!op || !meta.opUnlocked(i)) return;
   sfx.unlock();
   goFullscreen();
-  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map), go: () => beginOp(op, i) });
+  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map, op.level, op), go: () => beginOp(op, i) });
 }
 
-/** Whether a map's floor is painted, and how to paint it, for the deploy card. */
-const mapWork = (map: string) => ({ built: game.ready(map), build: () => game.setMap(map) });
+/** Whether a map's floor is painted, and how to paint it (and whoever you meet first), for the deploy card. */
+const mapWork = (map: string, wave: number, op: OpDef | null = null) => ({
+  built: game.ready(map),
+  build: () => {
+    game.setMap(map);
+    game.getReady(wave, op);
+  },
+});
 
 function beginOp(op: OpDef, i: number) {
   abandonSave();
@@ -1654,7 +1661,7 @@ function startRun() {
   const map = challenge ? challenge.map : d.mode === 'daily' ? dailySetup().map : d.map;
   const name = MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
   const mode = challenge ? `Challenge · ${name}` : d.mode === 'endless' && danger.pick ? `${name} · danger ${danger.pick}` : name;
-  void deploy({ map, mode, ...mapWork(map), go: beginRun });
+  void deploy({ map, mode, ...mapWork(map, (challenge?.mode ?? d.mode) === 'bossrush' ? 10 : 1), go: beginRun });
 }
 
 function beginRun() {
@@ -2391,6 +2398,8 @@ function frame(now: number) {
   game.netTick(dt);
   // The title picture hides the game: don't draw what nobody sees.
   if (!covered) game.render(dt);
+  // No fight going on: a good moment to make the pictures for the next one.
+  if (game.state !== 'playing') spare(6);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

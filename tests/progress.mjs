@@ -15,7 +15,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 const fails = [];
 const check = (ok, what) => {
@@ -179,7 +179,7 @@ check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions
 {
   const before = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.map((m) => m.id).join());
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   const after = await page.evaluate(async () => {
     const { meta } = await import('/src/meta.ts');
     return { ids: meta.data.missions.map((m) => m.id).join(), set: meta.missionSet };
@@ -195,7 +195,7 @@ check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions
     meta.save();
   });
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   const open = await page.evaluate(async () => (await import('/src/meta.ts')).meta.data.missions.filter((m) => !m.done).length);
   check(open === 3, `a save with everything ticked off gets ${open} new missions`);
 }

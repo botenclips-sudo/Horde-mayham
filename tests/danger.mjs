@@ -10,7 +10,7 @@ const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMo
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 await page.goto(server.resolvedUrls.local[0]);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 const fails = [];
 const check = (ok, what) => {

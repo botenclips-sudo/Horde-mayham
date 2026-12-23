@@ -2,6 +2,7 @@
  * The two loading screens: the one before the title, and the deploy card before a run on a map whose
  * pictures aren't in yet or whose floor still has to be painted.
  */
+import { bakeNow, openBakery } from './bakery';
 import { loadingTip } from './deaths';
 import { gunSheet } from './gunArt';
 import { iconSheet } from './icons';
@@ -9,7 +10,7 @@ import { fetchAll, picture, RUN, share } from './load';
 import { mapPicture } from './mapPics';
 import { mapById } from './maps';
 import { playerSheet } from './playerArt';
-import { swarmOn, swarmPictures } from './swarmArt';
+import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
 import { pictures } from './world/assets';
 import { dressFor } from './world/places';
@@ -45,11 +46,13 @@ export async function openTitle() {
   await painted();
   box.classList.add('done');
   setTimeout(() => box.remove(), 600);
+  setTimeout(openBakery, 800);
 }
 
 /** Starts loading what a run on this map needs, so the deploy card is short or not needed at all. */
 export function prepare(map: string) {
   for (const u of runPictures(map)) picture(u, RUN);
+  if (swarmOn()) FIRST.forEach(wantSwarm);
 }
 
 export interface Deployment {
@@ -86,6 +89,9 @@ export async function deploy(d: Deployment) {
     await fetchAll(urls, PATIENCE, (s) => fill(s * 0.8));
     await painted();
     d.build();
+    fill(0.9);
+    // Time well spent behind the card: whatever is made now can't stutter in the first fight.
+    await bakeNow(1500);
     fill(1);
     // Long enough to read the name, and for the bar to be seen full.
     await wait(Math.max(200, 1100 - (performance.now() - since)));

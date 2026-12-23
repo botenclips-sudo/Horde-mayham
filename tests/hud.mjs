@@ -21,7 +21,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
   const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
   await page.goto(server.resolvedUrls.local[0]);
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   await page.evaluate(() => document.fonts.ready);
   for (const scene of SCENES) {
     const found = await page.evaluate(async (scene) => {

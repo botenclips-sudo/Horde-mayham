@@ -19,7 +19,7 @@ await page.addInitScript(() => {
   navigator.vibrate = () => (window.__buzz++, true);
 });
 await page.goto(url);
-await page.waitForFunction(() => window.game);
+await page.waitForFunction(() => window.ui);
 
 const fails = [];
 const check = (ok, what) => {

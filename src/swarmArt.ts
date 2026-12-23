@@ -7,9 +7,11 @@
  * (or if the player picks the classic look) the game falls back to the painted zombies.
  *
  * Recoloured copies (hit flash, frozen, burning...), the three look variants (small hue
- * shifts) and the wounded look (cracks and ichor) are baked once per frame and cached, so
- * drawing a bug is always a single drawImage.
+ * shifts) and the wounded look (cracks and ichor) are made once per frame and kept, so
+ * drawing a bug is always a single drawImage. `wantSwarm` makes them ahead of time.
  */
+import { bake, type Recipe, unbake } from './bakery';
+import { ZOMBIES, type ZombieKind } from './data';
 import { LATER, picture, RUN, type Stage } from './load';
 import { SWARM_FRAMES, SWARM_META } from './swarmMeta';
 import { outline, rimOf, threatOf } from './readability';
@@ -23,12 +25,11 @@ const STORE = 'horde-enemystyle';
 interface Strip {
   img: HTMLImageElement;
   ready: boolean;
-  frames: (HTMLCanvasElement | null)[];
-  glow?: Strip;
+  /** What glows on it, as its own strip. */
+  glow?: { img: HTMLImageElement; ready: boolean };
 }
 
 const strips = new Map<string, Strip>();
-const cache = new Map<string, HTMLCanvasElement>();
 
 let on = true;
 try {
@@ -71,7 +72,13 @@ export function loadSwarm(kind: string, stage: Stage = RUN) {
     return;
   }
   const strip = (url: string): Strip => {
-    const s: Strip = { img: picture(url, stage, () => (s.ready = true)), ready: false, frames: Array(SWARM_FRAMES).fill(null) };
+    const s: Strip = {
+      ready: false,
+      img: picture(url, stage, () => {
+        s.ready = true;
+        if (wanted.has(kind)) wantSwarm(kind);
+      }),
+    };
     return s;
   };
   const s = strip(body);
@@ -79,45 +86,204 @@ export function loadSwarm(kind: string, stage: Stage = RUN) {
   strips.set(kind, s);
 }
 
+// ------------------------------------------------------------------ the pictures made from the strips
+
+/** Bytes of finished pictures to keep, past which the ones not seen for longest go. Phones are short on memory. */
+const ROOM = (((navigator as { deviceMemory?: number }).deviceMemory ?? 4) >= 8 ? 192 : 96) * 1024 * 1024;
+
+interface Sprite {
+  c: HTMLCanvasElement;
+  /** When it was last asked for: higher is later. */
+  used: number;
+}
+
+/** Finished pictures of a kind, by slot. */
+const made = new Map<string, (Sprite | undefined)[]>();
+let asks = 0;
+let bytes = 0;
+
+// Three looks per kind: as rendered, a touch warmer, a touch cooler. All get a small lift so
+// the bugs still read under the game's darkness pass.
+const LIFT = 'brightness(1.14) saturate(1.15)';
+const LOOKS = [LIFT, `${LIFT} hue-rotate(-16deg)`, 'brightness(1.06) saturate(1.1) hue-rotate(18deg)'];
+
+const BODIES = SWARM_FRAMES * LOOKS.length * 7 * 3;
+/** Which slot a picture lives in: bodies first (frame, look, tint, how hurt), then the shared parts per frame. */
+const bodySlot = (f: number, v: number, tint: Tint, hurt: number) => f + SWARM_FRAMES * (v + LOOKS.length * (tint + 7 * hurt));
+const RAW = BODIES;
+const RIM = RAW + SWARM_FRAMES;
+const GLOW = RIM + SWARM_FRAMES;
+const ICY_GLOW = GLOW + SWARM_FRAMES;
+const EYE = ICY_GLOW + SWARM_FRAMES;
+
+function kept(kind: string, slot: number): HTMLCanvasElement | null {
+  const s = made.get(kind)?.[slot];
+  if (!s) return null;
+  s.used = ++asks;
+  return s.c;
+}
+
+function keep(kind: string, slot: number, c: HTMLCanvasElement): HTMLCanvasElement {
+  let row = made.get(kind);
+  if (!row) made.set(kind, (row = []));
+  row[slot] = { c, used: ++asks };
+  bytes += c.width * c.height * 4;
+  if (bytes > ROOM) tidy();
+  return c;
+}
+
+/** Canvas pixels per world unit the pictures are made for. */
+let detail = 0;
+/** How many pixels wide each kind's pictures are. */
+const sizes = new Map<string, number>();
+
 /**
- * Emission-only frame (glowing sacs, bio-light markings, crystals) for the additive glow pass,
- * so the swarm stays readable inside the flashlight darkness. Null if the kind has none.
+ * Tells how sharp this screen is, in canvas pixels per world unit. Pictures are made for that and no
+ * bigger: that would cost memory and time, and legs shimmer when a big picture is drawn small.
  */
-export function swarmGlow(kind: string, f: number): HTMLCanvasElement | null {
+export function swarmDetail(d: number) {
+  if (d < detail * 1.15) return;
+  detail = d;
+  sizes.clear();
+  for (const kind of made.keys()) forget(kind);
+  made.clear();
+  bytes = 0;
+}
+
+function sizeOf(kind: string): number {
+  let n = sizes.get(kind);
+  if (!n) {
+    const onScreen = swarmSpan(kind) * ZOMBIES[kind as ZombieKind].radius * detail;
+    // A quarter more keeps it crisp while it turns and when the camera leans in.
+    n = Math.min(SWARM_META[kind][1], Math.ceil((onScreen * 1.25) / 8) * 8);
+    sizes.set(kind, n);
+  }
+  return n;
+}
+
+const forget = (kind: string) => {
+  unbake(kind);
+  unbake(`${kind} hurt`);
+};
+
+/** Throws out the pictures nobody has asked for the longest, down to four fifths of the room. */
+function tidy() {
+  const all: { row: (Sprite | undefined)[]; slot: number; kind: string; s: Sprite }[] = [];
+  for (const [kind, row] of made) row.forEach((s, slot) => s && all.push({ row, slot, kind, s }));
+  all.sort((a, b) => a.s.used - b.s.used);
+  for (const { row, slot, kind, s } of all) {
+    if (bytes < ROOM * 0.8) break;
+    bytes -= s.c.width * s.c.height * 4;
+    row[slot] = undefined;
+    forget(kind);
+  }
+}
+
+/** Kinds that should be made as soon as their strips are in. */
+const wanted = new Set<string>();
+
+/** A kind is about to show up: gets its pictures ready in quiet moments, so its entrance doesn't cost a frame. */
+export function wantSwarm(kind: string) {
+  if (!hasSwarm(kind)) return;
+  loadSwarm(kind);
+  const s = strips.get(kind)!;
+  if (!s.ready || (s.glow && !s.glow.ready)) return void wanted.add(kind);
+  wanted.delete(kind);
+  bake(kind, () => walking(kind));
+  bake(`${kind} hurt`, () => wounded(kind), true);
+}
+
+/** What a healthy one needs first, then the flash when it is hit, then its wounds. */
+function* walking(kind: string): Recipe {
+  const looks = BOSSES.has(kind) ? 1 : LOOKS.length;
+  for (let f = 0; f < SWARM_FRAMES; f++) {
+    yield rawFrame(kind, f);
+    yield swarmGlow(kind, f, false);
+    for (let v = 0; v < looks; v++) yield swarmFrame(kind, f, v, Tint.None);
+  }
+}
+
+function* wounded(kind: string): Recipe {
+  const looks = BOSSES.has(kind) ? 1 : LOOKS.length;
+  for (let f = 0; f < SWARM_FRAMES; f++) yield swarmFrame(kind, f, 0, Tint.Hit);
+  for (const hurt of [1, 2])
+    for (let f = 0; f < SWARM_FRAMES; f++)
+      for (let v = 0; v < looks; v++) {
+        // With the room nearly full they would only push each other out.
+        if (bytes > ROOM * 0.75) return;
+        yield swarmFrame(kind, f, v, Tint.None, hurt);
+      }
+}
+
+/** The color of its eyes; pale blue while time is frozen. */
+const eyeColor = (kind: string, icy: boolean) => (icy ? '#9fe8ff' : ZOMBIES[kind as ZombieKind].eye);
+
+/**
+ * Emission-only frame (glowing sacs, bio-light markings, crystals, eyes) for the additive glow pass,
+ * so the swarm stays readable inside the flashlight darkness. Null until it has loaded.
+ */
+export function swarmGlow(kind: string, f: number, icy: boolean): HTMLCanvasElement | null {
+  const slot = (icy ? ICY_GLOW : GLOW) + f;
+  const done = kept(kind, slot);
+  if (done) return done;
   const strip = strips.get(kind);
   if (!strip) return null;
-  const key = `${kind}|${f}`;
-  const done = glows.get(key);
-  if (done) return done;
   const body = rawFrame(kind, f);
   const g = strip.glow;
   if (!body || (g && !g.ready)) return null;
   // Rim light: baked into the same sprite, so an outline costs no extra draw per enemy.
   const special = !!threatOf(kind);
   const c = canvas(body.width);
-  c.getContext('2d')!.globalAlpha = special ? 1 : 0.2;
-  c.getContext('2d')!.drawImage(rimFrame(kind, f, body), 0, 0);
-  c.getContext('2d')!.globalAlpha = 1;
-  if (g) c.getContext('2d')!.drawImage(g.img, f * g.img.height, 0, g.img.height, g.img.height, 0, 0, c.width, c.height);
-  glows.set(key, c);
-  return c;
+  const x = c.getContext('2d')!;
+  x.globalAlpha = special ? 1 : 0.2;
+  x.drawImage(rimFrame(kind, f), 0, 0);
+  x.globalAlpha = 1;
+  if (g) x.drawImage(g.img, f * g.img.height, 0, g.img.height, g.img.height, 0, 0, c.width, c.height);
+  x.translate(c.width / 2, c.height / 2);
+  x.scale(c.width / SWARM_META[kind][0], c.width / SWARM_META[kind][0]);
+  paintEyes(x, kind, eyeColor(kind, icy));
+  return keep(kind, slot, c);
 }
 
-const glows = new Map<string, HTMLCanvasElement>();
-/** Un-rimmed frames, kept only until their outline has been baked. */
-const sources = new Map<string, HTMLCanvasElement>();
-const rims = new Map<string, HTMLCanvasElement>();
+/** How far a glowing eye's halo reaches, in R units. */
+export const EYE_HALO = 0.9;
 
-/** The bare outline of one frame, baked once and shared by the body and glow sprites. */
-function rimFrame(kind: string, f: number, body: HTMLCanvasElement) {
-  const key = `${kind}|${f}`;
-  let c = rims.get(key);
-  if (!c) {
-    c = outline(sources.get(key) ?? body, rimOf(kind), Math.max(1.5, body.width / (threatOf(kind) ? 62 : 90)), 1);
-    rims.set(key, c);
-    sources.delete(key);
-  }
-  return c;
+/** Two hot pinpricks and the halo around them. The canvas works in R units from the middle of the body. */
+function paintEyes(x: CanvasRenderingContext2D, kind: string, eye: string) {
+  const [fwd, side] = EYES[kind];
+  x.globalCompositeOperation = 'lighter';
+  // Never past the edge of the picture, where it would be cut off in a straight line.
+  const halo = Math.min(EYE_HALO, SWARM_META[kind][0] / 2 - fwd);
+  const g = x.createRadialGradient(fwd, 0, 0, fwd, 0, halo);
+  g.addColorStop(0, eye);
+  g.addColorStop(0.5, `${eye}99`);
+  g.addColorStop(1, `${eye}00`);
+  x.globalAlpha = 0.3;
+  x.fillStyle = g;
+  x.fillRect(fwd - halo, -halo, halo * 2, halo * 2);
+  // At least a pixel or two on a phone, however small the bug.
+  const s = Math.max(0.045, 1 / ZOMBIES[kind as ZombieKind].radius);
+  x.globalAlpha = 1;
+  x.fillStyle = eye;
+  for (const y of [-side, side]) x.fillRect(fwd - s, y - s, s * 2, s * 2);
+}
+
+/** Only the glowing eyes, for weak phones: a picture EYE_HALO R units around the point between them. */
+export function swarmEyes(kind: string, icy: boolean): HTMLCanvasElement {
+  const slot = EYE + (icy ? 1 : 0);
+  const done = kept(kind, slot);
+  if (done) return done;
+  const c = canvas(48);
+  const x = c.getContext('2d')!;
+  x.scale(24 / EYE_HALO, 24 / EYE_HALO);
+  x.translate(EYE_HALO - EYES[kind][0], EYE_HALO);
+  paintEyes(x, kind, eyeColor(kind, icy));
+  return keep(kind, slot, c);
+}
+
+/** The bare outline of one frame, made once and shared by the body and glow sprites. */
+function rimFrame(kind: string, f: number) {
+  return kept(kind, RIM + f) ?? keep(kind, RIM + f, outline(cut(kind, f), rimOf(kind), Math.max(1, sizeOf(kind) / (threatOf(kind) ? 62 : 90)), 1));
 }
 
 function canvas(n: number) {
@@ -130,7 +296,7 @@ function canvas(n: number) {
  * A soft rim (the enemy's threat color) around the body (not the baked shadow), like the player's, so dark shells
  * still separate from dark floors under the flashlight darkness.
  */
-export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255'): HTMLCanvasElement {
+export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255', blur = Math.max(1, src.width / 110)): HTMLCanvasElement {
   const [cr, cg, cb] = rgb.split(',').map(Number);
   const n = src.width;
   const out = canvas(n);
@@ -150,7 +316,7 @@ export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255'): HTMLCanvasE
     m.height = src.height;
     m.getContext('2d')!.putImageData(d, 0, 0);
     g.globalAlpha = 0.8;
-    if ('filter' in g) g.filter = `blur(${Math.max(1, n / 110)}px)`;
+    if ('filter' in g) g.filter = `blur(${blur}px)`;
     g.drawImage(m, 0, 0);
     g.filter = 'none';
     g.globalAlpha = 1;
@@ -161,25 +327,20 @@ export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255'): HTMLCanvasE
   return out;
 }
 
-function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
-  const s = strips.get(kind);
-  if (!s || !s.ready) return null;
-  let c = s.frames[f];
-  if (c) return c;
+/** One frame, straight from the strip, at the size it is needed. */
+function cut(kind: string, f: number): HTMLCanvasElement {
   const cell = SWARM_META[kind][1];
-  const src = canvas(cell);
-  const sg = src.getContext('2d', { willReadFrequently: true })!;
-  sg.drawImage(s.img, f * cell, 0, cell, cell, 0, 0, cell, cell);
-  c = rimmed(src, rimOf(kind));
-  sources.set(`${kind}|${f}`, src);
-  s.frames[f] = c;
+  const c = canvas(sizeOf(kind));
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(strips.get(kind)!.img, f * cell, 0, cell, cell, 0, 0, c.width, c.width);
   return c;
 }
 
-// Three looks per kind: as rendered, a touch warmer, a touch cooler. All get a small lift so
-// the bugs still read under the game's darkness pass.
-const LIFT = 'brightness(1.14) saturate(1.15)';
-const LOOKS = [LIFT, `${LIFT} hue-rotate(-16deg)`, 'brightness(1.06) saturate(1.1) hue-rotate(18deg)'];
+function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
+  if (!strips.get(kind)?.ready) return null;
+  return kept(kind, RAW + f) ?? keep(kind, RAW + f, rimmed(cut(kind, f), rimOf(kind), sizeOf(kind) / 110));
+}
 
 function rng(seed: number) {
   let s = (seed * 2654435761) >>> 0 || 1;
@@ -247,43 +408,35 @@ export function woundCanvas(c: HTMLCanvasElement, seed: number, R: number, level
  * strip is loaded (caller then draws the classic art).
  */
 export function swarmFrame(kind: string, f: number, variant: number, tint: Tint, hurt = 0): HTMLCanvasElement | null {
-  const v = SWARM_META[kind] && SWARM_META[kind][1] > 300 ? 0 : variant % LOOKS.length;
+  // A tint drowns out the small differences between the looks, so tinted copies share one.
+  const v = tint !== Tint.None || BOSSES.has(kind) ? 0 : variant % LOOKS.length;
   const h = tint === Tint.None ? hurt : 0;
-  const key = `${kind}|${f}|${v}|${tint}|${h}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  let out: HTMLCanvasElement | null;
+  const slot = bodySlot(f, v, tint, h);
+  const done = kept(kind, slot);
+  if (done) return done;
+  const base = tint !== Tint.None || h > 0 ? swarmFrame(kind, f, v, Tint.None) : rawFrame(kind, f);
+  if (!base) return null;
+  const out = canvas(base.width);
+  const g = out.getContext('2d')!;
   if (tint !== Tint.None) {
-    const base = swarmFrame(kind, f, v, Tint.None);
-    if (!base) return null;
     const [color, alpha] = TINTS[tint];
-    out = canvas(base.width);
-    const g = out.getContext('2d')!;
     g.drawImage(base, 0, 0);
     g.globalCompositeOperation = 'source-atop';
     g.globalAlpha = alpha;
     g.fillStyle = color;
     g.fillRect(0, 0, out.width, out.height);
   } else if (h > 0) {
-    const base = swarmFrame(kind, f, v, Tint.None);
-    if (!base) return null;
-    out = canvas(base.width);
-    out.getContext('2d')!.drawImage(base, 0, 0);
+    g.drawImage(base, 0, 0);
     wound(out, kind, h);
   } else {
-    const base = rawFrame(kind, f);
-    if (!base) return null;
-    out = canvas(base.width);
-    const g = out.getContext('2d')!;
     if ('filter' in g) g.filter = LOOKS[v];
     g.drawImage(base, 0, 0);
     // Specials keep a hard outline even on low graphics, where the glow pass is skipped. Drawn after
     // the look filter, which would shift the danger color.
     if ('filter' in g) g.filter = 'none';
-    if (threatOf(kind)) g.drawImage(rimFrame(kind, f, base), 0, 0);
+    if (threatOf(kind)) g.drawImage(rimFrame(kind, f), 0, 0);
   }
-  cache.set(key, out);
-  return out;
+  return keep(kind, slot, out);
 }
 
 /**

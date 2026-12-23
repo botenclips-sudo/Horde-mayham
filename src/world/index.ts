@@ -285,6 +285,7 @@ export class World {
 
   /** A drum that can blow up. `hot` = flashing just before it does. */
   drawBarrel(c: CanvasRenderingContext2D, v: View, x: number, y: number, hot: boolean, big: boolean) {
+    if (Math.abs(x - v.x) > v.hw + 70 || Math.abs(y - v.y) > v.hh + 70) return;
     const q: Piece = big ? { name: this.dress!.drum ?? 'barrel', x, y } : { name: 'barrel', x, y, s: 0.92 };
     drawShadow(c, q);
     drawPiece(c, v, q, hot);

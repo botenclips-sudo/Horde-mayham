@@ -131,7 +131,7 @@ async function playRun(page) {
     setSetting('analytics', false);
   });
   await page.reload();
-  await page.waitForFunction(() => window.game);
+  await page.waitForFunction(() => window.ui);
   await page.waitForTimeout(500);
   sent.length = 0; // whatever the page sent before the opt-out doesn't count
   await playRun(page);

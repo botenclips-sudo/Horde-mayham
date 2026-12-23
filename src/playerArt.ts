@@ -11,6 +11,7 @@
  * shipping extra art. Tinted frames are cached once per colour.
  */
 import atlasUrl from './assets/operator.webp?url';
+import { bake, type Recipe } from './bakery';
 import { picture, RUN } from './load';
 
 export const playerSheet = atlasUrl;
@@ -32,11 +33,25 @@ let ready = false;
 const cache = new Map<string, HTMLCanvasElement>();
 
 export function loadPlayerArt() {
-  img ??= picture(atlasUrl, RUN, () => (ready = true));
+  img ??= picture(atlasUrl, RUN, () => {
+    ready = true;
+    for (const t of wanted) wantJacket(t);
+  });
 }
 
 export function playerArtReady() {
   return ready;
+}
+
+const wanted = new Set<string>();
+
+/** Someone in this jacket is about to walk around: gets every frame ready in quiet moments. */
+export function wantJacket(tint: string) {
+  if (!ready) return void wanted.add(tint);
+  wanted.delete(tint);
+  bake(`jacket ${tint}`, function* (): Recipe {
+    for (const name of [...ORDER, 'head']) yield playerFrame(name, tint);
+  });
 }
 
 function cellXY(i: number) {
