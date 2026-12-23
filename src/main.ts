@@ -1,4 +1,5 @@
 import { setSwarm, swarmOn } from './swarmArt';
+import './fonts.css';
 import './style.css';
 import './tactical.css';
 import './shop.css';
@@ -6,6 +7,7 @@ import './art.css';
 import './title.css';
 import './missions.css';
 import './hq.css';
+import './loading.css';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
@@ -18,10 +20,11 @@ import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { WEAPONS, evolutionFor } from './data';
-import { goalText, OPS, star3Text } from './campaign';
+import { goalText, type OpDef, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
+import { deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
 import { watchIcons } from './icons';
@@ -189,6 +192,11 @@ function continueRun() {
   if (!s) return syncContinue();
   sfx.unlock();
   goFullscreen();
+  const map = mapById(s.map).id;
+  void deploy({ map, mode: `Continue · wave ${s.wave + 1}`, ...mapWork(map), go: () => resumeRun(s) });
+}
+
+function resumeRun(s: RunSave) {
   challenge = null;
   pausedFrom = null;
   runBadges = [];
@@ -529,10 +537,17 @@ const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 function startOp(i: number) {
   const op = OPS[i];
   if (!op || !meta.opUnlocked(i)) return;
-  abandonSave();
-  opPick = i;
   sfx.unlock();
   goFullscreen();
+  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map), go: () => beginOp(op, i) });
+}
+
+/** Whether a map's floor is painted, and how to paint it, for the deploy card. */
+const mapWork = (map: string) => ({ built: game.ready(map), build: () => game.setMap(map) });
+
+function beginOp(op: OpDef, i: number) {
+  abandonSave();
+  opPick = i;
   challenge = null;
   game.configureOp(op);
   game.modeLabel = 'STORY';
@@ -1471,6 +1486,7 @@ const byUnlock = () => [...MAPS].sort((a, b) => a.unlock - b.unlock);
 /** Shows a map's picture on the stage; a new one fades in over the old one. */
 function stagePic(id: string, locked: boolean, box = $('ms-pics')) {
   box.classList.toggle('locked', locked);
+  if (!locked) prepare(id);
   if (box.dataset.map === id) return;
   box.dataset.map = id;
   const old = [...box.children];
@@ -1635,6 +1651,14 @@ function startRun() {
     startOp(opPick);
     return;
   }
+  const map = challenge ? challenge.map : d.mode === 'daily' ? dailySetup().map : d.map;
+  const name = MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
+  const mode = challenge ? `Challenge · ${name}` : d.mode === 'endless' && danger.pick ? `${name} · danger ${danger.pick}` : name;
+  void deploy({ map, mode, ...mapWork(map), go: beginRun });
+}
+
+function beginRun() {
+  const d = meta.data;
   abandonSave();
   if (challenge) {
     game.configure(challenge.mode, challenge);
@@ -2371,8 +2395,12 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-if (__PWA__ && 'serviceWorker' in navigator && location.protocol === 'https:') {
+void openTitle().then(() => {
+  // For the tests: here once the loading screen is out of the way.
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
+  if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
+  const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
-}
-
-if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  if (!thrifty) setTimeout(() => void navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ keep: import.meta.url })), 8000);
+});

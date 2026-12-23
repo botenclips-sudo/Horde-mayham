@@ -25,11 +25,13 @@ import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MO
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK } from './swarmArt';
-import { drawRig, drawRigGlow, hasRig, hitRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
+import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
+import { LATER } from './load';
 import { drawChopper, drawChopperShadow } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawIcon } from './icons';
+import { bend, clearWalk, gaitOf, type Gait } from './steer';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -118,6 +120,11 @@ interface Zombie {
   attackCd: number;
   bladeCd: number;
   phase: number;
+  /** How it comes at you (see steer.ts). */
+  gait: Gait;
+  /** Push from neighbours that stand too close, added to its next step. */
+  sx: number;
+  sy: number;
   /** Swarm frame drawn this tick (for the glow pass). */
   bugF?: number;
   /** Swarm bosses: the animated Blender part rig (drawn this tick if rigOn). */
@@ -1092,7 +1099,10 @@ export class Game {
       const d = defs.shift();
       if (!d) return;
       warmZombieArt([d]);
-      if (swarmOn()) loadSwarm(d.kind);
+      if (swarmOn()) {
+        loadSwarm(d.kind, LATER);
+        loadRig(d.kind, LATER);
+      }
       setTimeout(warm, 30);
     };
     setTimeout(warm, 500);
@@ -1175,6 +1185,11 @@ export class Game {
 
   static emptyOp(): OpState {
     return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, drives: [], gen: null, zone: null };
+  }
+
+  /** Is this map the current one, with its floor painted? */
+  ready(id: string) {
+    return this.map.id === id && this.world.hd;
   }
 
   /** Switches the arena; takes effect for the next run and the title screen. */
@@ -3307,6 +3322,11 @@ export class Game {
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
     if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
     if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
+    // Out in the open a group comes on a wide front. Through a door it comes one by one.
+    const door = this.map.gates.includes(gate);
+    const facing = Math.atan2(this.p.y - gate.y, this.p.x - gate.x);
+    const front = door ? 0 : Math.min(170, 26 * group);
+    const side = Math.random() < 0.5 ? -1 : 1;
     for (let i = 0; i < group; i++) {
       let roll = Math.random();
       let kind: ZombieKind = 'walker';
@@ -3319,17 +3339,20 @@ export class Game {
       }
       const inward = { x: WORLD_W / 2 - gate.x, y: WORLD_H / 2 - gate.y };
       const d = Math.hypot(inward.x, inward.y);
+      const slot = rand(-front, front);
       const elite = Math.random() < eliteChance ? ELITE_KINDS[Math.floor(Math.random() * ELITE_KINDS.length)] : undefined;
       // Dogs always arrive as a pack, parasites as a swarm.
       const pack = kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1;
       for (let k = 0; k < pack; k++) {
         // Spread the group out, but never into a wall.
-        let x = gate.x + (inward.x / d) * 30;
-        let y = gate.y + (inward.y / d) * 30;
-        const jx = x + rand(-50, 50);
-        const jy = y + rand(-50, 50);
-        if (!this.pointInWall(jx, jy)) (x = jx), (y = jy);
-        this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
+        let x = gate.x + (door ? (inward.x / d) * 30 : 0);
+        let y = gate.y + (door ? (inward.y / d) * 30 : 0);
+        const jx = x + rand(-50, 50) - Math.sin(facing) * slot;
+        const jy = y + rand(-50, 50) + Math.cos(facing) * slot;
+        if (!this.pointInWall(jx, jy) && (door || !this.onScreen(jx, jy, 20))) (x = clamp(jx, BORDER + 24, WORLD_W - BORDER - 24)), (y = clamp(jy, BORDER + 24, WORLD_H - BORDER - 24));
+        const z = this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
+        // A pack goes round the same side together.
+        if (pack > 1) z.gait.flank = side * Math.abs(z.gait.flank);
       }
       this.toSpawn = Math.max(0, this.toSpawn - pack);
     }
@@ -3390,7 +3413,10 @@ export class Game {
       attackCd: 0,
       bladeCd: 0,
       phase: Math.random() * 10,
-      face: 0,
+      gait: gaitOf(kind, BOSS_KINDS.has(kind), this.wave),
+      sx: 0,
+      sy: 0,
+      face: Math.atan2(this.p.y - y, this.p.x - x),
       dead: false,
       spitCd: rand(1, 2.5),
       buff: 0,
@@ -3461,6 +3487,41 @@ export class Game {
     }
   }
 
+  /** Is this spot free floor for a zombie to walk on? */
+  private walkable(x: number, y: number) {
+    const cx = Math.floor(x / CELL);
+    const cy = Math.floor(y / CELL);
+    return cx >= 0 && cy >= 0 && cx < FLOW_W && cy < FLOW_H && !this.blocked[cy * FLOW_W + cx];
+  }
+
+  /** Which way a zombie walks: straight at its target if nothing is in between, else around cover, bent to its own side. */
+  private heading(z: Zombie, p: { x: number; y: number; vx: number; vy: number }, d: number): { x: number; y: number } | null {
+    const { flank, lead } = z.gait;
+    // Some head you off: they go for where you will be by the time they arrive.
+    const ahead = lead * Math.min(0.9, d / 360);
+    let tx = p.x + p.vx * ahead;
+    let ty = p.y + p.vy * ahead;
+    let seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+    if (!seen && ahead) {
+      tx = p.x;
+      ty = p.y;
+      seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+    }
+    let dir: { x: number; y: number } | null;
+    if (seen) {
+      const l = Math.hypot(tx - z.x, ty - z.y) || 1;
+      dir = { x: (tx - z.x) / l, y: (ty - z.y) / l };
+    } else dir = this.flowDir(z.x, z.y);
+    if (!dir || !flank) return dir;
+    const turn = flank * bend(d) * (seen ? 1 : 0.4);
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    const x = dir.x * c - dir.y * s;
+    const y = dir.x * s + dir.y * c;
+    if (!this.walkable(z.x + x * 52, z.y + y * 52)) return dir;
+    return { x, y };
+  }
+
   /** Direction a zombie at (x, y) should walk to reach the player around cover. */
   private flowDir(x: number, y: number): { x: number; y: number } | null {
     const cx = Math.floor(x / CELL);
@@ -3472,26 +3533,26 @@ export class Game {
     // wave never ends. Step back to the closest open cell instead.
     if (here < 0) return this.escapeDir(x, y, cx, cy);
     if (here <= 1) return null;
-    let best = here;
-    let bx = 0;
-    let by = 0;
+    // Every cell that is closer pulls a little, the closest ones most: smoother than hopping from cell to cell.
+    let gx = 0;
+    let gy = 0;
     for (const [ox, oy] of NEIGHBORS) {
       const nx = cx + ox;
       const ny = cy + oy;
       if (nx < 0 || ny < 0 || nx >= FLOW_W || ny >= FLOW_H) continue;
       const v = this.flow[ny * FLOW_W + nx];
       // Diagonals only when both side cells are open, so we don't cut corners into walls.
-      if (v < 0 || v >= best) continue;
+      if (v < 0 || v >= here) continue;
       if (ox && oy && (this.flow[cy * FLOW_W + nx] < 0 || this.flow[ny * FLOW_W + cx] < 0)) continue;
-      best = v;
-      bx = ox;
-      by = oy;
+      const w = (here - v) ** 2;
+      const tx = (nx + 0.5) * CELL - x;
+      const ty = (ny + 0.5) * CELL - y;
+      const l = Math.hypot(tx, ty) || 1;
+      gx += (tx / l) * w;
+      gy += (ty / l) * w;
     }
-    if (best === here) return null;
-    const tx = (cx + bx + 0.5) * CELL - x;
-    const ty = (cy + by + 0.5) * CELL - y;
-    const d = Math.hypot(tx, ty) || 1;
-    return { x: tx / d, y: ty / d };
+    const d = Math.hypot(gx, gy);
+    return d < 0.01 ? null : { x: gx / d, y: gy / d };
   }
 
   /** From a cell with no path, the way to the nearest cell that has one (null if none close by). */
@@ -3613,9 +3674,11 @@ export class Game {
       // walkers cross the map. Bosses keep their own pace for their entrance.
       const catchUp = d > 650 && !isBoss(z) ? 1.7 : 1;
       const sp = z.speed * (z.slow > 0 ? 0.5 : 1) * catchUp;
-      const dir = d > 90 && !intangible(z) ? this.flowDir(z.x, z.y) : null;
+      const dir = d > 90 && !intangible(z) ? this.heading(z, p, d) : null;
       let vx = (dir ? dir.x : dx / d) * sp;
       let vy = (dir ? dir.y : dy / d) * sp;
+      const wx = vx;
+      const wy = vy;
 
       if (z.def.kind === 'spitter' || z.def.kind === 'webber') {
         const web = z.def.kind === 'webber';
@@ -4072,6 +4135,19 @@ export class Game {
         vx = vy = 0;
         if (Math.random() < dt * 6) this.spawnParticle(z.x + rand(-z.r, z.r), z.y - z.r, 0, -30, 0.4, 3, '#ffd23f', 1, false, true);
       }
+      // Nothing above took over: it is simply on its way.
+      const walking = vx === wx && vy === wy && !isBoss(z);
+      if (walking) {
+        // Neighbours push it sideways only: a crowd behind must not make the front run faster.
+        const v2 = vx * vx + vy * vy;
+        if (v2 > 1) {
+          const side = clamp((z.sy * vx - z.sx * vy) / Math.sqrt(v2), -1, 1) * 0.7;
+          const [ax, ay] = [vx, vy];
+          vx -= ay * side;
+          vy += ax * side;
+        }
+      }
+      z.sx = z.sy = 0;
       if (blow && !isBoss(z)) {
         vx += Math.cos(this.blizzard.dir) * WIND * 0.55;
         vy += Math.sin(this.blizzard.dir) * WIND * 0.55;
@@ -4087,6 +4163,10 @@ export class Game {
         while (da > Math.PI) da -= Math.PI * 2;
         while (da < -Math.PI) da += Math.PI * 2;
         z.face += clamp(da, -1.25 * dt, 1.25 * dt);
+      } else if (walking) {
+        // It looks where it goes, and turns to you for the last steps.
+        const want = d > 150 ? Math.atan2(vy, vx) : face;
+        z.face += Math.atan2(Math.sin(want - z.face), Math.cos(want - z.face)) * Math.min(1, dt * 9);
       } else z.face = face;
       // On ice a shove sends them sliding.
       const grip = (z.pin ?? 0) > 0 ? 2.2 : this.map.ice && this.onIce(z.x, z.y) ? 2.5 : 9;
@@ -4186,13 +4266,21 @@ export class Game {
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const min = a.r + b.r;
-        if (dx > min || dx < -min || dy > min || dy < -min) continue;
+        const near = min * 1.55;
+        if (dx > near || dx < -near || dy > near || dy < -near) continue;
         const d2 = dx * dx + dy * dy;
-        if (d2 >= min * min || d2 === 0) continue;
+        if (d2 >= near * near || d2 === 0) continue;
         const d = Math.sqrt(d2);
-        const push = (min - d) * 0.5;
         const ma = a.lurk ? 999 : a.def.mass;
         const mb = b.lurk ? 999 : b.def.mass;
+        // Elbow room: a crowd, not a queue. The lighter one gives way.
+        const w = ((1 - d / near) / d) * (2 / (ma + mb));
+        a.sx -= dx * w * mb;
+        a.sy -= dy * w * mb;
+        b.sx += dx * w * ma;
+        b.sy += dy * w * ma;
+        if (d >= min) continue;
+        const push = (min - d) * 0.5;
         const ra = mb / (ma + mb);
         const rb = ma / (ma + mb);
         a.x -= (dx / d) * push * ra * 2;
@@ -7079,7 +7167,7 @@ export class Game {
   /** A zombie the host told us about, built just well enough to draw and to shoot at. */
   private mirrorZombie(id: number, kind: ZombieKind, x: number, y: number): Zombie {
     const def = ZOMBIES[kind];
-    const z: Zombie = { id, def, x, y, kx: 0, ky: 0, hp: 1, maxHp: 1, speed: 0, dmg: 0, r: def.radius, flash: 0, slow: 0, burn: 0, attackCd: 0, bladeCd: 0, phase: Math.random() * 10, face: 0, dead: false, spitCd: 0, buff: 0, abilityCd: 0, chill: 0, frozenT: 0, plates: 0, plateHp: 0, zapT: 0, ghostT: 0, fuse: 0, psi: 0, charm: 0, regenT: 0 };
+    const z: Zombie = { id, def, x, y, kx: 0, ky: 0, hp: 1, maxHp: 1, speed: 0, dmg: 0, r: def.radius, flash: 0, slow: 0, burn: 0, attackCd: 0, bladeCd: 0, phase: Math.random() * 10, gait: { flank: 0, lead: 0 }, sx: 0, sy: 0, face: 0, dead: false, spitCd: 0, buff: 0, abilityCd: 0, chill: 0, frozenT: 0, plates: 0, plateHp: 0, zapT: 0, ghostT: 0, fuse: 0, psi: 0, charm: 0, regenT: 0 };
     if (kind === 'psyker') z.yank = { cd: 0, windup: 0, tx: 0, ty: 0 };
     if (kind === 'zero') z.zero = { phase: 1, trans: 0, tendril: 0, summon: 0, yank: 0, yankT: 0, laser: 0, laserW: 0, laserT: 0, laserA: 0, laserDir: 1, laserHit: [] };
     if (kind === 'burrower') z.dig = { state: 'walk', t: 0 };

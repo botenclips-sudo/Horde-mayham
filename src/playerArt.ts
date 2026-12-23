@@ -11,6 +11,9 @@
  * shipping extra art. Tinted frames are cached once per colour.
  */
 import atlasUrl from './assets/operator.webp?url';
+import { picture, RUN } from './load';
+
+export const playerSheet = atlasUrl;
 
 const CELL = 256;
 const COLS = 6;
@@ -29,12 +32,7 @@ let ready = false;
 const cache = new Map<string, HTMLCanvasElement>();
 
 export function loadPlayerArt() {
-  if (img || typeof Image === 'undefined') return;
-  img = new Image();
-  img.onload = () => {
-    ready = true;
-  };
-  img.src = atlasUrl;
+  img ??= picture(atlasUrl, RUN, () => (ready = true));
 }
 
 export function playerArtReady() {

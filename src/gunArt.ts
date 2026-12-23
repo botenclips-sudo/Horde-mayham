@@ -6,18 +6,19 @@
 import { SIDE, SIDE_CELL, SIDE_COLS, TOP } from './gunAtlas';
 import sideUrl from './assets/guns.webp?url';
 import topUrl from './assets/guns_top.webp?url';
+import { picture, RUN } from './load';
 
 const rows = Math.ceil(SIDE.length / SIDE_COLS);
 
-function picture(url: string) {
-  const p = { img: new Image(), ready: false };
-  p.img.onload = () => void p.img.decode().then(() => (p.ready = true));
-  p.img.src = url;
-  return p;
+function sheet(url: string) {
+  const s = { img: picture(url, RUN, () => (s.ready = true)), ready: false };
+  return s;
 }
 
-const top = picture(topUrl);
-const side = picture(sideUrl);
+/** The guns as you carry them, for the loading screen. */
+export const gunSheet = topUrl;
+const top = sheet(topUrl);
+const side = sheet(sideUrl);
 // One copy of the address for every picture in the menus (see .gunpic in art.css).
 document.documentElement.style.setProperty('--guns', `url("${sideUrl}")`);
 

@@ -104,8 +104,8 @@ for i, im in enumerate(side.values()):
     a.paste(im, (i % COLS * CELL[0] + (CELL[0] - im.width) // 2, i // COLS * CELL[1] + (CELL[1] - im.height) // 2))
 b, bp = shelf(top, 512)
 os.makedirs(out, exist_ok=True)
-a.save(f'{out}/guns.webp', quality=82, method=6)
-b.save(f'{out}/guns_top.webp', quality=86, method=6)
+a.save(f'{out}/guns.webp', quality=78, alpha_quality=85, method=6)
+b.save(f'{out}/guns_top.webp', quality=84, alpha_quality=70, method=6)
 with open(ts, 'w') as f:
     f.write('/** Written by art/guns/pack.py. */\n')
     f.write('type R4 = [x: number, y: number, w: number, h: number];\n\n')

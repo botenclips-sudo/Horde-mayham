@@ -102,6 +102,7 @@ for (const [w, h] of [[740, 360], [640, 320]]) {
     meta.data.missions = [{ id: 'kill500', progress: 400, done: false }, { id: 'tanks', progress: 0, done: false }, { id: 'dogs', progress: 60, done: true }];
     window.ui.openModes();
     document.querySelector('#start').click();
+    while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 50)); // the deploy card may come first
     g.drop.phase = 'off';
     g.wave = 13;
     g.report.kills = g.kills = 540;
@@ -128,6 +129,7 @@ r = await page.evaluate(async () => {
   Object.assign(meta.data, { mode: 'endless', level: 5, xp: 0, brains: 0, best: 14, badges: BADGES.map((b) => b.id).filter((id) => !['roller', 'w20', 'mimic', 'necro'].includes(id)) });
   window.ui.openModes();
   document.querySelector('#start').click();
+  while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 50));
   g.drop.phase = 'off';
   g.wave = 8;
   g.report.killsByKind = { roller: 11, mimic: 1 };

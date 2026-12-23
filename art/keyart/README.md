@@ -21,6 +21,9 @@ python pack.py layers mask.exr logo.png ../../src/assets           # writes the 
 A quick look while changing things: `W=900 H=405 SMP=16 python scene.py all.exr scene.blend`, then
 `EXPOSE=1.5 python comp.py preview all.exr all.png` (40 seconds).
 
+`python share.py ../../src/assets ../../public/share.jpg` makes the picture chat apps show under a link to
+the game. Run it again after changing the title.
+
 - `hero.py` poses the soldier from `art/operator` with the minigun from `art/guns`
 - `scene.py` builds the street and the swarm from `art/swarm`, lights them, renders the layers
 - `logo.py` cuts the letters, makes them steel and amber, and adds the claw marks

@@ -11,6 +11,7 @@
  *
  * Only the right-hand copy of a mirrored limb is rendered; the left one is drawn flipped.
  */
+import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
 import { rimmed, woundCanvas } from './swarmArt';
@@ -59,22 +60,13 @@ export function hasRig(kind: string) {
   return !!RIG_META[kind] && !!urls[`./assets/rig/${kind}.webp`];
 }
 
-function loadRig(kind: string): Atlas | null {
-  let a = atlases.get(kind);
-  if (a) return a;
-  if (typeof Image === 'undefined' || !hasRig(kind)) return null;
-  const img = new Image();
-  a = { img, ready: false, glowReady: false, cache: new Map() };
-  const at = a;
-  img.onload = () => (at.ready = true);
-  img.src = urls[`./assets/rig/${kind}.webp`];
-  const gu = urls[`./assets/rig/${kind}_glow.webp`];
-  if (gu && RIG_META[kind].glow) {
-    const gi = new Image();
-    gi.onload = () => (at.glowReady = true);
-    gi.src = gu;
-    a.glow = gi;
-  }
+export function loadRig(kind: string, stage: Stage = RUN): Atlas | null {
+  const known = atlases.get(kind);
+  if (known) return known;
+  if (!hasRig(kind)) return null;
+  const a: Atlas = { img: picture(urls[`./assets/rig/${kind}.webp`], stage, () => (a.ready = true)), ready: false, glowReady: false, cache: new Map() };
+  const glow = RIG_META[kind].glow && urls[`./assets/rig/${kind}_glow.webp`];
+  if (glow) a.glow = picture(glow, stage, () => (a.glowReady = true));
   atlases.set(kind, a);
   return a;
 }

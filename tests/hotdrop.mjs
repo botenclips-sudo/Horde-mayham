@@ -105,6 +105,7 @@ const play = (s, opts = {}) =>
 
 // 1. A brand-new player taps PLAY: the run starts straight into the drop.
 await page.click('#play');
+await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
 await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
 let r = await page.evaluate(() => {
   const g = window.game;

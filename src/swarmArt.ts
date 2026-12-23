@@ -10,6 +10,7 @@
  * shifts) and the wounded look (cracks and ichor) are baked once per frame and cached, so
  * drawing a bug is always a single drawImage.
  */
+import { LATER, picture, RUN, type Stage } from './load';
 import { SWARM_FRAMES, SWARM_META } from './swarmMeta';
 import { outline, rimOf, threatOf } from './readability';
 import { Tint, TINTS } from './zombieArt';
@@ -48,33 +49,34 @@ export function setSwarm(v: boolean) {
   } catch {
     /* storage blocked */
   }
-  if (v) for (const k of Object.keys(SWARM_META)) loadSwarm(k);
+  if (v) for (const k of Object.keys(SWARM_META)) loadSwarm(k, LATER);
 }
 
 export function hasSwarm(kind: string) {
   return !!SWARM_META[kind] && !!urls[`./assets/swarm/${kind}.webp`];
 }
 
+/** The pictures of these kinds, for the loading screen. */
+export function swarmPictures(kinds: string[]): string[] {
+  return kinds.flatMap((k) => [urls[`./assets/swarm/${k}.webp`], urls[`./assets/swarm/${k}_glow.webp`]]).filter(Boolean);
+}
+
 /** Starts loading a kind's strip (no-op if already loading or missing). */
-export function loadSwarm(kind: string) {
-  if (strips.has(kind) || typeof Image === 'undefined' || !hasSwarm(kind)) return;
-  const img = new Image();
-  const s: Strip = { img, ready: false, frames: Array(SWARM_FRAMES).fill(null) };
-  img.onload = () => {
-    s.ready = true;
-  };
-  img.src = urls[`./assets/swarm/${kind}.webp`];
-  strips.set(kind, s);
-  const gu = urls[`./assets/swarm/${kind}_glow.webp`];
-  if (gu) {
-    const gi = new Image();
-    const g: Strip = { img: gi, ready: false, frames: Array(SWARM_FRAMES).fill(null) };
-    gi.onload = () => {
-      g.ready = true;
-    };
-    gi.src = gu;
-    s.glow = g;
+export function loadSwarm(kind: string, stage: Stage = RUN) {
+  if (!hasSwarm(kind)) return;
+  const [body, glow] = [urls[`./assets/swarm/${kind}.webp`], urls[`./assets/swarm/${kind}_glow.webp`]];
+  if (strips.has(kind)) {
+    // Asked for again, sooner: move it up the line.
+    if (stage < LATER && !strips.get(kind)!.ready) for (const u of [body, glow]) if (u) picture(u, stage);
+    return;
   }
+  const strip = (url: string): Strip => {
+    const s: Strip = { img: picture(url, stage, () => (s.ready = true)), ready: false, frames: Array(SWARM_FRAMES).fill(null) };
+    return s;
+  };
+  const s = strip(body);
+  if (glow) s.glow = strip(glow);
+  strips.set(kind, s);
 }
 
 /**

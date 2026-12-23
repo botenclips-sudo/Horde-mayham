@@ -110,7 +110,7 @@ function botScript({ seed, skill }) {
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
   const DT = 1 / 60;
   const B = (window.bot = {
-    begin({ mode, map }) {
+    async begin({ mode, map }) {
       const g = window.game;
       // Sounds draw random numbers on a real-time throttle, which would break the seed.
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
@@ -123,6 +123,7 @@ function botScript({ seed, skill }) {
         $('play').click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
       }
+      while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 20)); // the deploy card may come first
       B.t = 0;
       B.dir = { x: 0, y: 0 };
       B.think = 0;

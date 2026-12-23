@@ -6,22 +6,20 @@ import bgUrl from './assets/title-bg.webp?url';
 import heroUrl from './assets/title-hero.webp?url';
 import jacketUrl from './assets/title-jacket.webp?url';
 import logoUrl from './assets/logo.webp?url';
+import { picture, TITLE } from './load';
 
 /** Where the soldier's layer sits in the picture (left, top, right, bottom), from art/keyart/pack.py. */
 const HERO_BOX = [0.35, 0.18889, 1, 1];
 const LOGO_SHAPE = '821 / 360';
 
 /** The logo as a picture, for the share card. */
-export const logoImage = new Image();
-logoImage.src = logoUrl;
+export const logoImage = picture(logoUrl, TITLE);
 
-const load = (url: string) =>
-  new Promise<HTMLImageElement>((ok, no) => {
-    const im = new Image();
-    im.onload = () => ok(im);
-    im.onerror = no;
-    im.src = url;
-  });
+/** The pictures the title is made of, for the loading screen. */
+export const titlePictures = [logoUrl, bgUrl, heroUrl, jacketUrl];
+
+/** Never settles if the picture can't be loaded: the live game then stays visible behind the menu. */
+const load = (url: string) => new Promise<HTMLImageElement>((ok) => picture(url, TITLE, () => ok(picture(url, TITLE))));
 
 /** Where the soldier and the gun are in their layer (width, height), without the tracers far right. */
 const BUST = [0.44, 0.66];
@@ -68,14 +66,11 @@ export class TitleArt {
     this.root.setAttribute('aria-hidden', 'true');
     before.before(this.root);
     this.ready = Promise.all([bgUrl, heroUrl, jacketUrl].map(load));
-    this.ready.then(
-      (l) => {
-        this.layers = l;
-        this.build(l[0]);
-        this.paint();
-      },
-      () => {}, // no picture: the live game stays visible behind the menu
-    );
+    void this.ready.then((l) => {
+      this.layers = l;
+      this.build(l[0]);
+      this.paint();
+    });
     addEventListener('deviceorientation', (e) => {
       if (!this.covers || e.beta === null || e.gamma === null) return;
       // Held sideways, tipping the phone left or right changes beta.
@@ -128,10 +123,7 @@ export class TitleArt {
   portrait(tint: string) {
     const c = document.createElement('canvas');
     c.className = 'portrait';
-    this.ready.then(
-      ([, im, jacket]) => dress(c, im, jacket, tint, BUST),
-      () => {},
-    );
+    void this.ready.then(([, im, jacket]) => dress(c, im, jacket, tint, BUST));
     return c;
   }
 

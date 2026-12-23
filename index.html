@@ -3,18 +3,59 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#0d0f0c" />
+    <meta name="theme-color" content="#070d15" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Horde Mayhem</title>
-    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <meta name="description" content="One soldier, a minigun and a very big swarm. Play it right in your browser." />
+    <!-- What chat apps show under a link to the game. They need the full address of the picture. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Horde Mayhem" />
+    <meta property="og:description" content="One soldier, a minigun and a very big swarm. Play it right in your browser." />
+    <meta property="og:url" content="https://botenclips-sudo.github.io/Horde-mayham/" />
+    <meta property="og:image" content="https://botenclips-sudo.github.io/Horde-mayham/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./icon-64.png" type="image/png" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
+    <!-- The first loading screen: here and not in a style sheet, so it shows before anything else has loaded. -->
+    <style>
+      body { margin: 0; background: #070d15; }
+      #boot { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.5vh; background: radial-gradient(ellipse at 50% 42%, #182836, #070d15 68%); transition: opacity 0.5s; }
+      #boot.done { opacity: 0; pointer-events: none; }
+      .bt-logo { width: min(52vw, 110vh); aspect-ratio: 821 / 360; }
+      .bt-bar { position: relative; width: min(38vw, 80vh); height: 4px; background: #1b2936; overflow: hidden; }
+      .bt-bar i, .bt-bar b { position: absolute; inset: 0; background: #f0b429; transform: scaleX(0); transform-origin: 0 50%; }
+      .bt-bar i { transition: transform 0.35s; }
+      .bt-bar b { animation: bt-go 5s cubic-bezier(0.1, 0.7, 0.3, 1) forwards; }
+      .bt-msg { margin: 0; min-height: 1.4em; font: 600 15px system-ui, sans-serif; color: #93a7b3; }
+      .bt-logo, .bt-bar { animation: bt-in 0.4s 0.15s backwards; }
+      @keyframes bt-go { to { transform: scaleX(0.35); } }
+      @keyframes bt-in { from { opacity: 0; } }
+    </style>
+    <script>
+      // If the code can't be loaded, say so instead of showing a bar forever.
+      addEventListener(
+        'error',
+        (e) => {
+          const box = document.getElementById('boot');
+          if (!box || (e.target !== window && e.target.tagName !== 'SCRIPT')) return;
+          box.querySelector('.bt-msg').textContent = navigator.onLine ? 'The game could not start. Tap to try again.' : 'No internet. Connect, then tap to try again.';
+          box.onclick = () => location.reload();
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
+    <div id="boot" role="status" aria-label="Loading">
+      <img class="bt-logo" src="./src/assets/logo.webp" alt="Horde Mayhem" />
+      <div class="bt-bar"><b></b><i></i></div>
+      <p class="bt-msg"></p>
+    </div>
+
     <canvas id="game"></canvas>
 
     <div id="menu" class="overlay title">
@@ -265,6 +306,13 @@
         <button id="set-reset" class="ghost set-reset">Reset to defaults</button>
         <p class="credits">Icon shapes by Lorc, Delapouite, Skoll and others at <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, turned into 3D for this game.</p>
       </div>
+    </div>
+
+    <div id="deploy" class="hidden" role="status">
+      <div class="dp-pic"></div>
+      <div class="dp-name"><span id="dp-mode"></span><b id="dp-map"></b></div>
+      <p id="dp-tip" class="dp-tip"></p>
+      <div class="dp-bar"><i></i></div>
     </div>
 
     <div id="notice" class="notice hidden"></div>

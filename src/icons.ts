@@ -5,11 +5,11 @@
  */
 import { ICON_CELL, ICON_COLS, ICON_ROWS, ICONS } from './iconAtlas';
 import url from './assets/icons.webp?url';
+import { picture, TITLE } from './load';
 
-const img = new Image();
+export const iconSheet = url;
 let ready = false;
-img.onload = () => void img.decode().then(() => (ready = true));
-img.src = url;
+const img = picture(url, TITLE, () => (ready = true));
 document.documentElement.style.setProperty('--icons', `url("${url}")`);
 
 const index = new Map(ICONS.map((e, i) => [e, i]));
