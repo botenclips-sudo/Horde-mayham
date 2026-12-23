@@ -103,6 +103,11 @@ const SPARKS: Record<string, Spark[]> = {
   candles: [{ x: 0, y: -1, h: 8, r: 22, a: 0.6, rgb: '255,176,80', f: flame, pool: 96, pa: 0.22 }],
 };
 
+/** Which pieces have lights built in, and which smoke: worked out once per map, not per frame. */
+export const isLit = (p: Piece) => p.name in SPARKS;
+export const isSmoky = (p: Piece) => p.name === 'car_burnt' || p.name === 'hut';
+export const isCar = (p: Piece) => p.name === 'police' || p.name === 'car_red' || p.name === 'car_burnt';
+
 /** Pools of light around lit models, for the small darkness layer. */
 export function sparkPools(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
   const list = SPARKS[p.name];
@@ -124,7 +129,7 @@ export function sparkLights(c: CanvasRenderingContext2D, v: View, p: Piece, t: n
 /** Smoke rising toward the camera: from the burnt wreck and from the huts' stove pipes. */
 export function chimney(c: CanvasRenderingContext2D, v: View, p: Piece, t: number) {
   const wreck = p.name === 'car_burnt';
-  if ((!wreck && p.name !== 'hut') || !near(v, p, 200)) return;
+  if (!near(v, p, 200)) return;
   const x0 = p.x + (wreck ? 46 : p.flip ? -34 : 34);
   const y0 = p.y - (wreck ? 0 : 20);
   for (let i = 0; i < 6; i++) {
@@ -157,19 +162,84 @@ export function ventGlow(c: CanvasRenderingContext2D, v: View, q: Vent, t: numbe
   c.stroke();
 }
 
-/** Steam: a few wisps while a vent is quiet, a roaring column when it blows. */
+const puffs = new Map<string, HTMLCanvasElement>();
+/** A lumpy cloud lit from the upper left: a pale side, a shaded side and soft gaps. */
+function puff(light: string, dark: string): HTMLCanvasElement {
+  const key = light + dark;
+  let cv = puffs.get(key);
+  if (cv) return cv;
+  let c: CanvasRenderingContext2D;
+  [cv, c] = canvas(128, 128);
+  let s = 11;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 26; i++) {
+    const a = r() * 6.3;
+    const d = Math.sqrt(r()) * 34;
+    const R = 13 + r() * 13;
+    const x = 64 + Math.cos(a) * d;
+    const y = 64 + Math.sin(a) * d;
+    glow(c, dark, x + 4, y + 5, R, 0.34);
+    glow(c, light, x - 3, y - 4, R * 0.8, 0.42);
+  }
+  c.globalAlpha = 1;
+  puffs.set(key, cv);
+  return cv;
+}
+
+/** Steam: a wisp from a quiet vent, a boiling column that fills the whole ring while it blows. */
 export function drawSteam(c: CanvasRenderingContext2D, v: View, q: Vent, t: number) {
   if (Math.abs(q.x - v.x) > v.hw + 160 || Math.abs(q.y - v.y) > v.hh + 160) return;
   const blow = q.phase === 'blast';
   if (v.lite && !blow) return;
-  const n = blow ? 11 : q.phase === 'warn' ? 6 : 3;
+  const n = blow ? (v.lite ? 9 : 15) : q.phase === 'warn' ? 6 : 3;
+  const img = puff('236,242,244', '128,140,148');
   for (let i = 0; i < n; i++) {
-    const k = (t * (blow ? 1.7 : 0.32) + i / n) % 1;
+    const k = (t * (blow ? 1.25 : 0.32) + i / n) % 1;
     const a = i * 2.4 + q.x;
-    const o = (blow ? 16 : 24) * (0.3 + 0.7 * ((i * 0.37) % 1));
-    const [x, y] = up(v, q.x + Math.cos(a) * o + k * 10, q.y + Math.sin(a) * o - k * 14, k * (blow ? 330 : 170));
-    glow(c, '226,234,236', x, y, (blow ? 34 : 14) + k * (blow ? 78 : 46), (blow ? 0.5 : 0.13) * Math.min(1, k * 7) * (1 - k));
+    const o = VENT * (blow ? 0.78 : 0.5) * Math.sqrt((i * 0.37 + 0.12) % 1);
+    const [x, y] = up(v, q.x + Math.cos(a) * o + k * 10, q.y + Math.sin(a) * o - k * 14, k * (blow ? 240 : 170));
+    const R = (blow ? 26 : 14) + k * (blow ? 52 : 46);
+    c.globalAlpha = (blow ? 0.8 : 0.24) * Math.min(1, k * 7) * (1 - k);
+    c.save();
+    c.translate(x, y);
+    c.rotate(i * 1.7 + t * (i % 2 ? 0.7 : -0.6));
+    c.drawImage(img, -R, -R, R * 2, R * 2);
+    c.restore();
   }
+  c.globalAlpha = 1;
+}
+
+/** Falling snow over the whole screen: soft flakes at three depths, or long streaks in a blizzard. */
+export function drawSnowfall(c: CanvasRenderingContext2D, w: number, h: number, t: number, wx: number, wy: number, n: number, blow: boolean) {
+  const W = w + 60;
+  const H = h + 60;
+  const flake = colorBlob('255,255,255');
+  c.lineCap = 'round';
+  for (let layer = 0; layer < 3; layer++) {
+    const z = 0.55 + layer * 0.42;
+    if (blow) c.beginPath();
+    for (let i = layer; i < n; i += 3) {
+      const d = z * (0.88 + ((i * 37) % 10) / 40);
+      const sway = blow ? 0 : Math.sin(t * (0.7 + ((i * 13) % 7) / 9) + i) * 16 * z;
+      const x = ((((i * 211.7 + t * wx * d) % W) + W) % W) - 30 + sway;
+      const y = ((((i * 97.3 + t * wy * d) % H) + H) % H) - 30;
+      if (blow) {
+        c.moveTo(x, y);
+        c.lineTo(x - wx * 0.032 * d, y - wy * 0.032 * d);
+      } else {
+        const R = 1.7 + 1.9 * layer * (0.7 + ((i * 29) % 10) / 16);
+        c.globalAlpha = layer === 2 ? 0.5 : 0.85;
+        c.drawImage(flake, x - R, y - R, R * 2, R * 2);
+      }
+    }
+    if (blow) {
+      c.globalAlpha = 0.26 + 0.14 * layer;
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 0.8 + layer * 0.75;
+      c.stroke();
+    }
+  }
+  c.lineCap = 'butt';
   c.globalAlpha = 1;
 }
 

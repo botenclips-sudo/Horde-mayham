@@ -7,6 +7,7 @@ import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, h
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
+import { drawSnowfall } from './world/fx';
 import type { View } from './world/scene';
 import { dried, GORE, splat } from './world/blood';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, rollGear } from './gear';
@@ -1192,6 +1193,8 @@ export class Game {
     this.sfx.bugs = swarmOn();
     this.lagT = 0;
     this.resize();
+    // The floor is baked sharper on High than on Low.
+    if (this.world.hd) this.ground = this.buildGround(this.map);
   }
 
   newRun() {
@@ -7881,8 +7884,8 @@ export class Game {
     for (const dv of this.opS.drives) glowDot(dv.x, dv.y, 40, '#5dff7a', 0.3 + 0.2 * (Math.floor(this.clock * 4) % 2));
     for (const v of this.vents) {
       if (v.phase === 'blast') {
-        glowDot(v.x, v.y, VENT_R * 1.7, '#e8f4ff', 0.45 + 0.15 * Math.sin(this.clock * 40));
-        glowDot(v.x, v.y - 30, VENT_R * 1.2, '#ffffff', 0.3);
+        glowDot(v.x, v.y, VENT_R * 1.7, '#e8f4ff', (this.world.hd ? 0.16 : 0.45) + 0.15 * Math.sin(this.clock * 40) * (this.world.hd ? 0.3 : 1));
+        if (!this.world.hd) glowDot(v.x, v.y - 30, VENT_R * 1.2, '#ffffff', 0.3);
       } else if (v.phase === 'warn') glowDot(v.x, v.y, VENT_R * 1.2, '#ffd23f', 0.12 + 0.1 * (Math.floor(this.clock * 8) % 2));
     }
     ctx.globalAlpha = 1;
@@ -8628,7 +8631,7 @@ export class Game {
     if (this.state === 'menu') return;
     const ctx = this.ctx;
     const blow = B.phase === 'blow';
-    const n = blow ? 220 : B.phase === 'warn' ? 90 : 40;
+    const n = blow ? 210 : B.phase === 'warn' ? 120 : 66;
     const wx = blow ? Math.cos(B.dir) * 900 : B.phase === 'warn' ? Math.cos(B.dir) * 260 : 30;
     const wy = blow ? Math.sin(B.dir) * 900 + 120 : 90;
     if (blow) {
@@ -8639,27 +8642,7 @@ export class Game {
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
     }
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = 1.5;
-    const W = this.w + 40;
-    const H = this.h + 40;
-    for (let i = 0; i < n; i++) {
-      const depth = 0.5 + ((i * 37) % 10) / 10;
-      const x = ((((i * 211.7 + this.clock * wx * depth) % W) + W) % W) - 20;
-      const y = ((((i * 97.3 + this.clock * wy * depth) % H) + H) % H) - 20;
-      if (blow) {
-        ctx.globalAlpha = 0.5 * depth;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - wx * 0.03 * depth, y - wy * 0.03 * depth);
-        ctx.stroke();
-      } else {
-        ctx.globalAlpha = 0.35 + 0.4 * depth;
-        ctx.fillRect(x, y, 2 * depth + 1, 2 * depth + 1);
-      }
-    }
-    ctx.globalAlpha = 1;
+    drawSnowfall(ctx, this.w, this.h, this.clock, wx, wy, n, blow);
   }
 
   /** Where a hit came from: a small wedge just outside your ring, pointing at the biter. */

@@ -81,7 +81,7 @@ export function drawPiece(c: CanvasRenderingContext2D, v: View, p: Piece, white 
     const k0 = lean(l.b * hs);
     const k1 = lean(l.t * hs);
     if (!v.lite && !p.thin) {
-      const n = Math.min(9, Math.ceil(((k1 - k0) * d * v.px) / 2.4));
+      const n = Math.min(9, Math.ceil(((k1 - k0) * d * v.px) / 3));
       // The pane of a glass wall is see-through: its sides only tint what is behind them.
       const pane = glass && l.b > 0;
       const side = n > 0 ? tinted(e.s, l.r, pane ? '#9fdcd8' : l.c, pane ? 0.6 : 0.82) : null;

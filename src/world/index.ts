@@ -6,7 +6,7 @@
 import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
 import { canvas, colorBlob, entry, need, sheet, tinted } from './assets';
 import type { Dress } from './dress';
-import { carLights, carPools, chimney, drawMist, drawSteam, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
+import { carLights, carPools, chimney, drawMist, drawSteam, isCar, isLit, isSmoky, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
 import { bakeGround, Painter } from './ground';
 import { dressFor } from './places';
 import { borderRuns, drawBorder, drawLamp, drawMasonry, drawPiece, drawShadow, type Lamp, lampFoot, lampHead, type Piece, STREET_LAMP, topOf, type View } from './scene';
@@ -23,6 +23,10 @@ export class World {
   private pieces: Piece[] = [];
   private low: Piece[] = [];
   private tall: Piece[] = [];
+  /** Pieces with lights of their own, cars with theirs on, and things that smoke. */
+  private lit: Piece[] = [];
+  private cars: Piece[] = [];
+  private smoky: Piece[] = [];
   /** Walls drawn as masonry instead of a model. */
   private masonry: Wall[] = [];
   private runs: ReturnType<typeof borderRuns> = [];
@@ -56,6 +60,10 @@ export class World {
         });
         this.tall = this.pieces.filter((q) => topOf(q) > TALL);
         this.low = [...d.loose, ...this.pieces.filter((q) => topOf(q) <= TALL)];
+        const all = [...this.low, ...this.tall];
+        this.lit = all.filter(isLit);
+        this.cars = all.filter(isCar);
+        this.smoky = all.filter(isSmoky);
       }
     }
     const d = this.dress;
@@ -194,7 +202,7 @@ export class World {
     drawBorder(c, v, this.runs, d.wall);
     for (const q of d.over ?? []) drawPiece(c, v, q);
     for (const l of this.map!.lamps) drawLamp(c, v, l, this.look(l));
-    if (!v.lite) for (const q of this.pieces) chimney(c, v, q, t);
+    if (!v.lite) for (const q of this.smoky) chimney(c, v, q, t);
   }
 
   /** Steam bursting out of the refinery's floor vents. */
@@ -246,9 +254,9 @@ export class World {
       c.globalAlpha = look.a * a;
       c.drawImage(colorBlob(look.pool), l.x - 285, l.y - 285, 570, 570);
     }
-    for (const q of this.low) carPools(c, v, q, t);
+    for (const q of this.cars) carPools(c, v, q, t);
     // A power cut takes the machines down with the lamps.
-    if (power > 0) for (const q of [...this.low, ...this.tall]) sparkPools(c, v, q, t);
+    if (power > 0) for (const q of this.lit) sparkPools(c, v, q, t);
     const m = this.dress!.mist;
     if (m && !v.lite) drawMist(c, v, t, m.rgb, m.a);
     c.globalAlpha = 1;
@@ -270,8 +278,8 @@ export class World {
       if (look.stand === 'hung') c.drawImage(colorBlob(look.bulb), h.x - 44, h.y + 2, 88, 18);
       else c.drawImage(colorBlob(look.bulb), h.x - 26, h.y - 4, 52, 24);
     }
-    for (const q of this.low) carLights(c, v, q, t);
-    if (power > 0) for (const q of [...this.low, ...this.tall]) sparkLights(c, v, q, t);
+    for (const q of this.cars) carLights(c, v, q, t);
+    if (power > 0) for (const q of this.lit) sparkLights(c, v, q, t);
     c.globalAlpha = 1;
   }
 
