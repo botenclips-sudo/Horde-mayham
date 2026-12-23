@@ -22,6 +22,8 @@ import { tuneWeapon } from './upgrades';
 import { FLASH_H, FLASH_OX, FLASH_W, flameSprite, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
+import { BIG_BLAST, CameraRig } from './camera';
+import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
 import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, TEXT, topShade, warningStrip } from './hud';
 import type { NetMsg } from './net';
@@ -1051,7 +1053,7 @@ export class Game {
   private earned = 0;
   private runTime = 0;
   private clock = 0;
-  private trauma = 0;
+  private rig = new CameraRig();
   private slowT = 0;
   private hitstop = 0;
   /** Light over the whole screen, from a spot in the world or in from the edges. */
@@ -1082,8 +1084,6 @@ export class Game {
   private kick = 0;
   private kickTwist = 0;
   /** Where recoil has knocked the view, in world units. Springs back to 0. */
-  private recoilX = 0;
-  private recoilY = 0;
   /** A pump or bolt gun's casing, waiting for the action to cycle. */
   private eject: { t: number; def: WeaponDef } | null = null;
   private flow = new Int32Array(FLOW_W * FLOW_H);
@@ -1108,7 +1108,7 @@ export class Game {
   private burst = 0;
   private burstT = 0;
   private hitThisWave = false;
-  private buzzT = 0;
+  private haptics = new Haptics();
   private toasts: { text: string; t: number }[] = [];
   private killCam = { x: 0, y: 0, t: 0 };
   challenge: Challenge | null = null;
@@ -1436,8 +1436,9 @@ export class Game {
     this.dashT = 0;
     this.droneT = [];
     this.slowT = 0;
-    this.trauma = 0;
-    this.kick = this.recoilX = this.recoilY = 0;
+    this.rig.reset();
+    this.haptics.reset();
+    this.kick = 0;
     this.eject = null;
     this.combo = 0;
     this.comboT = 0;
@@ -1525,7 +1526,7 @@ export class Game {
     this.ride!.up = 0;
     this.input.reset();
     this.sfx.play('levelup');
-    this.buzz([40, 50, 40]);
+    this.haptics.play('reward');
   }
 
   private updateRide(dt: number) {
@@ -1681,7 +1682,7 @@ export class Game {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
       this.flare('#ffd23f', 0.4);
       this.sfx.play('levelup');
-      this.buzz([40, 60, 40]);
+      this.haptics.play('reward');
     }
   }
 
@@ -1716,7 +1717,6 @@ export class Game {
     this.ring({ x: z.x, y: z.y, r: 6, max: 70, life: 0.3, color: 'rgba(255,90,60,' });
     for (let i = 0; i < 8; i++) this.spawnParticle(z.x, z.y, rand(-200, 200), rand(-200, 200), rand(0.3, 0.5), rand(3, 6), i % 2 ? '#8a5a20' : '#ffd23f', 5, true, false);
     this.wsfx('mimic');
-    this.addShake(0.2);
   }
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
@@ -1754,7 +1754,6 @@ export class Game {
     if (boss) {
       this.showBanner(`WAVE ${this.wave}`, mini ? `MINI-BOSS: ${BOSS_NAMES[boss]}` : `${BOSS_NAMES[boss]} IS COMING`, BOSS_COLORS[boss]!);
       this.sfx.play('boss');
-      this.addShake(0.6);
     } else {
       const sub = this.wave === 1 ? (this.net ? 'STICK TOGETHER' : 'SURVIVE THE NIGHT') : this.wave === 15 ? 'ELITE ZOMBIES INCOMING' : this.kindIntro(this.wave);
       this.showBanner(`WAVE ${this.wave}`, sub, '#ffffff');
@@ -1877,8 +1876,7 @@ export class Game {
     D.at = { x: p.x, y: p.y };
     D.out = 0;
     this.invT = Math.max(this.invT, 1);
-    this.addShake(0.45);
-    this.buzz([30, 30, 60]);
+    this.haptics.play('blast');
     this.sfx.play('slam');
     this.ring({ x: p.x, y: p.y, r: 10, max: 150, life: 0.4, color: 'rgba(255,230,160,' });
     for (let i = 0; i < 18; i++) {
@@ -1987,7 +1985,7 @@ export class Game {
     this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
     this.flare('#5dff7a', 0.35, s);
     this.sfx.play('levelup');
-    this.buzz([40, 50, 40]);
+    this.haptics.play('reward');
     this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
     this.hooks.onHighlight?.('Survivor rescued');
   }
@@ -2053,8 +2051,7 @@ export class Game {
     this.fireCd = Math.max(this.fireCd, SWAP_T);
     this.spin = 0;
     this.sfx.play('overheat');
-    this.buzz([70, 40, 30]);
-    this.addShake(0.25);
+    this.haptics.play('blast');
     this.addText(p.x, p.y - 36, 'OVERHEATED!', '#ff6a3a', 18);
     this.toast('🔥 Minigun overheated: sidearm out!');
   }
@@ -2071,7 +2068,6 @@ export class Game {
           g.bounces++;
           this.sfx.play('clank', g.bounces === 1 ? 2 : 1);
           this.sfx.play('thud', g.bounces === 1 ? 1 : 0.5);
-          if (g.bounces === 1) this.addShake(0.12);
           for (let i = 0; i < 6; i++) this.spawnParticle(g.x, g.y, rand(-90, 90), rand(-90, 90), rand(0.25, 0.5), rand(3, 6), '#8a7f6a', 4, false, false, 5);
           if (g.bounces < 3) g.vh = 200 / g.bounces ** 1.5;
           else g.vh = 0;
@@ -2538,7 +2534,7 @@ export class Game {
         this.addText(dv.x, dv.y - 20, `DATA DRIVE ${S.n}/${g.n}`, '#5dff7a', 15);
         this.ring({ x: dv.x, y: dv.y, r: 0, max: 70, life: 0.4, color: 'rgba(93,255,122,' });
         this.sfx.play('pickup');
-        this.buzz(30);
+        this.haptics.play('pickup');
       }
       if (S.n >= g.n) this.winOp();
     } else if (g.type === 'evac') {
@@ -2583,7 +2579,7 @@ export class Game {
     this.slowT = 1;
     this.showBanner('MISSION COMPLETE', this.op!.goal.type === 'evac' ? 'THE CHOPPER IS HERE' : 'AREA SECURED', '#5dff7a');
     this.sfx.play('levelup');
-    this.buzz([60, 40, 120]);
+    this.haptics.play('reward');
     this.hooks.onHighlight?.(`${this.op!.name} complete`);
   }
 
@@ -2605,17 +2601,6 @@ export class Game {
   toast(text: string) {
     this.toasts.push({ text, t: 2.6 });
     if (this.toasts.length > 3) this.toasts.shift();
-  }
-
-  /** Haptic buzz on phones, throttled so explosions don't drone. */
-  private buzz(pattern: number | number[]) {
-    if (this.buzzT > 0 || !settings.haptics) return;
-    this.buzzT = 0.12;
-    try {
-      navigator.vibrate?.(pattern);
-    } catch {
-      /* not supported */
-    }
   }
 
   /** share: on the co-op host, show it to the whole squad too. */
@@ -2890,7 +2875,7 @@ export class Game {
       this.state = 'paused';
       this.input.reset();
       this.sfx.play('xplevel');
-      this.buzz([30, 40, 60]);
+      this.haptics.play('reward');
       this.hooks.onLevelUp(this.xpLevel - this.levelsQueued);
       return;
     }
@@ -3257,7 +3242,7 @@ export class Game {
     this.pull = { x, y, t: 0.38 };
     this.addText(this.p.x, this.p.y - 28, 'YANKED!', '#e08aff', 14);
     this.sfx.play('yank');
-    this.buzz(40);
+    this.haptics.play('grab');
   }
 
   /** Knocked down in co-op: you lie there until a teammate stands next to you long enough. */
@@ -3321,7 +3306,6 @@ export class Game {
         this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
       this.muzzleFx(mx, my, p.angle, w.def, rage, p);
-      this.addShake(w.def.shake * 0.5);
       this.sfx.play(w.def.vortex ? 'singularity' : w.def.cluster ? 'cluster' : 'launcher');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
       return;
@@ -3367,7 +3351,6 @@ export class Game {
     // Muzzle flash, light, smoke and brass.
     this.muzzleFx(mx, my, p.angle, w.def, rage, p);
     if (w.def.id === 'sniper') this.vaporTrail(mx, my, p.angle, w.def);
-    this.addShake(w.def.shake * 0.5);
     // Recoil
     p.vx -= Math.cos(p.angle) * 40 * w.def.shake;
     p.vy -= Math.sin(p.angle) * 40 * w.def.shake;
@@ -3841,7 +3824,6 @@ export class Game {
     this.addText(z.x, z.y - z.r - 8, 'SHIELD BROKEN', '#ffd23f', 15);
     for (let i = 0; i < 14; i++) this.spawnParticle(z.x + Math.cos(z.face) * z.r, z.y + Math.sin(z.face) * z.r, rand(-260, 260), rand(-260, 260), rand(0.3, 0.6), rand(3, 6), i % 2 ? '#c8dce8' : '#7a8a98', 5, true, false);
     this.sfx.play('clank');
-    this.addShake(0.15);
   }
 
   private updateZombies(dt: number) {
@@ -4048,7 +4030,6 @@ export class Game {
             D.t = rand(4, 6);
             this.dirt(z.x, z.y, 22);
             this.ring({ x: z.x, y: z.y, r: 10, max: 80, life: 0.35, color: 'rgba(170,130,80,' });
-            this.addShake(0.2);
             for (const t of ts) if (Math.hypot(t.x - z.x, t.y - z.y) < 80) this.hurtPlayer(z.dmg * 1.3, z, t);
             z.attackCd = 0.6;
           }
@@ -4223,7 +4204,6 @@ export class Game {
           this.showShout('THE KING SPLITS!', '#c8ff3a', true);
           this.ring({ x: z.x, y: z.y, r: 0, max: 180, life: 0.5, color: 'rgba(200,255,60,' });
           this.wsfx('gurgle');
-          this.addShake(0.4);
         }
       }
 
@@ -4243,7 +4223,6 @@ export class Game {
           if (T.windup <= 0) {
             this.novas.push({ x: z.x, y: z.y, r: z.r, max: T.enraged ? 560 : 460, hit: [], mini: !!z.mini });
             this.wsfx('nova');
-            this.addShake(0.4);
             this.addLight(z.x, z.y, 320, 0.4, '#bfe8ff');
           }
         } else if (T.nova <= 0 && d < 380) {
@@ -4275,7 +4254,6 @@ export class Game {
           this.startBlizzard(9);
           this.showShout('THE TITAN CALLS THE BLIZZARD!', '#bfe8ff', true);
           this.ring({ x: z.x, y: z.y, r: 0, max: 220, life: 0.6, color: 'rgba(190,232,255,' });
-          this.addShake(0.5);
         }
       }
 
@@ -4408,7 +4386,6 @@ export class Game {
           z.stun = 1.6;
           this.addText(z.x, z.y - z.r - 8, 'DIZZY', '#ffd23f', 13);
           this.wsfx('crack', 0.7);
-          this.addShake(0.15);
           for (let i = 0; i < 6; i++) this.spawnParticle(z.x, z.y, rand(-160, 160), rand(-160, 160), 0.4, rand(3, 6), '#e8f0f6', 4, true, false);
         }
         if (z.leap?.state === 'leap') {
@@ -4422,7 +4399,6 @@ export class Game {
           z.kx = z.ky = 0;
           this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
           this.wsfx('crack');
-          this.addShake(0.2);
           this.cause = 'pin';
           this.damageZombie(z, dmg, z.face + Math.PI, false, 0);
           this.cause = '';
@@ -4431,7 +4407,6 @@ export class Game {
         if (z.boss && z.boss.state === 'charge') {
           z.boss.state = 'walk';
           z.boss.t = rand(3, 4.5);
-          this.addShake(0.7);
           this.wsfx('explode', 0.6);
           this.ring({ x: z.x, y: z.y, r: 0, max: 90, life: 0.4, color: 'rgba(200,180,160,' });
         }
@@ -4548,7 +4523,6 @@ export class Game {
       const a = rand(0, Math.PI * 2);
       this.spawnParticle(z.x + Math.cos(a) * z.r, z.y + Math.sin(a) * z.r, Math.cos(a) * rand(200, 500), Math.sin(a) * rand(200, 500), rand(0.4, 0.8), rand(6, 12), 'rgba(120,100,90,0.45)', 3, false, false, 16);
     }
-    this.addShake(0.8);
     this.zoomKick = Math.max(this.zoomKick, 0.06);
     this.wsfx('slam');
     for (const t of this.targets()) if (Math.hypot(t.x - z.x, t.y - z.y) < R) this.hurtPlayer(38 * (1 + 0.03 * this.wave), z, t);
@@ -4562,7 +4536,6 @@ export class Game {
       const r = rand(40, SWEEP_R);
       this.spawnParticle(z.x + Math.cos(a) * r, z.y + Math.sin(a) * r, Math.cos(a + 1.5) * 260, Math.sin(a + 1.5) * 260, 0.25, rand(3, 6), i % 2 ? '#7affea' : '#e8fffb', 5, false, true);
     }
-    this.addShake(0.5);
     this.wsfx('scythe');
     for (const t of this.targets()) {
       const d = Math.hypot(t.x - z.x, t.y - z.y);
@@ -4714,7 +4687,6 @@ export class Game {
       // Transforming: roars, can't be hurt, flesh bursts off it.
       Z.trans -= dt;
       if (Math.random() < 0.5) this.spawnBlood(z.x, z.y, rand(0, Math.PI * 2), Math.random() < 0.5 ? '#8a1414' : '#ff5adc', 1.6);
-      if (Math.random() < dt * 6) this.addShake(0.3);
       return { x: 0, y: 0 };
     }
     const ph = z.hp < z.maxHp / 3 ? 3 : z.hp < (z.maxHp * 2) / 3 ? 2 : 1;
@@ -4732,7 +4704,6 @@ export class Game {
       this.flare('#ff5adc', 0.4, z);
       this.ring({ x: z.x, y: z.y, r: 0, max: 320, life: 0.6, color: 'rgba(255,90,220,' });
       this.ring({ x: z.x, y: z.y, r: 0, max: 200, life: 0.45, color: 'rgba(255,255,255,' });
-      this.addShake(0.9);
       this.zoomKick = Math.max(this.zoomKick, 0.08);
       for (const t of this.targets()) {
         const td = Math.hypot(t.x - z.x, t.y - z.y);
@@ -4829,7 +4800,6 @@ export class Game {
       if (was > 0 && s.t <= 0) {
         // Erupt!
         this.sfx.play('tendril', 0.7);
-        this.addShake(0.15);
         const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
         for (let k = 0; k < len; k += 40) this.dirt(s.x1 + ((s.x2 - s.x1) * k) / len, s.y1 + ((s.y2 - s.y1) * k) / len, 2);
       }
@@ -4911,7 +4881,6 @@ export class Game {
     this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
     this.railFx(x, y, a, len);
     this.addLight(x2, y2, 200, 0.12, '#7ae8ff');
-    this.addShake(0.45);
     this.zoomKick = Math.max(this.zoomKick, 0.02);
     this.sfx.play('railgun');
     if (hits.length >= 5) this.addText(x2, y2 - 20, `x${hits.length} PIERCE`, '#7ae8ff', 16);
@@ -5272,7 +5241,6 @@ export class Game {
       if (Math.hypot(o.x - z.x, o.y - z.y) < R) o.buff = 5;
     }
     this.wsfx('scream');
-    this.addShake(0.15);
   }
 
   /** Necromancer: stands up the most recent corpses near it, or digs fresh ones out of the ground. */
@@ -5330,7 +5298,8 @@ export class Game {
       this.hitMarks.push({ a: Math.atan2(from.y - this.p.y, from.x - this.p.x), t: 0.7 });
       if (this.hitMarks.length > 4) this.hitMarks.shift();
     }
-    this.addShake(0.45);
+    // Knocks the view away from whatever hit you: a shove with a direction, not a rattle.
+    if (from && settings.shake) this.rig.push(Math.atan2(from.y - this.p.y, from.x - this.p.x), clamp((dmg / this.stats.maxHp) * 45, 2.5, 8));
     this.sfx.play('hurt');
     // One running total above your head instead of a pile of numbers on top of you.
     const tally = this.texts.find((t) => t.hurt !== undefined && t.life > 0);
@@ -5345,7 +5314,7 @@ export class Game {
       this.texts[this.texts.length - 1].hurt = dmg;
     }
     for (let i = 0; i < 6; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#b0201a');
-    this.buzz(35);
+    this.haptics.play(dmg >= this.stats.maxHp * 0.15 ? 'hurtBad' : 'hurt');
     if (from) {
       const a = Math.atan2(this.p.y - from.y, this.p.x - from.x);
       this.p.vx += Math.cos(a) * 160;
@@ -5381,7 +5350,7 @@ export class Game {
     this.poolT += dt;
     if (Math.ceil(this.poolT / 0.35) === before) return;
     this.sfx.play('sizzle');
-    this.buzz(18);
+    this.haptics.play('burn');
     const text = `-${Math.max(1, Math.round(this.poolDmg))}`;
     const tally = this.texts.find((t) => t.pool && t.life > 0);
     if (tally) {
@@ -5425,7 +5394,6 @@ export class Game {
       this.awaitingRevive = true;
       this.p.hp = 0;
       this.state = 'paused';
-      this.addShake(0.6);
       this.flare('#a00000', 0.4);
       this.input.reset();
       this.hooks.onReviveOffer();
@@ -5437,12 +5405,11 @@ export class Game {
       this.down = true;
       this.reviveProg = 0;
       this.hurtFlash = 0;
-      this.addShake(0.8);
       this.flare('#a00000', 0.4);
       for (let i = 0; i < 20; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.3);
       this.showBanner("YOU'RE DOWN", 'A TEAMMATE CAN REVIVE YOU', '#ff5a4a');
       this.sfx.play('hurt');
-      this.buzz([60, 40, 120]);
+      this.haptics.play('down');
       if (this.net === 'host') this.netEvent('down', this.myId);
       return;
     }
@@ -5477,7 +5444,6 @@ export class Game {
     this.p.hp = 0;
     this.down = false;
     this.state = 'over';
-    this.addShake(1);
     this.flare('#a00000', 0.5);
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);
     this.input.reset();
@@ -5771,7 +5737,6 @@ export class Game {
         if (g.vortex) {
           this.vortexes.push({ x: g.x, y: g.y, t: 1.5, max: 1.5, dmg: g.dmg ?? 170, tick: 0 });
           this.sfx.play('vortex');
-          this.addShake(0.2);
           continue;
         }
         this.nadeBlast = true;
@@ -5981,7 +5946,6 @@ export class Game {
         this.wsfx('boulder', 0.7);
         this.netEvent('ib', Math.round(m.x), Math.round(m.y));
         this.iceBurst(m.x, m.y);
-        this.addShake(0.3);
         continue;
       }
       this.puddles.push({ x: m.x, y: m.y, r: 56, life: 4, max: 4, kind: 'sludge' });
@@ -6073,7 +6037,6 @@ export class Game {
         tr.hitPlayer = false;
         tr.hitBoss = [];
         this.wsfx('train');
-        this.addShake(0.3);
       } else if (tr.phase === 'go') {
         tr.x += tr.dir * TRAIN_SPEED * dt;
         if ((tr.dir > 0 && tr.x > WORLD_W + 100) || (tr.dir < 0 && tr.x + TRAIN_LEN < -100)) {
@@ -6366,6 +6329,7 @@ export class Game {
     // pools only the big ones. The bodies say the rest.
     if (quiet ? z.r >= 22 : z.how !== 'blast' || z.hp > 0) this.hitNumber(z, dmg, crit, z.how);
     if (quiet) return;
+    if (!this.killer && z.hp > 0) this.haptics.play('hit');
     if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
     this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y);
   }
@@ -6494,8 +6458,7 @@ export class Game {
       this.slowT = 1.8;
       this.zoomKick = Math.max(this.zoomKick, 0.25);
       this.killCam = { x: z.x, y: z.y, t: 1.6 };
-      this.buzzT = 0;
-      this.buzz([80, 50, 160]);
+      this.haptics.play('boss');
       this.hooks.onHighlight?.(`${BOSS_NAMES[kind]} kill`);
       this.explode(z.x, z.y, 0, 160, 0);
       this.showBanner('BOSS DOWN', `${BOSS_NAMES[kind]} SLAIN`, BOSS_COLORS[kind] ?? '#c065ff', true);
@@ -6549,8 +6512,7 @@ export class Game {
       this.lifeBank -= heal;
       this.p.hp += heal;
     }
-    // A tiny tick in the hand for every kill (throttled, and off with the Vibration setting).
-    if (this.input.touchMode) this.buzz(7);
+    this.haptics.play(boss ? 'boss' : elite || r >= 24 ? 'bigKill' : 'kill');
     if (this.stats.scavenge > 0 && Math.random() < this.stats.scavenge) {
       const w = this.weapons[this.wi];
       if (!w.loaner && w.ammo < this.weaponMag(w)) {
@@ -6669,7 +6631,6 @@ export class Game {
       gore([], 3);
     }
     this.sfxAt('death', z.x, z.y, boss ? 2 : 1);
-    this.addShake(boss ? 1 : big ? 0.3 : 0.06);
   }
 
   /** Turns the dead zombie's own sprite into the thing that burns, breaks or flies. */
@@ -6723,8 +6684,7 @@ export class Game {
       this.showShout(text, color);
       this.slowT = Math.max(this.slowT, slow);
       this.zoomKick = Math.max(this.zoomKick, 0.04 + slow * 0.08);
-      this.buzzT = 0;
-      this.buzz(Math.round(40 + slow * 60));
+      this.haptics.play('streak');
       this.sfx.play('combo');
       // Extra gore for the camera.
       for (let i = 0; i < 10; i++) this.spawnBlood(x, y, rand(0, Math.PI * 2), '#9a1010', 2.2);
@@ -6734,7 +6694,7 @@ export class Game {
 
   private explode(x: number, y: number, dmg: number, radius: number, playerDmg: number, barrel = false, style: 'fire' | 'toxic' = 'fire') {
     const toxic = style === 'toxic';
-    this.explodeFx(x, y, radius, toxic, barrel);
+    this.explodeFx(x, y, radius, toxic);
     this.netEvent('x', Math.round(x), Math.round(y), Math.round(radius), toxic ? 1 : 0, barrel ? 1 : 0, this.killer);
     const client = this.net === 'client';
     if (toxic && !client) this.puddles.push({ x, y, r: radius * 0.6, life: 4, max: 4, kind: 'toxic' });
@@ -6770,13 +6730,14 @@ export class Game {
     this.cause = prev;
   }
 
-  private explodeFx(x: number, y: number, radius: number, toxic: boolean, barrel: boolean) {
+  private explodeFx(x: number, y: number, radius: number, toxic: boolean) {
     const film = boomReady(toxic);
-    if (!film) this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
+    // Every blast has its own shockwave already; the heavy ring is for one at a time.
+    if (!film && this.booms.length < 2) this.rings.push({ x, y, r: 10, max: radius, life: 0.35, color: toxic ? 'rgba(160,255,60,' : 'rgba(255,170,60,' });
     this.addLight(x, y, radius * 2.6, 0.45, toxic ? '#9aff3a' : '#ff9a3a');
     // The fire goes on lighting up the ground around it, wider and redder.
     if (film) this.addLight(x, y, radius * 3.8, 0.7, toxic ? '#5ac81e' : '#ff6a20');
-    const n = Math.round(radius / 5);
+    const n = Math.round(radius / 5 / (1 + this.booms.length * 0.35));
     for (let i = 0; i < (film ? n / 3 : n); i++) {
       const a = rand(0, Math.PI * 2);
       const s = rand(60, radius * 3.2);
@@ -6809,11 +6770,9 @@ export class Game {
     if (toxic || !drawBurn(this.dctx, x, y, radius * 0.72)) this.scorch(x, y, radius, toxic);
     // Far-off blasts (a teammate's) shake the screen less.
     const far = clamp(1 - (Math.hypot(this.p.x - x, this.p.y - y) - 300) / 900, 0.15, 1);
-    this.addShake((barrel ? 0.6 : Math.min(0.55, radius / 260)) * far);
-    this.zoomKick = Math.max(this.zoomKick, (barrel ? 0.06 : 0.03) * far);
+    if (radius >= BIG_BLAST && far > 0.35) this.bigBlast(x, y, clamp((radius - BIG_BLAST) / 140, 0.15, 1) * far);
     if (radius >= 130 && far > 0.5) this.hitstop = Math.max(this.hitstop, 0.04);
     this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5);
-    if (radius >= 110 && far > 0.5) this.buzz(barrel ? 60 : 25);
   }
 
   /** A soft burnt patch with streaks splayed out. */
@@ -6846,8 +6805,7 @@ export class Game {
     if (kind === 'nuke') {
       this.sfx.play('nuke');
       this.flare('#ffffff', 1.1, this.p, 1);
-      this.addShake(1);
-      this.zoomKick = 0.1;
+      this.bigBlast(this.p.x, this.p.y - 1, 1);
       for (const z of this.zombies) {
         if (z.dead || this.net === 'client') continue;
         if (isBoss(z)) this.damageZombie(z, z.maxHp * 0.2, 0, false, 0);
@@ -6997,7 +6955,6 @@ export class Game {
     if (this.net === 'client') this.netSend?.(null, { t: 'dep', k: kind, x: Math.round(p.x), y: Math.round(p.y), a: Math.round(p.angle * 100) / 100 });
     else this.placeDeploy(kind, p);
     this.sfx.play('clank');
-    this.addShake(0.1);
   }
 
   /** Puts a deployable down in front of someone (you, or a co-op guest on the host). */
@@ -7250,11 +7207,8 @@ export class Game {
     this.wrecks = this.wrecks.filter((w) => this.burnWreck(w, dt) && updateWreck(w, dt));
     for (const z of this.zombies) if (z.jolt) z.jolt = z.jolt > 0.3 ? z.jolt * Math.exp(-dt * 16) : 0;
     if (this.subtitle.t > 0) this.subtitle.t -= rawDt;
-    this.trauma = Math.max(0, this.trauma - rawDt * 1.8);
+    this.rig.settle(rawDt);
     this.kick = Math.max(0, this.kick - rawDt * fxFor(this.weapons[this.wi]?.def.id).recoil.rec);
-    const settle = Math.exp(-rawDt * 13);
-    this.recoilX *= settle;
-    this.recoilY *= settle;
     if (this.eject && (this.eject.t -= dt) <= 0) {
       if (this.weapons[this.wi]?.def === this.eject.def) this.dropCasing(this.p, this.p.angle, this.eject.def);
       this.eject = null;
@@ -7267,7 +7221,7 @@ export class Game {
     if (this.brainsPulse > 0) this.brainsPulse -= rawDt;
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
-    if (this.buzzT > 0) this.buzzT -= rawDt;
+    this.haptics.tick(rawDt);
     for (const t of this.toasts) t.t -= rawDt;
     this.toasts = this.toasts.filter((t) => t.t > 0);
     if (this.glare.t > 0) this.glare.t -= rawDt;
@@ -7371,9 +7325,7 @@ export class Game {
     const { twist, cam } = fxFor(def.id).recoil;
     this.kick = 1;
     this.kickTwist = rand(-twist, twist);
-    if (!settings.shake) return;
-    this.recoilX += Math.cos(this.p.angle) * cam;
-    this.recoilY += Math.sin(this.p.angle) * cam;
+    if (settings.shake) this.rig.push(this.p.angle, cam);
   }
 
   /** A shot landed on a zombie: a hot flare and sparks thrown back at the shooter. */
@@ -7481,9 +7433,12 @@ export class Game {
     return true;
   }
 
-  addShake(v: number) {
+  /** The only thing that shakes the screen: a big explosion near you. */
+  private bigBlast(x: number, y: number, strength: number) {
+    this.haptics.play('blast');
     if (!settings.shake) return;
-    this.trauma = Math.min(1, this.trauma + v);
+    this.rig.blast(Math.atan2(this.p.y - y, this.p.x - x), strength);
+    this.zoomKick = Math.max(this.zoomKick, 0.02 + 0.05 * strength);
   }
 
   private collideWalls(o: { x: number; y: number }, r: number): boolean {
@@ -7804,7 +7759,7 @@ export class Game {
     const [k, ...a] = e;
     const n = a as number[];
     if (k === 'x') {
-      if (a[5] !== this.myId) this.explodeFx(n[0], n[1], n[2], !!n[3], !!n[4]);
+      if (a[5] !== this.myId) this.explodeFx(n[0], n[1], n[2], !!n[3]);
     } else if (k === 'a') this.sfx.play(a[0] as SfxKind, n[1]);
     else if (k === 'r') this.rings.push({ x: n[0], y: n[1], r: n[2], max: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'z') this.bolts.push({ x1: n[0], y1: n[1], x2: n[2], y2: n[3], life: n[4], color: String(a[5]) });
@@ -8083,29 +8038,24 @@ export class Game {
     const p = this.p;
     const playing = this.state !== 'menu';
     if (playing) {
-      // Camera leads a little toward where you aim.
-      const lead = this.state === 'playing' ? 80 : 0;
-      let tx = p.x + Math.cos(p.angle) * lead;
-      let ty = p.y + Math.sin(p.angle) * lead;
-      // Kill cam: drift toward a dying boss while time is slowed.
+      const halfW = this.w / 2 / this.zoom;
+      const halfH = this.h / 2 / this.zoom;
       if (this.killCam.t > 0) {
+        // Kill cam: drift toward a dying boss while time is slowed.
         this.killCam.t -= dt;
-        tx = (p.x + this.killCam.x * 2) / 3;
-        ty = (p.y + this.killCam.y * 2) / 3;
-      }
-      if (this.drop.phase === 'heli') {
+        this.rig.glide(this.cam, (p.x + this.killCam.x * 2) / 3, (p.y + this.killCam.y * 2) / 3, dt);
+      } else if (this.drop.phase === 'heli') {
         const f = this.heliCam();
-        tx = f.x;
-        ty = f.y;
-      } else if (this.ride && this.ride.off < 0) ty = p.y - 85;
-      const k = 1 - Math.exp(-dt * 6);
-      this.cam.x += (tx - this.cam.x) * k;
-      this.cam.y += (ty - this.cam.y) * k;
+        this.rig.glide(this.cam, f.x, f.y, dt);
+      } else if (this.ride && this.ride.off < 0) this.rig.glide(this.cam, p.x, p.y - 85, dt);
+      else if (this.state === 'playing') {
+        // Lean toward the fight while shooting or aiming, less while running, and ease home at rest.
+        const power = this.firing || this.input.aim ? 1 : Math.hypot(p.vx, p.vy) > 60 ? 0.55 : 0.25;
+        this.rig.track(this.cam, { x: p.x, y: p.y, angle: p.angle, power, halfW, halfH }, dt);
+      }
     }
     const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85) * this.dropZoom();
-    const sh = this.trauma * this.trauma * 16;
-    const sx = rand(-sh, sh) + this.recoilX;
-    const sy = rand(-sh, sh) + this.recoilY;
+    const { x: sx, y: sy } = this.rig.offset();
     const world = (c: CanvasRenderingContext2D, scale: number) => {
       c.setTransform(scale, 0, 0, scale, 0, 0);
       c.translate(this.w / 2 + sx, this.h / 2 + sy);
@@ -8516,31 +8466,35 @@ export class Game {
         this.bolts.push({ x1: x + Math.cos(a) * w.r, y1: y + Math.sin(a) * w.r, x2: x + Math.cos(b) * w.r, y2: y + Math.sin(b) * w.r, life: 0.05, color: '#b8ecff' });
       } else if (w.how === 'void') glowDot(x, y, w.r * 2 * (1 - t), '#b060ff', 0.7);
     }
+    // In a chain the newest blast stays bright and the rest dim, and anything burning over you is thinned out,
+    // so you never lose yourself or what is next to you.
     const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
     this.booms.forEach((b, i) => {
       const t = 1 - b.life / b.max;
+      const over = this.overYou(b.x, b.y, b.r);
+      const dim = Math.max(0.25, 0.72 ** (this.booms.length - 1 - i)) * over;
       const film = b.max === BOOM_LIFE;
       if (film) {
         // Solid, not added on top: a chain of blasts stays fire instead of turning white.
         this.unturn();
         ctx.globalCompositeOperation = 'source-over';
-        drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies);
+        drawBoom(ctx, b.x, b.y, b.r, t, b.toxic, b.turn, b.flip, this.liteZombies, over);
         ctx.globalCompositeOperation = 'lighter';
         const q = (b.max - b.life) / 0.14;
-        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i]);
+        if (q < 1) glowDot(b.x, b.y, b.r * (0.9 + 0.5 * q), b.toxic ? '#c8ff7a' : '#ffd890', flash[i] * over);
       } else {
         const e = 1 - (1 - t) ** 3;
         const R = b.r * (0.4 + 0.6 * e);
         const [hot, mid, edge] = b.toxic ? ['#f0ffc0', '#9aff3a', '#3a8a10'] : ['#fff6d8', '#ffb347', '#ff4a1a'];
-        glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t));
-        glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5);
-        glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2);
+        glowDot(b.x, b.y, R * 1.4, edge, 0.6 * (1 - t) * dim);
+        glowDot(b.x, b.y, R, mid, 0.9 * (1 - t) ** 1.5 * dim);
+        glowDot(b.x, b.y, R * 0.6 * (1 - t * 0.5), hot, (1 - t) ** 2.2 * dim);
       }
       const reach = film ? 0.2 : 0.4;
       if (t < reach) {
         // Shockwave: a thin bright ring that outruns the fireball.
         const q = t / reach;
-        ctx.globalAlpha = (1 - q) * (film ? 0.5 : 0.75);
+        ctx.globalAlpha = (1 - q) * (film ? 0.5 : 0.75) * dim;
         ctx.strokeStyle = b.toxic ? '#e0ffb0' : '#fff2d0';
         ctx.lineWidth = 1 + 4 * (1 - q);
         ctx.beginPath();
@@ -8549,6 +8503,11 @@ export class Game {
       }
     });
     ctx.globalAlpha = 1;
+  }
+
+  /** How strongly to draw an effect of this size: less when it covers you. */
+  private overYou(x: number, y: number, r: number) {
+    return 0.45 + 0.55 * clamp(Math.hypot(this.p.x - x, this.p.y - y) / (r + 40), 0, 1);
   }
 
   /** Rockets, blades and spears in flight. They are solid, so they go down before the light is added on top. */

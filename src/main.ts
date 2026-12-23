@@ -2357,8 +2357,8 @@ function renderSettings() {
         { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
         { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
       ]),
-      segRow('Screen shake', 'Camera kick on hits and blasts', onOff(settings.shake, (v) => setSetting('shake', v))),
-      segRow('Vibration', 'Buzz on kills, hits and big moments', onOff(settings.haptics, (v) => setSetting('haptics', v))),
+      segRow('Screen shake', 'Big explosions, recoil and hits you take', onOff(settings.shake, (v) => setSetting('shake', v))),
+      segRow('Vibration', 'Hits tick, kills knock, damage thuds', onOff(settings.haptics, (v) => setSetting('haptics', v))),
     ]),
   );
   const size = (v: ButtonSize, label: string): Choice => ({ label, on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
