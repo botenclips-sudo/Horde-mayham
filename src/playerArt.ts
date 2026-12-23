@@ -3,16 +3,16 @@
  *
  * The atlas holds top-down renders of an original tactical operator: 8 walk frames and an
  * idle frame for the lower layer (legs, jacket, chest rig, hip pouch), one upper layer
- * (arms, gloves, head, hair, headset) and a knocked-down pose. Guns stay procedural and are
- * drawn between the two layers so every weapon still reads in the operator's hands.
+ * (arms, gloves, head, hair, headset) and a knocked-down pose. The gun (src/gunArt.ts) lies over
+ * both, and the head is drawn once more on top of its stock.
  *
  * Each colour frame has a matching jacket mask. The jacket is rendered mid grey and tinted at
  * runtime (multiply), so co-op slots and suit skins recolour the puffer jacket without
  * shipping extra art. Tinted frames are cached once per colour.
  */
-import atlasUrl from './assets/operator.png';
+import atlasUrl from './assets/operator.webp?url';
 
-const CELL = 192;
+const CELL = 256;
 const COLS = 6;
 /** World units covered by one cell (the render's ortho size: 72 units, 1 unit = 1.5 cm). */
 export const CELL_UNITS = 72;
@@ -45,19 +45,27 @@ function cellXY(i: number) {
   return [(i % COLS) * CELL, Math.floor(i / COLS) * CELL];
 }
 
-/** One frame, jacket tinted to `tint` (a CSS colour). Cached per frame and colour. */
+/** One frame ('head' = the head alone), jacket tinted to `tint` (a CSS colour). Cached per frame and colour. */
 export function playerFrame(name: string, tint: string): HTMLCanvasElement | null {
   if (!ready || !img) return null;
   const key = name + '|' + tint;
   const hit = cache.get(key);
   if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = c.height = CELL;
+  const g = c.getContext('2d')!;
+  if (name === 'head') {
+    const u = CELL / CELL_UNITS;
+    g.arc(CELL / 2 - 0.8 * u, CELL / 2, 10.4 * u, 0, Math.PI * 2);
+    g.clip();
+    g.drawImage(playerFrame('idle_over', tint)!, 0, 0);
+    cache.set(key, c);
+    return c;
+  }
   const idx = ORDER.indexOf(name);
   if (idx < 0) return null;
   const [cx, cy] = cellXY(idx * 2);
   const [mx, my] = cellXY(idx * 2 + 1);
-  const c = document.createElement('canvas');
-  c.width = c.height = CELL;
-  const g = c.getContext('2d')!;
   // Tinted jacket mask on a scratch canvas.
   const m = document.createElement('canvas');
   m.width = m.height = CELL;
@@ -77,7 +85,7 @@ export function playerFrame(name: string, tint: string): HTMLCanvasElement | nul
   out.width = out.height = CELL;
   const og = out.getContext('2d')!;
   og.shadowColor = 'rgba(225,242,255,0.95)';
-  og.shadowBlur = 5;
+  og.shadowBlur = 6.5;
   for (let i = 0; i < 3; i++) og.drawImage(c, 0, 0);
   og.shadowBlur = 0;
   og.shadowColor = 'transparent';

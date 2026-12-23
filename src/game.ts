@@ -28,6 +28,7 @@ import { hasSwarm, loadSwarm, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swar
 import { drawRig, drawRigGlow, hasRig, hitRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig } from './bossRig';
 import { drawChopper, drawChopperShadow } from './chopper';
 import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame } from './playerArt';
+import { drawGunSide, drawGunTop } from './gunArt';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 const PLAYER_R = 16;
@@ -1964,9 +1965,8 @@ export class Game {
       ctx.rotate(g.rot);
       const s = 1 + g.h / 160;
       ctx.scale(s, s);
-      // Ammo belt trailing off the drum, body, carry handle, drum, then the barrel cluster glowing
-      // from orange back to steel as it cools.
-      ctx.scale(1.45, 1.45);
+      // The ammo belt trails off the drum, and the barrels glow from orange back to steel as they cool.
+      ctx.scale(1.3, 1.3);
       ctx.strokeStyle = '#b8902a';
       ctx.lineWidth = 3;
       ctx.setLineDash([2, 1.5]);
@@ -1975,25 +1975,11 @@ export class Game {
       ctx.quadraticCurveTo(-20, 22, -34, 16);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#26282a';
-      ctx.fillRect(-20, -7, 28, 14);
-      ctx.fillStyle = '#6a6e70';
-      ctx.fillRect(-20, -7, 28, 3);
-      ctx.fillStyle = '#3d4a2e';
-      ctx.fillRect(-15, 5, 12, 8);
-      ctx.strokeStyle = '#8a8e90';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(-12, -12, 12, 6);
-      ctx.fillStyle = '#4a4e52';
-      ctx.fillRect(8, -6, 4, 12);
-      ctx.fillRect(26, -6, 3, 12);
-      ctx.fillStyle = '#9a9ea2';
-      for (let i = -1; i <= 1; i++) ctx.fillRect(8, i * 3.6 - 1.2, 26, 2.4);
+      ctx.translate(-20, 0);
+      drawGunTop(ctx, 'minigun', 38);
       if (hot > 0) {
-        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.9 * hot})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3.6 - 1.2, 20, 2.4);
-        ctx.fillStyle = `rgba(255,230,140,${0.7 * hot})`;
-        ctx.fillRect(32, -5, 3, 10);
+        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.8 * hot})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(24, i * 3.6 - 1, 19, 2);
       }
       ctx.restore();
     }
@@ -2553,10 +2539,10 @@ export class Game {
       if (!owned) {
         const sub =
           WEAPON_BLURB[def.id] ?? `${def.pellets > 1 ? `${def.pellets}x` : ''}${def.damage} dmg, ${def.fireRate}/s`;
-        items.push({ id: `buy:${def.id}`, label: `🔫 ${def.name}`, sub, price: def.price, enabled: this.cash >= def.price });
+        items.push({ id: `buy:${def.id}`, label: def.name, sub, price: def.price, enabled: this.cash >= def.price });
       } else if (owned.level < 10) {
         const price = Math.round(def.upgradeBase * Math.pow(1.55, owned.level - 1));
-        items.push({ id: `up:${def.id}`, label: `⬆️ ${def.name} Lv ${owned.level + 1}`, sub: '+25% damage, +8% fire rate', price, enabled: this.cash >= price });
+        items.push({ id: `up:${def.id}`, label: def.name, sub: `Level ${owned.level + 1}: +25% damage, +8% fire rate`, price, enabled: this.cash >= price });
       }
     }
     return items;
@@ -10338,7 +10324,12 @@ export class Game {
     ctx.fill();
     ctx.rotate(angle);
     const half = CELL_UNITS / 2;
+    const gl = def.length;
+    const kind = def.id;
+    const jump = kick * kick * fxFor(kind).recoil.back;
     if (lower) ctx.drawImage(lower, -half, -half, CELL_UNITS, CELL_UNITS);
+    // Arms and head; a shot kicks them back a touch.
+    if (upper) ctx.drawImage(upper, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
     // Pulling a gun: it swings up from the hip into the aim.
     ctx.save();
     if (draw < 1) {
@@ -10347,130 +10338,31 @@ export class Game {
       ctx.rotate(e * 1.4);
       ctx.globalAlpha = Math.min(1, draw * 2.5);
     }
-    const gl = def.length;
-    const kind = def.id;
-    const jump = kick * kick * fxFor(kind).recoil.back;
     if (kick > 0) {
       ctx.translate(-jump, 0);
       ctx.rotate(this.kickTwist * kick);
     }
-    ctx.fillStyle = '#1c1c1c';
-    ctx.fillRect(6, kind === 'minigun' || kind === 'rocket' ? -5 : -3.5, gl, kind === 'minigun' || kind === 'rocket' ? 10 : 7);
+    drawGunTop(ctx, kind, gl);
     if (kind === 'minigun') {
-      ctx.fillStyle = '#555';
+      // Light sliding over the barrels as they spin.
       const spinOff = (this.clock * 60 * spin) % 3;
-      for (let i = -1; i <= 1; i++) ctx.fillRect(14, i * 3 - 1 + spinOff * 0.3, gl - 8, 1.5);
+      if (spin > 0.05) {
+        ctx.fillStyle = `rgba(255,255,255,${0.3 * spin})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(18, i * 3 - 1.4 + spinOff, gl - 14, 0.9);
+      }
       if (heat > 0.3) {
         // Barrels glow as the loaner heats up, flickering near the end.
         const k = (heat - 0.3) / 0.7;
         const fl = heat > 0.85 ? 0.75 + 0.25 * Math.sin(this.clock * 40) : 1;
-        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.7 * k) * fl})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.45, i * 3 - 1 + spinOff * 0.3, gl * 0.55 - 8, 1.5);
+        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.6 * k) * fl})`;
+        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.55, i * 3 - 1 + spinOff * 0.3, gl * 0.45 + 4, 1.7);
         if (k > 0.5) this.addLight(x + Math.cos(angle) * gl * 0.8, y + Math.sin(angle) * gl * 0.8, 30 + 40 * k, 0.03, '#ff5a2a');
       }
-    } else if (kind === 'flamer') {
-      ctx.fillStyle = '#8a2c1a';
-      ctx.fillRect(-14, -6, 8, 12);
-      ctx.fillStyle = '#ff8a2b';
-      ctx.fillRect(gl + 3, -1.5, 3, 3);
-    } else if (kind === 'rocket') {
-      ctx.fillStyle = '#4a5a3a';
-      ctx.fillRect(2, -6, gl + 2, 12);
-    } else if (kind === 'crossbow') {
-      ctx.strokeStyle = '#6a4a2a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(gl - 4, -12);
-      ctx.quadraticCurveTo(gl + 6, 0, gl - 4, 12);
-      ctx.stroke();
-      ctx.strokeStyle = '#ddd';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(gl - 4, -12);
-      ctx.lineTo(10, 0);
-      ctx.lineTo(gl - 4, 12);
-      ctx.stroke();
-    } else if (kind === 'acid') {
-      ctx.fillStyle = '#3a5a1a';
-      ctx.fillRect(4, -7, 14, 14);
-      ctx.fillStyle = '#9aff3a';
-      ctx.fillRect(7, -5, 8, 10);
-      ctx.fillStyle = '#2a2a2a';
-      ctx.fillRect(gl - 6, -5, 8, 10);
-    } else if (kind === 'swarm') {
-      ctx.fillStyle = '#5a4a3a';
-      ctx.fillRect(6, -8, gl - 4, 16);
-      ctx.fillStyle = '#1a1a1a';
-      for (const o of [-5, 0, 5]) {
-        ctx.beginPath();
-        ctx.arc(gl + 1, o, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (kind === 'glaive') {
-      ctx.fillStyle = '#4a5a68';
-      ctx.fillRect(6, -5, gl - 12, 10);
-      ctx.fillStyle = '#e0f4ff';
-      ctx.beginPath();
-      ctx.moveTo(gl - 8, -9);
-      ctx.quadraticCurveTo(gl + 4, 0, gl - 8, 9);
-      ctx.quadraticCurveTo(gl - 2, 0, gl - 8, -9);
-      ctx.fill();
-    } else if (kind === 'harpoon') {
-      ctx.fillStyle = '#4a4f54';
-      ctx.fillRect(4, -6, gl - 12, 12);
-      ctx.fillStyle = '#8a6a4a';
-      ctx.fillRect(gl - 14, -1.5, 16, 3);
-      ctx.fillStyle = '#c8d0d8';
-      ctx.beginPath();
-      ctx.moveTo(gl + 6, 0);
-      ctx.lineTo(gl - 2, -5);
-      ctx.lineTo(gl, 0);
-      ctx.lineTo(gl - 2, 5);
-      ctx.fill();
-    } else if (kind === 'cluster') {
-      ctx.fillStyle = '#5a4a2a';
-      ctx.fillRect(6, -8, gl - 6, 16);
-      ctx.fillStyle = '#ffcf5a';
-      for (const o of [-4, 4]) {
-        ctx.beginPath();
-        ctx.arc(gl - 6, o, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = '#1a1a1a';
-      ctx.fillRect(gl - 2, -7, 4, 14);
-    } else if (kind === 'singularity') {
-      ctx.fillStyle = '#2a2040';
-      ctx.fillRect(6, -6, gl - 6, 12);
-      for (const o of [0.35, 0.6, 0.85]) {
-        ctx.strokeStyle = '#c08aff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(gl * o, -7);
-        ctx.lineTo(gl * o, 7);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#e0c8ff';
-      ctx.beginPath();
-      ctx.arc(gl, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (kind === 'ripper') {
-      ctx.fillStyle = '#5a6068';
-      ctx.beginPath();
-      ctx.arc(gl - 6, 0, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#c8d0d8';
-      ctx.beginPath();
-      ctx.arc(gl - 6, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#353535';
-      ctx.fillRect(6, -2, gl - 6, 2);
     }
     ctx.restore();
     if (upper) {
-      // Arms, gloves and head on top of the gun; a shot kicks them back a touch.
-      const k = -jump * 0.45;
-      ctx.drawImage(upper, -half + k, -half, CELL_UNITS, CELL_UNITS);
+      // The head leans over the stock.
+      ctx.drawImage(playerFrame('head', jacket)!, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
       ctx.restore();
       return;
     }
@@ -10785,9 +10677,10 @@ export class Game {
     const right = this.w - 66;
     const canSwap = this.weapons.length > 1;
     const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
-    ctx.font = `13px ${FONT}`;
+    ctx.font = `12px ${FONT}`;
     const nameW = Math.min(ctx.measureText(wName).width, this.w * 0.2);
-    const boxW = Math.max(92, nameW) + 16;
+    const swap = touch && canSwap ? 20 : 0;
+    const boxW = Math.max(118, nameW + swap) + 16;
     this.plateW = boxW;
     if (touch && canSwap) {
       ctx.fillStyle = 'rgba(8,10,7,0.3)';
@@ -10798,10 +10691,11 @@ export class Game {
       ctx.fill();
       ctx.stroke();
       ctx.textAlign = 'left';
-      label(ctx, '⇄', this.w - 50 - boxW, 32, 17, HUD_AMBER);
+      label(ctx, '⇄', this.w - 51 - boxW, 16, 15, HUD_AMBER);
     }
+    drawGunSide(ctx, w.def.id, right - boxW + 48, 32, 70);
     ctx.textAlign = 'right';
-    label(ctx, wName, right, 17, 13, '#fff', FONT, nameW);
+    label(ctx, wName, right, 15, 12, '#fff', FONT, nameW);
     const mag = this.weaponMag(w);
     const barW = boxW - 16;
     if (w.loaner && this.drop.borrowed) {

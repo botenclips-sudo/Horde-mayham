@@ -1,7 +1,7 @@
 import sys, json
 from PIL import Image
 D, out = sys.argv[1], sys.argv[2]
-C = 192
+C = 256
 names = [f'walk{i}_under' for i in range(8)] + ['idle_under', 'idle_over', 'down']
 cells = []
 for n in names:
@@ -26,5 +26,5 @@ for i, (n, path, mask) in enumerate(cells):
     x, y = (i % cols) * C, (i // cols) * C
     atlas.paste(im, (x, y))
     layout[n] = [x, y]
-atlas.save(out, optimize=True)
+atlas.save(out, quality=90, method=6)
 print(json.dumps(layout))

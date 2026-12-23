@@ -2,6 +2,7 @@ import { setSwarm, swarmOn } from './swarmArt';
 import './style.css';
 import './tactical.css';
 import './shop.css';
+import './guns.css';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { deathCause } from './deaths';
@@ -17,6 +18,7 @@ import { goalText, OPS, star3Text } from './campaign';
 import { challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
+import { gunPic } from './gunArt';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
@@ -360,14 +362,16 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
   for (const item of items) {
     const b = document.createElement('button');
     b.className = 'shop-item';
+    b.dataset.id = item.id;
     b.disabled = !item.enabled;
-    b.innerHTML = `<div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div>`;
+    const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
+    b.innerHTML = `${gun ? gunCase(gun) : ''}<div><div class="top"><div class="label"></div><div class="price"></div></div><div class="sub"></div></div>`;
+    b.classList.toggle('gun', !!gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `$${item.price}`;
     // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
-    const gun = item.id.startsWith('buy:') ? WEAPONS.find((w) => w.id === item.id.slice(4)) : undefined;
-    if (gun) b.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
+    if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
@@ -500,6 +504,9 @@ function gunStats(w: Gun, up?: Gun) {
   return `<div class="wstats">${rows.join('')}</div>`;
 }
 
+/** A gun on display, lit in the colour it shoots. */
+const gunCase = (w: { id: string; color: string }, tags = '') => `<div class="gun-case" style="--c:${w.color}">${gunPic(w.id)}${tags}</div>`;
+
 // ------------------------------------------------------------------ story mode
 
 /** The op picked on the modes screen (index into OPS). */
@@ -593,7 +600,7 @@ function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null
     ...meta.closeGoals(wave, mode, r).map((g) => {
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
-      el.innerHTML = `<span class="ng-icon">${g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      el.innerHTML = `<span class="ng-icon">${g.gun ? gunPic(g.gun) : g.icon}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub)}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
       if (g.tab)
         el.addEventListener('click', () => {
           sfx.play('ui');
@@ -647,7 +654,7 @@ function refreshMenu() {
   renderToday();
   // One clear thing to aim for, right under PLAY.
   const g = meta.nextGoal();
-  $('ng-icon').textContent = g.icon;
+  $('ng-icon').innerHTML = g.gun ? gunPic(g.gun) : g.icon;
   $('ng-text').textContent = g.text;
   $('ng-sub').textContent = g.sub;
   $('ng-bar').style.width = `${Math.round(g.frac * 100)}%`;
@@ -799,7 +806,9 @@ function renderStore(body: HTMLElement) {
   ex.className = 'meta-grid';
   const prism = WEAPONS.find((w) => w.id === 'prism')!;
   const ownPrism = d.unlocked.includes('prism');
-  const pc = storeCard(`🔫 ${esc(prism.name)}`, 'Diamond-only gun. A laser that slices through 10 zombies in a line. Weaker against big crowds.', 'exclusive');
+  const pc = storeCard(esc(prism.name), 'Diamond-only gun. A laser that slices through 10 zombies in a line. Weaker against big crowds.', 'exclusive');
+  pc.classList.add('gun-card');
+  pc.insertAdjacentHTML('afterbegin', gunCase(prism));
   if (ownPrism) pc.appendChild(btn('Owned · equip in Armory', null, () => (tab = 'armory'), 'on'));
   else pc.appendChild(dbtn('Unlock', DIAMOND_PRICE.prism, () => meta.buyPrism() && sfx.play('levelup')));
   ex.appendChild(pc);
@@ -974,11 +983,10 @@ function renderUpgrades(body: HTMLElement, id: string) {
   const head = document.createElement('div');
   head.className = 'up-head';
   head.appendChild(btn('‹ All guns', null, () => openTree(null), 'up-back'));
-  head.insertAdjacentHTML('beforeend', `<div><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div></div>`);
-  const stats = document.createElement('div');
-  stats.className = 'up-stats';
-  stats.innerHTML = gunStats(w, tuneWeapon(w, u));
-  head.appendChild(stats);
+  head.insertAdjacentHTML(
+    'beforeend',
+    `${gunCase(w)}<div class="up-stats"><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div>${gunStats(w, tuneWeapon(w, u))}</div>`,
+  );
   body.appendChild(head);
   const list = document.createElement('div');
   list.className = 'up-tree';
@@ -1027,10 +1035,8 @@ function renderBase() {
     armGun = null;
     const lo = document.createElement('p');
     lo.className = 'tag';
-    lo.innerHTML =
-      `Start every run with: <b>${d.loadout.slice(0, meta.slots()).map((id) => esc(WEAPONS.find((w) => w.id === id)!.name)).join(' + ')}</b>` +
-      (meta.slots() < 2 ? ' · second slot unlocks at level 3' : '') +
-      '<br>Upgrades are permanent and work even when you buy the gun mid-run.';
+    const second = meta.slots() < 2 ? 'Second slot unlocks at level 3.' : '';
+    lo.innerHTML = `You start with <b>${d.loadout.slice(0, meta.slots()).map((id) => esc(WEAPONS.find((w) => w.id === id)!.name)).join(' + ')}</b>. ${second || 'Upgrades last forever, also on guns you buy mid-run.'}`;
     body.appendChild(lo);
     if (d.refund) {
       const n = document.createElement('p');
@@ -1041,21 +1047,28 @@ function renderBase() {
       meta.save();
     }
     const grid = document.createElement('div');
-    grid.className = 'meta-grid';
-    for (const w of WEAPONS) {
+    grid.className = 'meta-grid gun-grid';
+    // What you carry, then what you own, then what you can save up for, cheapest first.
+    const rank = (w: Gun) => (d.unlocked.includes(w.id) ? (d.loadout.includes(w.id) ? -2 : -1) : (GUN_UNLOCK[w.id] ?? 1e6));
+    for (const w of [...WEAPONS].sort((a, b) => rank(a) - rank(b))) {
       const owned = d.unlocked.includes(w.id);
       const pts = meta.upgradePoints(w.id);
+      const inLo = owned && d.loadout.slice(0, meta.slots()).includes(w.id);
       const card = document.createElement('div');
-      card.className = `meta-card${owned ? '' : ' locked'}${d.loadout.includes(w.id) && owned ? ' equipped' : ''}`;
+      card.className = `meta-card gun-card${owned ? '' : ' locked'}${inLo ? ' equipped' : ''}`;
       const star = meta.upgrades(w.id)[4] ? ' <span class="cyan">★</span>' : '';
-      card.innerHTML = `<div class="name">${esc(w.name)}${star}</div><div class="sub">Upgrades ${pts}/${UP_MAX}</div><div class="upbar"><b style="width:${Math.round((pts / UP_MAX) * 100)}%"></b></div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
-      if (!owned && w.exclusive) card.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
-      else if (!owned) card.appendChild(btn('Unlock', GUN_UNLOCK[w.id], () => meta.unlockGun(w.id) && sfx.play('buy')));
+      const tags = `${inLo ? '<span class="gun-tag">EQUIPPED</span>' : ''}${pts ? `<span class="gun-tag up">+${pts}</span>` : ''}`;
+      card.innerHTML = `${gunCase(w, tags)}<div class="name">${esc(w.name)}${star}</div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
+      const buys = document.createElement('div');
+      buys.className = 'gun-buys';
+      if (!owned && w.exclusive) buys.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
+      else if (!owned) buys.appendChild(btn('Unlock', GUN_UNLOCK[w.id], () => meta.unlockGun(w.id) && sfx.play('buy')));
       else {
-        const inLo = d.loadout.slice(0, meta.slots()).includes(w.id);
-        card.appendChild(btn(inLo ? 'Equipped' : 'Equip', null, () => meta.equip(w.id), inLo ? 'on' : ''));
-        card.appendChild(btn(pts >= UP_MAX ? 'Upgrades ✔' : 'Upgrade ›', null, () => openTree(w.id), 'up-open'));
+        // The last gun in the loadout can't be taken off.
+        if (!inLo || d.loadout.length > 1) buys.appendChild(btn(inLo ? 'Take off' : 'Equip', null, () => meta.equip(w.id)));
+        buys.appendChild(btn(pts >= UP_MAX ? 'Upgrades ✔' : 'Upgrade ›', null, () => openTree(w.id), 'up-open'));
       }
+      card.appendChild(buys);
       grid.appendChild(card);
     }
     body.appendChild(grid);
@@ -1472,13 +1485,13 @@ function renderModes() {
       row.appendChild(b);
     });
     const op = OPS[opPick];
-    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(', ');
+    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
     info.className = 'tag op-brief';
     info.innerHTML =
       `<span class="op-head">OP ${opPick + 1} · ${esc(op.name.toUpperCase())} · ${esc(mapById(op.map).name)}</span>` +
       `<span class="op-text">“${esc(op.brief)}”</span>` +
       `<span class="op-goal">🎯 ${esc(goalText(op.goal))}  ·  ⭐ ${esc(star3Text(op.star3))}</span>` +
-      `<span class="op-kit">🔫 Field issue: ${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perks` : ''} · First clear +${op.reward} 🧠</span>`;
+      `<span class="op-kit"><span class="op-guns">${op.guns.map(gunPic).join('')}</span> ${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perks` : ''} · First clear +${op.reward} 🧠</span>`;
     return;
   } else if (d.mode === 'daily') {
     const ds = dailySetup();

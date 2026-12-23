@@ -96,6 +96,8 @@ export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * 
 /** The title screen's "next goal" (see Meta.nextGoal). */
 export interface NextGoal {
   icon: string;
+  /** Gun to show instead of the icon. */
+  gun?: string;
   text: string;
   sub: string;
   /** HQ tab that gets you there, when there is one. */
@@ -956,7 +958,7 @@ class Meta {
     const next = LEVEL_REWARDS.find((r) => r.level === d.level + 1)?.text.replace(' unlocked', '') ?? MAPS.find((m) => m.unlock === d.level + 1)?.name;
     out.push({ icon: '⭐', text: `Level ${d.level + 1}${next ? `: ${next}` : ''}`, sub: `${xpToNext(d.level) - d.xp} XP to go`, frac: d.xp / xpToNext(d.level) });
     const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
-    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
+    if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
     const best = d.bests[mode] ?? 0;
     if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
@@ -973,7 +975,7 @@ class Meta {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);
     const gun = lockedGuns[0];
-    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
+    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
     const train = TRAINING.filter((t) => this.train(t.id) < t.max).sort((a, b) => trainingCost(a, this.train(a.id)) - trainingCost(b, this.train(b.id)))[0];
     if (train && d.brains >= trainingCost(train, this.train(train.id))) return { icon: train.icon, text: `Train ${train.name}`, sub: `You have 🧠 ${d.brains} · next level costs ${trainingCost(train, this.train(train.id))}`, tab: 'training', frac: 1 };
     // Next level that unlocks something: a perk, a loadout slot or a map.
@@ -990,7 +992,7 @@ class Meta {
       const what = unlocks.filter((u) => u.level === next.level).map((u) => u.what.replace(' unlocked', '')).join(' + ');
       return { icon: '⭐', text: `LV ${next.level}: ${what}`, sub: `${left} XP to go · every run counts`, frac: Math.max(0, Math.min(1, 1 - left / total)) };
     }
-    if (gun) return { icon: '🔫', text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
+    if (gun) return { icon: '🔫', gun: gun.id, text: `Save up for the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id] - d.brains} more`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] };
     return { icon: '🏆', text: `Beat wave ${d.best + 1}`, sub: `Your best is wave ${d.best}`, frac: 0 };
   }
 

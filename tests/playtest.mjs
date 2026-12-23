@@ -392,11 +392,11 @@ function botScript({ seed, skill }) {
         if (g.p.hp < g.stats.maxHp * 0.55) pick(/Medkit/)?.click();
         for (let k = 0; k < 6; k++) {
           // The dearest gun they can afford, then upgrades for the gun in hand, then armor.
-          const guns = [...document.querySelectorAll('#shop-items .shop-item:not([disabled])')].filter((b) => /🔫/.test(b.textContent)).sort((a, b) => price(b) - price(a));
+          const guns = [...document.querySelectorAll('#shop-items .shop-item[data-id^="buy:"]:not([disabled])')].sort((a, b) => price(b) - price(a));
           const gunVal = window.weaponsMod.find((w) => w.id === g.weapons[g.wi].def.id)?.price ?? 0;
           if (guns.length && price(guns[0]) > gunVal * 1.3 && g.weapons.length < 4) guns[0].click();
           else {
-            const up = pick(new RegExp(`⬆️ ${g.weapons[g.wi].def.name.replace(/[^\w ]/g, '.')} `)) ?? pick(/Armor|turret/i);
+            const up = document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
             if (!up) break;
             up.click();
           }
