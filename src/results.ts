@@ -7,6 +7,7 @@ import './results.css';
 import './revive.css';
 import medalsUrl from './assets/medals.webp?url';
 import type { BadgeDef } from './achievements';
+import { esc } from './html';
 import { drawIcon } from './icons';
 import { LATER, picture } from './load';
 import { LEVEL_REWARDS, xpToNext } from './meta';
@@ -19,8 +20,6 @@ const root = document.getElementById('over')!;
 const mark = root.querySelector('.rs-mark') as HTMLElement;
 
 const medals = picture(medalsUrl, LATER, () => document.documentElement.style.setProperty('--medals', `url("${medalsUrl}")`));
-
-const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
 // ------------------------------------------------------------------ the picture
 

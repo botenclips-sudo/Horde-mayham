@@ -9,10 +9,13 @@ import './missions.css';
 import './hq.css';
 import './loading.css';
 import './exfil.css';
+import { esc } from './html';
 import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
+import { renderContracts } from './contracts';
+import { renderRanks, scoreRows } from './ranks';
 import { deathCause } from './deaths';
 import { foePic, killerOf } from './foes';
 import { PERK_SLOTS } from './pacing';
@@ -20,7 +23,7 @@ import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, LEVEL_REWARDS, meta, MISSIONS, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { evolutionFor, type PerkDef, WEAPONS } from './data';
 import { goalText, type OpDef, OPS, star3Text } from './campaign';
@@ -36,7 +39,7 @@ import { dealPerks, perkKey, perkPic } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
-import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, Score, topScores } from './leaderboard';
+import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
 import { MAX_SQUAD, NetMsg, Room } from './net';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
@@ -667,7 +670,6 @@ function showOpOver(r: OpResult) {
   play(from, res);
 }
 
-const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
 
 const goalPic = (g: NextGoal) => (g.gun ? gunPic(g.gun) : g.perk ? perkPic(g.perk) : g.icon);
 
@@ -1203,25 +1205,9 @@ function renderBase() {
     }
     body.appendChild(grid);
   } else if (tab === 'missions') {
-    const list = document.createElement('div');
-    list.className = 'missions';
-    for (const m of d.missions) {
-      const def = MISSIONS.find((x) => x.id === m.id)!;
-      const row = document.createElement('div');
-      const dia = meta.missionDiamonds(def.reward);
-      row.className = `mission${m.done ? ' done' : ''}`;
-      row.innerHTML = `<div class="mtext">${m.done ? '✔ ' : ''}${esc(def.text)}</div><div class="xpbar"><div style="width:${Math.round((m.progress / def.goal) * 100)}%"></div></div><div class="sub">${Math.floor(m.progress)} / ${def.goal} · <span class="pink">+${def.reward} 🧠</span>${dia ? ` <span class="cyan">+${dia} 💎</span>` : ''}</div>`;
-      if (!m.done) row.appendChild(dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(m.id) && sfx.play('buy'), 'reroll'));
-      list.appendChild(row);
-    }
-    body.appendChild(list);
-    const p = document.createElement('p');
-    p.className = 'tag';
-    const next = LEVEL_REWARDS.find((r) => r.level > d.level);
-    p.innerHTML = `${meta.missionSet > 1 ? `Set ${meta.missionSet} today: pays brains. Diamonds are back tomorrow.` : 'Clear all three for a new set.'} Progress counts across all your runs.<br>Level ${d.level}: ${d.xp} / ${xpToNext(d.level)} XP${next ? ` · next unlock at level ${next.level}: <b>${esc(next.text)}</b>` : ''}`;
-    body.appendChild(p);
+    renderContracts(body, (id) => dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(id) && sfx.play('buy'), 'reroll'));
   } else if (tab === 'ranks') {
-    void renderRanks(body);
+    renderRanks(body, () => tab === 'ranks');
   } else if (tab === 'store') {
     renderStore(body);
   } else if (tab === 'gear') {
@@ -1290,7 +1276,7 @@ function renderBase() {
       el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
       const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
       el.innerHTML =
-        `<div class="bi">${b.icon}</div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
         (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
         '</div>';
       grid.appendChild(el);
@@ -1301,13 +1287,12 @@ function renderBase() {
     h.innerHTML = '<b>Your top runs</b>';
     body.appendChild(h);
     const list = document.createElement('ol');
-    list.className = 'records';
-    if (!d.records.length) list.innerHTML = '<li class="sub">No runs yet. Go get eaten.</li>';
-    for (const r of d.records) {
-      const li = document.createElement('li');
-      li.innerHTML = `<b>Wave ${r.wave}</b> <span class="sub">${r.kills} kills · ${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)} · ${esc(mapById(r.map).name)} · ${esc(r.day)}</span>`;
-      list.appendChild(li);
-    }
+    list.className = 'rk-list own';
+    list.innerHTML = d.records.length
+      ? d.records
+          .map((r, i) => `<li><i>${i + 1}</i><b>Wave ${r.wave}</b><span>${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)} · ${esc(mapById(r.map).name)}</span><em>${r.kills.toLocaleString('en-US')} 💀</em><span>${esc(r.day)}</span></li>`)
+          .join('')
+      : '<li class="rk-none"><span>No runs yet. Go get eaten.</span></li>';
     body.appendChild(list);
   } else {
     const t = d.totals;
@@ -1395,13 +1380,6 @@ function saveMessage(r: SaveOutcome, video: boolean) {
 
 // ------------------------------------------------------------------ leaderboards
 
-function scoreRows(rows: Score[], me = '') {
-  if (!rows.length) return '<li class="sub">No scores yet. Be the first.</li>';
-  return rows
-    .map((r) => `<li${r.name.toLowerCase() === me.toLowerCase() ? ' class="me"' : ''}><b>${esc(r.name)}</b> <span class="sub">wave ${r.wave} · ${r.kills} kills · ${esc(mapById(r.map).name)}</span></li>`)
-    .join('');
-}
-
 function renderPostScore(s: RunSummary) {
   const box = $('lb-box');
   const board = game.challenge ? '' : boardFor(game.mode, today());
@@ -1411,7 +1389,7 @@ function renderPostScore(s: RunSummary) {
   }
   box.classList.remove('hidden');
   const label = board === 'endless' ? 'the Endless leaderboard' : "today's Daily leaderboard";
-  box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="records"></ol>`;
+  box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="rk-list"></ol>`;
   const nameEl = $<HTMLInputElement>('lb-name');
   nameEl.value = meta.data.player;
   $('lb-post').addEventListener('click', async () => {
@@ -1437,22 +1415,6 @@ function renderPostScore(s: RunSummary) {
       $('lb-msg').textContent = `Couldn't reach the leaderboard (${lbHint(e)}). Try again in a moment.`;
     }
   });
-}
-
-async function renderRanks(body: HTMLElement) {
-  const day = today();
-  body.innerHTML = `<div class="ranks"><div><p class="tag"><b>♾️ Endless, all time</b></p><ol id="rk-endless" class="records"><li class="sub">Loading…</li></ol></div><div><p class="tag"><b>📅 Today's Daily</b></p><ol id="rk-daily" class="records"><li class="sub">Loading…</li></ol></div></div>`;
-  for (const [id, board] of [
-    ['rk-endless', 'endless'],
-    ['rk-daily', `daily-${day}`],
-  ]) {
-    try {
-      const rows = await topScores(board, 10);
-      if (tab === 'ranks') $(id).innerHTML = scoreRows(rows, meta.data.player);
-    } catch (e) {
-      if (tab === 'ranks') $(id).innerHTML = `<li class="sub">Couldn't reach the leaderboard (${esc(lbHint(e))}).</li>`;
-    }
-  }
 }
 
 if (!leaderboardsOn()) for (const b of document.querySelectorAll<HTMLElement>('[data-tab="ranks"]')) b.classList.add('hidden');

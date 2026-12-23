@@ -652,7 +652,7 @@ button.buy:disabled {
   font-size: 26px;
 }
 
-.badge:not(.got):not(.near) .bi {
+.badge:not(.got):not(.near) .bi x-icon {
   filter: grayscale(1);
 }
 
@@ -661,19 +661,9 @@ button.buy:disabled {
   font-size: 14px;
 }
 
-.records {
-  margin: 0;
-  padding-left: 24px;
-  font-size: 14px;
-  line-height: 1.7;
-}
-
 @media (max-height: 500px) {
   .challenge-row {
     margin-top: 6px;
-  }
-  .badge .bi {
-    font-size: 22px;
   }
 }
 
@@ -728,22 +718,6 @@ button.buy:disabled {
 .lb-row button.buy {
   margin: 0;
   white-space: nowrap;
-}
-
-.records li.me b {
-  color: #ffd23f;
-}
-
-.ranks {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
-@media (max-width: 560px) {
-  .ranks {
-    grid-template-columns: 1fr;
-  }
 }
 
 .lb-row.hidden {
