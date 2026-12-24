@@ -192,6 +192,8 @@ export class Sfx {
   private musicDuck: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private building: Generator<void> | null = null;
+  /** What prepare() made, until the first tap puts it to use. */
+  private parts: { ctx: BaseAudioContext; noise: AudioBuffer; verb: ConvolverNode } | null = null;
   /** The timer that plays the music. */
   private beat = 0;
   private limiter: DynamicsCompressorNode | null = null;
@@ -242,6 +244,7 @@ export class Sfx {
   /** Starts audio on the first tap. Tests can pass an OfflineAudioContext to render sounds. */
   unlock(offline?: BaseAudioContext) {
     while (this.prepare(offline));
+    if (!this.ctx) this.wire();
     if (!this.ctx || offline) return;
     const first = !this.beat;
     if (first) this.beat = window.setInterval(() => this.schedule(), 25);
@@ -250,15 +253,15 @@ export class Sfx {
 
   /**
    * One step closer to sound; false when nothing is left to do. All steps together take longer than a few frames,
-   * so they are done in quiet moments: the tap that starts a run must not hang. It stays silent until unlock().
+   * so they are done in quiet moments: the tap that starts a run must not hang. Nothing plays before unlock().
    */
   prepare(offline?: BaseAudioContext): boolean {
-    if (this.ctx) return false;
+    if (this.ctx || this.parts) return false;
     this.building ??= this.assemble(offline);
     try {
       if (!this.building.next().done) return true;
     } catch {
-      this.ctx = null;
+      /* no sound on this device */
     }
     this.building = null;
     return false;
@@ -279,14 +282,16 @@ export class Sfx {
     // A small room so shots and booms have a tail instead of stopping dead.
     const verb = ctx.createConvolver();
     verb.buffer = room;
-    yield;
-    this.ctx = ctx;
-    this.noiseBuf = noise;
-    this.wire(ctx, verb);
+    this.parts = { ctx, noise, verb };
   }
 
   /** Everything between a sound and the speaker. */
-  private wire(ctx: BaseAudioContext, verb: ConvolverNode) {
+  private wire() {
+    if (!this.parts) return;
+    const { ctx, noise, verb } = this.parts;
+    this.parts = null;
+    this.ctx = ctx;
+    this.noiseBuf = noise;
     // Glue compressor, then makeup gain into a hard-ish limiter: loud on phone speakers, never clips.
     const glue = ctx.createDynamicsCompressor();
     glue.threshold.value = -20;

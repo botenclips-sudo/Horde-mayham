@@ -134,7 +134,7 @@ function shape(name: string, what: 'rim' | 'shade', look: Look): HTMLCanvasEleme
   const q = what === 'rim' ? 1 : 0.25;
   const pad = PAD * px;
   const c = sheetOf((src.width + pad * 2) * q, (src.height + pad * 2) * q);
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: what === 'rim' })!;
   g.scale(q, q);
   g.drawImage(src, pad, pad);
   let out = c;

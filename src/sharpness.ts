@@ -41,14 +41,19 @@ export class Sharpness {
 
   /**
    * Watches the frame rate of a fight with `crowd` enemies. 'pixels' = draw fewer of them from now on (ratio has
-   * changed), 'lite' = that and simpler enemies.
+   * changed), 'lite' = that and simpler enemies. `spare` switches off something the fight doesn't need, if there is
+   * anything left: that goes before the picture gets worse.
    */
-  watch(dt: number, crowd: number): '' | 'pixels' | 'lite' {
+  watch(dt: number, crowd: number, spare?: () => boolean): '' | 'pixels' | 'lite' {
     this.avg += (dt - this.avg) * 0.05;
     if (settings.quality !== 'auto') return '';
     const plenty = this.at > PLENTY;
     this.slow = this.avg > (plenty ? 1 / 50 : 1 / 45) && (plenty || crowd > 25) ? this.slow + dt : 0;
     if (this.slow > (plenty ? 1 : 2)) {
+      if (spare?.()) {
+        this.rest();
+        return '';
+      }
       this.at = Math.max(0, this.at - 1);
       this.top = this.at;
       this.due = false;

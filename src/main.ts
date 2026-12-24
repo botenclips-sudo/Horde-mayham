@@ -84,7 +84,7 @@ function pauseRun() {
   show('pause');
 }
 
-const clips = new ClipRecorder(canvas, () => sfx.recordStream());
+const clips: ClipRecorder = new ClipRecorder(canvas, () => sfx.recordStream(), () => game.quiet);
 
 const game = new Game(canvas, input, sfx, {
   onWaveStart: (w) => {
@@ -111,6 +111,7 @@ const game = new Game(canvas, input, sfx, {
   onOpEnd: (r) => (r.won && trackValue(Math.round(r.time), 'op', 'won', r.op.id), setTimeout(() => showOpOver(r), 400)),
   onPause: pauseRun,
   onHighlight: (label) => clips.mark(label),
+  onLag: () => clips.giveUp(),
   onReviveOffer: () => {
     clips.pause(true);
     offerRevive();
@@ -2394,7 +2395,10 @@ function renderSettings() {
     ]),
   );
   const gameRows: HTMLElement[] = [];
-  if (ClipRecorder.supported()) gameRows.push(segRow('Highlight clips', 'Records your best moments, ready to share after a run', onOff(clips.enabled, (v) => clips.setEnabled(v))));
+  if (ClipRecorder.supported()) {
+    const why = clips.resting ? 'Off by itself: filming slowed your fights down' : 'Records your best moments, ready to share after a run';
+    gameRows.push(segRow('Highlight clips', why, onOff(clips.enabled && !clips.resting, (v) => clips.setEnabled(v))));
+  }
   if (settingsFrom === 'menu') {
     const save = document.createElement('button');
     save.textContent = '💾 Open';

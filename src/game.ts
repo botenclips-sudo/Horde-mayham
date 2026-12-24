@@ -751,6 +751,8 @@ export interface Hooks {
   onPause: () => void;
   /** A moment worth clipping just happened (boss kill, massacre, big combo). */
   onHighlight?: (label: string) => void;
+  /** The fight lags. Returns true if there was something to switch off that the fight doesn't need. */
+  onLag?: () => boolean;
   /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
   onReviveOffer?: () => void;
   /** Story mode: an op was won or lost. */
@@ -1587,6 +1589,10 @@ export class Game {
    */
   get flowRun() {
     return !this.net && !this.op;
+  }
+  /** Nothing is going on that anybody would want to see again. */
+  get quiet() {
+    return this.calm || (!this.zombies.some(isBoss) && this.zombies.filter((z) => !z.dead && !z.lurk && this.onScreen(z.x, z.y, -12)).length < 4);
   }
   /** You are in control of the soldier: in a wave, or in the break after it. */
   get live() {
@@ -8864,7 +8870,7 @@ export class Game {
     const ctx = this.ctx;
     if (this.state === 'playing' && dt > 0) {
       // Too much for this phone: draw fewer pixels, and if that is not enough, lighter zombies for the rest of the run.
-      const less = this.sharp.watch(dt, this.zombies.length);
+      const less = this.sharp.watch(dt, this.zombies.length, () => !!this.hooks.onLag?.());
       if (less === 'lite') this.liteZombies = true;
       if (less) this.resize();
     }

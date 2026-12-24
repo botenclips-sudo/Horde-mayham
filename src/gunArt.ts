@@ -66,7 +66,7 @@ function rim(id: string, rgb: string): HTMLCanvasElement {
     const body = document.createElement('canvas');
     body.width = Math.ceil((d[2] + RIM * 2) * px);
     body.height = Math.ceil((d[3] + RIM * 2) * px);
-    body.getContext('2d')!.drawImage(top.img, ...s, RIM * px, RIM * px, s[2], s[3]);
+    body.getContext('2d', { willReadFrequently: true })!.drawImage(top.img, ...s, RIM * px, RIM * px, s[2], s[3]);
     rims.set(key, (pic = outline(body, rgb, px * 0.62, 0.95)));
   }
   return pic;
