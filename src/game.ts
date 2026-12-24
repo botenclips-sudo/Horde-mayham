@@ -695,10 +695,14 @@ interface TossedGun {
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
+/** How far from your middle a zombie's edge stops: near enough to claw at you, but not on top of you. */
+const ARM = 10;
 /** With hardly anyone on your screen, whoever is still out of sight runs in at least this fast. */
 const RUN_IN = 200;
 /** How much room a boss needs between walls. Its legs reach over them, or half the gaps on the maps would stop it. */
 const BOSS_BODY = 44;
+/** How fast the Juggernaut turns, radians a second. You run round it faster than that from up to 250 away. */
+const JUG_TURN = 0.9;
 /** A boss you have lost sight of comes after you this fast: a little slower than you can run. */
 const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
@@ -914,7 +918,6 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 /** Turns an angle toward another the short way round, at most `step`. */
 const swing = (from: number, to: number, step: number) => from + clamp(Math.atan2(Math.sin(to - from), Math.cos(to - from)), -step, step);
-/** Distance from a point to a line segment. */
 /** Where on its way from (x0, y0) to (x1, y1) something first touches a circle, 0 to 1. Infinity if it doesn't, or only flies out of it. */
 function touches(c: { x: number; y: number }, r: number, x0: number, y0: number, x1: number, y1: number) {
   const ox = x0 - c.x;
@@ -931,6 +934,7 @@ function touches(c: { x: number; y: number }, r: number, x0: number, y0: number,
   return t <= 1 ? t : Infinity;
 }
 
+/** Distance from a point to a line segment. */
 function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -5135,8 +5139,8 @@ export class Game {
           b.t = 0.8;
         } else if (b.state === 'windup') {
           vx = vy = 0;
-          b.dx = dx / d;
-          b.dy = dy / d;
+          b.dx = z.jug ? Math.cos(z.face) : dx / d;
+          b.dy = z.jug ? Math.sin(z.face) : dy / d;
           if (b.t <= 0) {
             b.state = 'charge';
             b.t = 0.8;
@@ -5158,8 +5162,10 @@ export class Game {
         vx = vy = 0;
         if (Math.random() < dt * 6) this.spawnParticle(z.x + rand(-z.r, z.r), z.y - z.r, 0, -30, 0.4, 3, '#ffd23f', 1, false, true);
       }
-      // Nothing above took over: it is simply on its way.
-      const walking = vx === wx && vy === wy && !isBoss(z);
+      // Nothing above took over: it is simply on its way, until it can reach you.
+      const onItsWay = vx === wx && vy === wy;
+      if (onItsWay && d < z.r + ARM) vx = vy = 0;
+      const walking = onItsWay && !isBoss(z);
       if (walking) {
         // Neighbours push it sideways only: a crowd behind must not make the front run faster.
         const v2 = vx * vx + vy * vy;
@@ -5182,10 +5188,13 @@ export class Game {
       if (z.zero && (z.zero.laserW > 0 || z.zero.laserT > 0)) face = z.zero.laserA;
       if (kind === 'shield') {
         // Brutes turn slowly behind their shield, so you can flank them.
-        let da = face - z.face;
-        while (da > Math.PI) da -= Math.PI * 2;
-        while (da < -Math.PI) da += Math.PI * 2;
-        z.face += clamp(da, -1.25 * dt, 1.25 * dt);
+        z.face = swing(z.face, face, 1.25 * dt);
+      } else if (z.jug && z.boss?.state !== 'charge') {
+        // So does the Juggernaut behind its armor: run round it, or let it charge past, and shoot the furnace in its back.
+        z.face = swing(z.face, face, dt * (z.boss?.state === 'windup' ? 7 : this.onScreen(z.x, z.y, 0) ? JUG_TURN : 5));
+        const ahead = Math.max(0.2, Math.cos(face - z.face));
+        vx *= ahead;
+        vy *= ahead;
       } else if (walking) {
         // It looks where it goes, and turns to you for the last steps.
         const want = d > 150 ? Math.atan2(vy, vx) : face;
@@ -5241,6 +5250,7 @@ export class Game {
         z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
       }
       if (block && !phasing) this.pushOut(z, z.r, block);
+      if (!phasing && !isBoss(z) && kind !== 'egg' && z.leap?.state !== 'leap') this.offYourBack(z, p);
       if (z.attackCd > 0) z.attackCd -= dt;
       for (const dp of this.deploys) {
         if (dp.kind === 'mine' || phasing) continue;
@@ -5312,6 +5322,25 @@ export class Game {
         b.y += (dy / d) * push * rb * 2;
       }
     }
+  }
+
+  /** Nobody stands inside you, where they can't be seen or aimed at. You shoulder the light ones aside, heavy ones give way slowly. */
+  private offYourBack(z: Zombie, p: { x: number; y: number }) {
+    let dx = z.x - p.x;
+    let dy = z.y - p.y;
+    let d = Math.hypot(dx, dy);
+    const min = z.r + ARM - 2;
+    if (d >= min) return;
+    if (d < 2) {
+      // Dead centre: back to where it came from.
+      dx = -Math.cos(z.face);
+      dy = -Math.sin(z.face);
+      d = 1;
+    }
+    const out = (min - d) * Math.min(1, 1.6 / z.def.mass);
+    z.x += (dx / d) * out;
+    z.y += (dy / d) * out;
+    this.collideWalls(z, z.r);
   }
 
   private hatchEgg(z: Zombie) {
@@ -7189,7 +7218,7 @@ export class Game {
     if (z.def.kind === 'juggernaut') {
       // Armored front, glowing weak spot on the back.
       const c = Math.cos(angle - z.face);
-      if (c < -0.3) dmg *= 0.2;
+      if (c < -0.3) dmg *= 0.35;
       else if (c > 0.5) {
         dmg *= 1.6;
         if (!quiet && Math.random() < 0.15) this.addText(z.x, z.y - z.r - 10, 'WEAK SPOT!', '#ffd23f', 14);
