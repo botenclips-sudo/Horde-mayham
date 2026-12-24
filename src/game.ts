@@ -3,7 +3,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
@@ -25,13 +25,13 @@ import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, FONT, HUD_AMBER, label, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
+import { bar, FONT, HUD_AMBER, label, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
 import { badge, disc, faceBadge, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
-import { drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
+import { COIN_ROUND, drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
 import { Sharpness } from './sharpness';
 import { drawShot, type Shot } from './shots';
 import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
@@ -138,6 +138,8 @@ interface Zombie {
   joltA?: number;
   /** What hit it last, for the death effect. */
   how?: Death;
+  /** Looks only: its life bar. The share of life last seen, the pale part behind it and the seconds it stays up. */
+  bar?: { now: number; was: number; t: number };
   slow: number;
   burn: number;
   attackCd: number;
@@ -1069,7 +1071,7 @@ export class Game {
   /** The same, plus the message that is showing: damage numbers fade out under this line. */
   private textTop = 32;
   private cashPulse = 0;
-  /** How far the coin beside your money has turned, in rounds of its pictures. */
+  /** How long the coin beside your money has been turning. */
   private coinTurn = 0;
   /** The most enemies this wave ever had left, for its progress bar. */
   private waveSeen = { wave: 0, most: 1 };
@@ -1487,7 +1489,7 @@ export class Game {
 
   /**
    * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
-   * wave, and the shop only opens by itself every 5th wave. Co-op keeps the old between-wave picks
+   * wave, and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
    * because the host can't pause everyone's game for one player's level-up.
    */
   get flowRun() {
@@ -1498,8 +1500,14 @@ export class Game {
     return xpForLevel(level);
   }
   /** The shop opens by itself after this wave (flow runs; between other waves it's a button). */
-  shopWave() {
-    return this.wave % 5 === 0;
+  shopWave(wave = this.wave) {
+    return wave === FIRST_SHOP || wave % 5 === 0;
+  }
+  /** How many more waves until it does. */
+  wavesToShop() {
+    let n = 1;
+    while (!this.shopWave(this.wave + n)) n++;
+    return n;
   }
   /**
    * Extraction runs (solo Endless / Hardcore): every 5th wave the chopper comes back. Get on and
@@ -1531,7 +1539,7 @@ export class Game {
   chopperAt = 0;
   /** The chopper still waits for an answer after this wave. */
   chopperWaiting() {
-    return this.extractable() && this.shopWave() && this.chopperAt !== this.wave;
+    return this.extractable() && this.wave % 5 === 0 && this.chopperAt !== this.wave;
   }
   /** Leaving without the chopper (quit): half the haul stays behind, like dying. */
   forfeitHaul() {
@@ -2947,7 +2955,7 @@ export class Game {
     this.comboT = 0;
     this.returnBorrowed();
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
-    if (this.flowRun && !this.shopWave() && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
+    if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
     this.state = 'between';
     if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
@@ -4670,7 +4678,7 @@ export class Game {
     }
     if (this.invT > 0) return;
     const dps = 6 * (1 + 0.04 * this.wave) * (1 - this.armor);
-    p.hp -= dps * dt;
+    p.hp -= dps * dt * this.mercy();
     this.hurtFlash = Math.max(this.hurtFlash, 0.1);
     if (Math.random() < dt * 8) this.spawnBlood(p.x, p.y, rand(0, Math.PI * 2), '#b0201a');
     this.lastHitBy = 'parasite';
@@ -5294,6 +5302,11 @@ export class Game {
     this.wsfx('raise');
   }
 
+  /** The share of the damage that gets through: new players are let off a little (ROOKIE). */
+  private mercy(): number {
+    return this.flowRun && this.mode === 'endless' && !this.challenge ? (ROOKIE[meta.data.totals.runs] ?? 1) : 1;
+  }
+
   /** Hurts the local player, or (on the co-op host) tells a guest it got hurt. */
   private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }, cause = 'hazard') {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
@@ -5319,7 +5332,7 @@ export class Game {
       this.p.vx += knock.x;
       this.p.vy += knock.y;
     }
-    const dmg = amount * (1 - this.armor);
+    const dmg = amount * (1 - this.armor) * this.mercy();
     this.p.hp -= dmg;
     const z = from as Partial<Zombie> | null;
     this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : cause;
@@ -5845,7 +5858,7 @@ export class Game {
     this.poolGrace = inPool ? Math.min(POOL_GRACE, this.poolGrace + dt) : Math.max(0, this.poolGrace - dt);
     if (inPool && this.poolGrace >= POOL_GRACE) {
       const burn = dps * dt * (1 - this.armor);
-      p.hp -= burn;
+      p.hp -= burn * this.mercy();
       this.hurtFlash = Math.max(this.hurtFlash, 0.12);
       this.lastHitBy = 'pool';
       this.poolHurt(burn, dt);
@@ -7263,6 +7276,11 @@ export class Game {
     if (this.banner.t > 0) this.banner.t -= rawDt;
     if (this.shout.t > 0) this.shout.t -= rawDt;
     if (this.cashPulse > 0) this.cashPulse -= rawDt;
+    // It spins while money comes in, and stops with its face to you.
+    if (this.cashPulse > 0 || this.coinTurn > 0) {
+      this.coinTurn += rawDt;
+      if (this.coinTurn >= COIN_ROUND) this.coinTurn = this.cashPulse > 0 ? this.coinTurn - COIN_ROUND : 0;
+    }
     if (this.xpPulse > 0) this.xpPulse -= rawDt;
     if (this.brainsPulse > 0) this.brainsPulse -= rawDt;
     if (this.comboPop > 0) this.comboPop -= rawDt;
@@ -8206,6 +8224,7 @@ export class Game {
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
     this.drawSpits();
+    this.drawLifeBars(dt);
     this.drawChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -10621,11 +10640,10 @@ export class Game {
     this.drawMarks(z);
   }
 
-  /** What shows a zombie's state around it: stars, ice, rings and its health bar. */
+  /** What shows a zombie's state around it: stars, ice and rings. */
   private drawMarks(z: Zombie) {
-    const bar = z.hp < z.maxHp && !isBoss(z) && !z.latch && this.crawlerAlpha(z) > 0.5;
     const bits = bitsReady();
-    if (!bar && !((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && (!z.elite || bits)) return;
+    if (!((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && (!z.elite || bits)) return;
     this.unturn();
     const ctx = this.ctx;
     const r = z.r;
@@ -10684,19 +10702,27 @@ export class Game {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    if (z.charm > 0) {
+  }
+
+  /** A bar over every enemy you just hurt. It goes away when you leave that one alone. A boss has its own at the top. */
+  private drawLifeBars(dt: number) {
+    const ctx = this.ctx;
+    for (const z of this.zombies) {
+      const now = clamp(z.hp / z.maxHp, 0, 1);
+      if ((now === 1 && !z.bar && z.charm <= 0) || z.latch || isBoss(z)) continue;
+      const b = (z.bar ??= { now: 1, was: 1, t: 0 });
+      const big = z.r >= 24 || !!z.elite || z.def.kind === 'egg';
+      if (now < b.now - 0.001) b.t = big ? 3 : 1.5;
+      b.now = now;
+      b.was = Math.max(now, b.was + (now - b.was) * Math.min(1, dt * 6));
+      b.t -= dt;
+      const shown = z.charm > 0 || z.healing ? 1 : clamp(b.t * 3, 0, 1);
+      if (shown <= 0 || !this.sees(z.x, z.y, z.r * 2) || this.crawlerAlpha(z) <= 0.5) continue;
+      const w = clamp(z.r * 1.5, 19, 64);
+      const y = z.y - z.r * 1.3 - 9;
       // Turned: the bar shows how long until its brain fries.
-      const w = Math.max(20, r * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - w / 2, z.y - r - 6, w, 3);
-      ctx.fillStyle = '#c77dff';
-      ctx.fillRect(z.x - w / 2, z.y - r - 6, w * Math.min(1, z.charm / 7), 3);
-    } else if (bar) {
-      const w = r * 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - w / 2, z.y - r - 10, w, 4);
-      ctx.fillStyle = z.healing ? '#7aff5a' : '#e0483e';
-      ctx.fillRect(z.x - w / 2, z.y - r - 10, w * Math.max(0, z.hp / z.maxHp), 4);
+      if (z.charm > 0) lifeBar(ctx, z.x, y, w, Math.min(1, z.charm / 7), 0, '#c77dff');
+      else lifeBar(ctx, z.x, y, w, now, b.was, z.healing ? '#7aff5a' : z.def.kind === 'egg' ? '#ffcf5a' : '#f0503f', shown);
     }
   }
 
@@ -10816,12 +10842,6 @@ export class Game {
       ctx.fill();
     }
     ctx.restore();
-    if (z.hp < z.maxHp) {
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - z.r, z.y - z.r - 14, z.r * 2, 4);
-      ctx.fillStyle = '#ffcf5a';
-      ctx.fillRect(z.x - z.r, z.y - z.r - 14, z.r * 2 * Math.max(0, z.hp / z.maxHp), 4);
-    }
   }
 
   private drawPlayer() {
@@ -11204,8 +11224,6 @@ export class Game {
     if (this.flowRun) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
     let lx = left - 6;
     const ly = pad + 31;
-    // The coin spins while money comes in, and stops with its face to you.
-    if (this.cashPulse > 0 || this.coinTurn % 1 > 0.05) this.coinTurn += 0.045;
     drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
     lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;

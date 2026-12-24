@@ -128,6 +128,26 @@ export function bar(ctx: Ctx, x: number, y: number, w: number, h: number, frac: 
   }
 }
 
+/** The small bar over an enemy, `x` its middle, in world units. `was` shows in pale what the last hits took. */
+export function lifeBar(ctx: Ctx, x: number, y: number, w: number, frac: number, was: number, color: string, alpha = 1) {
+  const h = 4;
+  x -= w / 2;
+  ctx.globalAlpha = alpha * 0.8;
+  ctx.fillStyle = '#05080c';
+  ctx.fillRect(x - 1.2, y - 1.2, w + 2.4, h + 2.4);
+  ctx.globalAlpha = alpha;
+  if (was > frac) {
+    ctx.fillStyle = '#ffe6bd';
+    ctx.fillRect(x + w * frac, y, w * (was - frac), h);
+  }
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w * frac, h);
+  ctx.globalAlpha = alpha * 0.35;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x, y, w * frac, h * 0.4);
+  ctx.globalAlpha = 1;
+}
+
 const lost = new Map<string, { v: number; low: number; hold: number; clock: number }>();
 /** For the pale part of a bar: follows `now` up at once, but down only after a short wait. One `key` per bar. */
 export function trailing(key: string, now: number, clock: number): number {

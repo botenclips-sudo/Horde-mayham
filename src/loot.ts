@@ -14,6 +14,8 @@ const sheet = picture(lootUrl, RUN, () => (ready = true));
 
 /** Pictures per second. Two rounds of the coin's pictures are one turn. */
 const SPEED: Record<Loot, number> = { coin: 17, gem: 13, gem_big: 11, medkit: 0, crate: 0 };
+/** Seconds until a spinning coin shows its first picture again: its face, straight at you. */
+export const COIN_ROUND = LOOT.coin.n / SPEED.coin;
 const PLAIN: Record<Loot, string> = { coin: '#e8a81c', gem: '#1fa8f0', gem_big: '#1fa8f0', medkit: '#e8ecee', crate: '#5a6b3a' };
 
 /** Every picture on a canvas of its own: quicker to draw than a piece of a sheet. */

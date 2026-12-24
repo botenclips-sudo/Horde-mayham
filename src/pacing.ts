@@ -43,6 +43,12 @@ export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
 
+/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun. */
+export const FIRST_SHOP = 2;
+
+/** Your first three Endless runs go easier on you: this share of the damage gets through. */
+export const ROOKIE = [0.6, 0.75, 0.9];
+
 /** Different perks one build can hold. Once full, level-ups deepen what you have, so no two builds end up the same. */
 export const PERK_SLOTS = 8;
 

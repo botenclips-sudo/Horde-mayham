@@ -227,7 +227,7 @@ function resumeWave() {
 }
 
 /**
- * Flow runs, after a wave: any level-ups still owed, then the shop every 5th wave, otherwise a few
+ * Flow runs, after a wave: any level-ups still owed, then the shop after some waves (shopWave), otherwise a few
  * seconds' breather with a Shop button before the next wave rolls in by itself.
  */
 function afterClear() {
@@ -280,7 +280,7 @@ function showBreather() {
   show(null);
   $('breather').classList.remove('hidden');
   $('breather-title').textContent = `WAVE ${game.wave} CLEARED`;
-  const next = 5 - (game.wave % 5);
+  const next = game.wavesToShop();
   $('breather-shop-note').textContent = next === 1 ? 'Supply drop next wave' : `Supply drop in ${next} waves`;
   $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   breatherT = BREATHER_S;
