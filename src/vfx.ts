@@ -85,10 +85,12 @@ export const fxFor = (id?: string): WeaponFx => WEAPON_FX[id ?? ''] ?? WEAPON_FX
 /** Prism Laser: each shot takes the next color of the rainbow. */
 export const PRISM = ['#ff5a5a', '#ff9a3a', '#ffe03a', '#9aff3a', '#3aff9a', '#3affff', '#5ab0ff', '#8a7aff', '#c85aff', '#ff5ad8'];
 
-/** Shared sprite size: flashes are painted pointing right, the muzzle at FLASH_OX. */
-export const FLASH_W = 128;
-export const FLASH_H = 64;
-export const FLASH_OX = 14;
+/** Shared sprite size: flashes are painted pointing right, the muzzle at FLASH_OX, with room for their glow behind it. */
+export const FLASH_W = 152;
+export const FLASH_H = 88;
+export const FLASH_OX = 34;
+/** Pixels per step of the numbers above: a flash fills a third of a phone's screen. */
+const FLASH_PX = 2;
 
 const cache = new Map<string, HTMLCanvasElement>();
 const canvas = (w: number, h: number) => {
@@ -152,8 +154,9 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
   const key = `f|${style}|${color}|${variant}`;
   let c = cache.get(key);
   if (c) return c;
-  c = canvas(FLASH_W, FLASH_H);
+  c = canvas(FLASH_W * FLASH_PX, FLASH_H * FLASH_PX);
   const x = c.getContext('2d')!;
+  x.scale(FLASH_PX, FLASH_PX);
   x.globalCompositeOperation = 'lighter';
   const ox = FLASH_OX;
   const oy = FLASH_H / 2;
@@ -328,6 +331,40 @@ export function lightSprite(color: string): HTMLCanvasElement {
   for (const [at, a] of [[0, 1], [0.2, 0.55], [0.45, 0.22], [0.7, 0.07], [1, 0]]) g.addColorStop(at, withAlpha(color, a));
   x.fillStyle = g;
   x.fillRect(0, 0, 96, 96);
+  cache.set(key, c);
+  return c;
+}
+
+/** How far the ring around you reaches, and the canvas around it, in world units. */
+export const RING_R = 31;
+export const RING_BOX = 42;
+
+/** The ring you find yourself by, "r,g,b": a soft pool of shade under the soldier inside a thin line of light. */
+export function ringSprite(rgb: string): HTMLCanvasElement {
+  const key = `r|${rgb}`;
+  let c = cache.get(key);
+  if (c) return c;
+  const n = 256;
+  c = canvas(n, n);
+  const x = c.getContext('2d')!;
+  const d = x.createImageData(n, n);
+  const light = rgb.split(',').map(Number);
+  const night = [4, 8, 16];
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const r = (Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2)) * RING_BOX;
+      const t = Math.min(1, Math.max(0, (RING_BOX - 2 - r) / 20));
+      const shade = 0.52 * t * t * (3 - 2 * t);
+      const line = Math.exp(-(((r - RING_R) / 0.95) ** 2));
+      const glow = 0.42 * Math.exp(-(((r - RING_R) / (r > RING_R ? 3.4 : 2.6)) ** 2));
+      const l = Math.min(1, line * 0.95 + glow);
+      const a = l + shade * (1 - l);
+      const o = (j * n + i) * 4;
+      for (let k = 0; k < 3; k++) d.data[o + k] = a ? (light[k] * l + night[k] * shade * (1 - l)) / a : 0;
+      d.data[o + 3] = a * 255;
+    }
+  }
+  x.putImageData(d, 0, 0);
   cache.set(key, c);
   return c;
 }

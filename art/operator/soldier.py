@@ -153,10 +153,8 @@ def torso(M):
     tape('girdle', [(0.42, d) for d in range(60, 301, 20)], 0.056)
     piece('cross', 0.625, 180, 0.020, (0.085, 0.085, 0.018), 'pouch')
     piece('crosspatch', 0.625, 180, 0.033, (0.040, 0.060, 0.006), 'patch')
-    # Radio on the left shoulder blade with its antenna.
+    # Radio on the left shoulder blade. No antenna: a thin line with the game's outline around it is a white whisker.
     piece('radio', 0.60, 180 - 40, 0.026, (0.105, 0.055, 0.040), 'rubber')
-    p, n = on(0.66, 180 - 40, 0.045)
-    op.tube('antenna', [p, p + V((-0.05, 0.03, 0.035)), p + V((-0.115, 0.055, 0.03))], 0.0045, M['knuckle'])
     piece('radioled', 0.625, 180 - 34, 0.049, (0.012, 0.012, 0.004), 'glow')
     # Its front: a panel with three magazines, where the left hand gets a new one.
     H._under(group(lambda: op.build_rig(0.42)), Matrix.Translation(CHEST + up * 0.03) @ turn @ Matrix.Translation((-0.020, 0, -0.42)), 'rigfront')

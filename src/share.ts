@@ -2,7 +2,8 @@
 // download where that isn't available.
 
 import { drawIcon } from './icons';
-import { backdrop, drawMedal, type Mood } from './results';
+import { drawMedal } from './medals';
+import { backdrop, type Mood } from './results';
 import { logoImage } from './title';
 import type { RunSummary } from './game';
 import type { BadgeDef } from './achievements';

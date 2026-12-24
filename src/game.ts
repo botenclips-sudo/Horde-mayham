@@ -20,7 +20,7 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
@@ -41,6 +41,7 @@ import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantSoldier } from './soldier';
 import { drawGunSide, drawGunTop } from './gunArt';
+import { type Award, News } from './news';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
 import { drawFire, drawPuff, fireReady } from './fire';
@@ -934,8 +935,9 @@ const SURVIVOR: Look = { jacket: '#ff8a2b', rim: '255,206,160', civ: true };
 const TOSS_T = 0.42;
 /** How long a shot lights up the one who fired it. */
 const FLASH_T = 0.075;
-/** Room between the shapes a dash leaves behind. */
-const GHOST_GAP = 24;
+/** Room between the shapes a dash leaves behind, and how long they stay. */
+const GHOST_GAP = 44;
+const GHOST_T = 0.32;
 
 /** Who doesn't bleed red. The floor gets a dull shade of it: bright colors down there mean danger. */
 const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', psyker: 'violet', zero: 'violet' };
@@ -1150,7 +1152,7 @@ export class Game {
   private burstT = 0;
   private hitThisWave = false;
   private haptics = new Haptics();
-  private toasts: { text: string; t: number }[] = [];
+  private news = new News();
   private killCam = { x: 0, y: 0, t: 0 };
   /** A boss walking in while the game is held (solo only), and the bosses you've met since the page opened. */
   private entrance: Entrance | null = null;
@@ -1503,7 +1505,7 @@ export class Game {
     this.bestCombo = 0;
     this.burst = 0;
     this.burstT = 0;
-    this.toasts = [];
+    this.news.clear();
     this.hitMarks = [];
     this.killCam.t = 0;
     this.entrance = null;
@@ -2604,6 +2606,7 @@ export class Game {
       ctx.translate(s.x, s.y);
       ctx.rotate(s.angle);
       if (dead) this.bloodPool();
+      ctx.scale(0.9, 0.9);
       if (soldierReady()) drawDowned(ctx, SURVIVOR, dead ? 0 : this.clock);
       ctx.restore();
       return;
@@ -2618,7 +2621,7 @@ export class Game {
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
     if (lift) ctx.globalAlpha = Math.min(1, (1 - lift) * 5);
-    ctx.scale(1 + lift * 0.2, 1 + lift * 0.2);
+    ctx.scale(1.12 + lift * 0.2, 1.12 + lift * 0.2);
     if (soldierReady()) drawRunner(ctx, body, SURVIVOR, this.clock, this.liteZombies);
     else this.plainSoldier(s.angle, [SURVIVOR.jacket, '#8a3f16', '#c9a27e'], false);
     ctx.restore();
@@ -2899,8 +2902,12 @@ export class Game {
 
   /** A short line at the top of the screen (badges, clips). */
   toast(text: string) {
-    this.toasts.push({ text, t: 2.6 });
-    if (this.toasts.length > 3) this.toasts.shift();
+    this.news.say(text);
+  }
+
+  /** You got something: it comes up on its medal. */
+  award(a: Award) {
+    this.news.award(a);
   }
 
   /** share: on the co-op host, show it to the whole squad too. */
@@ -3433,7 +3440,7 @@ export class Game {
       p.vx = this.dashDir.x * 230 * this.stats.speed * 3.6;
       p.vy = this.dashDir.y * 230 * this.stats.speed * 3.6;
       const last = this.ghosts[this.ghosts.length - 1];
-      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > GHOST_GAP) this.ghosts.push({ x: p.x, y: p.y, life: 0.3 });
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > GHOST_GAP) this.ghosts.push({ x: p.x, y: p.y, life: GHOST_T });
     } else {
       // Slight acceleration for a weightier feel (and very little grip on ice).
       const k = 1 - Math.exp(-dt * (slip ? 2.4 : 18));
@@ -7333,7 +7340,7 @@ export class Game {
     this.loot.push(it);
     const color = RARITY_COLOR[it.rarity];
     this.showShout(`${it.rarity.toUpperCase()} LOOT!`, color);
-    this.toast(scrapped ? `📦 ${def.icon} ${def.name} (stash full: +${scrapped} 🧠)` : `📦 ${def.icon} ${it.rarity} ${def.name}: ${def.desc(gearValue(it))}`);
+    this.award({ on: 'plate', icon: def.icon, what: `${it.rarity} gear`, name: def.name, gain: scrapped ? `+${scrapped} 🧠 stash full` : def.desc(gearValue(it)), color });
     this.addText(pk.x, pk.y - 20, `${def.icon} ${it.rarity.toUpperCase()}`, color, 18);
     this.addLight(pk.x, pk.y, 220, 0.5, color);
     this.ring({ x: pk.x, y: pk.y, r: 0, max: 90, life: 0.5, color: 'rgba(255,210,63,' });
@@ -7621,8 +7628,7 @@ export class Game {
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
     this.haptics.tick(rawDt);
-    for (const t of this.toasts) t.t -= rawDt;
-    this.toasts = this.toasts.filter((t) => t.t > 0);
+    this.news.tick(rawDt);
     if (this.glare.t > 0) this.glare.t -= rawDt;
     if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
@@ -11233,30 +11239,33 @@ export class Game {
       const size = GHOST_UNITS * HERO_SCALE;
       for (const g of this.ghosts) {
         g.pic ??= ghostOf(body, this.clothesOf(-1), act, this.clock, this.skin?.[2] ?? '#5ae1ff');
-        ctx.globalAlpha = Math.min(0.55, g.life * 1.9);
+        ctx.globalAlpha = 0.6 * (g.life / GHOST_T) ** 1.4;
         ctx.drawImage(g.pic, g.x - size / 2, g.y - size / 2, size, size);
       }
       ctx.globalAlpha = 1;
     }
-    // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance. Not in mid-air.
-    if (!this.down && this.ropeHeight() === 0) {
-      const low = p.hp < this.stats.maxHp * 0.3;
-      // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
-      const rgb = low && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
-      ctx.fillStyle = 'rgba(4,8,16,0.42)';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 31, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = `rgba(${rgb},0.28)`;
-      ctx.lineWidth = 7;
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(${rgb},0.95)`;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-    }
+    if (!this.down && this.ropeHeight() === 0) this.drawRing();
     if (heat > 0.65) this.addLight(p.x + Math.cos(p.angle) * w.def.length * 0.8, p.y + Math.sin(p.angle) * w.def.length * 0.8, 30 + 57 * (heat - 0.3), 0.03, '#ff5a2a');
     this.putSoldier(p.x, p.y, body, this.clothesOf(-1), act, this.down, this.reviveProg, (this.skin ?? SUITS[this.slot]) as string[]);
     if (!this.down) this.drawOrbitals();
+  }
+
+  /** Find yourself in the middle of a horde at a glance. After a dash the ring is dim and fills up again: full means ready. */
+  private drawRing() {
+    const ctx = this.ctx;
+    const { x, y, hp } = this.p;
+    // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
+    const rgb = hp < this.stats.maxHp * 0.3 && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
+    const ready = clamp(1 - this.dashCd / DASH_COOLDOWN, 0, 1);
+    if (ready < 1) ctx.globalAlpha = 0.5;
+    ctx.drawImage(ringSprite(rgb), x - RING_BOX, y - RING_BOX, RING_BOX * 2, RING_BOX * 2);
+    ctx.globalAlpha = 1;
+    if (ready >= 1) return;
+    ctx.strokeStyle = `rgb(${rgb})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, RING_R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ready);
+    ctx.stroke();
   }
 
   private drawAllies() {
@@ -11307,7 +11316,7 @@ export class Game {
         ctx.strokeStyle = '#5dff7a';
         ctx.lineWidth = 6;
         ctx.beginPath();
-        ctx.arc(0, 0, 40, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
+        ctx.arc(0, 0, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
         ctx.stroke();
       }
       ctx.rotate(body.aim);
@@ -11841,14 +11850,8 @@ export class Game {
       }
     }
     if (this.state === 'playing' || this.state === 'between') {
-      // Newest lowest, above the bottom bar between waves.
-      const base = this.h - (this.state === 'between' ? 76 : 16);
-      const shown = this.toasts.slice(-2);
-      shown.forEach((t, i) => {
-        ctx.globalAlpha = Math.min(1, t.t * 2, (2.6 - t.t) * 6);
-        label(ctx, t.text, mid, base - (shown.length - 1 - i) * 19, 13, HUD_AMBER, MONO, this.w * 0.6);
-      });
-      ctx.globalAlpha = 1;
+      // Above the bottom bar between waves.
+      this.news.draw(ctx, mid, this.h - (this.state === 'between' ? 76 : 16), this.w * 0.6);
     }
   }
 }

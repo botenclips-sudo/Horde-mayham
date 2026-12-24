@@ -1,16 +1,29 @@
-# Operator player model (Blender)
+# The soldier (Blender)
 
-The player character is modelled, textured and posed procedurally in Blender (tested with
-Blender 5.3 via the `bpy` Python module; Blender 4.x CLI works too with `blender -b -P`).
+You, as the game shows you: straight from above, cut into parts that the game moves by itself
+(`src/soldier.ts`). Modelled, dressed and posed in Python with the `bpy` module (tested with 5.3).
+Same person and clothes as on the title (`art/keyart/hero.py`).
 
 ```bash
-python build_operator.py sprites out/ 8 all   # 8 walk frames + idle, colour + jacket masks
-python build_operator.py down out/            # knocked-down pose
-python build_operator.py showcase out/ -32    # HD studio render (RX/RY/SMP env vars set size/samples)
-python pack_atlas.py out/ ../../src/assets/operator.webp
+export SMP=32 PX=12 THREADS=1                  # samples, pixels per game unit, cores: run a few lines side by side
+python soldier.py out/ torso upperL upperR foreL foreR handL handR head
+python soldier.py out/ leg0 leg1 ... leg11 stand
+python soldier.py out/ civtorso civhead civfore mag
+python soldier.py out/ down
+python soldier.py out/ civdown
+python soldier.py out/ joints                  # only the joints, without rendering
+python pack_soldier.py out/ ../..              # src/assets/soldier/*.webp and src/soldierMeta.ts
+python soldier.py out/ look 0.1                # all of it together with a rifle, to judge a pose
 ```
 
-Layers: `under` = legs, sneakers, jacket body, chest rig, hip pouch; `over` = sleeves,
-gloves, head, hair, headset, glasses. The game draws under -> over -> gun -> head, so the gun lies over the arms and under the chin.
-Masks mark the puffer jacket so `src/playerArt.ts` can tint it per co-op slot / suit skin.
-1 game unit = 1.5 cm; a sprite cell covers 72 units (down pose: 130).
+- Every part is rendered in its place with the rest of the body around it, half see-through: shade where
+  they meet, no black gaps when they move apart.
+- Three pictures per part: the color, a mask of what can be colored (jacket, hair), and the light of a shot
+  at the muzzle alone.
+- `leg0` to `leg11` are half a walk. The other half is the same mirrored. One whole stride is 90 world units;
+  then the foot on the floor stays where it is.
+- Arms are bent by the game: `joints.json` holds the joints as seen from above and the real lengths.
+  Where the left hand holds each gun is in `HOLD` in `src/soldier.ts`.
+- `civ...` is the survivor of the hot drop: backpack, ponytail, bare hands. `down` and `civdown` lie on the floor.
+- `build_operator.py` has the clothes, the gear and the materials. `showcase` renders the first version
+  of the character in a studio.

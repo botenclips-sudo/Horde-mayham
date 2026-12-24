@@ -87,7 +87,7 @@ const game = new Game(canvas, input, sfx, {
     if (game.mode === 'endless' && !game.challenge && !game.net) {
       const opened = danger.cleared(game.danger, game.wave);
       if (opened) dangerOpened = opened;
-      if (opened) game.toast(`☠️ Danger ${opened} unlocked: +${opened * DANGER_PAY * 100}% 🧠`);
+      if (opened) game.award({ on: 'plate', icon: '☠️', what: 'Unlocked', name: `Danger ${opened}`, gain: `+${opened * DANGER_PAY * 100}% 🧠`, color: '#ff7a5a' });
     }
     clips.pause(true);
     if (game.flowRun) afterClear();
@@ -132,7 +132,7 @@ setInterval(() => {
   if (game.state !== 'playing') return;
   for (const b of meta.unlockBadges(game.summary().report, game.mode)) {
     runBadges.push(b);
-    game.toast(`🏅 ${b.name}  +${b.reward} 🧠`);
+    game.award({ on: 'medal', icon: b.icon, what: 'Badge earned', name: b.name, gain: `+${b.reward} 🧠`, color: '#ffc95a' });
     sfx.play('perk');
   }
 }, 1000);

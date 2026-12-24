@@ -5,11 +5,9 @@
  */
 import './results.css';
 import './revive.css';
-import medalsUrl from './assets/medals.webp?url';
 import type { BadgeDef } from './achievements';
 import { esc } from './html';
-import { drawIcon } from './icons';
-import { LATER, picture } from './load';
+import './medals'; // sets --medals for results.css
 import { LEVEL_REWARDS, xpToNext } from './meta';
 import { perkPic } from './perkCards';
 
@@ -18,8 +16,6 @@ export type Mood = 'death' | 'lost' | 'out' | 'won';
 
 const root = document.getElementById('over')!;
 const mark = root.querySelector('.rs-mark') as HTMLElement;
-
-const medals = picture(medalsUrl, LATER, () => document.documentElement.style.setProperty('--medals', `url("${medalsUrl}")`));
 
 // ------------------------------------------------------------------ the picture
 
@@ -104,18 +100,6 @@ export function setResults(e: Ending) {
 }
 
 // ------------------------------------------------------------------ the numbers
-
-/** The pictures on the medal sheet, in order. */
-const MEDAL = { medal: 0, plate: 1, star: 2, noStar: 3 };
-
-/** One of them on a canvas, centred on `cx, cy`, with a symbol on it. */
-export function drawMedal(c: CanvasRenderingContext2D, what: keyof typeof MEDAL, cx: number, cy: number, size: number, symbol = '') {
-  const w = medals.naturalHeight;
-  if (!medals.complete || !w) return;
-  c.drawImage(medals, MEDAL[what] * w, 0, w, w, cx - size / 2, cy - size / 2, size, size);
-  // The round part of a medal hangs below its ribbon.
-  if (symbol) drawIcon(c, symbol, cx, cy + (what === 'medal' ? size * 0.1 : 0), size * 0.54);
-}
 
 /** A number that counts up when the screen plays. */
 export const count = (n: number, pre = '', post = '') => `<span class="cnt" data-n="${n}" data-pre="${pre}" data-post="${post}">${pre}${n}${post}</span>`;

@@ -52,7 +52,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       g.drop.phase = 'off';
       g.banner.t = g.shout.t = g.subtitle.t = 0;
       g.coach = null;
-      g.toasts = [];
+      g.news.clear();
       g.texts = [];
       g.zombies = [];
       g.toSpawn = 40;
@@ -96,7 +96,8 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       if (scene === 'banner') {
         g.showBanner('IT EVOLVES', 'PATIENT ZERO TEARS OFF ITS RESTRAINTS', '#ff5adc');
         g.showShout('GENOCIDE!!!', '#ff3bd0');
-        for (const t of ['🏅 Warm-Up Lap  +15 🧠', '🎬 Clip saved', '📦 Epic Tactical Vest: +20% armor and a very long description']) g.toast(t);
+        g.award({ on: 'plate', icon: '🦺', what: 'epic gear', name: 'Tactical Vest', gain: '+20% armor and a very long description', color: '#c065ff' });
+        g.toast('🎬 Clip saved');
       }
       if (scene === 'hotdrop') {
         g.weapons[g.wi].loaner = true;
@@ -121,7 +122,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       }
       if (scene === 'between') {
         window.game.state = 'between';
-        g.toast('🏅 Warm-Up Lap  +15 🧠');
+        g.award({ on: 'medal', icon: '🐣', what: 'Badge earned', name: 'Warm-Up Lap', gain: '+15 🧠', color: '#ffc95a' });
         g.toast('🎬 Clip saved');
         window.ui.showBreather();
       }

@@ -52,7 +52,7 @@ for (const look of ['swarm', 'classic']) {
       g.bullets = [];
       g.goos = [];
       g.grenades = [];
-      g.toasts = [];
+      g.news.clear();
       g.lights = [];
       g.banner.t = g.shout.t = 0;
       g.combo = 0;

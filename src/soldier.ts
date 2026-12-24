@@ -290,7 +290,7 @@ const HANDS: [at: number, x: number, y: number, on: 'gun' | 'body' | 'hold', mag
   [0.93, WELL[0] - 2, -3.8, 'gun'],
   [1, 0, 0, 'hold'],
 ];
-/** The old magazine leaves the hand here (see Game.updateReload). */
+/** The old magazine leaves the hand here (see Game.dropMag). */
 export const MAG_OUT = 0.26;
 
 /** Turns and stretches a part so that its joints a0, b0 end up at a, b. `hold` is the end that must be exact. */
@@ -496,7 +496,7 @@ function drawParts(ctx: CanvasRenderingContext2D, parts: Placed[], look: Look, a
   if (a.flash > 0.04 && !a.lite) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha *= clamp(a.flash, 0, 1) * 0.6;
+    ctx.globalAlpha *= clamp(a.flash, 0, 1) * 0.48;
     layer(ctx, parts, (p) => UPPER.includes(p.pic) && put(ctx, p.pic, lit(p.pic, a.glow)));
     ctx.restore();
   }
@@ -537,19 +537,21 @@ export function drawDowned(ctx: CanvasRenderingContext2D, look: Look, clock: num
 
 /** What stays behind for a moment in a dash: the whole soldier as one shape of light. */
 export function ghostOf(b: Body, look: Look, a: Act, clock: number, color: string): HTMLCanvasElement {
-  const k = 2; // pixels per game unit: it is a blur anyway
+  const k = Math.min(3, px); // pixels per game unit: gone before anybody counts them
   const c = sheetOf(110 * k, 110 * k);
   const g = c.getContext('2d')!;
   g.translate(c.width / 2, c.height / 2);
   g.scale(k, k);
   g.rotate(b.aim);
   layer(g, assemble(b, a, clock).parts, (p) => (p.pic === '#gun' ? drawGunTop(g, a.gun, a.length) : put(g, p.pic, part(p.pic, look))));
+  // Still the soldier, but made of light: the shading stays, the colors go.
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-atop';
-  g.globalAlpha = 0.78;
+  g.globalAlpha = 0.62;
   g.fillStyle = color;
   g.fillRect(0, 0, c.width, c.height);
   return c;
 }
+
 /** How wide a ghost is, in game units of the soldier. */
 export const GHOST_UNITS = 110;
