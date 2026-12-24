@@ -129,15 +129,16 @@
       </header>
       <div class="co">
         <p id="co-msg" class="co-msg"></p>
-        <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
         <div id="co-pick" class="co-pick">
+          <div id="co-squad" class="co-squad" aria-hidden="true"></div>
+          <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
           <section>
-            <h3>👥 Start a squad</h3>
-            <p>You get a room code. Send it to up to 3 friends. Everyone brings their own guns, training and gear.</p>
+            <h3>Start a squad</h3>
+            <p>You get a room code for up to 3 friends.</p>
             <button id="co-host" class="big">HOST A GAME</button>
           </section>
           <section>
-            <h3>📨 Join a friend</h3>
+            <h3>Join a friend</h3>
             <p>Type the 4 letters your friend sent you.</p>
             <div class="challenge-row"><input id="co-code" class="co-code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" /><button id="co-join" class="buy">Join</button></div>
           </section>

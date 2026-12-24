@@ -236,3 +236,23 @@ button.buy:disabled {
   height: 128px;
   translate: -50% 0;
 }
+
+.store-pic {
+  display: grid;
+  place-items: center;
+  font-size: 74px;
+  line-height: 1;
+}
+
+.store-pic .gr-pic {
+  width: 134px;
+}
+
+.store-pic x-icon,
+.store-pic .gr-pic {
+  filter: drop-shadow(0 8px 7px rgba(0, 0, 0, 0.6));
+}
+
+.store-pic .elite {
+  filter: hue-rotate(185deg) saturate(1.5) brightness(1.15) drop-shadow(0 8px 7px rgba(0, 0, 0, 0.6));
+}

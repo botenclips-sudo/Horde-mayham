@@ -884,6 +884,13 @@ function storeCard(title: string, sub: string, cls = '') {
   return card;
 }
 
+/** A card with a big picture on top, in light of this color. */
+function picCard(pic: string, light: string, title: string, sub: string, cls = '') {
+  const card = storeCard(title, sub, cls);
+  card.insertAdjacentHTML('afterbegin', `<div class="skin-pic store-pic" style="--trim:${light}">${pic}</div>`);
+  return card;
+}
+
 function storeHead(text: string, note = '') {
   const h = document.createElement('h3');
   h.className = 'store-head';
@@ -918,7 +925,7 @@ function renderStore(body: HTMLElement) {
   adB.disabled = !left;
   adCard.appendChild(adB);
   free.appendChild(adCard);
-  free.appendChild(storeCard('📋 Daily missions', 'Every mission pays 4 to 12 💎. Three new ones every day.'));
+  free.appendChild(storeCard('📋 Daily missions', 'The first three missions of a day pay 4 to 12 💎 each.'));
   free.appendChild(storeCard('⬆ Level ups & badges', `+${LEVEL_DIAMONDS} 💎 every level, +${BADGE_DIAMONDS} 💎 every badge.`));
   body.appendChild(free);
 
@@ -973,7 +980,7 @@ function renderStore(body: HTMLElement) {
     else c.appendChild(btn(on ? 'Take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id)));
     ex.appendChild(c);
   }
-  const st = storeCard('🎒 Bigger stash', d.stash ? `Done: your stash holds ${meta.gearMax()} items.` : `+${STASH_BONUS} gear slots, forever.`);
+  const st = picCard('🎒', '#86a05a', 'Bigger stash', d.stash ? `Done: your stash holds ${meta.gearMax()} items.` : `+${STASH_BONUS} gear slots, forever.`);
   if (!d.stash) st.appendChild(dbtn('Expand', DIAMOND_PRICE.stash, () => meta.buyStash() && sfx.play('buy')));
   ex.appendChild(st);
   body.appendChild(ex);
@@ -981,20 +988,20 @@ function renderStore(body: HTMLElement) {
   body.appendChild(storeHead('Boosts'));
   const bo = document.createElement('div');
   bo.className = 'meta-grid';
-  const crate = storeCard('📦 Elite crate', 'One piece of gear, always epic, 1 in 5 legendary.');
+  const crate = picCard(gearPic('crate', 'elite'), '#8a5cff', 'Elite crate', 'One piece of gear, always epic, 1 in 5 legendary.');
   crate.appendChild(
     dbtn('Open', DIAMOND_PRICE.eliteCrate, () => {
       if (!openCrate(true) && d.gear.length >= meta.gearMax()) storeMsg = 'Your stash is full. Scrap something first.';
     }),
   );
   bo.appendChild(crate);
-  const br = storeCard(`🧠 ${BRAIN_BUNDLE} brains`, 'Skip some grinding for guns and training.');
+  const br = picCard('🧠', '#ff5fa8', `${BRAIN_BUNDLE} brains`, 'Skip some grinding for guns and training.');
   br.appendChild(dbtn('Buy', DIAMOND_PRICE.brains, () => meta.buyBrains() && sfx.play('buy')));
   bo.appendChild(br);
-  const rt = storeCard('👼 Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
+  const rt = picCard('👼', '#f0b429', 'Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
   if (d.reviveTokens < REVIVE_TOKEN_MAX) rt.appendChild(dbtn('Buy', DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && sfx.play('buy')));
   bo.appendChild(rt);
-  const xp = storeCard('⭐ Double XP', `2x XP for your next ${XP_BOOST_RUNS} runs.${d.xpBoost ? ` ${d.xpBoost} runs left.` : ''}`);
+  const xp = picCard('⭐', '#ffcf3a', 'Double XP', `2x XP for your next ${XP_BOOST_RUNS} runs.${d.xpBoost ? ` ${d.xpBoost} runs left.` : ''}`);
   xp.appendChild(dbtn('Buy', DIAMOND_PRICE.xpBoost, () => meta.buyXpBoost() && sfx.play('buy')));
   bo.appendChild(xp);
   body.appendChild(bo);
@@ -1827,6 +1834,10 @@ function openCoop(code = '') {
   $<HTMLInputElement>('co-name').value = meta.data.player || '';
   if (code) $<HTMLInputElement>('co-code').value = code;
   setCoopMsg(isFramed() ? '' : code ? 'Pick a name and tap Join.' : '');
+  if (!$('co-squad').childElementCount) {
+    $('co-squad').append(...SUITS.map((s) => titleArt.portrait(jacketLight(s[2]))));
+    $('co-squad').insertAdjacentHTML('beforeend', '<p><b>Four soldiers, one horde</b>Everyone brings their own guns, training and gear. Friends can pick you up.</p>');
+  }
   renderCoop();
   show('coop');
 }
@@ -1845,8 +1856,12 @@ function coopName() {
 function renderCoop() {
   if (isFramed()) {
     // Embeds block the connection co-op needs, so point at the real site.
-    $('co-pick').innerHTML = `<p class="tag">Co-op needs the full game. Open <a href="${LIVE_URL}" target="_blank" rel="noopener">${LIVE_URL.replace('https://', '')}</a> on each phone.</p>`;
-    $('co-who').classList.add('hidden');
+    for (const el of $('co-pick').querySelectorAll('.co-who, section:not(.co-framed)')) el.classList.add('hidden');
+    if (!$('co-pick').querySelector('.co-framed'))
+      $('co-pick').insertAdjacentHTML(
+        'beforeend',
+        `<section class="co-framed"><h3>Play it on the real site</h3><p>Co-op can't connect from inside this page. Open the game on each phone:</p><p><a href="${LIVE_URL}" target="_blank" rel="noopener">${LIVE_URL.replace('https://', '')}</a></p></section>`,
+      );
     return;
   }
   const r = room;
@@ -1861,8 +1876,13 @@ function renderCoop() {
   list.innerHTML = '';
   for (const p of squad) {
     const li = document.createElement('li');
-    li.style.borderLeftColor = SUITS[p.slot]?.[2] ?? '#888';
-    li.textContent = p.name;
+    const color = SUITS[p.slot]?.[2] ?? '#888888';
+    li.style.setProperty('--c', color);
+    const face = document.createElement('i');
+    face.append(titleArt.portrait(jacketLight(color)));
+    const name = document.createElement('b');
+    name.textContent = p.name;
+    li.append(face, name);
     const tag = document.createElement('span');
     const link = r.isHost && p.id !== r.me ? r.linkOf(p.id) : '';
     tag.textContent = [p.slot === 0 ? 'host' : '', p.id === r.me ? 'you' : '', link === 'relay' ? 'slow link' : ''].filter(Boolean).join(' · ');
