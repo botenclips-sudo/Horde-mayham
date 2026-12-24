@@ -29,6 +29,7 @@
     "test:audio": "node tests/audio.mjs",
     "audit": "node tests/audit.mjs",
     "playtest": "node tests/playtest.mjs",
+    "film": "node tests/film.mjs",
     "test:progress": "node tests/progress.mjs",
     "test:analytics": "node tests/analytics.mjs"
   },

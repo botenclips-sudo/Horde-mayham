@@ -181,7 +181,7 @@ function botScript({ seed, skill }) {
         }
         if (menu === 'breather') {
           // The world goes on in the break: walk around and pick up what the wave left behind.
-          for (let t = 0; t < 4; t += DT) B.step();
+          for (let t = 0; t < 3; t += DT) B.step();
           B.closeWave();
           // Peek into the shop only when there's real money to spend.
           if (g.cash > 600 && rnd() < 0.5) $('breather-shop').click();

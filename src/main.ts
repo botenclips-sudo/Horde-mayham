@@ -281,7 +281,7 @@ function renderBuild() {
 }
 
 /** Seconds between two waves. You walk around in it, so it runs on the game's clock. */
-const BREATHER_S = 4;
+const BREATHER_S = 3;
 let breatherT = 0;
 function showBreather(left = BREATHER_S) {
   show(null);

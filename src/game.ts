@@ -149,6 +149,8 @@ interface Zombie {
   phase: number;
   /** How it comes at you (see steer.ts). */
   gait: Gait;
+  /** Seconds since it came in, for as long as nobody has seen it: it runs until then. */
+  hid?: number;
   /** Push from neighbours that stand too close, added to its next step. */
   sx: number;
   sy: number;
@@ -658,6 +660,9 @@ interface TossedGun {
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
+/** How fast someone out of sight runs in at least, and the beat after the last kill of a wave. */
+const RUN_IN = 200;
+const CLEAR_T = 1.2;
 
 export interface ShopItem {
   id: string;
@@ -1812,7 +1817,7 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
-    this.spawnT = this.op ? 1.2 : 0.3;
+    this.spawnT = this.op ? 1.2 : 0;
     this.addsLeft = this.wave % 5 === 0 ? waveSize(this.wave) : 0;
     this.quietT = 0;
     this.mortars = [];
@@ -3253,7 +3258,7 @@ export class Game {
     }
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
       // The last one was a boss: give it the time to blow first.
-      this.clearT = 1.6 + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
+      this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
       this.showBanner('WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
@@ -3761,17 +3766,25 @@ export class Game {
    */
   private rescueStragglers(dt: number) {
     this.quietT += dt;
-    if (this.toSpawn > 0 || this.quietT < 1.8) return;
+    if (this.toSpawn > 0 || this.quietT < 0.8) return;
     const live = this.zombies.filter((z) => !z.dead);
     if (!live.length || live.length > 8) return;
-    const hidden = live.filter((z) => !isBoss(z) && z.def.kind !== 'egg' && !z.latch && !(z.charm > 0) && (this.quietT > 30 || !this.onScreen(z.x, z.y, 60)));
+    // With someone in view there is no hurry.
+    if (this.quietT < 1.8 && live.some((z) => this.onScreen(z.x, z.y, -12))) return;
+    const hidden = live.filter((z) => !isBoss(z) && z.def.kind !== 'egg' && !z.latch && !(z.charm > 0)
+      // Someone who is running in already gets a few seconds to arrive.
+      && (this.quietT > 30 || (!this.onScreen(z.x, z.y, 60) && !((z.hid ?? 9) < 3.5))));
     if (!hidden.length) return;
-    this.quietT = 0;
+    // In front of you, so you run into them instead of away from them.
+    if (Math.hypot(this.p.vx, this.p.vy) > 60) this.front = Math.atan2(this.p.vy, this.p.vx);
+    if (this.quietT > 30) this.quietT = 0;
     for (const z of hidden) {
       const s = this.spawnPoint();
       z.x = s.x;
       z.y = s.y;
       z.kx = z.ky = 0;
+      z.hid = 0;
+      z.gait.flank = 0;
     }
   }
 
@@ -4015,6 +4028,7 @@ export class Game {
       bladeCd: 0,
       phase: Math.random() * 10,
       gait: gaitOf(kind, BOSS_KINDS.has(kind), this.wave),
+      hid: this.op ? undefined : 0,
       sx: 0,
       sy: 0,
       face: Math.atan2(this.p.y - y, this.p.x - x),
@@ -4290,9 +4304,10 @@ export class Game {
       const dx = p.x - z.x;
       const dy = p.y - z.y;
       const d = Math.hypot(dx, dy) || 1;
-      // Off-screen zombies jog in faster so a wave doesn't open with 10+ seconds of empty floor while
-      // walkers cross the map. Bosses keep their own pace for their entrance.
-      const catchUp = d > 650 && !isBoss(z) ? 1.7 : 1;
+      // Whoever you haven't seen yet runs, so you never stand and look at an empty floor. Bosses keep
+      // their own pace for their entrance.
+      if (z.hid !== undefined) z.hid = this.onScreen(z.x, z.y, -12) ? undefined : z.hid + dt;
+      const catchUp = isBoss(z) ? 1 : z.hid !== undefined && z.speed < RUN_IN ? RUN_IN / z.speed : d > 650 ? 1.7 : 1;
       const sp = z.speed * (z.slow > 0 ? 0.5 : 1) * catchUp;
       const dir = d > 90 && !intangible(z) ? this.heading(z, p, d) : null;
       let vx = (dir ? dir.x : dx / d) * sp;
