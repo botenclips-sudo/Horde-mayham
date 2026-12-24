@@ -132,6 +132,13 @@ function botScript({ seed, skill }) {
       B.R = { waves: [], hits: {}, menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 };
       B.waveStart = null;
       B.brains0 = m.data.brains;
+      B.R.events = [];
+      const told = (g.__told ??= g.hooks.onWaveEvent);
+      g.hooks.onWaveEvent = (kind, how) => {
+        told?.(kind, how);
+        if (how === 'start') B.R.events.push({ kind, wave: g.wave, at: B.t, hp: g.p.hp, how: 'died' });
+        else Object.assign(B.R.events.at(-1), { how, secs: B.t - B.R.events.at(-1).at, lost: B.R.events.at(-1).hp - g.p.hp });
+      };
       const kill = (g.__kill ??= g.killZombie);
       g.killZombie = function (z, a) {
         const n = this.kills;
@@ -296,6 +303,20 @@ function botScript({ seed, skill }) {
       for (const k of g.powers) want(k, 0.5);
       const surv = g.drop.survivor;
       if (surv && surv.state === 'run') goal = surv;
+      // The surprise of this wave: do what its line says, most of the time.
+      const E = g.event;
+      let hold = null;
+      let pull = 0.55;
+      if (E && notice(E)) {
+        const [m] = E.marks();
+        const d = m ? Math.hypot(m.x - p.x, m.y - p.y) : 0;
+        if (m && E.kind === 'supply') {
+          if (d < 95) hold = m;
+          else (goal = m), (pull = 1.1);
+        } else if (m && E.kind !== 'bounty' && d > (E.kind === 'nest' ? 190 : 170)) (goal = m), (pull = 0.95);
+        best = goal === m ? 0 : best;
+      }
+      const lane = E?.kind === 'stampede' && notice(E.lane) ? E.lane : null;
       if (!goal && !see.length) {
         // Nobody in sight: walk toward the nearest edge arrow (the HUD points at them), or the middle.
         let nz = null;
@@ -334,6 +355,11 @@ function botScript({ seed, skill }) {
             if (d < f) sc -= ((f - d) / f) ** 2 * 2.2 + (d < 8 ? 1.5 : 0);
           }
           for (const [hx, hy, hr, hw] of spots) if (Math.hypot(hx - x, hy - y) < hr) sc -= hw;
+          if (hold && Math.hypot(hold.x - x, hold.y - y) > 92) sc -= 1.6;
+          if (lane) {
+            const [lx, ly] = [x - lane.from.x, y - lane.from.y];
+            if (Math.abs(ly * Math.cos(lane.a) - lx * Math.sin(lane.a)) < 104) sc -= 2.2;
+          }
           if (g.pointInWall(x, y) || x < 70 || y < 70 || x > g.ground.width * 2 - 70 || y > g.ground.height * 2 - 70) sc -= 3;
         }
         // Stay out of corners.
@@ -342,7 +368,7 @@ function botScript({ seed, skill }) {
         sc -= (Math.max(0, Math.abs(cx) - 0.7) + Math.max(0, Math.abs(cy) - 0.6)) * 3;
         if (goal) {
           const gd = Math.hypot(goal.x - p.x, goal.y - p.y) || 1;
-          sc += ((dx * (goal.x - p.x)) / gd + (dy * (goal.y - p.y)) / gd) * (goal === surv ? 1.6 : 0.55);
+          sc += ((dx * (goal.x - p.x)) / gd + (dy * (goal.y - p.y)) / gd) * (goal === surv ? 1.6 : pull);
         }
         sc += (dx * B.dir.x + dy * B.dir.y) * 0.25; // thumbs don't flick back and forth
         sc += (rnd() - 0.5) * S.wobble * 2;
@@ -419,7 +445,7 @@ function botScript({ seed, skill }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             missions: m.data.missions.filter((x) => x.done).length,
             missionSet: m.missionSet ?? 1,
@@ -495,6 +521,14 @@ const flat = all.flat();
 {
   const near = flat.filter((r) => r.close?.length);
   if (near.length) console.log('end screen: something affordable', `${Math.round((near.filter((r) => r.close[0] >= 1).length / near.length) * 100)}%,`, 'a goal at least 70% done', `${Math.round((near.filter((r) => r.close.some((f) => f >= 0.7 && f < 1)).length / near.length) * 100)}%`);
+}
+{
+  // How the surprises go: how many came up, how many were won, how long they took and what they cost.
+  const seen = {};
+  for (const r of flat) for (const e of r.events ?? []) (seen[e.kind] ??= []).push(e);
+  const over = (es) => es.filter((e) => e.how !== 'died');
+  for (const [kind, es] of Object.entries(seen).sort())
+    console.log(`event ${kind.padEnd(9)} ${String(es.length).padStart(3)} times, won ${Math.round((es.filter((e) => e.how === 'won').length / es.length) * 100)}%, died in it ${es.filter((e) => e.how === 'died').length}, ${f1(mean(over(es).map((e) => e.secs)))} s, health lost ${f1(mean(over(es).map((e) => e.lost)))}`);
 }
 console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));

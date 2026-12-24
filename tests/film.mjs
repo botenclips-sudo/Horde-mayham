@@ -7,6 +7,7 @@
 //   SKIP=0       play this many seconds first without taking pictures
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest
 //   WAVE=8       start there instead of wave 1, with GUNS=smg,shotgun and PERKS=hollow:3,trigger:2
+//   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -116,7 +117,7 @@ await page.evaluate(async () => {
     if (g.state === 'menu') return;
     if (!begun) {
       begun = true;
-      Object.assign(B, { t: 0, dir: { x: 0, y: 0 }, think: 0, seen: new WeakMap(), hitNow: 0, R: { waves: [], hits: {}, menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 } });
+      Object.assign(B, { t: 0, dir: { x: 0, y: 0 }, think: 0, seen: new WeakMap(), hitNow: 0, R: { waves: [], hits: {}, events: [], menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 } });
     }
     if (menu && menu !== 'breather') {
       menuT += dt;
@@ -141,7 +142,7 @@ await page.evaluate(async () => {
 });
 if (env.WAVE)
   await page.evaluate(
-    async ({ wave, map, mode, guns, perks }) => {
+    async ({ wave, map, mode, guns, perks, event }) => {
       const { PERKS } = await import('/src/data.ts');
       const g = window.game;
       window.metaMod.data.totals.runs = 9;
@@ -158,10 +159,22 @@ if (env.WAVE)
       g.wave = wave - 1;
       g.state = 'between';
       g.startWave();
+      if (event) g.nextUp = event;
     },
-    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS },
+    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT },
   );
-await page.evaluate(() => window.__film());
+await page.evaluate(() => {
+  window.__film();
+  // Frames nobody will see are played but not painted: that is most of the work.
+  const g = window.game;
+  const screens = new Set([g.canvas, g.light, g.beam]);
+  for (const k of ['drawImage', 'fill', 'stroke', 'fillRect', 'strokeRect', 'clearRect', 'fillText', 'strokeText']) {
+    const real = CanvasRenderingContext2D.prototype[k];
+    CanvasRenderingContext2D.prototype[k] = function (...a) {
+      if (!window.__blind || !screens.has(this.canvas)) return real.apply(this, a);
+    };
+  }
+});
 const every = Math.round(60 / FPS);
 let n = 0;
 const wait = Number(env.MENU || 1.4);
@@ -178,6 +191,7 @@ for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
   const over = await page.evaluate(
     ({ every, wait }) => {
       for (let k = 0; k < every; k++) {
+        window.__blind = k < every - 1;
         window.__drive(1 / 60, wait);
         window.__tick(1000 / 60);
       }

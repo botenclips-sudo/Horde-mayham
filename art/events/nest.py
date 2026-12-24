@@ -22,7 +22,7 @@ SPAN, PX = 4.4, 440
 
 def nest(dead):
     m = D.Bug('#6e2f48', '#14040c', '#ffc8b0', second='#4a2450', lit='#ff9a14', lit_str=0.0 if dead else 1.6, flesh='#a04a44', flesh_deep='#2c0810', tone_up='#b8605a', wet=1.0)
-    skin = C.flesh('mound', '#7a3440' if not dead else '#3a2c2a', '#1c060c', '#d88a70' if not dead else '#7a6a5e', veins='#3a0c14', rough=0.30, wet=1.0, sss=0.12, scale=0.9, lit='#ff8a14', lit_str=0.0 if dead else 1.2)
+    skin = C.flesh('mound', '#7a3440' if not dead else '#3a2c2a', '#1c060c', '#8e4a4c' if not dead else '#5a4c44', veins='#3a0c14', rough=0.30, wet=1.0, sss=0.12, scale=0.9, lit='#ff8a14', lit_str=0.0 if dead else 1.2)
 
     def rel(p, rho, ang):
         w = fbm(p, 1.6, 3)
@@ -45,12 +45,13 @@ def nest(dead):
             D.thorn(f'fang{i}', o * 0.60 + D.v(0, 0, 0.40), o * (0.86 + 0.22 * ln) + s * 0.14 * math.sin(i) + D.v(0, 0, 0.46), 0.085, m.spur, bend=(0, 0, 0.05), rings=3)
         else:
             D.thorn(f'fang{i}', o * 0.62 + D.v(0, 0, 0.38), o * (0.62 - 0.40 * ln) + s * 0.10 + D.v(0, 0, 0.92), 0.105, m.horn, bend=(o.x * 0.10, o.y * 0.10, 0.10), rings=4)
+    hide = C.flesh('root', '#6a2c3c' if not dead else '#332624', '#16050a', '#a85a58' if not dead else '#5a4c44', veins='#2c0a10', rough=0.34, wet=0.9, sss=0.10, scale=1.4)
     for i in range(13):  # roots that burst through the floor
         a = i / 13 * TAU + 0.12 * math.sin(i * 5)
         o, s = D.v(math.cos(a), math.sin(a), 0), D.v(-math.sin(a), math.cos(a), 0)
         far = 1.62 + 0.38 * math.sin(i * 2.7)
         w = 0.22 * math.sin(i * 1.9 + 1)
-        D.tube(f'root{i}', [o * 0.80 + D.v(0, 0, 0.24), o * 1.05 + s * w * 0.4 + D.v(0, 0, 0.16), o * (1.05 + far) / 2 + s * w + D.v(0, 0, 0.13), o * far + s * w * 0.2 + D.v(0, 0, 0.01)], [0.150, 0.110, 0.070, 0.012], m.flesh, lambda p, u, q: 0.020 * np.sin(u * 46) + 0.02 * fbm(p, 7, 3), nu=26, nv=80, depth=0.02)
+        D.tube(f'root{i}', [o * 0.80 + D.v(0, 0, 0.24), o * 1.05 + s * w * 0.4 + D.v(0, 0, 0.16), o * (1.05 + far) / 2 + s * w + D.v(0, 0, 0.13), o * far + s * w * 0.2 + D.v(0, 0, 0.01)], [0.165, 0.115, 0.066, 0.008], hide, lambda p, u, q: 0.005 * np.sin(u * 60 + 2 * np.sin(u * 9)) + 0.045 * fbm(p, 3.2, 3), nu=30, nv=90, depth=0.02)
 
 
 if __name__ == '__main__':

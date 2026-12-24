@@ -99,7 +99,8 @@ export type ZombieKind =
   | 'reaper'
   | 'sludge'
   | 'titan'
-  | 'zero';
+  | 'zero'
+  | 'goldback';
 
 export interface ZombieDef {
   kind: ZombieKind;
@@ -149,6 +150,8 @@ export const ZOMBIES: Record<ZombieKind, ZombieDef> = {
   sludge: { kind: 'sludge', hp: 2600, speed: 54, damage: 34, radius: 58, cash: 550, body: '#6a8a2a', dark: '#34461a', eye: '#f0ff3a', mass: 26 },
   titan: { kind: 'titan', hp: 2800, speed: 50, damage: 38, radius: 65, cash: 600, body: '#9ac8e0', dark: '#3a5a74', eye: '#e0ffff', mass: 30 },
   zero: { kind: 'zero', hp: 2900, speed: 58, damage: 36, radius: 60, cash: 700, body: '#c88a7a', dark: '#5a2a2a', eye: '#ff3ad0', mass: 28 },
+  // Only comes as a wave event (events/gold.ts), which also decides how much it takes and where it runs.
+  goldback: { kind: 'goldback', hp: 300, speed: 0, damage: 0, radius: 22, cash: 0, body: '#d99a1e', dark: '#8a5a10', eye: '#5af0ff', mass: 6 },
 };
 
 export const BOSS_NAMES: Partial<Record<ZombieKind, string>> = { boss: 'THE ABOMINATION', brood: 'MOTHER BROOD', juggernaut: 'THE JUGGERNAUT', reaper: 'THE REAPER', sludge: 'THE SLUDGE KING', titan: 'THE FROST TITAN', zero: 'PATIENT ZERO' };

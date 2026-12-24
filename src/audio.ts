@@ -107,7 +107,17 @@ export type SfxKind =
   | 'roar'
   | 'radio'
   | 'prism'
-  | 'pickup';
+  | 'pickup'
+  | 'gold'
+  | 'goldhit'
+  | 'jackpot'
+  | 'chute'
+  | 'podland'
+  | 'unlock'
+  | 'podopen'
+  | 'relay'
+  | 'quake'
+  | 'stampede';
 
 /** What the music should react to besides the mood. */
 export interface MusicCues {
@@ -118,7 +128,7 @@ export interface MusicCues {
 }
 
 /** Sustained sounds the game keeps alive by calling loop() every frame (they fade out when it stops). */
-export type LoopKind = 'rotor' | 'spin' | 'flame' | 'frost';
+export type LoopKind = 'rotor' | 'spin' | 'flame' | 'frost' | 'rumble';
 
 export type MusicMood = 'menu' | 'calm' | 'fight' | 'boss' | 'off';
 
@@ -147,21 +157,22 @@ const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** Kinds that always play even when the voice cap is hit (rare, important events). */
-const PRIORITY = new Set<SfxKind>(['boss', 'roar', 'hurt', 'heart', 'xplevel', 'evolve', 'pick', 'clear', 'wave', 'nuke', 'overheat', 'heatwarn', 'levelup', 'perk', 'buy', 'ui', 'tick', 'power', 'empty', 'reload']);
+const PRIORITY = new Set<SfxKind>(['boss', 'roar', 'hurt', 'heart', 'xplevel', 'evolve', 'pick', 'clear', 'wave', 'nuke', 'overheat', 'heatwarn', 'levelup', 'perk', 'buy', 'ui', 'tick', 'power', 'empty', 'reload', 'gold', 'jackpot', 'podopen', 'relay', 'stampede']);
 /** Minimum gap between two plays of the same kind (seconds). */
 const GAP: Partial<Record<SfxKind, number>> = {
-  hit: 0.03, crit: 0.05, hurt: 0.16, coin: 0.04, gem: 0.028, death: 0.03, clank: 0.05, shatter: 0.04, plasma: 0.045, tendril: 0.06, plate: 0.05, splat: 0.05, explode: 0.04,
+  hit: 0.03, crit: 0.05, hurt: 0.16, coin: 0.04, gem: 0.028, death: 0.03, clank: 0.05, shatter: 0.04, plasma: 0.045, tendril: 0.06, plate: 0.05, splat: 0.05, explode: 0.04, goldhit: 0.05,
 };
 /** How much random pitch each kind gets (fraction). */
 const JITTER: Partial<Record<SfxKind, number>> = {
   hit: 0.14, crit: 0.06, death: 0.12, splat: 0.12, pistol: 0.05, smg: 0.06, rifle: 0.04, minigun: 0.07, shotgun: 0.04, autoshotgun: 0.05, plasma: 0.08, coin: 0.03, plate: 0.08, clank: 0.08, spit: 0.1, explode: 0.06, prism: 0.04,
-  ui: 0.04, dash: 0.08, thud: 0.1, hurt: 0.06, gurgle: 0.1, pounce: 0.08, scream: 0.05, tesla: 0.06, zap: 0.08,
+  ui: 0.04, dash: 0.08, thud: 0.1, hurt: 0.06, gurgle: 0.1, pounce: 0.08, scream: 0.05, tesla: 0.06, zap: 0.08, goldhit: 0.06, relay: 0.08, quake: 0.08,
 };
 /** Reverb send per kind: big things get room, rapid fire stays dry so it doesn't wash out. */
 const VERB: Partial<Record<SfxKind, number>> = {
   pistol: 0.18, rifle: 0.14, shotgun: 0.3, autoshotgun: 0.2, sniper: 0.45, rocket: 0.3, launcher: 0.25, explode: 0.45, nuke: 0.7, boss: 0.6, roar: 0.5, railgun: 0.45, cluster: 0.25,
   harpoon: 0.2, crossbow: 0.15, wave: 0.5, xplevel: 0.4, evolve: 0.6, clear: 0.4, perk: 0.3, pick: 0.25, levelup: 0.35, power: 0.3, slam: 0.4, scream: 0.4, horn: 0.5, train: 0.3,
   death: 0.08, crit: 0.15, gem: 0.12, scythe: 0.3, nova: 0.4, singularity: 0.3, vortex: 0.4, prism: 0.2, mortar: 0.3, boulder: 0.25, powerdown: 0.4, powerup: 0.4, alarm: 0.3,
+  gold: 0.5, goldhit: 0.2, jackpot: 0.5, chute: 0.3, podland: 0.4, podopen: 0.4, relay: 0.6, quake: 0.4, stampede: 0.5,
 };
 const MASTER = 0.9;
 const SFX_LEVEL = 0.62;
@@ -682,7 +693,33 @@ export class Sfx {
       return b;
     };
     let extra: ((lvl: number, t: number) => void) | undefined;
-    if (kind === 'rotor') {
+    if (kind === 'rumble') {
+      // A hundred claws on concrete: gravel that gallops, over a floor that shakes.
+      const gallop = ctx.createGain();
+      gallop.gain.value = 0.55;
+      for (const [rate, much] of [[11.3, 0.3], [7.1, 0.2]]) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'triangle';
+        lfo.frequency.value = rate;
+        const depth = ctx.createGain();
+        depth.gain.value = much;
+        lfo.connect(depth).connect(gallop.gain);
+        lfo.start();
+      }
+      const low = ctx.createGain();
+      low.gain.value = 1.3;
+      src().connect(filt('lowpass', 480, 0.8)).connect(low).connect(gallop);
+      const claws = ctx.createGain();
+      claws.gain.value = 0.3;
+      src().connect(filt('bandpass', 1500, 0.9)).connect(claws).connect(gallop);
+      gallop.connect(gain);
+      const floor = ctx.createOscillator();
+      floor.frequency.value = 46;
+      const fg = ctx.createGain();
+      fg.gain.value = 0.4;
+      floor.connect(fg).connect(gain);
+      floor.start();
+    } else if (kind === 'rotor') {
       // Blade chop: low noise pulsed ~13 times a second, plus the turbine whine.
       const chop = ctx.createGain();
       chop.gain.value = 0.5;
@@ -1425,6 +1462,76 @@ export class Sfx {
       case 'tendril':
         this.noise(now, 0.3, 500, 0.6 * v, 'lowpass', bus);
         this.tone(now, 0.2, 260, 70, 0.25 * v, 'square', bus);
+        break;
+      // ---- wave events
+      case 'gold':
+        // Something shiny just walked in: a glittering run up.
+        [83, 88, 92, 95, 100].forEach((n, i) => this.bell(now + i * 0.07, midi(n), 0.5, 0.09 * v, bus));
+        this.noise(now, 0.6, 7000, 0.08 * v, 'highpass', bus, { atk: 0.3 });
+        this.duckMusic(0.4, 0.7);
+        break;
+      case 'goldhit':
+        this.bell(now, 2349, 0.16, 0.12 * v, bus);
+        this.bell(now + 0.035, 3136, 0.2, 0.09 * v, bus);
+        this.tone(now, 0.05, 1500, 900, 0.1 * v, 'square', bus);
+        break;
+      case 'jackpot': {
+        // It bursts: a boom, coins raining down a scale and a chord that rings.
+        this.thump(now, 0.35, 150, 50, 0.7 * v);
+        this.noise(now, 0.25, 2500, 0.4 * v, 'bandpass', bus, { f1: 700 });
+        const up = [76, 79, 83, 88, 91, 95, 100, 103];
+        up.forEach((n, i) => this.bell(now + 0.05 + i * 0.05, midi(n), 0.35, 0.09 * v, bus));
+        for (let i = 0; i < 12; i++) this.bell(now + 0.45 + i * 0.055 + rnd(0, 0.03), rnd(2200, 4200), 0.1, 0.05 * v, bus);
+        this.chord(now + 0.45, [76, 80, 83, 88], 1.1, 0.07 * v, bus);
+        this.duckMusic(0.6, 1.1);
+        break;
+      }
+      case 'chute':
+        // Cloth snaps open and flutters.
+        this.noise(now, 0.09, 900, 0.9 * v, 'bandpass', bus, { q: 0.7 });
+        this.thump(now, 0.16, 140, 60, 0.4 * v);
+        for (let i = 0; i < 5; i++) this.noise(now + 0.14 + i * 0.09, 0.07, 700, (0.3 - i * 0.045) * v, 'bandpass', bus, { q: 0.8 });
+        break;
+      case 'podland':
+        this.weight(now, 0.35, 58, 0.8 * v);
+        this.noise(now, 0.45, 800, 0.9 * v, 'lowpass', bus, { f1: 160 });
+        this.thump(now, 0.4, 100, 30, 0.8 * v);
+        this.bell(now + 0.02, 620, 0.22, 0.12 * v, bus);
+        this.tone(now + 0.02, 0.14, 1450, 1100, 0.07 * v, 'square', bus);
+        this.duckMusic(0.35, 0.4);
+        break;
+      case 'unlock':
+        this.tone(now, 0.05, 1250, 1250, 0.12 * v, 'square', bus);
+        this.noise(now, 0.025, 4200, 0.2 * v, 'highpass', bus);
+        break;
+      case 'podopen':
+        // Bolts let go, air hisses out and the lid runs up.
+        [0, 0.07, 0.14].forEach((d) => this.noise(now + d, 0.03, 3000, 0.4 * v, 'bandpass', bus, { q: 1.5 }));
+        this.thump(now + 0.16, 0.2, 130, 60, 0.6 * v);
+        this.noise(now + 0.16, 0.7, 5200, 0.3 * v, 'bandpass', bus, { f1: 1400, q: 0.8 });
+        this.tone(now + 0.18, 0.4, 180, 420, 0.08 * v, 'sawtooth', bus, 0.05);
+        this.chord(now + 0.5, [71, 76, 80, 83], 0.7, 0.07 * v, bus);
+        this.duckMusic(0.45, 0.8);
+        break;
+      case 'relay':
+        // A big switch falls over somewhere behind a wall.
+        this.weight(now, 0.16, 85, 0.6 * v);
+        this.noise(now, 0.05, 1600, 0.7 * v, 'bandpass', bus, { q: 1.2 });
+        this.tone(now + 0.02, 0.22, 100, 98, 0.12 * v, 'square', bus);
+        this.noise(now + 0.05, 0.2, 5200, 0.09 * v, 'highpass', bus);
+        break;
+      case 'quake':
+        this.noise(now, 1.1, 620, 0.9 * v, 'lowpass', bus, { f1: 260, atk: 0.35 });
+        this.growl(now + 0.1, 1, 60, 90, 0.4 * v, bus, [380, 700]);
+        for (let i = 0; i < 6; i++) this.noise(now + 0.1 + i * 0.15 + rnd(0, 0.05), 0.06, rnd(900, 1900), 0.3 * v, 'bandpass', bus, { q: 1 });
+        this.thump(now, 1, 60, 34, 0.5 * v);
+        break;
+      case 'stampede':
+        this.horn(now, 146.8, 0.9, 0.26 * v, bus);
+        this.horn(now + 0.04, 155.6, 0.9, 0.2 * v, bus);
+        this.growl(now + 0.15, 1.1, 120, 190, 0.5 * v, bus, [600, 1200]);
+        this.noise(now, 1.2, 500, 0.6 * v, 'lowpass', bus, { atk: 0.3 });
+        this.duckMusic(0.55, 1.2);
         break;
       case 'radio':
         this.noise(now, 0.1, 2500, 0.3, 'bandpass', bus, { q: 2 });
