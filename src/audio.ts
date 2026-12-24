@@ -191,6 +191,9 @@ export class Sfx {
   private musicBus: GainNode | null = null;
   private musicDuck: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private building: Generator<void> | null = null;
+  /** The timer that plays the music. */
+  private beat = 0;
   private limiter: DynamicsCompressorNode | null = null;
   private tap: MediaStreamAudioDestinationNode | null = null;
   private last: Partial<Record<SfxKind, number>> = {};
@@ -238,76 +241,104 @@ export class Sfx {
 
   /** Starts audio on the first tap. Tests can pass an OfflineAudioContext to render sounds. */
   unlock(offline?: BaseAudioContext) {
-    if (this.ctx) {
-      if (this.ctx instanceof AudioContext && this.ctx.state === 'suspended') void this.ctx.resume();
-      return;
-    }
+    while (this.prepare(offline));
+    if (!this.ctx || offline) return;
+    const first = !this.beat;
+    if (first) this.beat = window.setInterval(() => this.schedule(), 25);
+    if (first || this.ctx.state === 'suspended') void (this.ctx as AudioContext).resume();
+  }
+
+  /**
+   * One step closer to sound; false when nothing is left to do. All steps together take longer than a few frames,
+   * so they are done in quiet moments: the tap that starts a run must not hang. It stays silent until unlock().
+   */
+  prepare(offline?: BaseAudioContext): boolean {
+    if (this.ctx) return false;
+    this.building ??= this.assemble(offline);
     try {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = (this.ctx = offline ?? new Ctx());
-      // Glue compressor, then makeup gain into a hard-ish limiter: loud on phone speakers, never clips.
-      const glue = ctx.createDynamicsCompressor();
-      glue.threshold.value = -20;
-      glue.knee.value = 8;
-      glue.ratio.value = 3.5;
-      glue.attack.value = 0.004;
-      glue.release.value = 0.18;
-      const makeup = ctx.createGain();
-      makeup.gain.value = 1.35;
-      const lim = ctx.createDynamicsCompressor();
-      lim.threshold.value = -3.5;
-      lim.knee.value = 0;
-      lim.ratio.value = 20;
-      lim.attack.value = 0.001;
-      lim.release.value = 0.09;
-      glue.connect(makeup).connect(lim).connect(ctx.destination);
-      this.limiter = lim;
-      this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : MASTER;
-      this.master.connect(glue);
-      this.sfxBus = ctx.createGain();
-      this.sfxBus.gain.value = SFX_LEVEL * this.sfxVol;
-      this.sfxBus.connect(this.master);
-      // Punch bus: saturating low thumps adds harmonics a phone speaker can actually play.
-      const sat = ctx.createWaveShaper();
-      sat.curve = Sfx.curve(3.2);
-      sat.oversample = '2x';
-      const pre = ctx.createGain();
-      pre.gain.value = 1.6;
-      const tame = ctx.createBiquadFilter();
-      tame.type = 'lowpass';
-      tame.frequency.value = 2200;
-      this.punch = ctx.createGain();
-      this.punch.connect(pre).connect(sat).connect(tame).connect(this.sfxBus);
-      this.grit = this.drive(5, 3800, 0.62, this.sfxBus);
-      // A small room so shots and booms have a tail instead of stopping dead.
-      const verb = ctx.createConvolver();
-      verb.buffer = Sfx.room(ctx, 1.1);
-      const verbOut = ctx.createGain();
-      verbOut.gain.value = 0.55;
-      this.verbIn = ctx.createGain();
-      const verbHp = ctx.createBiquadFilter();
-      verbHp.type = 'highpass';
-      verbHp.frequency.value = 220;
-      this.verbIn.connect(verbHp).connect(verb).connect(verbOut).connect(this.sfxBus);
-      this.musicBus = ctx.createGain();
-      this.musicBus.gain.value = MUSIC_LEVEL * this.musicVol;
-      this.musicDuck = ctx.createGain();
-      this.slowFilter = ctx.createBiquadFilter();
-      this.slowFilter.type = 'lowpass';
-      this.slowFilter.frequency.value = OPEN;
-      this.musicBus.connect(this.slowFilter).connect(this.musicDuck).connect(this.master);
-      this.musicGrit = this.drive(7, 3200, 0.3, this.musicBus);
-      const len = ctx.sampleRate * 3;
-      this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const d = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      this.startDrone();
-      this.nextStepTime = ctx.currentTime + 0.1;
-      if (!offline) window.setInterval(() => this.schedule(), 25);
+      if (!this.building.next().done) return true;
     } catch {
       this.ctx = null;
     }
+    this.building = null;
+    return false;
+  }
+
+  private *assemble(offline?: BaseAudioContext): Generator<void> {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = offline ?? new Ctx();
+    if (!offline) void (ctx as AudioContext).suspend();
+    yield;
+    const len = ctx.sampleRate * 3;
+    const noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    yield;
+    const room = Sfx.room(ctx, 1.1);
+    yield;
+    // A small room so shots and booms have a tail instead of stopping dead.
+    const verb = ctx.createConvolver();
+    verb.buffer = room;
+    yield;
+    this.ctx = ctx;
+    this.noiseBuf = noise;
+    this.wire(ctx, verb);
+  }
+
+  /** Everything between a sound and the speaker. */
+  private wire(ctx: BaseAudioContext, verb: ConvolverNode) {
+    // Glue compressor, then makeup gain into a hard-ish limiter: loud on phone speakers, never clips.
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -20;
+    glue.knee.value = 8;
+    glue.ratio.value = 3.5;
+    glue.attack.value = 0.004;
+    glue.release.value = 0.18;
+    const makeup = ctx.createGain();
+    makeup.gain.value = 1.35;
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -3.5;
+    lim.knee.value = 0;
+    lim.ratio.value = 20;
+    lim.attack.value = 0.001;
+    lim.release.value = 0.09;
+    glue.connect(makeup).connect(lim).connect(ctx.destination);
+    this.limiter = lim;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : MASTER;
+    this.master.connect(glue);
+    this.sfxBus = ctx.createGain();
+    this.sfxBus.gain.value = SFX_LEVEL * this.sfxVol;
+    this.sfxBus.connect(this.master);
+    // Punch bus: saturating low thumps adds harmonics a phone speaker can actually play.
+    const sat = ctx.createWaveShaper();
+    sat.curve = Sfx.curve(3.2);
+    sat.oversample = '2x';
+    const pre = ctx.createGain();
+    pre.gain.value = 1.6;
+    const tame = ctx.createBiquadFilter();
+    tame.type = 'lowpass';
+    tame.frequency.value = 2200;
+    this.punch = ctx.createGain();
+    this.punch.connect(pre).connect(sat).connect(tame).connect(this.sfxBus);
+    this.grit = this.drive(5, 3800, 0.62, this.sfxBus);
+    const verbOut = ctx.createGain();
+    verbOut.gain.value = 0.55;
+    this.verbIn = ctx.createGain();
+    const verbHp = ctx.createBiquadFilter();
+    verbHp.type = 'highpass';
+    verbHp.frequency.value = 220;
+    this.verbIn.connect(verbHp).connect(verb).connect(verbOut).connect(this.sfxBus);
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = MUSIC_LEVEL * this.musicVol;
+    this.musicDuck = ctx.createGain();
+    this.slowFilter = ctx.createBiquadFilter();
+    this.slowFilter.type = 'lowpass';
+    this.slowFilter.frequency.value = OPEN;
+    this.musicBus.connect(this.slowFilter).connect(this.musicDuck).connect(this.master);
+    this.musicGrit = this.drive(7, 3200, 0.3, this.musicBus);
+    this.startDrone();
+    this.nextStepTime = ctx.currentTime + 0.1;
   }
 
   /** An overdriven input: anything sent in comes out dense and loud, without the fizz on top. */

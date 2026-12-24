@@ -1,5 +1,6 @@
 // How zombies die. A dead zombie's own sprite becomes one or more flying pieces, and what killed it decides
 // what they do: burn to ash, shatter, blow apart, get cut in two, melt, or simply drop. Looks only.
+import { place, under } from './affine';
 
 export type Death = 'drop' | 'throw' | 'burn' | 'freeze' | 'blast' | 'shred' | 'slice' | 'shock' | 'acid' | 'melt' | 'void';
 
@@ -179,17 +180,18 @@ export function drawWreck(ctx: CanvasRenderingContext2D, w: Wreck) {
   for (const p of w.parts) {
     const pw = p.sw * w.bw * sx;
     const ph = p.sh * w.bh * sy;
-    ctx.save();
-    ctx.translate(w.x + p.x + (jerk && rand(-jerk, jerk)), w.y + p.y + (jerk && rand(-jerk, jerk)));
-    ctx.rotate(w.face + p.a + (w.how === 'void' ? t * 7 : 0));
-    if (p.cut) {
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(p.cut[0], p.cut[1]);
-      ctx.lineTo(p.cut[2], p.cut[3]);
-      ctx.clip();
-    }
-    ctx.drawImage(img, p.sx * img.width, p.sy * img.height, p.sw * img.width, p.sh * img.height, -pw / 2, -ph / 2, pw, ph);
-    ctx.restore();
+    const at = place(w.x + p.x + (jerk && rand(-jerk, jerk)), w.y + p.y + (jerk && rand(-jerk, jerk)), w.face + p.a + (w.how === 'void' ? t * 7 : 0));
+    under(ctx, at, () => {
+      if (p.cut) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(p.cut[0], p.cut[1]);
+        ctx.lineTo(p.cut[2], p.cut[3]);
+        ctx.clip();
+      }
+      ctx.drawImage(img, p.sx * img.width, p.sy * img.height, p.sw * img.width, p.sh * img.height, -pw / 2, -ph / 2, pw, ph);
+      if (p.cut) ctx.restore();
+    });
   }
 }

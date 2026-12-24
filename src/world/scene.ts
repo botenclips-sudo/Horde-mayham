@@ -5,6 +5,7 @@
  * middle of the screen: you see the side of a wall that faces you, and it shifts as you move.
  * Sides are built by stacking darkened copies of the top between floor and roof.
  */
+import { type M, mul, under } from '../affine';
 import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
 import { type AtlasLayer, canvas, entry, type Rect, sheet, tinted } from './assets';
 
@@ -58,12 +59,10 @@ function stamp(c: CanvasRenderingContext2D, v: View, img: CanvasImageSource, r: 
   const w = l[6] * s;
   const h = l[7] * s;
   if (p.flip) {
-    c.save();
-    c.translate(x, y);
-    c.scale(-1, 1);
-    if (r) c.drawImage(img, r[0], r[1], r[2], r[3], -w / 2, -h / 2, w, h);
-    else c.drawImage(img, -w / 2, -h / 2, w, h);
-    c.restore();
+    under(c, [-1, 0, 0, 1, x, y], () => {
+      if (r) c.drawImage(img, r[0], r[1], r[2], r[3], -w / 2, -h / 2, w, h);
+      else c.drawImage(img, -w / 2, -h / 2, w, h);
+    });
   } else if (r) c.drawImage(img, r[0], r[1], r[2], r[3], x - w / 2, y - h / 2, w, h);
   else c.drawImage(img, x - w / 2, y - h / 2, w, h);
 }
@@ -186,12 +185,8 @@ export function borderRuns(map: MapDef): Run[] {
   return out;
 }
 
-/** Zooms the canvas around the middle of the screen: how anything above the floor is placed. */
-function rise(c: CanvasRenderingContext2D, v: View, k: number) {
-  c.translate(v.x, v.y);
-  c.scale(k, k);
-  c.translate(-v.x, -v.y);
-}
+/** Zooms around the middle of the screen: how anything above the floor is placed. */
+const rise = (v: View, k: number): M => [k, 0, 0, k, v.x * (1 - k), v.y * (1 - k)];
 
 /** One upright face of a wall from `a` to `b`, standing on the line `at`: thin slices of masonry from floor to coping. */
 function drawFace(c: CanvasRenderingContext2D, v: View, w: WallLook, hor: boolean, at: number, a: number, b: number) {
@@ -204,16 +199,13 @@ function drawFace(c: CanvasRenderingContext2D, v: View, w: WallLook, hor: boolea
   for (let j = 0; j < n; j++) {
     const t = (j + 0.5) / n;
     const sy = Math.min(face.height - 1, Math.floor((1 - t) * face.height));
-    c.save();
-    rise(c, v, 1 + (k1 - 1) * t);
-    c.translate(hor ? 0 : at, hor ? at : 0);
-    if (!hor) c.rotate(Math.PI / 2);
-    for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
-      const p = Math.max(a, u);
-      const q = Math.min(b, u + 400);
-      c.drawImage(face, (p - u) * fs, sy, (q - p) * fs, 1, p, -thick / 2, q - p + 0.3, thick);
-    }
-    c.restore();
+    under(c, mul(rise(v, 1 + (k1 - 1) * t), hor ? [1, 0, 0, 1, 0, at] : [0, 1, -1, 0, at, 0]), () => {
+      for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
+        const p = Math.max(a, u);
+        const q = Math.min(b, u + 400);
+        c.drawImage(face, (p - u) * fs, sy, (q - p) * fs, 1, p, -thick / 2, q - p + 0.3, thick);
+      }
+    });
   }
 }
 
@@ -223,15 +215,14 @@ function drawCoping(c: CanvasRenderingContext2D, v: View, w: WallLook, hor: bool
   if (!e?.l) return;
   const [sx, sy, sw, sh, , , pw, ph] = e.l[0].r;
   const img = sheet(e.s);
-  c.save();
-  rise(c, v, v.lite ? 1 : lean(WALL_H));
-  for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
-    const p = Math.max(a, u);
-    const q = Math.min(b, u + 400);
-    if (hor) c.drawImage(img, sx + ((p - u) / 400) * sw, sy, ((q - p) / 400) * sw, sh, p, mid - ph / 2, q - p + 0.4, ph);
-    else c.drawImage(img, sx, sy + ((p - u) / 400) * sh, sw, ((q - p) / 400) * sh, mid - pw / 2, p, pw, q - p + 0.4);
-  }
-  c.restore();
+  under(c, rise(v, v.lite ? 1 : lean(WALL_H)), () => {
+    for (let u = Math.floor(a / 400) * 400; u < b; u += 400) {
+      const p = Math.max(a, u);
+      const q = Math.min(b, u + 400);
+      if (hor) c.drawImage(img, sx + ((p - u) / 400) * sw, sy, ((q - p) / 400) * sw, sh, p, mid - ph / 2, q - p + 0.4, ph);
+      else c.drawImage(img, sx, sy + ((p - u) / 400) * sh, sw, ((q - p) / 400) * sh, mid - pw / 2, p, pw, q - p + 0.4);
+    }
+  });
 }
 
 export function drawBorder(c: CanvasRenderingContext2D, v: View, runs: Run[], w: WallLook) {

@@ -3,11 +3,12 @@
  * `hd` stays false until the map's art has loaded (or if the map has none); the game then uses
  * its old painted map instead.
  */
+import { bake, type Recipe, unbake } from '../bakery';
 import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
 import { canvas, colorBlob, entry, need, sheet } from './assets';
 import type { Dress } from './dress';
 import { carLights, carPools, chimney, drawMist, drawSteam, isCar, isLit, isSmoky, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
-import { bakeGround, Painter } from './ground';
+import { groundPainter, Painter } from './ground';
 import { dressFor } from './places';
 import { borderRuns, drawBorder, drawLamp, drawMasonry, drawPiece, drawShadow, type Lamp, lampFoot, lampHead, type Piece, STREET_LAMP, topOf, type View } from './scene';
 
@@ -15,6 +16,34 @@ import { borderRuns, drawBorder, drawLamp, drawMasonry, drawPiece, drawShadow, t
 const OUT = 420;
 /** Anything higher than this hides what walks behind it. */
 const TALL = 62;
+
+/** A canvas for what you see over the wall, at half a pixel per unit, and who paints it. */
+function outsidePainter(map: MapDef): [HTMLCanvasElement, Painter] {
+  const [cv, c] = canvas((WORLD_W + OUT * 2) / 2, (WORLD_H + OUT * 2) / 2);
+  c.scale(0.5, 0.5);
+  c.translate(OUT, OUT);
+  return [cv, new Painter(c, map, 77)];
+}
+
+/** More of the same ground, sinking into the dark. */
+function* paintOutside(p: Painter, d: Dress): Recipe {
+  yield* d.outside(p, OUT);
+  // Fades to nothing with distance from the wall.
+  const { c } = p;
+  const fade = (x0: number, y0: number, x1: number, y1: number, x: number, y: number, w: number, h: number) => {
+    const g = c.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, 'rgba(7,8,10,0.35)');
+    g.addColorStop(0.85, 'rgba(7,8,10,1)');
+    c.fillStyle = g;
+    c.fillRect(x, y, w, h);
+  };
+  const W = WORLD_W;
+  const H = WORLD_H;
+  fade(0, 0, 0, -OUT, -OUT, -OUT, W + OUT * 2, OUT);
+  fade(0, H, 0, H + OUT, -OUT, H, W + OUT * 2, OUT);
+  fade(0, 0, -OUT, 0, -OUT, 0, OUT, H);
+  fade(W, 0, W + OUT, 0, W, 0, OUT, H);
+}
 
 export class World {
   hd = false;
@@ -32,7 +61,9 @@ export class World {
   private runs: ReturnType<typeof borderRuns> = [];
   private outside: HTMLCanvasElement | null = null;
   private floorCv: HTMLCanvasElement | null = null;
+  /** Which floor that is, and the one that is being painted. */
   private floorOf = '';
+  private job: { key: string; steps: Recipe } | null = null;
 
   /** How much of a bright light this ground takes: 1, less where it is pale. */
   get takes() {
@@ -44,11 +75,14 @@ export class World {
     return typeof k === 'function' ? k(l) : k;
   }
 
-  /** `changed` runs when art that was still loading is in, so the game can swap the floor. */
+  /** `changed` runs when art that was still loading is in, and again when the floor is painted, so the game can swap it. */
   constructor(private changed: () => void) {}
 
-  /** Switches to a map. Returns its HD floor, or null while the art is loading or if there is none. */
-  floor(map: MapDef, res: number): HTMLCanvasElement | null {
+  /**
+   * Switches to a map. Returns its HD floor, or null if there is none or its art is still loading. With `later` it is
+   * painted in small steps in quiet moments, and null until then: all at once is a jolt you can see.
+   */
+  floor(map: MapDef, res: number, later = false): HTMLCanvasElement | null {
     if (this.map !== map) {
       this.map = map;
       this.dress = dressFor(map);
@@ -72,21 +106,45 @@ export class World {
       }
     }
     const d = this.dress;
-    this.hd = !!d && need(d.art, () => this.map === map && this.changed());
-    if (!d || !this.hd) return null;
     const key = `${map.id}@${res}`;
-    if (this.floorCv && this.floorOf === key) return this.floorCv;
-    // Free the old one first: a floor is a big canvas and phones are short on memory.
-    if (this.floorCv) this.floorCv.width = this.floorCv.height = 0;
-    this.floorCv = bakeGround(map, res, (p) => this.paint(p, d));
-    this.floorOf = key;
-    this.outside = this.bakeOutside(map, d);
-    return this.floorCv;
+    if (d && need(d.art, () => this.map === map && this.changed()) && this.floorOf !== key) {
+      if (this.job?.key !== key) {
+        // Free the old one first: a floor is a big canvas and phones are short on memory.
+        if (this.floorCv) this.floorCv.width = this.floorCv.height = 0;
+        this.floorOf = '';
+        const steps = this.paintAll(map, d, res, key);
+        this.job = { key, steps };
+        unbake('floor');
+        bake('floor', () => steps);
+      }
+      if (!later) while (!this.job.steps.next().done);
+    }
+    this.hd = !!d && this.floorOf === key;
+    return this.hd ? this.floorCv : null;
   }
 
-  private paint(p: Painter, d: Dress) {
+  /** Paints a map's floor and what lies around it. Gives up as soon as another one is wanted. */
+  private *paintAll(map: MapDef, d: Dress, res: number, key: string): Recipe {
+    const [cv, p] = groundPainter(map, res);
+    const [around, q] = outsidePainter(map);
+    for (const steps of [this.paint(p, d), paintOutside(q, d)])
+      for (const _ of steps) {
+        yield;
+        if (this.job?.key === key) continue;
+        cv.width = around.width = 0;
+        return;
+      }
+    this.floorCv = cv;
+    this.outside = around;
+    this.floorOf = key;
+    this.job = null;
+    this.changed();
+  }
+
+  private *paint(p: Painter, d: Dress): Recipe {
     const { c, map } = p;
-    d.floor(p);
+    yield* d.floor(p);
+    yield;
     this.paintGates(p);
     // Wall shadows fall away from the moon (upper left), so the top and left walls throw long ones.
     for (const r of this.runs) {
@@ -105,7 +163,9 @@ export class World {
       if (r.hor) c.fillRect(r.a, Math.min(r.o, r.i), r.b - r.a, BORDER);
       else c.fillRect(Math.min(r.o, r.i), r.a, BORDER, r.b - r.a);
     }
+    yield;
     for (const w of map.walls) if (w.kind !== 'border') p.contact(w, 14, 0.55);
+    yield;
     for (const q of [...d.loose, ...this.pieces]) drawShadow(c, q);
     for (const w of this.masonry) this.masonryShadow(c, w);
     for (const l of map.lamps) {
@@ -113,6 +173,7 @@ export class World {
       const f = lampFoot(l, look);
       if (look.stand !== 'hung') p.put('lamp_base', f.x, f.y, 0, look.stand === 'post' ? 0.6 : 1);
     }
+    yield;
   }
 
   /** The shadow of a high wall inside the map: its outline dragged down and to the right. */
@@ -155,31 +216,6 @@ export class World {
       p.put('rubble_b', ...at(34, 64), 0, 0.5);
       p.put('gravel_a', ...at(-10, 70), 1, 1.1);
     }
-  }
-
-  /** What you see over the wall: more of the same ground, sinking into the dark. */
-  private bakeOutside(map: MapDef, d: Dress): HTMLCanvasElement {
-    const res = 0.5;
-    const [cv, c] = canvas((WORLD_W + OUT * 2) * res, (WORLD_H + OUT * 2) * res);
-    c.scale(res, res);
-    c.translate(OUT, OUT);
-    const p = new Painter(c, map, 77);
-    d.outside(p, OUT);
-    // Fade to nothing with distance from the wall.
-    const fade = (x0: number, y0: number, x1: number, y1: number, x: number, y: number, w: number, h: number) => {
-      const g = c.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, 'rgba(7,8,10,0.35)');
-      g.addColorStop(0.85, 'rgba(7,8,10,1)');
-      c.fillStyle = g;
-      c.fillRect(x, y, w, h);
-    };
-    const W = WORLD_W;
-    const H = WORLD_H;
-    fade(0, 0, 0, -OUT, -OUT, -OUT, W + OUT * 2, OUT);
-    fade(0, H, 0, H + OUT, -OUT, H, W + OUT * 2, OUT);
-    fade(0, 0, -OUT, 0, -OUT, 0, OUT, H);
-    fade(W, 0, W + OUT, 0, W, 0, OUT, H);
-    return cv;
   }
 
   drawOutside(c: CanvasRenderingContext2D, v: View) {

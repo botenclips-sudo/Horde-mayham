@@ -31,10 +31,12 @@ export const graveyard: Dress = {
     { name: 'candles', x: 1684, y: 1330 },
   ],
   over: [tree(-46, 420, 1.15), tree(2246, 330, 1.1, true), tree(500, -52, 1.05), tree(1500, -58, 1.2, true), tree(-40, 1290, 1.05, true), tree(2242, 1240, 1.2), tree(640, 1656, 1.15, true), tree(1700, 1650, 1.1)],
-  floor: (p) => {
+  *floor(p) {
     p.floor('grass', 0, 0, W, H);
+    yield;
     p.tones(26, '0,0,0', 0.4, 120, 340);
     p.tones(14, '150,150,90', 0.06, 120, 300);
+    yield;
 
     // Paths in a cross with a round square in the middle.
     const m = W / 2;
@@ -46,8 +48,11 @@ export const graveyard: Dress = {
     for (let i = 0; i < 40; i++) ring.push([m + Math.cos((i / 40) * 6.2832) * 192, n + Math.sin((i / 40) * 6.2832) * 192]);
     paths.addPath(p.wobbly(ring, 5, 40));
     p.rim(paths, '10,8,5', 0.5, 26);
+    yield;
     p.area('gravel', paths, [0, 0, W, H]);
+    yield;
     p.tones(12, '0,0,0', 0.3, 60, 170, 0, n - 80, W, 160);
+    yield;
     // Grass creeps back in over the edges.
     for (let i = 0; i < 300; i++) {
       const s = p.rnd() < 0.5 ? -1 : 1;
@@ -57,6 +62,7 @@ export const graveyard: Dress = {
       else if (i % 5 < 3) p.put(p.pick(CLUMPS), u * W, n + o, p.rnd() * 6.3, p.rand(0.4, 0.8), 0.95);
       else p.put(p.pick(CLUMPS), m + o, u * H, p.rnd() * 6.3, p.rand(0.4, 0.8), 0.95);
     }
+    yield;
     for (const g of p.map.walls) if (g.kind === 'grave') p.put(p.rnd() < 0.3 ? 'mound_f' : 'mound', g.x + 13, g.y + 52, 0, p.rand(0.86, 0.98), 1, p.rnd() < 0.5);
     for (const g of p.map.gates) {
       if (!isInnerGate(g)) continue;
@@ -64,15 +70,20 @@ export const graveyard: Dress = {
       p.keep.push([g.x - 34, g.y - 44, 90, 88]);
     }
     p.scatter(CLUMPS, 150, { r: 16, s: [0.6, 1.2], a: [0.8, 1] });
+    yield;
     p.grimeAll(0.8);
+    yield;
     p.scatter(['gravel_a'], 20, { r: 24, a: [0.6, 1] });
     p.scatter(['puddle_a', 'puddle_b', 'puddle_c'], 7, { r: 70, turn: false, s: [0.7, 1.1], a: [0.6, 0.8] });
+    yield;
     p.scatter(['leaves_a', 'leaves_b'], 90, { r: 10, s: [0.7, 1.15] });
     tufts(p, 90, CLUMPS);
   },
-  outside: (p, out) => {
+  *outside(p, out) {
     p.floor('grass', -out, -out, W + out * 2, H + out * 2);
+    yield;
     p.tones(40, '0,0,0', 0.45, 100, 300, -out, -out, W + out * 2, H + out * 2);
+    yield;
     around(p, 90, [70, 300], (x, y) => {
       if (p.rnd() < 0.4) return p.put(p.pick(CLUMPS), x, y, p.rnd() * 6, 1.2);
       p.put('mound', x, y + 40, 0, 0.95);

@@ -21,14 +21,17 @@ export const lab: Dress = {
     return null;
   },
   loose: [],
-  floor: (p) => {
+  *floor(p) {
     const { c } = p;
     const m = W / 2;
     const n = H / 2;
     p.floor('clinic', 0, 0, W, H);
+    yield;
     p.gaps('clinic', 12, 3);
+    yield;
     p.tones(24, '0,0,0', 0.32, 120, 340);
     p.tones(12, '170,210,214', 0.07, 120, 300);
+    yield;
 
     // Containment zone: a worn hazard band around the chamber, the sign in the middle.
     const yellow = p.worn('#a8801f');
@@ -51,6 +54,7 @@ export const lab: Dress = {
     c.restore();
     p.put('biohazard', m, n - 12, 0, 1.12, 0.62);
     p.text('ZONE 0', m, n + 124, 34, '#a8801f', 0.7);
+    yield;
     // Lanes to the four exits.
     for (const [x, y, a] of [[m, 380, -Math.PI / 2], [m, 1220, Math.PI / 2], [500, n, Math.PI], [1700, n, 0]] as const) {
       c.save();
@@ -63,6 +67,7 @@ export const lab: Dress = {
       c.fill();
       c.restore();
     }
+    yield;
     // Pads around the laser consoles.
     for (const k of p.map.consoles ?? []) {
       c.fillStyle = 'rgba(16,19,21,0.62)';
@@ -78,6 +83,7 @@ export const lab: Dress = {
     c.globalAlpha = 1;
     for (const [x, y, s] of [[420, 180, 'SECTOR A'], [1780, 180, 'SECTOR B'], [420, 1430, 'SECTOR C'], [1780, 1430, 'SECTOR D']] as const) p.text(s, x, y, 26, '#aab6b8', 0.5);
     for (const [x, y] of [[420, 620], [1780, 980], [700, 1300], [1500, 300]]) p.put('drainage', x, y);
+    yield;
 
     // Broken tubes emptied themselves over the floor.
     for (const w of p.map.walls) {
@@ -87,6 +93,7 @@ export const lab: Dress = {
       if (broken) p.put('glass_a', w.x + 28 + p.rand(-30, 30), w.y + 66, p.rnd() * 6.3, 1.1);
     }
     for (let i = 0; i < 12; i++) p.splat('drop', p.rand(140, W - 140), p.rand(140, H - 140), p.rand(50, 120), p.rnd() * 6.3, '#6a1f4e', p.rand(0.3, 0.55));
+    yield;
     // Somebody was dragged away. Several somebodies.
     for (let i = 0; i < 12; i++) {
       const x = p.rand(180, W - 180);
@@ -95,14 +102,17 @@ export const lab: Dress = {
       p.splat('guts', x, y, p.rand(70, 110), a, '#5a0c0a', 0.8);
       for (let k = 1; k < 5; k++) p.splat('spray', x + Math.cos(a) * k * 38, y + Math.sin(a) * k * 38, 92 - k * 9, a, '#560d0b', 0.7 - k * 0.11);
     }
+    yield;
     p.scatter(CRACKS, 18, { r: 20, s: [0.6, 1.1], a: [0.5, 0.85] });
     p.grimeAll(0.8);
+    yield;
     p.scatter(['glass_a'], 14, { r: 6, near: 50, s: [0.7, 1.1] });
     p.scatter(['paper_a', 'paper_b'], 64, { r: 12, s: [0.8, 1.05], a: [0.75, 0.95] });
     p.scatter(['puddle_a', 'puddle_c'], 6, { r: 60, turn: false, s: [0.6, 1], a: [0.5, 0.7] });
   },
-  outside: (p, out) => {
+  *outside(p, out) {
     p.floor('clinic', -out, -out, W + out * 2, H + out * 2);
+    yield;
     p.c.fillStyle = 'rgba(6,9,11,0.5)';
     p.c.fillRect(-out, -out, W + out * 2, H + out * 2);
     around(p, 44, [100, 240], (x, y, side) => p.put(p.pick(['tube_a', 'tube_a', 'tube_b', side < 2 ? 'bench_h' : 'bench_v']), x, y));

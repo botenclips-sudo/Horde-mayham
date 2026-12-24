@@ -16,20 +16,28 @@ type Ctx = CanvasRenderingContext2D;
 /** A font for the canvas. `family` may start with a weight. */
 const font = (size: string, family: string) => (/^\d/.test(family) ? `${family.slice(0, 3)} ${size}px ${family.slice(4)}` : `${size}px ${family}`);
 
-const widths = new Map<string, number>();
-/** Text width at 20px, remembered: measuring is slow and most HUD text never changes. */
-function width20(ctx: Ctx, text: string, family: string): number {
-  const key = family + text;
-  let w = widths.get(key);
+const known = new Map<string, number>();
+/** Remembers what was measured: measuring is slow and most HUD text never changes. */
+function remember(key: string, measure: () => number): number {
+  let w = known.get(key);
   if (w === undefined) {
-    if (widths.size > 400) widths.clear();
-    ctx.font = font('20', family);
-    w = iconParts(text).reduce((sum, t, i) => sum + (i % 2 ? ICON * 20 : ctx.measureText(t).width), 0);
-    // Don't remember a width measured before the web font arrived.
-    if (document.fonts.status === 'loaded') widths.set(key, w);
+    if (known.size > 500) known.clear();
+    w = measure();
+    // Not a width from before the web font arrived.
+    if (document.fonts.status === 'loaded') known.set(key, w);
   }
   return w;
 }
+
+/** How wide `text` is in the current font. */
+export const widthOf = (ctx: Ctx, text: string) => remember(`${ctx.font}|${text}`, () => ctx.measureText(text).width);
+
+/** Text width at 20px. */
+const width20 = (ctx: Ctx, text: string, family: string) =>
+  remember(family + text, () => {
+    ctx.font = font('20', family);
+    return iconParts(text).reduce((sum, t, i) => sum + (i % 2 ? ICON * 20 : ctx.measureText(t).width), 0);
+  });
 
 /** How wide label() would draw this. */
 export const labelWidth = (ctx: Ctx, text: string, size: number, family = MONO) => (width20(ctx, text, family) * size) / 20;
@@ -50,7 +58,7 @@ export function line(ctx: Ctx, text: string, x: number, y: number, size: number,
     shaded(ctx, text, x, y, color);
     return;
   }
-  const widths = parts.map((t, i) => (i % 2 ? ICON * size : ctx.measureText(t).width));
+  const widths = parts.map((t, i) => (i % 2 ? ICON * size : widthOf(ctx, t)));
   const w = widths.reduce((a, b) => a + b);
   const align = ctx.textAlign;
   const cy = y - size * (ctx.textBaseline === 'middle' ? 0.06 : 0.36);

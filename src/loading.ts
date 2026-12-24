@@ -43,8 +43,11 @@ const runPictures = (map: string) => [
   ...(swarmOn() ? swarmPictures(FIRST) : []),
 ];
 
-/** Fills the bar while the title's pictures and the fonts come in, then uncovers the title. */
-export async function openTitle() {
+/**
+ * Fills the bar while the title's pictures and the fonts come in, then uncovers the title. `sound` builds one more
+ * piece of the sound, and says if there is more.
+ */
+export async function openTitle(sound: () => boolean) {
   const box = $('boot');
   const urls = [...titlePictures, iconSheet];
   // The page moved the bar to a third by itself while the code was loading.
@@ -55,7 +58,14 @@ export async function openTitle() {
   ]);
   await painted();
   uncover(box);
-  setTimeout(openBakery, 800);
+  void warmUp(sound);
+}
+
+/** The title stands still and nobody has tapped yet: gets ready what the tap on START needs. */
+async function warmUp(sound: () => boolean) {
+  await wait(700);
+  while (sound()) await wait(50);
+  openBakery();
 }
 
 /** The loading screen's logo moves to its place on the title, and the title puts itself together around it. */
@@ -97,6 +107,9 @@ export interface Deployment {
 }
 
 let busy = false;
+
+/** Is the first loading screen still up? */
+export const booting = () => !!document.getElementById('boot');
 
 /** Starts a run: at once if its map is ready, otherwise behind a card with the map's picture. */
 export async function deploy(d: Deployment) {

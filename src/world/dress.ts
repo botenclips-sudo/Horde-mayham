@@ -1,5 +1,6 @@
 /** What makes up a map's look, and the pieces several maps share. The maps themselves are in places/. */
 import { BORDER, type Wall, WORLD_H, WORLD_W } from '../maps';
+import type { Recipe } from '../bakery';
 import type { Painter } from './ground';
 import { fit, type Lamp, type LampLook, type Piece, type WallLook } from './scene';
 
@@ -16,9 +17,10 @@ export interface Dress {
   over?: Piece[];
   /** Small lights whose lamp is painted on the floor: burning flares, warning beacons. Names as in SPARKS (fx.ts). */
   glow?: Piece[];
-  floor: (p: Painter) => void;
-  /** The ground past the walls, `out` units deep on every side. */
-  outside: (p: Painter, out: number) => void;
+  /** Paints the floor, with a pause (yield) after everything that takes long. */
+  floor: (p: Painter) => Recipe;
+  /** The ground past the walls, `out` units deep on every side. In steps, like the floor. */
+  outside: (p: Painter, out: number) => Recipe;
   /** How pale the ground is, 0 to 1. On snow a blast would burn everything white, so light is turned down by this much. */
   pale?: number;
   /** Drifting mist: color and strength. */

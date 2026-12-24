@@ -26,21 +26,26 @@ export const subway: Dress = {
     return common(w, i);
   },
   loose: [],
-  floor: (p) => {
+  *floor(p) {
     const { c } = p;
     p.floor('concrete', 0, 0, W, H);
+    yield;
     c.fillStyle = 'rgba(10,9,8,0.34)';
     c.fillRect(0, 0, W, H);
     p.tones(24, '0,0,0', 0.34, 120, 320);
+    yield;
 
     const beds = p.map.tracks ?? [];
     const top = beds[0] + BED;
     const bottom = beds[1] - BED;
     p.floor('tiles', 0, top, W, bottom - top);
+    yield;
     p.gaps('tiles', 16, 7, 40, top + 40, W - 80, bottom - top - 80);
     p.tones(16, '0,0,0', 0.26, 90, 260, 0, top, W, bottom - top);
     p.tones(10, '190,180,150', 0.07, 100, 260, 0, top, W, bottom - top);
+    yield;
     tracks(p, 0, W);
+    yield;
     for (const y of beds) p.keep.push([0, y - BED, W, BED * 2]);
     // The drop from the platform to the tracks: a stone lip, and shadow on the side away from the light.
     for (const y of beds)
@@ -57,6 +62,7 @@ export const subway: Dress = {
         c.fillStyle = 'rgba(225,225,215,0.35)';
         c.fillRect(0, dir > 0 ? e - 7 : e, W, 1.2);
       }
+    yield;
     // Raised yellow safety strips along the platform.
     const yellow = p.worn('#a8801f', 0.8);
     for (const y of [top + 10, bottom - 28]) {
@@ -69,6 +75,7 @@ export const subway: Dress = {
       c.fillStyle = 'rgba(255,235,170,0.22)';
       for (let x = 4; x < W; x += 9) for (const o of [4.5, 13.5]) c.fillRect(x, y + o - 2, 3.4, 3.4);
     }
+    yield;
     for (const x of [560, 1100, 1640]) {
       p.text('MIND THE GAP', x, top + 46, 20, '#b9b9ae', 0.6);
       p.text('MIND THE GAP', x, bottom - 46, 20, '#b9b9ae', 0.6, Math.PI);
@@ -77,17 +84,20 @@ export const subway: Dress = {
     p.text('PLATFORM 2', 1100, 900, 40, '#9aa8a2', 0.5);
     p.text('SERVICE AREA', 700, 160, 34, '#a8801f', 0.45);
     p.text('NO ACCESS', 1300, 1470, 34, '#a8801f', 0.45);
+    yield;
 
     p.scatter(CRACKS, 26, { r: 20, s: [0.7, 1.2], a: [0.6, 0.9] });
     p.grimeAll(1);
+    yield;
     p.scatter(PUDDLES, 10, { r: 60, turn: false, s: [0.7, 1.15] });
     p.scatter(OIL, 12, { r: 20, s: [0.6, 1.1], a: [0.5, 0.9] });
     p.scatter(['gravel_a'], 14, { r: 24, a: [0.5, 0.9] });
     p.scatter(['glass_a'], 7, { r: 10, near: 60 });
     p.scatter(LITTER, 54, { r: 14, s: [0.75, 1], a: [0.75, 0.95] });
   },
-  outside: (p, out) => {
+  *outside(p, out) {
     p.floor('concrete', -out, -out, W + out * 2, H + out * 2);
+    yield;
     p.c.fillStyle = 'rgba(6,6,8,0.6)';
     p.c.fillRect(-out, -out, W + out * 2, H + out * 2);
     // The tunnels go on into the dark.

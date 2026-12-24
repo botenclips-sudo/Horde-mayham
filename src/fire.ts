@@ -5,6 +5,7 @@
  */
 import boomUrl from './assets/boom-fire.webp?url';
 import fireUrl from './assets/fire.webp?url';
+import { mul, place, under } from './affine';
 import { picture, RUN } from './load';
 
 type Ctx = CanvasRenderingContext2D;
@@ -38,17 +39,18 @@ function cut(key: string, w: number, h: number, paint: (c: Ctx) => void): HTMLCa
   return cv;
 }
 
-const tongue = (f: number) => cut(`fire${f}`, W, H, (c) => c.drawImage(loop, (f % COLS) * W, Math.floor(f / COLS) * H, W, H, 0, 0, W, H));
+const tongue = (f: number, flip: boolean) =>
+  cut(`fire${f}${flip}`, W, H, (c) => {
+    if (flip) c.setTransform(-1, 0, 0, 1, W, 0);
+    c.drawImage(loop, (f % COLS) * W, Math.floor(f / COLS) * H, W, H, 0, 0, W, H);
+  });
 
 /** One flame standing at (x, y), on something with radius `r`. */
 function flame(c: Ctx, x: number, y: number, r: number, clock: number, seed: number) {
   const f = Math.floor(clock * FPS + seed * 5.3) % FRAMES;
-  const k = ((WIDE * r) / W) * (seed % 2 ? -1 : 1);
-  c.save();
-  c.translate(x, y);
-  c.scale(k, Math.abs(k));
-  c.drawImage(tongue(f), -OX, -OY);
-  c.restore();
+  const k = (WIDE * r) / W;
+  const flip = seed % 2 !== 0;
+  c.drawImage(tongue(f, flip), x - (flip ? W - OX : OX) * k, y - OY * k, W * k, H * k);
 }
 
 /** Where the flames stand on a burning body, in radii, and how big they are: the ones at the back first. */
@@ -87,13 +89,8 @@ export function drawPuff(c: Ctx, x: number, y: number, a: number, t: number, clo
   if (!rolling) return;
   const f = Math.min(PUFFS - 1, Math.floor(t * PUFFS));
   const r = 11 + 32 * t ** 0.8;
-  c.save();
-  c.translate(x, y);
   // Drawn out along its way while it is fast, round once it slows down.
-  c.rotate(a);
-  c.scale(2.1 - t, 1);
-  c.rotate(seed * 2.4 + clock * (seed % 2 ? 3 : -3));
+  const long = mul(place(x, y, a), [2.1 - t, 0, 0, 1, 0, 0]);
   c.globalAlpha = Math.min(1, (1 - t) * 2.4) * (frost ? 0.72 : 0.95);
-  c.drawImage(puff(f, frost), -r, -r, r * 2, r * 2);
-  c.restore();
+  under(c, mul(long, place(0, 0, seed * 2.4 + clock * (seed % 2 ? 3 : -3))), () => c.drawImage(puff(f, frost), -r, -r, r * 2, r * 2));
 }

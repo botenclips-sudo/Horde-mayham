@@ -11,7 +11,7 @@
  *
  * Only the right-hand copy of a mirrored limb is rendered; the left one is drawn flipped.
  */
-import { apply, clamp, I, type M, mul, wrap } from './affine';
+import { apply, clamp, I, type M, mul, under, wrap } from './affine';
 import { bake, type Recipe, unbake } from './bakery';
 import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
@@ -651,6 +651,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   const a = loadRig(st.kind);
   if (!a || !a.ready) return false;
   const sk = skeleton(st.kind);
+  const alpha = ctx.globalAlpha;
   ctx.save();
   ctx.translate(st.x, st.y);
   ctx.rotate(st.face);
@@ -662,11 +663,8 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
     const tn = st.flash[i] > 0 ? Tint.Hit : tint;
     const img = partCanvas(st.kind, a, ins.part, p, tn, hurt);
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
-    ctx.save();
-    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    if (ins.part === 'strap' && st.loose > 0) ctx.globalAlpha *= Math.min(1, (1 - st.loose / BURST) * 3);
-    ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]);
-    ctx.restore();
+    ctx.globalAlpha = alpha * (ins.part === 'strap' && st.loose > 0 ? Math.min(1, (1 - st.loose / BURST) * 3) : 1);
+    under(ctx, m, () => ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]));
   }
   ctx.restore();
   return true;

@@ -3,6 +3,7 @@
  * jaws and flesh in its own colors (modelled in art/swarm/bits.py). They bounce, lie in the dirt for a while and
  * fade. Also the small stuff in the air: drops of blood and chips of whatever was hit. Looks only.
  */
+import { place, under } from './affine';
 import { type Recipe, bake } from './bakery';
 import { BITS } from './bitsAtlas';
 import { type Bit, bitsReady, cutBit } from './bugBits';
@@ -216,12 +217,8 @@ export class Shed {
         c.globalAlpha = 0.4;
         c.drawImage(shade(), p.x - r * 0.5 + p.z * 0.4, p.y - r * 0.4 + p.z * 0.3, r, r * 0.8);
       }
-      c.save();
       c.globalAlpha = Math.min(1, p.life / FADE);
-      c.translate(p.x, p.y - p.z * 0.6);
-      c.rotate(p.a);
-      c.drawImage(air || p.vx || p.vy ? p.pic.fresh : p.pic.dirty, x * r, y * r, w * r, h * r);
-      c.restore();
+      under(c, place(p.x, p.y - p.z * 0.6, p.a), () => c.drawImage(air || p.vx || p.vy ? p.pic.fresh : p.pic.dirty, x * r, y * r, w * r, h * r));
     }
     c.globalAlpha = 1;
   }

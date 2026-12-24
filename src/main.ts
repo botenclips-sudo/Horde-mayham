@@ -33,7 +33,7 @@ import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeS
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { spare } from './bakery';
-import { deploy, openTitle, prepare } from './loading';
+import { booting, deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
 import { hudPicEl, type HudPic } from './hudArt';
@@ -2466,7 +2466,7 @@ function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   pad.poll(dt);
-  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers();
+  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
   game.update(dt);
   tickBreather(dt);
   game.netTick(dt);
@@ -2482,7 +2482,7 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-void openTitle().then(() => {
+void openTitle(() => sfx.prepare()).then(() => {
   // For the tests: here once the loading screen is out of the way.
   if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.

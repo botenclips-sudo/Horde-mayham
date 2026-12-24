@@ -309,10 +309,9 @@ export class Painter {
   }
 }
 
-/** Bakes the floor at `res` pixels per unit. */
-export function bakeGround(map: MapDef, res: number, paint: (p: Painter) => void): HTMLCanvasElement {
+/** A canvas for the whole floor at `res` pixels per unit, and who paints it. */
+export function groundPainter(map: MapDef, res: number): [HTMLCanvasElement, Painter] {
   const [g, c] = canvas(WORLD_W * res, WORLD_H * res);
   c.scale(res, res);
-  paint(new Painter(c, map, map.id.length * 7919 + map.id.charCodeAt(0)));
-  return g;
+  return [g, new Painter(c, map, map.id.length * 7919 + map.id.charCodeAt(0))];
 }

@@ -4,6 +4,7 @@
  */
 import fxUrl from './assets/fx.webp?url';
 import lightUrl from './assets/fx-light.webp?url';
+import { type M, place, under } from './affine';
 import { FX, LIGHT } from './fxAtlas';
 import { picture, RUN } from './load';
 
@@ -37,6 +38,8 @@ const pick = (n: number) => {
   return s - Math.floor(s);
 };
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** From the start of a line, facing its end. */
+const along = (l: Line): M => place(l.x1, l.y1, Math.atan2(l.y2 - l.y1, l.x2 - l.x1));
 
 // ------------------------------------------------------------------ solid things
 
@@ -140,14 +143,12 @@ export function drawCrack(c: Ctx, s: Line, far: number, wide: number) {
   const [, , , , , , dw, dh] = FX.crack.s;
   const im = cut('crack', false);
   const h = dh * wide;
-  c.save();
-  c.translate(s.x1, s.y1);
-  c.rotate(Math.atan2(s.y2 - s.y1, s.x2 - s.x1));
-  for (let at = 0; at < len; at += dw) {
-    const part = Math.min(1, (len - at) / dw);
-    c.drawImage(im, 0, 0, im.width * part, im.height, at, -h / 2, dw * part, h);
-  }
-  c.restore();
+  under(c, along(s), () => {
+    for (let at = 0; at < len; at += dw) {
+      const part = Math.min(1, (len - at) / dw);
+      c.drawImage(im, 0, 0, im.width * part, im.height, at, -h / 2, dw * part, h);
+    }
+  });
 }
 
 /** Something thrown high: it comes down on (x, y), `q` (0 to 1) of its way there. */
@@ -158,18 +159,10 @@ export function drawThrown(c: Ctx, name: 'boulder' | 'glob', from: Point, to: Po
   const big = 1 + up / (high * 2.2);
   const a = name === 'boulder' ? q * 8 : Math.atan2(to.y - from.y - Math.cos(q * Math.PI) * Math.PI * high, to.x - from.x);
   // Its shadow gathers under it as it falls.
-  c.save();
-  c.translate(x + up * 0.12, y + up * 0.1);
-  c.rotate(a);
   c.globalAlpha = 0.2 + 0.4 * (1 - up / high);
-  drawPieceShadow(c, name, big);
-  c.restore();
-  c.save();
-  c.translate(x, y - up);
-  c.rotate(a);
+  under(c, place(x + up * 0.12, y + up * 0.1, a), () => drawPieceShadow(c, name, big));
   c.globalAlpha = 1;
-  drawPiece(c, name, big);
-  c.restore();
+  under(c, place(x, y - up, a), () => drawPiece(c, name, big));
 }
 
 // ------------------------------------------------------------------ light
@@ -215,12 +208,8 @@ export function drawZap(c: Ctx, x: number, y: number, r: number, color: string, 
   if (!im) return;
   const n = Math.floor(clock * 26) + Math.floor(x);
   const w = im.width / 3;
-  c.save();
-  c.translate(x, y);
-  c.rotate(pick(n) * TAU);
   c.globalAlpha = alpha;
-  c.drawImage(im, Math.floor(pick(n + 9) * 3) * w, 0, w, im.height, -r, -r, r * 2, r * 2);
-  c.restore();
+  under(c, place(x, y, pick(n) * TAU), () => c.drawImage(im, Math.floor(pick(n + 9) * 3) * w, 0, w, im.height, -r, -r, r * 2, r * 2));
 }
 
 /** Lightning. It jumps to another path 26 times a second. */
@@ -240,16 +229,16 @@ export function drawBolt(c: Ctx, b: Line & { color: string }, index: number, clo
   const count = Math.max(1, Math.round(len / 150));
   const L = len / count;
   const h = Math.min(46, Math.max(17, L * 0.3));
-  c.save();
-  c.translate(b.x1, b.y1);
-  c.rotate(Math.atan2(b.y2 - b.y1, b.x2 - b.x1));
-  for (let i = 0; i < count; i++) {
-    const k = Math.floor(pick(n + i) * 16);
-    // Upside down it is another path.
-    if (k & 1) c.scale(1, -1);
-    c.drawImage(im, ((k >> 1) % 2) * 256, (k >> 2) * 64, 256, 64, i * L, -h / 2, L, h);
-  }
-  c.restore();
+  under(c, along(b), () => {
+    let side = 1;
+    for (let i = 0; i < count; i++) {
+      const k = Math.floor(pick(n + i) * 16);
+      // Upside down it is another path.
+      if (k & 1) c.scale(1, (side = -side) && -1);
+      c.drawImage(im, ((k >> 1) % 2) * 256, (k >> 2) * 64, 256, 64, i * L, -h / 2, L, h);
+    }
+    c.scale(1, side);
+  });
   drawZap(c, b.x2, b.y2, 17 + h * 0.45, b.color, clock + index, alpha);
   drawZap(c, b.x1, b.y1, 13, b.color, clock + index + 5, alpha * 0.8);
 }
@@ -267,11 +256,7 @@ export function drawShock(c: Ctx, x: number, y: number, r: number, color: string
   }
   // The front of the wave is at 0.945 of the picture.
   const h = r / 0.945;
-  c.save();
-  c.translate(x, y);
-  c.rotate(pick(x + y) * TAU);
-  c.drawImage(im, -h, -h, h * 2, h * 2);
-  c.restore();
+  under(c, place(x, y, pick(x + y) * TAU), () => c.drawImage(im, -h, -h, h * 2, h * 2));
 }
 
 /** How wide a frost wave gets before its cold air is only a line: a picture as big as the screen is slow to add. */
@@ -290,12 +275,8 @@ export function drawRime(c: Ctx, x: number, y: number, r: number, alpha: number,
   }
   if (!im || k <= 0) return;
   const h = r / 0.925;
-  c.save();
   c.globalAlpha = alpha * k;
-  c.translate(x, y);
-  c.rotate(pick(x - y) * TAU);
-  c.drawImage(im, -h, -h, h * 2, h * 2);
-  c.restore();
+  under(c, place(x, y, pick(x - y) * TAU), () => c.drawImage(im, -h, -h, h * 2, h * 2));
 }
 
 /** A beam of light `half` wide to each side of its middle, haze included. */
@@ -311,21 +292,20 @@ export function drawBeamOf(c: Ctx, l: Line, half: number, color: string, clock: 
     c.lineTo(l.x2, l.y2);
     return c.stroke();
   }
-  c.save();
-  c.translate(l.x1, l.y1);
-  c.rotate(Math.atan2(l.y2 - l.y1, l.x2 - l.x1));
   const L = (half * 2 * im.width) / im.height;
-  // Twice, racing along at two speeds, so its threads never sit still.
-  for (const [speed, a, h] of [[1500, 1, half], [-900, 0.55, -half * 1.25]] as const) {
-    c.globalAlpha = a;
-    const first = (((clock * speed) % L) + L) % L;
-    for (let at = first - L; at < len; at += L) {
-      const from = Math.max(0, at);
-      const to = Math.min(len, at + L);
-      if (to > from) c.drawImage(im, ((from - at) / L) * im.width, 0, ((to - from) / L) * im.width, im.height, from, -h, to - from, h * 2);
+  under(c, along(l), () => {
+    // Twice, racing along at two speeds, so its threads never sit still.
+    for (const [speed, a, h] of [[1500, 1, half], [-900, 0.55, -half * 1.25]] as const) {
+      c.globalAlpha = a;
+      const first = (((clock * speed) % L) + L) % L;
+      for (let at = first - L; at < len; at += L) {
+        const from = Math.max(0, at);
+        const to = Math.min(len, at + L);
+        if (to > from) c.drawImage(im, ((from - at) / L) * im.width, 0, ((to - from) / L) * im.width, im.height, from, -h, to - from, h * 2);
+      }
     }
-  }
-  c.restore();
+  });
+  c.globalAlpha = 1;
 }
 
 /** Half the size of the black hole's swirl; the hole in its middle is 0.165 of that. */
@@ -336,12 +316,8 @@ export function drawSwirl(c: Ctx, x: number, y: number, k: number, clock: number
   if (!im) return;
   const layer = (size: number, turn: number, a: number) => {
     const h = SWIRL * k * size;
-    c.save();
-    c.translate(x, y);
-    c.rotate(turn);
     c.globalAlpha = a;
-    c.drawImage(im, -h, -h, h * 2, h * 2);
-    c.restore();
+    under(c, place(x, y, turn), () => c.drawImage(im, -h, -h, h * 2, h * 2));
   };
   layer(1, clock * 3.4, 0.62);
   layer(0.74, clock * 6.2 + 1, 0.5);
