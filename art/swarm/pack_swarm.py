@@ -1,47 +1,90 @@
-"""Packs rendered frames into one strip per kind (src/assets/swarm/<kind>.webp) and writes
-src/swarmMeta.ts with each kind's span (R units) and cell size (px).
+"""Packs the rendered frames of the normal enemies into one strip per kind (src/assets/swarm/<kind>.webp) plus one
+with their light (<kind>_glow.webp), and writes src/swarmMeta.ts: how big the frames are, where the eyes are in
+each, and where a hurt one breaks open.
 Run: python pack_swarm.py <render dir> <repo root>"""
-import sys, os, json, importlib.util
+import json
+import os
+import re
+import sys
+
+import numpy as np
 from PIL import Image
+from spots import wound_spots
 
 D, ROOT = sys.argv[1], sys.argv[2]
 FRAMES = [f'walk{i}' for i in range(6)] + ['attack']
 OUTD = os.path.join(ROOT, 'src/assets/swarm')
 os.makedirs(OUTD, exist_ok=True)
-# Read KINDS from the build script without running Blender.
-src = open(os.path.join(os.path.dirname(__file__), 'build_swarm.py')).read()
-kinds_src = src[src.index('KINDS = {'):src.index('WALK = 6')]
-meta = {}
-for line in kinds_src.splitlines():
-    line = line.strip()
-    if line.startswith("'") and '(b_' in line:
-        k = line.split("'")[1]
-        nums = line.split('(')[1].rstrip('),').split(',')
-        meta[k] = [float(nums[2]), int(nums[3])]
-total = 0
-for k, (span, cell) in meta.items():
-    if not os.path.exists(os.path.join(D, k, 'attack.png')):
-        print('missing', k); continue
-    strip = Image.new('RGBA', (cell * len(FRAMES), cell))
+# Reads the sizes from the models without running Blender.
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'drones.py')).read()
+KINDS = {k: (float(span), int(cell)) for k, span, cell in re.findall(r"'(\w+)': \(b_\w+, ([\d.]+), (\d+)\)", src)}
+
+
+def shine(im):
+    """Light on black as light with alpha: what does not shine is empty, so it adds nothing and takes no room."""
+    a = np.asarray(im.convert('RGBA')).astype(float)
+    rgb = a[..., :3] * (a[..., 3:] / 255)
+    top = rgb.max(-1, keepdims=True)
+    return Image.fromarray(np.dstack([np.where(top > 0, rgb / np.maximum(top, 1) * 255, 0), np.where(top > 5, top, 0)]).clip(0, 255).astype(np.uint8), 'RGBA')
+
+
+def dim(glow, body):
+    """Some are lit all over. Past a few percent the light washes out the creature, so more of it counts less."""
+    a, b = np.asarray(glow).astype(float), np.asarray(body.resize(glow.size))[..., 3]
+    share = (a[..., :3].mean(-1) * a[..., 3]).sum() / 255 / 255 / max(1, (b > 175).sum())
+    a[..., 3] *= min(1.0, (0.03 / max(share, 1e-6)) ** 0.6)
+    return Image.fromarray(a.clip(0, 255).astype(np.uint8), 'RGBA')
+
+
+def calm(im):
+    """A frame is a thumb's width at most. White glints next to black grooves are only noise there, so the glints
+    get rounder and the grooves a little light."""
+    a = np.asarray(im).astype(float)
+    rgb = a[..., :3]
+    top = rgb.max(-1, keepdims=True)
+    soft = np.where(top > 165, 165 + (top - 165) * 0.62, top)
+    rgb = rgb * soft / np.maximum(top, 1)
+    rgb = rgb + (22 - rgb * 0.10) * np.clip(1 - rgb / 90, 0, 1)
+    return Image.fromarray(np.dstack([rgb, a[..., 3:]]).clip(0, 255).astype(np.uint8), 'RGBA')
+
+
+meta, wounds, eyes, total, cut = {}, {}, {}, 0, []
+for k, (span, cell) in KINDS.items():
+    src = os.path.join(D, k)
+    if not os.path.exists(os.path.join(src, 'attack_glow.png')):
+        print('missing', k)
+        continue
+    meta[k] = [span, cell]
+    strip, light = Image.new('RGBA', (cell * len(FRAMES), cell)), Image.new('RGBA', (cell // 2 * len(FRAMES), cell // 2))
     for i, f in enumerate(FRAMES):
-        im = Image.open(os.path.join(D, k, f + '.png')).convert('RGBA')
+        big = Image.open(os.path.join(src, f + '.png')).convert('RGBA')
+        im = calm(big.resize((cell, cell), Image.LANCZOS))
         strip.paste(im, (i * cell, 0))
-    p = os.path.join(OUTD, k + '.webp')
-    strip.save(p, 'WEBP', quality=88, method=6, alpha_quality=90)
-    total += os.path.getsize(p)
-    # Emission-only frames for the game's additive glow pass, at half size (they are soft).
-    if os.path.exists(os.path.join(D, k, 'attack_glow.png')):
-        h = cell // 2
-        gs = Image.new('RGBA', (h * len(FRAMES), h))
-        for i, f in enumerate(FRAMES):
-            im = Image.open(os.path.join(D, k, f + '_glow.png')).convert('RGBA').resize((h, h), Image.LANCZOS)
-            gs.paste(im, (i * h, 0))
-        if gs.getchannel('A').getbbox():
-            gp = os.path.join(OUTD, k + '_glow.webp')
-            gs.save(gp, 'WEBP', quality=85, method=6, alpha_quality=85)
-            total += os.path.getsize(gp)
+        edge = np.asarray(im)[..., 3]
+        if max(edge[0].max(), edge[-1].max(), edge[:, 0].max(), edge[:, -1].max()) > 120:
+            cut.append(f'{k} {f}')
+        glow = dim(shine(Image.open(os.path.join(src, f + '_glow.png')).resize((cell // 2, cell // 2), Image.LANCZOS)), im)
+        light.paste(glow, (i * (cell // 2), 0))
+        if i == 0:
+            first = im, glow.resize((cell, cell))
+    for name, pic, q in ((k, strip, 88), (k + '_glow', light, 84)):
+        p = os.path.join(OUTD, name + '.webp')
+        pic.save(p, 'WEBP', quality=q, method=6, alpha_quality=88)
+        total += os.path.getsize(p)
+    ppu = cell / span
+    wounds[k] = [[round(x / ppu - span / 2, 3), round(y / ppu - span / 2, 3), round(s / ppu, 3)] for x, y, s in wound_spots(*first, ppu, 4, 0.95, seed=len(k) * 7 + ord(k[0]))]
+    look = json.load(open(os.path.join(src, 'eyes.json')))
+    eyes[k] = {'color': look['color'], 'at': [look[f][:4] for f in FRAMES]}
+
 with open(os.path.join(ROOT, 'src/swarmMeta.ts'), 'w') as f:
-    f.write('// Generated by art/swarm/pack_swarm.py: [span in R units, cell px] per kind.\n')
+    f.write('// Generated by art/swarm/pack_swarm.py: how wide a frame is, in units of the radius and in pixels.\n')
     f.write('export const SWARM_META: Record<string, [number, number]> = ' + json.dumps(meta) + ';\n')
+    f.write('/** Where each kind breaks open when it gets hurt, best place first: [x, y, size] from its middle, in units of its radius. */\n')
+    f.write('export const SWARM_WOUNDS: Record<string, number[][]> = ' + json.dumps(wounds) + ';\n')
+    f.write('/** The color of its eyes, and where they are in every frame: [x, y] from its middle, in units of its radius. */\n')
+    f.write('export const SWARM_EYES: Record<string, { color: string; at: number[][][] }> = {\n')
+    for k, e in eyes.items():
+        f.write(f'  {k}: {json.dumps(e)},\n')
+    f.write('};\n')
     f.write(f'export const SWARM_FRAMES = {len(FRAMES)};\n')
-print('total KB', total // 1024)
+print('total KB', total // 1024, '| touches the edge of its frame:', cut or 'none')

@@ -60,7 +60,8 @@ export const MAP_LIGHT: Record<string, MapLight> = {
 export const mapLight = (id: string) => MAP_LIGHT[id] ?? MAP_LIGHT.lot;
 
 /**
- * A crisp outline just outside a sprite's solid body (soft baked shadows are ignored).
+ * A line of light just outside a sprite's solid body (soft baked shadows are ignored), with a glow that
+ * falls off behind it: a hard line alone makes a rendered creature look like a sticker.
  * `width` is in sprite pixels.
  */
 export function outline(src: HTMLCanvasElement, rgb: string, width: number, alpha: number): HTMLCanvasElement {
@@ -86,11 +87,22 @@ export function outline(src: HTMLCanvasElement, rgb: string, width: number, alph
     const mask = make();
     mask.getContext('2d')!.putImageData(d, 0, 0);
     const o = out.getContext('2d')!;
-    o.globalAlpha = alpha;
+    if ('filter' in o) {
+      o.globalAlpha = alpha * 0.8;
+      o.filter = `blur(${width * 1.3}px)`;
+      o.drawImage(mask, 0, 0);
+      o.drawImage(mask, 0, 0);
+      o.filter = 'none';
+    }
+    const line = make();
+    const l = line.getContext('2d')!;
+    const thin = 'filter' in o ? width * 0.62 : width;
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      o.drawImage(mask, Math.cos(a) * width, Math.sin(a) * width);
+      l.drawImage(mask, Math.cos(a) * thin, Math.sin(a) * thin);
     }
+    o.globalAlpha = alpha * 0.85;
+    o.drawImage(line, 0, 0);
     o.globalAlpha = 1;
     o.globalCompositeOperation = 'destination-out';
     o.drawImage(mask, 0, 0);

@@ -7,7 +7,7 @@ Needs `pip install bpy shapely fonttools brotli pillow numpy` in a venv. About 2
 
 ```sh
 python scene.py build scene.blend                                  # models the scene once
-export W=2000 H=900 FOG=0.009 BACK=0.30 MOON=2.1 EYES=5 FLASH=330 RIM=2.2 FILL=12 GUNL=22
+export W=2000 H=900 FOG=0.009 BACK=0.30 MOON=2.1 EYES=2.2 FLASH=330 RIM=2.2 FILL=12 GUNL=22
 SMP=56 python scene.py bg.exr scene.blend bg                       # street, swarm, queen, moon
 SMP=72 python scene.py hero.exr scene.blend hero                   # soldier, muzzle flash, casings
 SMP=12 python scene.py mask.exr scene.blend mask                   # the jacket, for skins
@@ -25,7 +25,8 @@ A quick look while changing things: `W=900 H=405 SMP=16 python scene.py all.exr 
 the game. Run it again after changing the title.
 
 - `hero.py` poses the soldier from `art/operator` with the minigun from `art/guns`
-- `scene.py` builds the street and the swarm from `art/swarm`, lights them, renders the layers
+- `scene.py` builds the street and the swarm (bodies from `art/swarm`, faces from its `faces.py`), lights them,
+  renders the layers. After a change to the enemies only `bg.exr` and what follows it has to run again
 - `logo.py` cuts the letters, makes them steel and amber, and adds the claw marks
 
 `front.py` shows the same soldier from the front, for the results screen, the skin cards and the picture

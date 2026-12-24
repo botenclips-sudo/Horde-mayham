@@ -370,3 +370,32 @@ export function drawCore(c: Ctx, x: number, y: number, k: number) {
   c.globalAlpha = 1;
   c.drawImage(core, x - h, y - h, h * 2, h * 2);
 }
+
+let blob: HTMLCanvasElement | null = null;
+
+/** A glossy bubble of slime, r = its size. The caller sets how clear it is. */
+export function drawBubble(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  if (!blob) {
+    blob = document.createElement('canvas');
+    blob.width = blob.height = 48;
+    const g = blob.getContext('2d')!;
+    const body = g.createRadialGradient(24, 26, 2, 24, 24, 23);
+    body.addColorStop(0, 'rgba(120,190,30,0.55)');
+    body.addColorStop(0.62, 'rgba(96,160,20,0.85)');
+    body.addColorStop(0.86, 'rgba(44,84,10,0.95)');
+    body.addColorStop(1, 'rgba(20,40,6,0)');
+    g.fillStyle = body;
+    g.fillRect(0, 0, 48, 48);
+    // Light pooled at the bottom, a window reflected at the top.
+    const low = g.createRadialGradient(28, 34, 1, 28, 33, 11);
+    low.addColorStop(0, 'rgba(228,255,120,0.9)');
+    low.addColorStop(1, 'rgba(228,255,120,0)');
+    g.fillStyle = low;
+    g.fillRect(0, 0, 48, 48);
+    g.fillStyle = 'rgba(255,255,240,0.92)';
+    g.beginPath();
+    g.ellipse(17, 14, 5.5, 3.2, -0.6, 0, Math.PI * 2);
+    g.fill();
+  }
+  ctx.drawImage(blob, x - r, y - r, r * 2, r * 2);
+}

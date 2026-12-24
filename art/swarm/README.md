@@ -1,59 +1,70 @@
-# Swarm enemies (Blender)
+# The swarm (Blender)
 
-Every enemy kind has an original alien-bug design, modelled, shaded and posed procedurally in
-Blender (tested with Blender 5.3 via the `bpy` Python module). The look is a chitinous hive
-swarm kept friendly: chunky rounded shell plates, big glossy eyes with catchlights, ivory claws
-and spines, soft glowing sacs, no gore.
+Every enemy and boss of the game: sculpted, painted, posed and rendered by scripts, no .blend files.
+Needs `pip install bpy numpy scipy pillow` in a venv (tested with `bpy` 5.3). The look: a wet, armored alien
+hive under moonlight. Mean, not gory.
 
-```bash
-python build_swarm.py sprites out/            # all kinds: walk0..walk5 + attack, top-down
-python build_swarm.py sprites out/ walker tank # just some kinds (CELL=, SMP=, ONLY= env vars)
-python build_swarm.py showcase out/ drones    # HD 3/4 lineup: drones | specials | heavies | bosses
-python build_swarm.py turn out/ reaper -35    # HD close-up of one creature (ATTACK=1 for the attack pose)
-python pack_swarm.py out/ ../..               # -> src/assets/swarm/<kind>.webp + src/swarmMeta.ts
+Models are built in R units (1 Blender unit = the enemy's collision radius), facing +X, feet on z = 0, so one
+model fits any size.
+
+| file | what it is |
+| --- | --- |
+| `stage.py` | lights, camera, rendering |
+| `chitin.py` | the material box: shells, horns, flesh, eyes, slime, ice, and meshes with relief carved into them |
+| `bosses.py` | the seven bosses, as separate parts (`RIGS`) |
+| `drones.py` | the 26 normal enemies (`BUGS`), as functions of the walking phase |
+| `bits.py` | what they carry or turn into: bone shield, plates, rolling ball, mound of earth, eggs, ice |
+| | and what is left when one bursts: grey splinters of shell, flesh, legs, a jaw. `src/gibs.ts` dyes them in the colors of the kind |
+| `wounds.py`, `spots.py` | broken shell: craters with splinters and blood in them, and the places where they go |
+| `faces.py` | heads for pictures that look them in the face: the game only sees them from above |
+
+Rules that keep them readable:
+
+- **Bone is armor.** Pale bone on an enemy has to be shot off first (the Bastion's shield, the Guard's plates).
+  Thorns on legs stay in the color of the shell; pale points mark the end that bites.
+- A normal enemy is 40 to 50 pixels per R on a phone, a boss 100 to 150. Small ones need big, calm shapes: few
+  ribs, few thorns, no sharpening, or they turn into noise.
+- Sprites rotate in the game, so the light comes from almost straight above.
+- `*_glow` pictures hold only what shines by itself. The game adds them after the darkness, so eyes and
+  sacs burn in the night.
+
+## Normal enemies
+
+```sh
+python render_drones.py out/drones              # all: 6 steps and a bite each, about a minute per picture on one core
+python render_drones.py out/drones tank         # one kind; ONLY=walk0,attack SMP=12 for a quick look
+python pack_swarm.py out/drones ../..           # -> src/assets/swarm/<kind>.webp + src/swarmMeta.ts
+python bits.py out/bits && python pack_bits.py out/bits ../..   # -> src/assets/bits*.webp + src/bitsAtlas.ts
+python wounds.py ../../src/assets/wounds.webp
 ```
 
-Models are built in R units (1 Blender unit = the enemy's collision radius), facing +X. Each
-kind in `KINDS` has a builder, a palette, the sprite span in R units and a cell size in pixels.
-The sun is nearly overhead on purpose: sprites rotate with the enemy, so the baked shadow must
-stay a soft pool under the body.
+Run one process per kind, one thread each, as many as there are cores. `pack_swarm.py` says if something touches the edge of
+its frame: then the kind needs a bigger span in `BUGS`. In the game: `src/swarmArt.ts` (pictures, tints, outlines),
+`src/bugBits.ts` (loose parts), `src/wounds.ts`.
 
-Each frame also gets an emission-only `_glow` render (glowing sacs, bio-light markings,
-crystals; everything else held out). The game adds it in its glow pass, after the flashlight
-darkness, so the swarm stays readable in the dark (skipped in the low-fps lite mode).
+## Bosses
 
-In game (`src/swarmArt.ts`) a frame is one drawImage plus a soft cool rim baked around the body. Hit/frozen/burn tints, three hue
-variants and the wounded look (cracks + ichor) are baked lazily per frame. The pause menu has
-an "Enemies: Swarm / Classic" switch; classic is also the fallback while a strip loads.
+`build_rig.py` renders every part of a boss alone, straight from above, at 200 pixels per R. `src/bossRig.ts` puts them
+back together: legs find the ground by themselves, everything else hangs on springs, and a shot kicks the
+part it hit.
 
-## Boss rigs (animated parts)
-
-The seven bosses are not sprite strips any more: `build_rig.py` builds each one as separate HD
-parts (body, abdomen / shell / brain, head, mandible, each leg's femur and tibia, scythe or claw
-segments and pincer fingers, wings, elytra, tendril segments) and renders every part on its own
-with a tight top-down camera at `PPU` pixels per R unit (200 by default, the old strips were
-~147). `pack_rig.py` packs them into one atlas per boss plus a half-size glow atlas.
-
-```bash
-python build_rig.py out/rig                 # all bosses (one bpy process per boss is safest)
-python build_rig.py out/rig titan reaper    # just some
-python build_rig.py out/rig --preview titan # HD 3/4 shot of the assembled rest pose
-python pack_rig.py out/rig ../..            # -> src/assets/rig/<boss>.webp + src/rigMeta.ts
+```sh
+python build_rig.py out/rig titan               # one boss; PARTS='head|jaw' renders only these parts again
+python build_rig.py out/rig --preview titan     # the whole boss from an angle
+python pack_rig.py out/rig ../..                # -> src/assets/rig/<boss>.webp + src/rigMeta.ts
 ```
 
-Only the right-hand copy of a mirrored limb is rendered; the game flips it. `src/bossRig.ts`
-puts the parts back together: legs use 2-bone IK onto feet planted on the floor, everything else
-sits on springs (idle sway, windup, strike, overshoot), and a shot flashes and kicks the part it
-hit while the game sprays sparks (hard parts) or goo (soft parts). `build_swarm.py` still lists
-the bosses in `KINDS` for the HD showcase renders, but their sprite strips are no longer shipped.
+Only the right-hand copy of a limb is rendered; the game mirrors it.
 
-## Portraits (results and revive screens)
+## Portraits
 
-`portraits.py` poses every enemy as a villain: angry eyes, lit from both sides, from its own camera
-(`OWN` in the script for the ones that need it). `src/foes.ts` decides whose picture a death gets.
+The same models with faces, posed as villains, for the results, "Revive?" and mission screens.
 
-```bash
-SMP=64 SIZE=512 python portraits.py out/foes                     # all 33, about 10 minutes; or name some
+```sh
+SMP=64 SIZE=560 python portraits.py out/foes                     # all 33; or name some
 cd ../results && SMP=80 SIZE=512 python hazards.py out/foes      # the subway train, a barrel, a grenade
 python art/swarm/pack_portraits.py out/foes .                    # from the repo root -> src/assets/foes/*.webp
 ```
+
+`src/foes.ts` decides whose picture a death gets. The title picture (`../keyart`) and the app icon (`../appicon`) are
+made from the same models.

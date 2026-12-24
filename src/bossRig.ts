@@ -15,7 +15,8 @@ import { bake, type Recipe, unbake } from './bakery';
 import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
-import { rimmed, woundCanvas } from './swarmArt';
+import { rimmed } from './swarmArt';
+import { paintWounds, woundsReady } from './wounds';
 
 const urls = import.meta.glob('./assets/rig/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
@@ -38,9 +39,9 @@ const wrap = (a: number) => {
 };
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
-const MIRRORED = /^(femur|tibia|upper|fore|finger|mand|stalk)/;
+const MIRRORED = /^(femur|tibia|upper|fore|finger|mand|stalk|strap)/;
 /** Draw order inside a layer (lower first). */
-const PRIO: Record<string, number> = { body: 0, abdomen: 1, shell: 2, elytraL: 2, elytraR: 2, brain: 2, wingL: 3, wingR: 3, mand: 0, head: 1, stalk: 2 };
+const PRIO: Record<string, number> = { body: 0, abdomen: 1, shell: 2, elytraL: 2, elytraR: 2, brain: 2, bigeye: 3, wingL: 3, wingR: 3, mand: 0, head: 1, stalk: 2 };
 
 /** Where goo and sparks come from, per boss. */
 export const RIG_GOO: Record<string, string> = {
@@ -115,12 +116,9 @@ function canvas(w: number, h: number) {
   return c;
 }
 
-const LIFT = 'brightness(1.14) saturate(1.15)';
-/** Big soft parts get the cracked / leaking look as the boss gets hurt. */
-const WOUNDABLE = /^(body|abdomen|head|shell|brain|elytra)/;
-
+const LIFT = 'brightness(1.04) saturate(1.06)';
 function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint, hurt: number): HTMLCanvasElement {
-  const h = tint === Tint.None && WOUNDABLE.test(name) ? hurt : 0;
+  const h = tint === Tint.None && p.w && woundsReady() ? hurt : 0;
   const key = `${name}|${tint}|${h}`;
   const hit = a.cache.get(key);
   if (hit) return hit;
@@ -145,12 +143,12 @@ function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint
       g.globalAlpha = alpha;
       g.fillStyle = color;
       g.fillRect(0, 0, out.width, out.height);
-    } else woundCanvas(out, kind.length * 97 + name.length * 13 + name.charCodeAt(0) + h * 7, base.width / p.r[2], h, 0, 0);
+    } else paintWounds(out, kind, name.length * 13 + name.charCodeAt(name.length - 1), p.w!, h);
   } else {
     const [ax, ay, aw, ah] = p.a;
     const src = canvas(aw, ah);
     src.getContext('2d', { willReadFrequently: true })!.drawImage(a.img, ax, ay, aw, ah, 0, 0, aw, ah);
-    const rim = rimmed(src);
+    const rim = rimmed(src, undefined, undefined, 0.45);
     out = canvas(aw, ah);
     const g = out.getContext('2d')!;
     if ('filter' in g) g.filter = LIFT;
@@ -298,6 +296,8 @@ export interface RigState {
   prevPumps: number[];
   fxT: number;
   init: boolean;
+  /** Patient Zero: seconds since it tore the harness off (below 0 = still on). */
+  loose: number;
 }
 
 export function newRig(kind: string): RigState {
@@ -307,7 +307,7 @@ export function newRig(kind: string): RigState {
     kind, last: -1, x: 0, y: 0, vx: 0, vy: 0, face: 0, t: Math.random() * 10,
     feet: skeleton(kind).legs.map(() => ({ x: 0, y: 0, sx: 0, sy: 0, t: -1, lift: 0 })),
     ang: mk(), ox: mk(), oy: mk(), sc: mk(), flash: Array(n).fill(0), world: Array(n).fill(I),
-    wind: spring(), strikeT: 9, strikeSide: 0, pumpT: 9, prevWind: false, prevStrikes: [], prevPumps: [], fxT: 0, init: false,
+    wind: spring(), strikeT: 9, strikeSide: 0, pumpT: 9, prevWind: false, prevStrikes: [], prevPumps: [], fxT: 0, init: false, loose: -1,
   };
 }
 
@@ -373,6 +373,8 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
   });
   st.strikeT += dt;
   st.pumpT += dt;
+  // Met in a later form (a second screen joining late): the harness is long gone.
+  if ((inp.phase ?? 1) > 1) st.loose = st.loose < 0 ? (st.init ? 0 : BURST + 1) : st.loose + dt;
   step(st.wind, inp.windup ? 1 : 0, 60, 0.9, dt);
   const W = st.wind.v;
   const SE = strikeEnv(st.strikeT);
@@ -428,6 +430,7 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
     }
     if (rearing) f.lift = Math.max(f.lift, 0.7 * Math.max(W, SE));
   });
+  if (!st.init) sk.insts.forEach((ins, i) => ins.part === 'bigeye' && (inp.phase ?? 1) < 3 && (st.sc[i].v = -1));
   st.init = true;
 
   // ---- springs: every instance gets a target angle / offset / scale
@@ -463,6 +466,13 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
     } else if (part === 'brain') {
       ts = 0.04 * Math.sin(t * 3.1) + 0.06 * W * Math.sin(t * 25) + 0.08 * PE + ((inp.phase ?? 1) >= 3 ? 0.05 : 0);
       k = 220;
+    } else if (part === 'strap') {
+      // Strains with every breath of the brain, then both halves fly apart.
+      ts = 0.02 * Math.sin(t * 3.1) + 0.03 * W * Math.sin(t * 25);
+    } else if (part === 'bigeye') {
+      ts = (inp.phase ?? 1) >= 3 ? 0.05 * Math.sin(t * 2.2) + 0.12 * W : -1;
+      ta = clamp(inp.look, -0.6, 0.6);
+      k = 40;
     } else if (part.startsWith('elytra')) {
       // Wing cases flare open while it winds up and charges, buzzing.
       const open = Math.max(W, inp.charge ? 0.75 : 0);
@@ -573,6 +583,12 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
     }
     const [px, py] = ins.piv;
     let L: M;
+    if (ins.part === 'strap' && st.loose > 0) {
+      a += ins.side * st.loose * 3.4;
+      s += st.loose * 0.5;
+      st.oy[i].v = ins.side * (1 - Math.exp(-st.loose * 4)) * 1.5;
+      st.ox[i].v = -0.5 * st.loose;
+    }
     if (ins.seg === 0) {
       // Tendril root: orbit the chain around the body, then wave about its own root.
       L = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0];
@@ -587,6 +603,12 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
   }
 }
 
+/** How long the pieces of the harness fly. */
+const BURST = 0.7;
+
+/** Parts that are not there (yet, or any more): unused tendrils, the torn-off harness, the eye of the last form. */
+const gone = (st: RigState, ins: Inst, i: number) => (ins.seg !== undefined && st.sc[i].v < -0.5) || (ins.part === 'strap' && st.loose > BURST) || (ins.part === 'bigeye' && st.sc[i].v < -0.95);
+
 /** Draws the rig at the boss's position. Returns false if the parts aren't loaded yet. */
 export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, tint: Tint, hurt: number): boolean {
   const a = loadRig(st.kind);
@@ -598,13 +620,14 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   ctx.scale(S, S);
   for (const i of sk.draw) {
     const ins = sk.insts[i];
-    if (ins.seg !== undefined && st.sc[i].v < -0.5) continue;
+    if (gone(st, ins, i)) continue;
     const p = ins.p;
     const tn = st.flash[i] > 0 ? Tint.Hit : tint;
     const img = partCanvas(st.kind, a, ins.part, p, tn, hurt);
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
     ctx.save();
     ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    if (ins.part === 'strap' && st.loose > 0) ctx.globalAlpha *= 1 - st.loose / BURST;
     ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]);
     ctx.restore();
   }
@@ -612,24 +635,51 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   return true;
 }
 
-/** Emission-only pass (glowing sacs, eyes, ice, weak spots), drawn after the darkness. */
-export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: number) {
+/** The glow of one boss is put together on this first, so a part can hide what glows underneath it. */
+const PAD = 360;
+let pad: CanvasRenderingContext2D | null = null;
+/** How far the parts of each boss reach from its middle (R units), limbs stretched out. */
+const reaches = new Map<string, number>();
+
+function reachOf(kind: string) {
+  let far = reaches.get(kind);
+  if (far === undefined) {
+    far = 1;
+    for (const { r } of Object.values(RIG_META[kind].parts)) for (const x of [r[0], r[0] + r[2]]) for (const y of [r[1], r[1] + r[3]]) far = Math.max(far, Math.hypot(x, y));
+    reaches.set(kind, (far *= 1.12));
+  }
+  return far;
+}
+
+/** What shines by itself (eggs, eyes, cracks, ice, weak spots), drawn after the darkness. heat = how much brighter than normal (0 to 1). */
+export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: number, heat = 0) {
   const a = loadRig(st.kind);
   if (!a || !a.ready || !a.glow || !a.glowReady) return;
   const sk = skeleton(st.kind);
+  const far = reachOf(st.kind);
+  const k = PAD / 2 / far;
+  const g = (pad ??= canvas(PAD, PAD).getContext('2d')!);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, PAD, PAD);
+  for (const i of sk.draw) {
+    const ins = sk.insts[i];
+    if (gone(st, ins, i)) continue;
+    const p = ins.p;
+    const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
+    g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + PAD / 2, m[5] * k + PAD / 2);
+    // The big eye has a pupil to look at you with: its own light would wash it out.
+    const eye = ins.part === 'bigeye' && 'filter' in g;
+    if (eye) g.filter = 'brightness(0.35)';
+    g.drawImage(a.glow, p.a[0] / 2, p.a[1] / 2, p.a[2] / 2, p.a[3] / 2, p.r[0], p.r[1], p.r[2], p.r[3]);
+    if (eye) g.filter = 'none';
+  }
   ctx.save();
   ctx.translate(st.x, st.y);
   ctx.rotate(st.face);
-  ctx.scale(S, S);
-  for (const i of sk.draw) {
-    const ins = sk.insts[i];
-    if (ins.seg !== undefined && st.sc[i].v < -0.5) continue;
-    const p = ins.p;
-    const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
-    ctx.save();
-    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    ctx.drawImage(a.glow, p.a[0] / 2, p.a[1] / 2, p.a[2] / 2, p.a[3] / 2, p.r[0], p.r[1], p.r[2], p.r[3]);
-    ctx.restore();
+  ctx.drawImage(g.canvas, -far * S, -far * S, far * 2 * S, far * 2 * S);
+  if (heat > 0) {
+    ctx.globalAlpha *= heat;
+    ctx.drawImage(g.canvas, -far * S, -far * S, far * 2 * S, far * 2 * S);
   }
   ctx.restore();
 }
@@ -668,7 +718,7 @@ export function hitRig(st: RigState, S: number, angle: number, dmg: number): { x
   let bd = 1e9;
   for (let i = 0; i < sk.insts.length; i++) {
     const ins = sk.insts[i];
-    if (ins.seg !== undefined && st.sc[i].v < -0.5) continue;
+    if (gone(st, ins, i)) continue;
     const r = ins.p.r;
     const cx0 = r[0] + r[2] / 2;
     const cy0 = r[1] + r[3] / 2;
