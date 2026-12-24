@@ -1,0 +1,195 @@
+/* HQ > Save (savePage.ts): numbers on top, one card to take your progress along and one to load it. */
+
+.sv-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: calc(7 * var(--u));
+  margin-bottom: calc(9 * var(--u));
+}
+
+.sv-tiles > span {
+  position: relative;
+  padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) calc(44 * var(--u));
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid var(--edge);
+  border-bottom: 3px solid var(--accent);
+}
+
+.sv-tiles x-icon {
+  position: absolute;
+  left: calc(7 * var(--u));
+  top: 50%;
+  width: calc(32 * var(--u));
+  height: calc(32 * var(--u));
+  margin: calc(-16 * var(--u)) 0 0;
+}
+
+.sv-tiles b {
+  display: block;
+  font: 400 calc(20 * var(--u)) / 1.05 var(--display);
+}
+
+.sv-tiles i {
+  display: block;
+  font: 600 calc(12 * var(--u)) / 1.15 var(--body);
+  color: #a9bcc7;
+}
+
+.sv {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(10 * var(--u));
+}
+
+.sv section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: calc(196 * var(--u));
+  padding: calc(11 * var(--u)) calc(13 * var(--u)) calc(12 * var(--u));
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.94), rgba(12, 20, 28, 0.94));
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+.sv h3 {
+  margin: 0 0 calc(7 * var(--u));
+  font: 400 calc(18 * var(--u)) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+}
+
+.sv ol {
+  margin: 0 0 calc(8 * var(--u));
+  padding: 0;
+  list-style: none;
+  counter-reset: s;
+}
+
+.sv li {
+  position: relative;
+  margin-bottom: calc(4 * var(--u));
+  padding-left: calc(27 * var(--u));
+  font: 500 calc(13.5 * var(--u)) / 1.25 var(--body);
+}
+
+.sv li::before {
+  counter-increment: s;
+  content: counter(s);
+  position: absolute;
+  left: 0;
+  top: calc(-1 * var(--u));
+  width: calc(18 * var(--u));
+  font: 400 calc(12 * var(--u)) / calc(18 * var(--u)) var(--display);
+  text-align: center;
+  color: #0b131b;
+  background: var(--accent);
+}
+
+.sv-code {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  margin: 0 0 calc(9 * var(--u));
+  padding: calc(5 * var(--u)) calc(8 * var(--u));
+  background: #070c12;
+  border: 1px dashed #4c6779;
+}
+
+.sv-code x-icon {
+  flex: none;
+  width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+}
+
+.sv-code span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font: 13px var(--mono);
+  color: #8ea5b2;
+  mask-image: linear-gradient(90deg, #000 60%, transparent);
+}
+
+.sv-acts,
+.sv-in {
+  display: flex;
+  gap: calc(8 * var(--u));
+}
+
+.sv button.buy {
+  flex: 1;
+  justify-content: center;
+  width: auto;
+  min-height: max(44px, calc(44 * var(--u)));
+  margin: 0;
+  font-size: calc(15 * var(--u));
+}
+
+.sv-in input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: max(44px, calc(44 * var(--u)));
+  padding: 0 calc(10 * var(--u));
+  box-sizing: border-box;
+  font: 15px var(--mono);
+  color: #fff;
+  background: #070c12;
+  border: 1px solid #4c6779;
+}
+
+.sv-in button.buy {
+  flex: 0 0 auto;
+  padding: 0 calc(16 * var(--u));
+}
+
+.sv small,
+#load-look p {
+  display: block;
+  margin: calc(9 * var(--u)) 0 0;
+  font: 500 calc(12.5 * var(--u)) / 1.3 var(--body);
+  color: #a9bcc7;
+}
+
+#load-look p.bad {
+  color: #ff8a76;
+}
+
+#load-look table {
+  width: 100%;
+  margin: calc(7 * var(--u)) 0 calc(8 * var(--u));
+  border-collapse: collapse;
+  font: 600 calc(13 * var(--u)) / 1.45 var(--body);
+}
+
+#load-look th {
+  font: 600 calc(12 * var(--u)) / 1.4 var(--body);
+  color: #a9bcc7;
+}
+
+#load-look td + td,
+#load-look th {
+  text-align: right;
+}
+
+#load-look .more {
+  color: #8fe07a;
+}
+
+#load-look .less {
+  color: #ff8a76;
+}
+
+#load-look button {
+  width: 100%;
+}
+
+#load-look p + button {
+  margin-top: calc(10 * var(--u));
+}
+
+.sv button.sv-load {
+  background: linear-gradient(180deg, #f6c445, #e0a21c);
+  border-color: #ffe2a0;
+  color: #14100a;
+}

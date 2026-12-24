@@ -186,6 +186,7 @@ const FIRST: Record<string, string> = {
   perks: '#perk-cards button',
   shop: '#shop-items .shop-item:not(:disabled)',
   base: '#base-body button:not(:disabled)',
+  crate: '.cr-acts .big',
   settings: '.set-row button',
   extract: '#extract-go',
 };

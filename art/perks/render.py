@@ -1,22 +1,30 @@
-"""Renders the perk objects. Usage: SMP=48 W=336 python render.py <out dir> [perk id...]"""
+"""Renders the perk objects. Usage: SMP=48 W=336 python render.py <out dir> [perk id...]
+FROM=../gear/gear.py renders the things in that file instead, TALL = the height of a picture for a width of 1."""
+import importlib.util
 import math
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
 import parts  # noqa: E402,F401  (brings bpy along)
 import bpy  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
-from objects import PERKS, kit  # noqa: E402
+
+spec = importlib.util.spec_from_file_location('things_to_show', os.path.join(here, os.environ.get('FROM', 'objects.py')))
+objects = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(objects)
+PERKS, kit = objects.PERKS, objects.kit
 
 out, only = sys.argv[1], sys.argv[2:]
 os.makedirs(out, exist_ok=True)
-W = int(os.environ.get('W', 336))
-H = round(W * 0.75)
+W, TALL = int(os.environ.get('W', 336)), float(os.environ.get('TALL', 0.75))
+H = round(W * TALL)
 # The colored light from behind, one per mood.
 BACK = {
     'amber': (1.0, 0.62, 0.22), 'green': (0.30, 1.0, 0.35), 'cyan': (0.15, 0.75, 1.0), 'red': (1.0, 0.16, 0.10),
     'ice': (0.35, 0.80, 1.0), 'violet': (0.55, 0.25, 1.0), 'orange': (1.0, 0.36, 0.06), 'blue': (0.20, 0.42, 1.0), 'gold': (1.0, 0.70, 0.18),
+    'steel': (0.36, 0.47, 0.60),
 }
 
 
@@ -49,7 +57,7 @@ def sky(turn):
     bg.inputs['Strength'].default_value = 0.75
 
 
-for name, (build, mood, yaw, tilt) in PERKS.items():
+for name, (build, mood, yaw, tilt, *fit) in PERKS.items():
     if only and name not in only:
         continue
     kit.start()
@@ -60,7 +68,7 @@ for name, (build, mood, yaw, tilt) in PERKS.items():
     a, b = math.radians(yaw), math.radians(tilt)
     d = Vector((math.sin(a) * math.cos(b), -math.cos(a) * math.cos(b), math.sin(b)))
     turn = (-d).to_track_quat('-Z', 'Y').to_matrix()
-    pts = list(points())
+    pts = fit[0] if fit else list(points())
     far = 170.0
     fov = 0.26
     look = Vector((0, 0, 0))
@@ -70,7 +78,7 @@ for name, (build, mood, yaw, tilt) in PERKS.items():
         x = [v.x / -v.z for v in q]
         y = [v.y / -v.z for v in q]
         look += turn @ Vector(((min(x) + max(x)) / 2 * far, (min(y) + max(y)) / 2 * far, 0))
-        far *= max((max(x) - min(x)) / 0.90, (max(y) - min(y)) / 0.88 / 0.75) / (2 * math.tan(fov / 2))
+        far *= max((max(x) - min(x)) / 0.90, (max(y) - min(y)) / 0.88 / TALL) / (2 * math.tan(fov / 2))
     cam = bpy.data.cameras.new('c')
     cam.angle, cam.clip_end = fov, 5000
     o = bpy.data.objects.new('c', cam)

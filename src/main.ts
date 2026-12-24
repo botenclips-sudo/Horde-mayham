@@ -41,7 +41,9 @@ import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
 import { dealPerks, perkKey, perkPic } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
-import { gearDef, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE } from './gear';
+import { gearDef, type GearItem, RARITY_COLOR } from './gear';
+import { gearPic, playCrate, renderGear, stopCrate } from './gearPage';
+import { renderSave } from './savePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
 import { MAX_SQUAD, NetMsg, Room } from './net';
@@ -63,7 +65,7 @@ const sfx = new Sfx();
 
 const titleArt = new TitleArt($('menu'));
 
-const screens = ['menu', 'modes', 'coop', 'base', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
+const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
   if (id === 'pause') {
     syncSaveButton();
@@ -767,7 +769,7 @@ function showRewards() {
   if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
   const loot = game.loot.map((it) => {
     const g = gearDef(it.id)!;
-    return { icon: g.icon, name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
+    return { icon: gearPic(it.id), name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
   });
   $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot);
 }
@@ -775,16 +777,15 @@ function showRewards() {
 // ------------------------------------------------------------------ base screen
 
 let tab = 'armory';
-let gearMsg = '';
 
 function refreshMenu() {
   const d = meta.data;
   $('m-level').textContent = String(d.level);
   $('m-xp').style.width = `${Math.round((d.xp / xpToNext(d.level)) * 100)}%`;
   $('m-brains').textContent = String(d.brains);
-  $('b-brains').textContent = String(d.brains);
+  $('b-brains').textContent = $('c-brains').textContent = String(d.brains);
   $('m-diamonds').textContent = String(d.diamonds);
-  $('b-diamonds').textContent = String(d.diamonds);
+  $('b-diamonds').textContent = $('c-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
   $('m-gun').innerHTML = gunPic(d.loadout[0] ?? 'pistol');
   titleArt.wear(jacketLight(meta.skinColors()?.[0]));
@@ -983,11 +984,7 @@ function renderStore(body: HTMLElement) {
   const crate = storeCard('📦 Elite crate', 'One piece of gear, always epic, 1 in 5 legendary.');
   crate.appendChild(
     dbtn('Open', DIAMOND_PRICE.eliteCrate, () => {
-      const it = meta.buyEliteCrate();
-      if (it) {
-        sfx.play('levelup');
-        storeMsg = `You got: ${gearDef(it.id)!.icon} ${it.rarity} ${gearDef(it.id)!.name}`;
-      } else if (d.gear.length >= meta.gearMax()) storeMsg = 'Your stash is full. Scrap something first.';
+      if (!openCrate(true) && d.gear.length >= meta.gearMax()) storeMsg = 'Your stash is full. Scrap something first.';
     }),
   );
   bo.appendChild(crate);
@@ -1195,6 +1192,40 @@ function renderUpgrades(body: HTMLElement, id: string) {
   body.appendChild(list);
 }
 
+/** Buys a crate and opens it on a screen of its own. False if there is no money or no room for what is in it. */
+function openCrate(elite: boolean): boolean {
+  const on = { ...meta.data.equipped };
+  const it: GearItem | null = elite ? meta.buyEliteCrate() : meta.buyCrate();
+  if (!it) return false;
+  const before = meta.data.gear.find((g) => g.uid === on[gearDef(it.id)!.slot]);
+  const d = meta.data;
+  const [cost, purse, sign] = elite ? [DIAMOND_PRICE.eliteCrate, d.diamonds, '💎'] : [CRATE_COST, d.brains, '🧠'];
+  $('crate-title').textContent = elite ? 'Elite crate' : 'Supply crate';
+  refreshMenu();
+  show('crate');
+  playCrate($('crate-show'), it, {
+    before,
+    elite,
+    again: purse >= cost && d.gear.length < meta.gearMax() ? { label: `Open another <span>${sign} ${cost}</span>`, open: () => openCrate(elite) } : undefined,
+    on: (what, got) => {
+      const rare = got.rarity === 'epic' || got.rarity === 'legendary';
+      sfx.play(what === 'land' ? 'thud' : what === 'shake' ? 'clank' : got.rarity === 'legendary' ? 'evolve' : rare ? 'levelup' : 'power');
+      game.haptics.tick(1);
+      game.haptics.play(what === 'open' ? (rare ? 'streak' : 'reward') : what === 'land' ? 'kill' : 'grab');
+    },
+    done: closeCrate,
+  });
+  return true;
+}
+
+function closeCrate() {
+  stopCrate();
+  refreshMenu();
+  renderBase();
+  show('base');
+}
+$('crate-back').addEventListener('click', closeCrate);
+
 function renderBase() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#base .tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
   $('b-brains').textContent = String(meta.data.brains);
@@ -1267,54 +1298,7 @@ function renderBase() {
   } else if (tab === 'store') {
     renderStore(body);
   } else if (tab === 'gear') {
-    const slots = document.createElement('div');
-    slots.className = 'gear-slots';
-    for (const slot of ['armor', 'trinket'] as const) {
-      const it = d.gear.find((g) => g.uid === d.equipped[slot]);
-      const el = document.createElement('div');
-      el.className = 'gear-slot';
-      el.innerHTML = it
-        ? `<span class="tr-ic">${gearDef(it.id)!.icon}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(gearDef(it.id)!.name)}</div><div class="sub">${esc(gearDef(it.id)!.desc(gearValue(it)))}</div></div>`
-        : `<span class="tr-ic none">${slot === 'armor' ? '🦺' : '🦷'}</span><div><div class="sub">${slot.toUpperCase()}</div><div class="name dim">Empty</div><div class="sub">Kill bosses for loot crates</div></div>`;
-      slots.appendChild(el);
-    }
-    const crate = document.createElement('div');
-    crate.className = 'gear-slot';
-    crate.innerHTML = '<span class="tr-ic">📦</span><div><div class="sub">SUPPLY CRATE</div><div class="name">Random gear</div></div>';
-    crate.lastElementChild!.appendChild(
-      btn('Open', CRATE_COST, () => {
-        const it = meta.buyCrate();
-        if (it) {
-          sfx.play(it.rarity === 'legendary' || it.rarity === 'epic' ? 'levelup' : 'power');
-          gearMsg = `You got: ${gearDef(it.id)!.icon} ${it.rarity} ${gearDef(it.id)!.name}`;
-        }
-      }),
-    );
-    slots.appendChild(crate);
-    body.appendChild(slots);
-    const p = document.createElement('p');
-    p.className = 'tag';
-    p.innerHTML = gearMsg ? `<b class="gold">${esc(gearMsg)}</b>` : `Stash ${d.gear.length}/${meta.gearMax()}. Tap Equip to wear it, Scrap to turn it into brains.`;
-    gearMsg = '';
-    body.appendChild(p);
-    const grid = document.createElement('div');
-    grid.className = 'meta-grid';
-    const sorted = [...d.gear].sort((a, b) => RARITIES.indexOf(b.rarity) - RARITIES.indexOf(a.rarity));
-    for (const it of sorted) {
-      const g = gearDef(it.id)!;
-      const on = d.equipped[g.slot] === it.uid;
-      const card = document.createElement('div');
-      card.className = `meta-card tr${on ? ' equipped' : ''}`;
-      card.style.borderColor = RARITY_COLOR[it.rarity];
-      card.innerHTML = `<div class="tr-top"><span class="tr-ic">${g.icon}</span><div><div class="name" style="color:${RARITY_COLOR[it.rarity]}">${esc(g.name)}</div><div class="sub">${it.rarity} ${g.slot}</div></div></div><div class="sub"><b>${esc(g.desc(gearValue(it)))}</b></div>`;
-      const acts = document.createElement('div');
-      acts.className = 'gun-buys gear-acts';
-      acts.appendChild(btn(on ? 'Equipped' : 'Equip', null, () => meta.equipGear(it.uid), on ? 'on' : ''));
-      if (!on) acts.appendChild(btn(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, null, () => meta.scrapGear(it.uid)));
-      card.appendChild(acts);
-      grid.appendChild(card);
-    }
-    body.appendChild(grid);
+    renderGear(body, soldierPic(), btn, () => openCrate(false));
   } else if (tab === 'badges') {
     const have = new Set(d.badges);
     const p = document.createElement('p');
@@ -1351,26 +1335,9 @@ function renderBase() {
       : '<li class="rk-none"><span>No runs yet. Go get eaten.</span></li>';
     body.appendChild(list);
   } else {
-    const t = d.totals;
-    body.innerHTML = `<p class="tag">${t.runs} runs · ${t.kills.toLocaleString()} kills · ${t.bosses} bosses · best wave ${d.best}</p>
-      <p class="sub">Your progress is saved on this device. Copy this code somewhere safe to move it to another browser or phone.</p>
-      <textarea id="save-code" readonly rows="2"></textarea>
-      <div class="row"><button id="save-copy" class="buy">Copy code</button></div>
-      <p class="sub">Paste a code here to load it (this replaces your current progress):</p>
-      <textarea id="load-code" rows="2"></textarea>
-      <div class="row"><button id="save-load" class="buy">Load code</button><span id="save-msg" class="sub"></span></div>`;
-    const code = $<HTMLTextAreaElement>('save-code');
-    code.value = meta.exportCode();
-    $('save-copy').addEventListener('click', () => {
-      code.select();
-      navigator.clipboard?.writeText(code.value).catch(() => document.execCommand('copy'));
-      $('save-msg').textContent = 'Copied.';
-    });
-    $('save-load').addEventListener('click', () => {
-      const ok = meta.importCode($<HTMLTextAreaElement>('load-code').value);
+    renderSave(body, () => {
       refreshMenu();
-      if (ok) renderBase();
-      else $('save-msg').textContent = "That code didn't work.";
+      renderBase();
     });
   }
 }

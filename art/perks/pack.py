@@ -1,4 +1,5 @@
-"""Packs the perk pictures. Usage: python pack.py <renders dir> <perks.webp> <perkAtlas.ts>"""
+"""Packs the perk pictures. Usage: python pack.py <renders dir> <perks.webp> <perkAtlas.ts>
+FROM and TALL as for render.py; NAME=GEAR names what is written GEAR_COLS and so on."""
 import os
 import re
 import sys
@@ -9,10 +10,11 @@ from PIL import Image, ImageFilter
 src, out, ts = sys.argv[1:4]
 here = os.path.dirname(os.path.abspath(__file__))
 # The order and the light color come from the table at the end of objects.py (which needs Blender to import).
-PERKS = re.findall(r"'(\w+)': \(\w+, '(\w+)', -?\d+, -?\d+\)", open(f'{here}/objects.py').read())
+FROM, NAME = os.environ.get('FROM', 'objects.py'), os.environ.get('NAME', 'PERK')
+PERKS = re.findall(r"'(\w+)': \([\w.]+, '(\w+)', -?\d+, -?\d+[,)]", open(f'{here}/{FROM}').read())
 LIGHT = {
     'amber': '#ffb04a', 'green': '#58e873', 'cyan': '#45c4ff', 'red': '#ff5040', 'ice': '#90e0ff', 'violet': '#a870ff',
-    'orange': '#ff8238', 'blue': '#5a8cff', 'gold': '#ffce45',
+    'orange': '#ff8238', 'blue': '#5a8cff', 'gold': '#ffce45', 'steel': '#c9d6de',
 }
 COLS = 6
 
@@ -47,10 +49,10 @@ for i, c in enumerate(cells):
     sheet[y:y + H, x:x + W] = c
 Image.fromarray((sheet * 255 + 0.5).astype(np.uint8), 'RGBA').save(out, quality=80, alpha_quality=85, method=6)
 with open(ts, 'w') as f:
-    f.write('/** Written by art/perks/pack.py. The perks in perks.webp, in order, with the light each one sits in. */\n')
-    f.write(f'export const PERK_COLS = {COLS};\nexport const PERK_ROWS = {rows};\n')
-    f.write('// prettier-ignore\nexport const PERK_LIGHT: Record<string, string> = {\n')
+    f.write(f'/** Written by art/perks/pack.py. What is in {os.path.basename(out)}, in order, with the light each one sits in. */\n')
+    f.write(f'export const {NAME}_COLS = {COLS};\nexport const {NAME}_ROWS = {rows};\n')
+    f.write(f'// prettier-ignore\nexport const {NAME}_LIGHT: Record<string, string> = {{\n')
     for i in range(0, len(PERKS), 5):
         f.write('  ' + ' '.join(f"{n}: '{LIGHT[m]}'," for n, m in PERKS[i:i + 5]) + '\n')
     f.write('};\n')
-print(len(PERKS), 'perks,', f'{COLS * W}x{rows * H},', os.path.getsize(out) // 1024, 'KB')
+print(len(PERKS), 'pictures,', f'{COLS * W}x{rows * H},', os.path.getsize(out) // 1024, 'KB')

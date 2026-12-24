@@ -9,11 +9,12 @@ import { MAPS } from './maps';
 import { BADGES, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { waveName } from './rush';
 import { OPS } from './campaign';
-import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
+import { emptyBonus, GearBonus, gearDef, GearItem, gearOdds, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 export const GEAR_MAX = 24;
 export const CRATE_COST = 150;
+const CRATE_LUCK = 0.3;
 
 const SAVE_KEY = 'horde-save';
 const SAVE_VERSION = 1;
@@ -712,10 +713,25 @@ class Meta {
     this.save();
   }
 
+  /** Scraps every common piece you don't wear. */
+  scrapCommons() {
+    for (const it of this.spareCommons()) this.scrapGear(it.uid);
+  }
+
+  spareCommons() {
+    const worn = Object.values(this.data.equipped);
+    return this.data.gear.filter((g) => g.rarity === 'common' && !worn.includes(g.uid));
+  }
+
+  /** What is in a supply crate, by your best wave. */
+  crateOdds() {
+    return gearOdds(Math.min(30, this.data.best), CRATE_LUCK);
+  }
+
   /** Buys a supply crate with brains: one random piece of gear. */
   buyCrate(): GearItem | null {
     if (this.data.gear.length >= this.gearMax() || !this.spend(CRATE_COST)) return null;
-    const it = rollGear(Math.min(30, this.data.best), 0.3);
+    const it = rollGear(Math.min(30, this.data.best), CRATE_LUCK);
     this.addGear(it);
     return it;
   }
@@ -1028,17 +1044,24 @@ class Meta {
     return btoa(unescape(encodeURIComponent(JSON.stringify(this.data))));
   }
 
-  importCode(code: string) {
+  /** What a code holds, without loading it. Null: it is not one of ours, or a piece is missing. */
+  readCode(code: string): SaveData | null {
     try {
-      const raw = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
-      if (!raw || typeof raw !== 'object' || (raw as SaveData).v !== SAVE_VERSION) return false;
-      this.data = sanitize(raw);
-      this.refreshMissions();
-      this.save();
-      return true;
+      // Messengers break long lines.
+      const raw = JSON.parse(decodeURIComponent(escape(atob(code.replace(/\s/g, '')))));
+      return raw && typeof raw === 'object' && (raw as SaveData).v === SAVE_VERSION ? sanitize(raw) : null;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  importCode(code: string) {
+    const d = this.readCode(code);
+    if (!d) return false;
+    this.data = d;
+    this.refreshMissions();
+    this.save();
+    return true;
   }
 }
 
