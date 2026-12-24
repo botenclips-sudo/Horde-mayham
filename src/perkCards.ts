@@ -59,7 +59,7 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
         `<span class="desc">${perk.desc.replace(/[+-]?\d+(\.\d+)?(%|x\b)?/g, '<b>$&</b>')}</span>` +
         `<span class="evo-hint">${hint}</span><kbd>${i + 1}</kbd>`;
       card.addEventListener('click', (e) => {
-        if (e.isTrusted && performance.now() - dealt < TOO_SOON) return;
+        if ((e.isTrusted || e.detail) && performance.now() - dealt < TOO_SOON) return;
         flyOff(card, hero());
         pick(perk);
       });

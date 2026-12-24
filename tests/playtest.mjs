@@ -180,9 +180,8 @@ function botScript({ seed, skill }) {
           continue;
         }
         if (menu === 'breather') {
-          B.R.quiet += 3;
-          B.R.played += 3;
-          B.t += 3;
+          // The world goes on in the break: walk around and pick up what the wave left behind.
+          for (let t = 0; t < 4; t += DT) B.step();
           B.closeWave();
           // Peek into the shop only when there's real money to spend.
           if (g.cash > 600 && rnd() < 0.5) $('breather-shop').click();
@@ -248,8 +247,8 @@ function botScript({ seed, skill }) {
       const vis = B.visible();
       if (!vis.length && g.drop.phase !== 'heli') {
         w.quiet += DT;
-        // Where the quiet comes from: the WAVE CLEARED moment, the walk-in at the start, or a hole mid-fight.
-        const why = g.clearT >= 0 ? 'cleared' : w.kills === g.kills ? 'walkIn' : g.toSpawn <= 0 ? 'lastFew' : 'gap';
+        // Where the quiet comes from: the break, the WAVE CLEARED moment, the walk-in at the start, or a hole mid-fight.
+        const why = g.calm ? 'break' : g.clearT >= 0 ? 'cleared' : w.kills === g.kills ? 'walkIn' : g.toSpawn <= 0 ? 'lastFew' : 'gap';
         (B.R.why ??= {})[why] = (B.R.why[why] ?? 0) + DT;
         B.R.quiet += DT;
       }

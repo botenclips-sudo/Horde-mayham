@@ -5,13 +5,16 @@ import { drawIcon, iconParts } from './icons';
 
 export const FONT = "'Black Ops One', 'Arial Black', system-ui, sans-serif";
 export const MONO = "'Share Tech Mono', ui-monospace, 'Roboto Mono', monospace";
-/** For sentences, names and damage numbers: the menus' font. Set the weight in front of the size (600 or 700). */
+/** For sentences, names and damage numbers: the menus' font. Comes in 600 and 700; label() takes the weight in front: `600 ${TEXT}`. */
 export const TEXT = "'Chakra Petch', system-ui, sans-serif";
 export const HUD_AMBER = '#f0b429';
 /** Width of an icon inside a line of text, in font sizes. */
 const ICON = 1.3;
 
 type Ctx = CanvasRenderingContext2D;
+
+/** A font for the canvas. `family` may start with a weight. */
+const font = (size: string, family: string) => (/^\d/.test(family) ? `${family.slice(0, 3)} ${size}px ${family.slice(4)}` : `${size}px ${family}`);
 
 const widths = new Map<string, number>();
 /** Text width at 20px, remembered: measuring is slow and most HUD text never changes. */
@@ -20,7 +23,7 @@ function width20(ctx: Ctx, text: string, family: string): number {
   let w = widths.get(key);
   if (w === undefined) {
     if (widths.size > 400) widths.clear();
-    ctx.font = `20px ${family}`;
+    ctx.font = font('20', family);
     w = iconParts(text).reduce((sum, t, i) => sum + (i % 2 ? ICON * 20 : ctx.measureText(t).width), 0);
     // Don't remember a width measured before the web font arrived.
     if (document.fonts.status === 'loaded') widths.set(key, w);
@@ -28,11 +31,14 @@ function width20(ctx: Ctx, text: string, family: string): number {
   return w;
 }
 
+/** How wide label() would draw this. */
+export const labelWidth = (ctx: Ctx, text: string, size: number, family = MONO) => (width20(ctx, text, family) * size) / 20;
+
 /** Text with a dark drop edge, shrunk until it fits `maxW`. Known symbols become icons. Returns the width it took. */
 export function label(ctx: Ctx, text: string, x: number, y: number, size: number, color: string, family = MONO, maxW = Infinity): number {
   const w20 = width20(ctx, text, family);
   const s = Math.min(size, (maxW / w20) * 20);
-  ctx.font = `${s.toFixed(1)}px ${family}`;
+  ctx.font = font(s.toFixed(1), family);
   line(ctx, text, x, y, s, color);
   return (w20 * s) / 20;
 }
@@ -62,6 +68,24 @@ function shaded(ctx: Ctx, text: string, x: number, y: number, color: string) {
   ctx.fillText(text, x + 1, y + 1);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
+}
+
+let patch: HTMLCanvasElement | undefined;
+
+/** A soft patch of dark, so words can be read over a burning car. It has no edge, so it isn't a box. */
+export function dim(ctx: Ctx, x: number, y: number, w: number, h: number) {
+  if (!patch) {
+    patch = document.createElement('canvas');
+    patch.width = 128;
+    patch.height = 32;
+    const c = patch.getContext('2d')!;
+    c.scale(4, 1);
+    const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    for (const [at, a] of [[0, 0.72], [0.45, 0.6], [0.75, 0.25], [1, 0]]) g.addColorStop(at, `rgba(4,8,14,${a})`);
+    c.fillStyle = g;
+    c.fillRect(0, 0, 32, 32);
+  }
+  ctx.drawImage(patch, x - w / 2, y - h / 2, w, h);
 }
 
 /** A slice of a leaning bar: `a` to `b` along it, `top` to `end` down it (all 0 to 1). */

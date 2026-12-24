@@ -11,6 +11,7 @@
  *
  * Only the right-hand copy of a mirrored limb is rendered; the left one is drawn flipped.
  */
+import { apply, clamp, I, type M, mul, wrap } from './affine';
 import { bake, type Recipe, unbake } from './bakery';
 import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
@@ -20,25 +21,7 @@ import { insideOf, paintWounds, woundsReady } from './wounds';
 
 const urls = import.meta.glob('./assets/rig/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
-type M = [number, number, number, number, number, number];
-const I: M = [1, 0, 0, 1, 0, 0];
-const mul = (m: M, n: M): M => [
-  m[0] * n[0] + m[2] * n[1],
-  m[1] * n[0] + m[3] * n[1],
-  m[0] * n[2] + m[2] * n[3],
-  m[1] * n[2] + m[3] * n[3],
-  m[0] * n[4] + m[2] * n[5] + m[4],
-  m[1] * n[4] + m[3] * n[5] + m[5],
-];
-const apply = (m: M, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 const MIRROR: M = [1, 0, 0, -1, 0, 0];
-const wrap = (a: number) => {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
-};
-const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
-
 const MIRRORED = /^(femur|tibia|upper|fore|finger|mand|stalk|strap)/;
 /** Draw order inside a layer (lower first). */
 const PRIO: Record<string, number> = { body: 0, abdomen: 1, shell: 2, elytraL: 2, elytraR: 2, brain: 2, bigeye: 3, wingL: 3, wingR: 3, mand: 0, head: 1, stalk: 2 };

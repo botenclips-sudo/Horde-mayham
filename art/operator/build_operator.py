@@ -1,7 +1,8 @@
-"""Builds the original 'Operator' player character procedurally in Blender.
+"""Builds the 'Operator' character procedurally in Blender: clothes, gear and materials that art/keyart/hero.py
+(the title) and soldier.py (the game) put together again, and a studio portrait of the first version.
 
-Run: blender -b --factory-startup -P operator.py -- <mode> <outdir>
-mode: showcase | sprites
+    python build_operator.py showcase <outdir> [angle]
+
 Faces +X, Z up, feet on z=0. 1 game unit = 0.015 m.
 """
 import bpy, bmesh, math, sys, os
@@ -838,92 +839,5 @@ def showcase():
     sc.render.filepath = os.path.join(OUT, f'showcase_{int(angle)}{os.environ.get("TAG", "")}.png')
     bpy.ops.render.render(write_still=True)
 
-def sprite_scene(ortho_units=72, res=256, samples=48):
-    setup_cycles(res, res, samples=samples)
-    world((0.5, 0.52, 0.55), 0.35)
-    # Light from above, slightly ahead and to the left, like a helmet lamp + moonlight.
-    sun = bpy.data.lights.new('sun', 'SUN'); sun.energy = 2.4; sun.angle = math.radians(25)
-    so = link(bpy.data.objects.new('sun', sun)); so.rotation_euler = Euler((math.radians(25), math.radians(-18), 0))
-    area('top', (0.6, 0.4, 4), (0, 0, 1), 140, 3)
-    camera((0, 0, 6), (0, 0, 0), ortho=ortho_units * U)
-
-def set_layer(parts, layer, mask):
-    """Show only one layer to the camera. Others still cast shadows. Mask = jacket white, rest black."""
-    black = bpy.data.materials.get('maskblack') or mat('maskblack', (0, 0, 0), emit=(0, 0, 0))
-    white = bpy.data.materials.get('maskwhite') or mat('maskwhite', (0, 0, 0), emit=(1, 1, 1), emit_str=1)
-    for key, objs in parts.items():
-        for o in objs:
-            o.visible_camera = (key == layer)
-            if not hasattr(o, '_orig'):
-                pass
-            if o.get('orig') is None:
-                o['orig'] = o.data.materials[0].name if o.data.materials else ''
-            name = o['orig']
-            m = (white if name == 'jacket' else black) if mask else bpy.data.materials[name]
-            o.data.materials.clear(); o.data.materials.append(m)
-
-def render_to(path):
-    bpy.context.scene.render.filepath = path
-    bpy.ops.render.render(write_still=True)
-
-def sprites():
-    frames = int(EXTRA[0]) if EXTRA else 8
-    which = EXTRA[1] if len(EXTRA) > 1 else 'all'
-    jobs = []
-    if which in ('all', 'walk'):
-        jobs += [('walk%d' % i, i / frames * math.pi * 2, True) for i in range(frames)]
-    if which in ('all', 'idle'):
-        jobs.append(('idle', 0.0, False))
-    for name, ph, walking in jobs:
-        reset()
-        make_mats(sprite=True)
-        parts, pz = build_character(phase=ph, walking=walking, rifle=False, sprite=True)
-        sprite_scene()
-        layers = ['under'] + (['over'] if name == 'idle' else [])
-        for layer in layers:
-            for mask in (False, True):
-                set_layer(parts, layer, mask)
-                bpy.context.scene.cycles.samples = 8 if mask else 48
-                bpy.context.scene.cycles.use_denoising = not mask
-                bpy.context.scene.view_settings.view_transform = 'Standard' if mask else 'AgX'
-                if not mask:
-                    try:
-                        bpy.context.scene.view_settings.look = 'AgX - Medium High Contrast'
-                    except Exception:
-                        pass
-                else:
-                    bpy.context.scene.view_settings.look = 'None'
-                render_to(os.path.join(OUT, f'{name}_{layer}{"_mask" if mask else ""}.png'))
-
-def down():
-    """Knocked-down pose: lying on the back, seen from above."""
-    reset()
-    make_mats(sprite=True)
-    parts, pz = build_character(phase=0, walking=False, rifle=False, sprite=True)
-    root = link(bpy.data.objects.new('root', None))
-    for objs in parts.values():
-        for o in objs:
-            o.parent = root
-    # Lie on the back with the head toward +X, then sit the body on the floor.
-    root.rotation_euler = (0, math.radians(-90), math.pi)
-    root.location = (-0.8, 0, 0.22)
-    sprite_scene(ortho_units=130, res=256)
-    for mask in (False, True):
-        set_layer(parts, 'under', mask)
-        for o in parts['over']:
-            o.visible_camera = True
-        bpy.context.scene.cycles.samples = 8 if mask else 48
-        bpy.context.scene.view_settings.view_transform = 'Standard' if mask else 'AgX'
-        render_to(os.path.join(OUT, f'down{"_mask" if mask else ""}.png'))
-
-def gun_sprite():
-    reset()
-    make_mats(sprite=True)
-    pz = 0.0
-    hand_r = Vector((0.2, -0.055, 0.3)); hand_l = Vector((0.36, 0.012, 0.32))
-    parts = build_rifle(hand_r, hand_l)
-    sprite_scene()
-    render_to(os.path.join(OUT, 'rifle.png'))
-
 if __name__ == '__main__':
-    {'showcase': showcase, 'sprites': sprites, 'down': down, 'gun': gun_sprite}[MODE]()
+    {'showcase': showcase}[MODE]()

@@ -20,7 +20,7 @@ import { deathCause } from './deaths';
 import { foePic, killerOf } from './foes';
 import { PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
-import { Input } from './input';
+import { clickWithAnyFinger, Input } from './input';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
@@ -68,8 +68,18 @@ function show(id: string | null) {
   }
   if (id) track('screen', id);
   hideBreather();
+  // One dark screen after another: only what is on it moves (see tactical.css).
+  document.body.classList.toggle('swap', screens.some((s) => s !== 'menu' && s !== id && !$(s).classList.contains('hidden')));
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
+}
+
+/** Screen the pause menu was opened from between waves (perks, shop, the break itself), so Resume goes back there. */
+let pausedFrom: string | null = null;
+function pauseRun() {
+  if (game.state === 'between') pausedFrom = 'breather';
+  clips.pause(true);
+  show('pause');
 }
 
 const clips = new ClipRecorder(canvas, () => sfx.recordStream());
@@ -87,7 +97,7 @@ const game = new Game(canvas, input, sfx, {
     if (game.mode === 'endless' && !game.challenge && !game.net) {
       const opened = danger.cleared(game.danger, game.wave);
       if (opened) dangerOpened = opened;
-      if (opened) game.toast(`☠️ Danger ${opened} unlocked: +${opened * DANGER_PAY * 100}% 🧠`);
+      if (opened) game.award({ on: 'plate', icon: '☠️', what: 'Unlocked', name: `Danger ${opened}`, gain: `+${opened * DANGER_PAY * 100}% 🧠`, color: '#ff7a5a' });
     }
     clips.pause(true);
     if (game.flowRun) afterClear();
@@ -96,10 +106,7 @@ const game = new Game(canvas, input, sfx, {
   // Dying gets a moment to sink in; after the flight home the screen is dark already.
   onGameOver: (s) => (trackRunEnd(s), clearSave(), setTimeout(() => (game.op ? showOpOver({ op: game.op, won: false, time: game.opProgress().t, hits: s.report.hitsTaken, hpFrac: 0, summary: s }) : showGameOver(s)), s.report.extracted ? 0 : 900)),
   onOpEnd: (r) => (r.won && trackValue(Math.round(r.time), 'op', 'won', r.op.id), setTimeout(() => showOpOver(r), 400)),
-  onPause: () => {
-    clips.pause(true);
-    show('pause');
-  },
+  onPause: pauseRun,
   onHighlight: (label) => clips.mark(label),
   onReviveOffer: () => {
     clips.pause(true);
@@ -132,7 +139,7 @@ setInterval(() => {
   if (game.state !== 'playing') return;
   for (const b of meta.unlockBadges(game.summary().report, game.mode)) {
     runBadges.push(b);
-    game.toast(`🏅 ${b.name}  +${b.reward} 🧠`);
+    game.award({ on: 'medal', icon: b.icon, what: 'Badge earned', name: b.name, gain: `+${b.reward} 🧠`, color: '#ffc95a' });
     sfx.play('perk');
   }
 }, 1000);
@@ -222,7 +229,7 @@ function resumeRun(s: RunSave) {
 
 function resumeWave() {
   show(null);
-  game.state = 'playing';
+  game.resume();
   clips.pause(false);
 }
 
@@ -273,33 +280,39 @@ function renderBuild() {
   $('pause-build').replaceChildren(...chips);
 }
 
+/** Seconds between two waves. You walk around in it, so it runs on the game's clock. */
 const BREATHER_S = 4;
 let breatherT = 0;
-let breatherTimer = 0;
-function showBreather() {
+function showBreather(left = BREATHER_S) {
   show(null);
+  const { wave, boss, mini } = game.ahead();
+  const shop = game.wavesToShop();
   $('breather').classList.remove('hidden');
-  $('breather-title').textContent = `WAVE ${game.wave} CLEARED`;
-  const next = game.wavesToShop();
-  $('breather-shop-note').textContent = next === 1 ? 'Supply drop next wave' : `Supply drop in ${next} waves`;
+  $('breather').classList.toggle('boss', !!boss);
+  $('breather-title').textContent = `NEXT: WAVE ${wave}`;
+  $('breather-note').textContent = boss ? `${mini ? 'MINI-BOSS' : 'BOSS'}: ${boss}` : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
   $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
-  breatherT = BREATHER_S;
-  $('breather').style.setProperty('--breather', `${BREATHER_S + 1}s`);
-  clearInterval(breatherTimer);
-  tickBreather();
-  breatherTimer = window.setInterval(tickBreather, 1000);
+  breatherT = left;
+  $('breather-count').textContent = String(Math.ceil(left));
+  game.calm = true;
 }
-function tickBreather() {
-  if (game.state !== 'between' || $('breather').classList.contains('hidden')) return hideBreather();
-  $('breather-count').textContent = String(breatherT);
-  if (breatherT > 0 && breatherT <= 3) sfx.play('tick', 0.6 + (3 - breatherT) * 0.2);
-  if (breatherT-- <= 0) {
-    hideBreather();
+/** Every frame of the break: counts down, then the wave rolls in by itself. */
+function tickBreather(dt: number) {
+  if (!game.calm) return;
+  const was = Math.ceil(breatherT);
+  breatherT -= dt;
+  $('breather').style.setProperty('--left', String(Math.max(0, breatherT / BREATHER_S)));
+  const now = Math.ceil(breatherT);
+  if (now === was) return;
+  if (now <= 0) {
     $('next-wave').click();
+    return;
   }
+  $('breather-count').textContent = String(now);
+  sfx.play('tick', 0.6 + (3 - now) * 0.2);
 }
 function hideBreather() {
-  clearInterval(breatherTimer);
+  game.calm = false;
   $('breather').classList.add('hidden');
 }
 
@@ -2141,8 +2154,6 @@ $('next-wave').addEventListener('click', () => {
   game.startWave();
   clips.pause(false);
 });
-/** Screen the pause menu was opened from between waves (perks or shop), so Resume goes back there. */
-let pausedFrom: string | null = null;
 $('extract-go').addEventListener('click', () => {
   sfx.play('ui');
   trackValue(game.wave, 'extract', 'bank', game.haulMult());
@@ -2164,12 +2175,13 @@ for (const id of ['perks', 'shop', 'extract'])
 $('resume').addEventListener('click', () => {
   sfx.unlock();
   if (pausedFrom) {
-    show(pausedFrom);
+    if (pausedFrom === 'breather') showBreather(Math.max(2, breatherT));
+    else show(pausedFrom);
     pausedFrom = null;
     return;
   }
   show(null);
-  game.state = 'playing';
+  game.resume();
   clips.pause(false);
 });
 $('pause-back').addEventListener('click', () => $('resume').click());
@@ -2223,12 +2235,7 @@ $('quit').addEventListener('click', () => {
 // Phones held upright: the rotate card covers the screen (CSS), and a running fight pauses behind it.
 const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
 portrait.addEventListener('change', () => {
-  if (portrait.matches && game.state === 'playing') {
-    game.state = 'paused';
-    input.reset();
-    clips.pause(true);
-    show('pause');
-  }
+  if (portrait.matches) game.pause();
 });
 document.addEventListener('visibilitychange', () => {
   // Phones kill background tabs: keep a save so the run can be continued if this one never comes back.
@@ -2237,12 +2244,7 @@ document.addEventListener('visibilitychange', () => {
     if (s) writeSave(s);
   }
   if (document.hidden && game.wave > 0 && (game.state === 'playing' || game.state === 'paused' || game.state === 'between')) trackValue(game.wave, 'run', 'left app', game.mode);
-  if (document.hidden && game.state === 'playing') {
-    game.state = 'paused';
-    input.reset();
-    clips.pause(true);
-    show('pause');
-  }
+  if (document.hidden) game.pause();
 });
 // Touch aim assist, remembered per device.
 try {
@@ -2419,7 +2421,7 @@ window.addEventListener('keydown', (e) => {
 // Every menu button also gets a soft click sound (mouse too).
 document.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
-  if (b && !b.disabled && game.state !== 'playing') sfx.play('ui');
+  if (b && !b.disabled && game.state !== 'playing' && !game.calm) sfx.play('ui');
   // Which menu buttons people actually use (buttons with an id only; perk cards etc. are tracked on their own).
   if (b && !b.disabled && b.id) track('tap', b.id);
 });
@@ -2428,6 +2430,7 @@ document.addEventListener('pointerdown', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (b && !b.disabled) navigator.vibrate?.(8);
 });
+clickWithAnyFinger();
 // Any first touch anywhere unlocks audio on mobile browsers.
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 
@@ -2437,6 +2440,7 @@ function frame(now: number) {
   last = now;
   const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers();
   game.update(dt);
+  tickBreather(dt);
   game.netTick(dt);
   // The title picture and the results screen hide the game: don't draw what nobody sees.
   if (!covered) {
@@ -2444,7 +2448,8 @@ function frame(now: number) {
     clips.shoot(now);
   }
   // No fight going on: a good moment to make the pictures for the next one.
-  if (game.state !== 'playing') spare(6);
+  if (!game.live) spare(6);
+  else if (game.calm) spare(3);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

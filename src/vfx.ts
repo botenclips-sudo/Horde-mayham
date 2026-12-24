@@ -85,10 +85,12 @@ export const fxFor = (id?: string): WeaponFx => WEAPON_FX[id ?? ''] ?? WEAPON_FX
 /** Prism Laser: each shot takes the next color of the rainbow. */
 export const PRISM = ['#ff5a5a', '#ff9a3a', '#ffe03a', '#9aff3a', '#3aff9a', '#3affff', '#5ab0ff', '#8a7aff', '#c85aff', '#ff5ad8'];
 
-/** Shared sprite size: flashes are painted pointing right, the muzzle at FLASH_OX. */
-export const FLASH_W = 128;
-export const FLASH_H = 64;
-export const FLASH_OX = 14;
+/** Shared sprite size: flashes are painted pointing right, the muzzle at FLASH_OX, with room for their glow behind it. */
+export const FLASH_W = 152;
+export const FLASH_H = 88;
+export const FLASH_OX = 34;
+/** Pixels per step of the numbers above: a flash fills a third of a phone's screen. */
+const FLASH_PX = 2;
 
 const cache = new Map<string, HTMLCanvasElement>();
 const canvas = (w: number, h: number) => {
@@ -152,8 +154,9 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
   const key = `f|${style}|${color}|${variant}`;
   let c = cache.get(key);
   if (c) return c;
-  c = canvas(FLASH_W, FLASH_H);
+  c = canvas(FLASH_W * FLASH_PX, FLASH_H * FLASH_PX);
   const x = c.getContext('2d')!;
+  x.scale(FLASH_PX, FLASH_PX);
   x.globalCompositeOperation = 'lighter';
   const ox = FLASH_OX;
   const oy = FLASH_H / 2;
@@ -249,31 +252,55 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
   return c;
 }
 
-/** Tapered tracer streak, tail on the left, hot white head on the right. */
+/** Tracer sprites: the round flies to the right, its head at TRACER_HEAD of the width. */
+const TRACER_W = 192;
+const TRACER_H = 48;
+export const TRACER_HEAD = 0.9;
+
+/**
+ * A round in flight: a white-hot bead in a glow of its own color, and a tail that gets thinner, deeper in
+ * color and fainter until it is gone. Painted pixel by pixel, so nothing on it has an edge.
+ */
 export function tracerSprite(color: string): HTMLCanvasElement {
   const key = `t|${color}`;
   let c = cache.get(key);
   if (c) return c;
-  c = canvas(128, 24);
+  c = canvas(TRACER_W, TRACER_H);
   const x = c.getContext('2d')!;
-  x.globalCompositeOperation = 'lighter';
-  const streak = (half: number, a: number, white: boolean) => {
-    const g = x.createLinearGradient(0, 0, 128, 0);
-    g.addColorStop(0, withAlpha(color, 0));
-    g.addColorStop(0.55, withAlpha(color, 0.45 * a));
-    g.addColorStop(0.9, withAlpha(color, a));
-    g.addColorStop(1, white ? '#ffffff' : withAlpha(color, a));
-    x.fillStyle = g;
-    x.beginPath();
-    x.moveTo(0, 12);
-    x.lineTo(120, 12 - half);
-    x.quadraticCurveTo(128, 12, 120, 12 + half);
-    x.closePath();
-    x.fill();
-  };
-  streak(11, 0.28, false);
-  streak(5, 0.8, false);
-  streak(2, 1, true);
+  const d = x.createImageData(TRACER_W, TRACER_H);
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+  // The tail cools down: what is weak in the color goes first.
+  const cool = rgb.map((v) => v ** 2.4);
+  const head = TRACER_W * TRACER_HEAD;
+  for (let j = 0; j < TRACER_H; j++) {
+    const v = (j + 0.5 - TRACER_H / 2) / (TRACER_H / 2);
+    for (let i = 0; i < TRACER_W; i++) {
+      const u = (i + 0.5) / head;
+      const t = Math.min(1, u);
+      // The tail, ending round in the bead.
+      const end = u > 1 ? Math.max(0, 1 - ((u - 1) * head) / 7) : 1;
+      const core = Math.exp(-((v / (0.035 + 0.085 * t)) ** 2)) * t ** 2.2 * end;
+      const wrap = Math.exp(-((v / (0.10 + 0.24 * t * t)) ** 2)) * t ** 2.6 * end * 0.75;
+      const dx = (i + 0.5 - head + 5) / (TRACER_H / 2);
+      const r = Math.hypot(dx * 0.72, v);
+      const bead = Math.exp(-((r / 0.17) ** 2)) * 1.2;
+      const halo = Math.exp(-((r / 0.40) ** 2)) * 0.5;
+      // The outermost pixels are always empty.
+      const edge = Math.min(1, (1 - Math.abs(v)) * 6, (TRACER_W - i) / 6);
+      const white = Math.min(1, bead + core * (0.35 + 0.5 * t));
+      const o = (j * TRACER_W + i) * 4;
+      let top = 0;
+      const px = [0, 1, 2].map((n) => {
+        const own = cool[n] + (rgb[n] - cool[n]) * t;
+        const l = Math.min(1, (white + (wrap + core * 0.5) * own + halo * rgb[n]) * edge);
+        top = Math.max(top, l);
+        return l;
+      });
+      for (let n = 0; n < 3; n++) d.data[o + n] = top ? (px[n] / top) * 255 : 0;
+      d.data[o + 3] = top * 255;
+    }
+  }
+  x.putImageData(d, 0, 0);
   cache.set(key, c);
   return c;
 }
@@ -304,6 +331,40 @@ export function lightSprite(color: string): HTMLCanvasElement {
   for (const [at, a] of [[0, 1], [0.2, 0.55], [0.45, 0.22], [0.7, 0.07], [1, 0]]) g.addColorStop(at, withAlpha(color, a));
   x.fillStyle = g;
   x.fillRect(0, 0, 96, 96);
+  cache.set(key, c);
+  return c;
+}
+
+/** How far the ring around you reaches, and the canvas around it, in world units. */
+export const RING_R = 31;
+export const RING_BOX = 42;
+
+/** The ring you find yourself by, "r,g,b": a soft pool of shade under the soldier inside a thin line of light. */
+export function ringSprite(rgb: string): HTMLCanvasElement {
+  const key = `r|${rgb}`;
+  let c = cache.get(key);
+  if (c) return c;
+  const n = 256;
+  c = canvas(n, n);
+  const x = c.getContext('2d')!;
+  const d = x.createImageData(n, n);
+  const light = rgb.split(',').map(Number);
+  const night = [4, 8, 16];
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const r = (Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2)) * RING_BOX;
+      const t = Math.min(1, Math.max(0, (RING_BOX - 2 - r) / 20));
+      const shade = 0.52 * t * t * (3 - 2 * t);
+      const line = Math.exp(-(((r - RING_R) / 0.95) ** 2));
+      const glow = 0.42 * Math.exp(-(((r - RING_R) / (r > RING_R ? 3.4 : 2.6)) ** 2));
+      const l = Math.min(1, line * 0.95 + glow);
+      const a = l + shade * (1 - l);
+      const o = (j * n + i) * 4;
+      for (let k = 0; k < 3; k++) d.data[o + k] = a ? (light[k] * l + night[k] * shade * (1 - l)) / a : 0;
+      d.data[o + 3] = a * 255;
+    }
+  }
+  x.putImageData(d, 0, 0);
   cache.set(key, c);
   return c;
 }

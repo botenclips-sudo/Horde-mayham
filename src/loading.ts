@@ -10,7 +10,7 @@ import { iconSheet } from './icons';
 import { fetchAll, picture, RUN, share } from './load';
 import { mapPicture } from './mapPics';
 import { mapById } from './maps';
-import { playerSheet } from './playerArt';
+import { soldierSheets } from './soldier';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
 import { toolSheet } from './toolArt';
@@ -33,7 +33,7 @@ const painted = () => Promise.race([new Promise<void>((ok) => requestAnimationFr
 
 const runPictures = (map: string) => [
   ...pictures(dressFor(mapById(map))?.art ?? []),
-  playerSheet,
+  ...soldierSheets,
   gunSheet,
   toolSheet,
   ...boomSheets,

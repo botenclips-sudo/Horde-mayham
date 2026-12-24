@@ -34,9 +34,25 @@ export class Coach {
   text = '';
   /** Seconds the current tip has been up. */
   t = 0;
+  /** The picture of a thumb on each stick: how clearly it shows, and how long you have used that stick yourself. */
+  readonly guide = { move: { shown: 0, used: 0 }, aim: { shown: 0, used: 0 } };
   private gap = 1;
   private shows: Record<TipId, number> = { fire: 0, dash: 0, nade: 0, gems: 0 };
   private done = new Set<TipId>();
+
+  /** `held`: how far you are pushing each stick (0 to 1). The pictures go once you know what to do. */
+  teach(dt: number, held: { move: number; aim: number }, wanted: { move: boolean; aim: boolean }) {
+    for (const k of ['move', 'aim'] as const) {
+      const g = this.guide[k];
+      if (held[k] > 0.3) g.used += dt;
+      const show = wanted[k] && g.used < 0.5 && !held[k];
+      g.shown = Math.max(0, Math.min(1, g.shown + (show ? dt : -dt * 2) / 0.35));
+    }
+  }
+
+  get guiding() {
+    return this.guide.move.shown > 0 || this.guide.aim.shown > 0;
+  }
 
   /** You did the thing: that tip is learned for good. */
   learned(id: TipId) {

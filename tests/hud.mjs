@@ -14,7 +14,7 @@ const errors = [];
 let problems = 0;
 
 const SIZES = [[740, 360], [640, 320], [667, 375], [915, 412], [1280, 720]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between'];
+const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -29,6 +29,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       const { settings } = await import('/src/settings.ts');
       const { OPS } = await import('/src/campaign.ts');
       const { PERKS, WEAPONS } = await import('/src/data.ts');
+      const { Coach } = await import('/src/coach.ts');
       meta.data.totals.runs = 5;
       meta.data.tutorial = 99;
       settings.leftHanded = scene === 'lefty';
@@ -52,7 +53,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       g.drop.phase = 'off';
       g.banner.t = g.shout.t = g.subtitle.t = 0;
       g.coach = null;
-      g.toasts = [];
+      g.news.clear();
       g.texts = [];
       g.zombies = [];
       g.toSpawn = 40;
@@ -96,13 +97,14 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       if (scene === 'banner') {
         g.showBanner('IT EVOLVES', 'PATIENT ZERO TEARS OFF ITS RESTRAINTS', '#ff5adc');
         g.showShout('GENOCIDE!!!', '#ff3bd0');
-        for (const t of ['🏅 Warm-Up Lap  +15 🧠', '🎬 Clip saved', '📦 Epic Tactical Vest: +20% armor and a very long description']) g.toast(t);
+        g.award({ on: 'plate', icon: '🦺', what: 'epic gear', name: 'Tactical Vest', gain: '+20% armor and a very long description', color: '#c065ff' });
+        g.toast('🎬 Clip saved');
       }
       if (scene === 'hotdrop') {
         g.weapons[g.wi].loaner = true;
         g.drop.borrowed = { weapons: g.weapons, wi: g.wi };
         g.drop.heat = 0.9;
-        g.toast('🔫 Borrowed Minigun: wave 1 only');
+        g.toast('🔥 Minigun overheated: sidearm out!');
       }
       if (scene === 'story') {
         g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4 };
@@ -117,11 +119,16 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       if (scene.startsWith('tutorial')) {
         const tip = scene.split('-')[1] ?? 'fire';
         const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
-        g.coach = { tip, text, t: 1, finished: false, learned() {}, update() {} };
+        g.coach = Object.assign(new Coach(), { tip, text, t: 1, update() {} });
+      }
+      if (scene === 'guide') {
+        // Both thumbs shown, as with auto-fire off.
+        g.coach = Object.assign(new Coach(), { teach() {}, update() {} });
+        g.coach.guide.move.shown = g.coach.guide.aim.shown = 1;
       }
       if (scene === 'between') {
         window.game.state = 'between';
-        g.toast('🏅 Warm-Up Lap  +15 🧠');
+        g.award({ on: 'medal', icon: '🐣', what: 'Badge earned', name: 'Warm-Up Lap', gain: '+15 🧠', color: '#ffc95a' });
         g.toast('🎬 Clip saved');
         window.ui.showBreather();
       }
