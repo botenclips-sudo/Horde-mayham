@@ -43,7 +43,9 @@ async function career(seed) {
   await page.waitForFunction(() => window.ui, null, { polling: 50 });
   await page.evaluate(async () => {
     window.metaMod = (await import('/src/meta.ts')).meta;
-    window.weaponsMod = (await import('/src/data.ts')).WEAPONS;
+    const data = await import('/src/data.ts');
+    window.weaponsMod = data.WEAPONS;
+    window.bossKinds = data.BOSS_KINDS;
   });
   let n = 0;
   const shot = async (name) => {
@@ -280,6 +282,12 @@ function botScript({ seed, skill }) {
         (B.R.why ??= {})[why] = (B.R.why[why] ?? 0) + DT;
         B.R.quiet += DT;
       }
+      for (const z of g.zombies) {
+        if (z.dead || !window.bossKinds.has(z.def.kind)) continue;
+        const b = ((B.R.bosses ??= {})[z.def.kind] ??= { t: 0, seen: 0 });
+        b.t += DT;
+        if (vis.includes(z)) b.seen += DT;
+      }
       w.peak = Math.max(w.peak, vis.length);
       w.sum += vis.length * DT;
       w.alive += g.zombies.length * DT;
@@ -479,9 +487,9 @@ function botScript({ seed, skill }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], bosses: R.bosses ?? {}, levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
-            ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.opShare(g.op.goal), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
+            ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.goalShare(), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,
             missionSet: m.missionSet ?? 1,
             // How close the nearest thing on the end screen is (1 = can be bought right now).
@@ -576,6 +584,18 @@ if (STORY) {
   const over = (es) => es.filter((e) => e.how !== 'died');
   for (const [kind, es] of Object.entries(seen).sort())
     console.log(`event ${kind.padEnd(9)} ${String(es.length).padStart(3)} times, won ${Math.round((es.filter((e) => e.how === 'won').length / es.length) * 100)}%, died in it ${es.filter((e) => e.how === 'died').length}, ${f1(mean(over(es).map((e) => e.secs)))} s, health lost ${f1(mean(over(es).map((e) => e.lost)))}`);
+}
+{
+  // A boss nobody sees is no boss fight.
+  const sum = {};
+  for (const r of flat)
+    for (const [k, b] of Object.entries(r.bosses)) {
+      const o = (sum[k] ??= { n: 0, t: 0, seen: 0 });
+      o.n++;
+      o.t += b.t;
+      o.seen += b.seen;
+    }
+  for (const [k, o] of Object.entries(sum)) console.log(`boss ${k.padEnd(10)} ${String(o.n).padStart(3)} runs, ${f1(o.t / o.n)} s each, on screen ${Math.round((o.seen / o.t) * 100)}% of the time`);
 }
 console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
 const maxW = Math.max(...flat.map((r) => r.wave));

@@ -111,6 +111,34 @@ for (const kind of kinds) {
   r = await run(12, { shoot: true });
   check(!r.nan && r.alive, `${kind}: takes per-part hits`);
   await shot('4-hit');
+  // Run away from it: it comes after you, and slows down once you have it in front of you again.
+  const back = await page.evaluate(() => {
+    const g = window.game;
+    const b = window.__boss;
+    const at = (x) => Object.assign(b, { x, y: 700, kx: 0, ky: 0 });
+    g.killCam = { x: 0, y: 0, t: 0 };
+    Object.assign(g.p, { x: 420, y: 700, vx: 0, vy: 0 });
+    Object.assign(g.cam, { x: 420, y: 700 });
+    at(1400);
+    const speeds = [];
+    for (let i = 0; i < 60 * 9; i++) {
+      g.p.hp = 9999;
+      for (const z of g.zombies) if (z !== b) z.dead = true;
+      // On foot only: its charge is another matter.
+      if (b.boss) Object.assign(b.boss, { state: 'walk', t: 9 });
+      const x = b.x;
+      const y = b.y;
+      g.p.x = 420;
+      g.p.y = 700;
+      g.update(1 / 60);
+      const near = Math.abs(b.x - g.cam.x) < g.w / 2 / g.zoom && Math.abs(b.y - g.cam.y) < g.h / 2 / g.zoom;
+      speeds.push([near, Math.hypot(b.x - x, b.y - y) * 60]);
+    }
+    const top = Math.max(...speeds.filter((s) => !s[0]).map((s) => s[1]));
+    const seen = speeds.filter((s) => s[0]).map((s) => s[1]);
+    return { top: Math.round(top), first: speeds.findIndex((s) => s[0]) / 60, walk: Math.round(seen.at(-1) ?? 999), was: Math.round(b.speed) };
+  });
+  check(back.top > 150 && back.first > 0 && back.first < 6 && back.walk <= back.was * 1.5, `${kind}: comes after you (${back.top}/s, there after ${back.first.toFixed(1)} s, then ${back.walk}/s)`);
   if (FRAMES) {
     // An animation strip: walk, wind up, strike, while being shot.
     const pos = await page.evaluate(() => ({ x: window.__boss.x, y: window.__boss.y }));

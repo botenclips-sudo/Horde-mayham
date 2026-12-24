@@ -161,6 +161,9 @@ interface Zombie {
   gait: Gait;
   /** Seconds since it came in, for as long as nobody has seen it: it runs until then. */
   hid?: number;
+  /** A boss: how hard it is running to get back in front of you, 0 to 1, and seconds to its next step. */
+  run?: number;
+  stepT?: number;
   /** Push from neighbours that stand too close, added to its next step. */
   sx: number;
   sy: number;
@@ -690,6 +693,8 @@ const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
 /** With hardly anyone on your screen, whoever is still out of sight runs in at least this fast. */
 const RUN_IN = 200;
+/** A boss you have lost sight of comes after you this fast: a little slower than you can run. */
+const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
 /** The beat after the last kill of a wave. */
 const CLEAR_T = 1.2;
@@ -1330,8 +1335,7 @@ export class Game {
     hudPixels(this.dpr);
   }
 
-  /** Bakes the map's ground into one big canvas (once per map). */
-  /** The floor of a map: with `later` the HD one comes when it is ready. */
+  /** Bakes the floor of a map into one big canvas, once per map. With `later` the HD one comes when it is ready. */
   private buildGround(map: MapDef, later = false): HTMLCanvasElement {
     const hd = this.world.floor(map, settings.quality === 'low' ? 1 : 1.5, later);
     if (hd) return hd;
@@ -4722,6 +4726,20 @@ export class Game {
     this.shed.add(s.bit, z.r, z.x + (s.x * c - s.y * q) * z.r, z.y + (s.x * q + s.y * c) * z.r, rand(0, Math.PI * 2), rand(110, 210));
   }
 
+  /** A boss out of your sight runs until you have it in front of you again. How much faster than it walks that is. */
+  private chase(z: Zombie, dt: number) {
+    const seen = this.onScreen(z.x, z.y, 0);
+    const run = (z.run = clamp((z.run ?? 0) + (seen ? -dt / 0.3 : dt / 0.6), 0, 1));
+    if (!run || z.speed >= BOSS_RUN) return 1;
+    z.stepT = (z.stepT ?? 0) - dt;
+    if (z.stepT <= 0 && z.boss?.state === 'walk') {
+      z.stepT = 0.26;
+      this.sfxAt('thud', z.x, z.y, 1.2 * run);
+      this.dirt(z.x, z.y, 3);
+    }
+    return 1 + (BOSS_RUN / z.speed - 1) * run;
+  }
+
   private updateZombies(dt: number) {
     const ts = this.huntTargets();
     const zs = this.zombies;
@@ -4779,9 +4797,9 @@ export class Game {
       const dy = p.y - z.y;
       const d = Math.hypot(dx, dy) || 1;
       // Whoever you haven't seen yet runs when the screen is almost empty, so you never stand and look at
-      // the floor. So does the one an event is about. Bosses keep their own pace for their entrance.
+      // the floor. So does the one an event is about.
       if (z.hid !== undefined) z.hid = this.onScreen(z.x, z.y, -12) ? undefined : z.hid + dt;
-      const catchUp = isBoss(z) ? 1 : (lonely || z.role) && z.hid !== undefined && z.speed && z.speed < RUN_IN ? RUN_IN / z.speed : d > 650 ? 1.7 : 1;
+      const catchUp = isBoss(z) ? this.chase(z, dt) : (lonely || z.role) && z.hid !== undefined && z.speed && z.speed < RUN_IN ? RUN_IN / z.speed : d > 650 ? 1.7 : 1;
       const sp = z.speed * (z.slow > 0 ? 0.5 : 1) * catchUp;
       const dir = d > 90 && !intangible(z) ? this.heading(z, p, d) : null;
       let vx = (dir ? dir.x : dx / d) * sp;

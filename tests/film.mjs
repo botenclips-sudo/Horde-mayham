@@ -5,7 +5,7 @@
 //   SECS=60      seconds of play to film, from the title screen on
 //   FPS=6        pictures per second (60 / FPS must be whole)
 //   SKIP=0       play this many seconds first without taking pictures
-//   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest
+//   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest; MAP and MODE film a player of level 12
 //   OP=3         a story mission, as somebody who has won the ones before it
 //   WAVE=8       start there instead of wave 1, with GUNS=smg,shotgun and PERKS=hollow:3,trigger:2
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
@@ -198,6 +198,12 @@ if (!env.WAVE) {
       d.mode = 'campaign';
       for (const op of OPS.slice(0, n - 1)) d.campaign[op.id] = 2;
     }, Number(env.OP));
+  else if (env.MODE || env.MAP)
+    await page.evaluate(({ mode, map }) => {
+      const d = window.metaMod.data;
+      Object.assign(d, { level: 12, tutorial: 99, mode: mode || 'endless', map: map || 'lot' });
+      d.totals.runs = 9;
+    }, { mode: env.MODE, map: env.MAP });
   await page.evaluate(() => document.getElementById('play').click());
   if (env.OP) await page.evaluate((n) => document.querySelectorAll('.ms-map.op')[n - 1].click(), Number(env.OP));
 }
