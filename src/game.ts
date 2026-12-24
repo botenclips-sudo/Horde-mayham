@@ -18,7 +18,7 @@ export { WORLD_H, WORLD_W };
 
 const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
-import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
+import { Input, STICK_RADIUS, type Stick, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
@@ -26,8 +26,8 @@ import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, FONT, HUD_AMBER, label, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
-import { badge, disc, faceBadge, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
+import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
+import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
@@ -40,7 +40,7 @@ import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantSoldier } from './soldier';
-import { drawGunSide, drawGunTop } from './gunArt';
+import { drawGunSide, drawGunRim, drawGunTop } from './gunArt';
 import { type Award, News } from './news';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
@@ -392,6 +392,8 @@ interface Pickup {
   /** Still under a boss that is coming apart, and how long it flies free once that has blown. */
   held?: boolean;
   fly?: number;
+  /** Left lying since the wave before. */
+  old?: boolean;
   /** Only for show: when it dropped, and where its spin started (0 to 1). */
   born?: number;
   seed?: number;
@@ -938,6 +940,10 @@ const FLASH_T = 0.075;
 /** Room between the shapes a dash leaves behind, and how long they stay. */
 const GHOST_GAP = 44;
 const GHOST_T = 0.32;
+/** How long the fight takes to get back to full speed after a menu. */
+const BACK_T = 0.7;
+/** How much of the blood is gone when the next wave starts. */
+const WASH = 0.35;
 
 /** Who doesn't bleed red. The floor gets a dull shade of it: bright colors down there mean danger. */
 const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', psyker: 'violet', zero: 'violet' };
@@ -1139,6 +1145,8 @@ export class Game {
   private corpses: { x: number; y: number }[] = [];
   /** Guns thrown on the floor, and the time left drawing your sidearm after a throw. */
   tossed: TossedGun[] = [];
+  /** The break between two waves: nothing hunts you, but the world goes on and you walk around in it. */
+  calm = false;
   /** Bone armor that was shot off enemies. */
   /** Armor, shell and legs that came off. */
   private shed = new Shed({
@@ -1539,6 +1547,10 @@ export class Game {
   get flowRun() {
     return !this.net && !this.op;
   }
+  /** You are in control of the soldier: in a wave, or in the break after it. */
+  get live() {
+    return this.state === 'playing' || (this.state === 'between' && this.calm);
+  }
   /** XP for the next level: the first comes fast (wave 1), then a bit more than one level per wave. */
   xpNeed(level = this.xpLevel) {
     return xpForLevel(level);
@@ -1546,6 +1558,12 @@ export class Game {
   /** The shop opens by itself after this wave (flow runs; between other waves it's a button). */
   shopWave(wave = this.wave) {
     return wave === FIRST_SHOP || wave % 5 === 0;
+  }
+  /** The wave after the break, and the boss in it. */
+  ahead() {
+    const wave = this.nextWave();
+    const boss = this.bossOf(wave);
+    return { wave, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5 };
   }
   /** How many more waves until it does. */
   wavesToShop() {
@@ -1807,14 +1825,27 @@ export class Game {
     this.grenadeCount = this.grenadesMax;
     this.input.reset();
     this.zombies = [];
-    // Fade old blood so the floor doesn't turn solid red.
-    this.fadeDecals(0.35);
+    // Fade old blood so the floor doesn't turn solid red: what the break hasn't washed off already.
+    this.fadeDecals(Math.max(0, WASH - this.washed));
+    this.washed = 0;
     this.resetBarrels();
   }
 
   private dryT = 0;
+  private backT = 0;
+  private washT = 0;
+  private washed = 0;
 
   /** Wipes a share of everything on the floor's decal layer. */
+  /** During a break the floor clears up little by little, not in one blink when the wave starts. */
+  private washFloor(dt: number) {
+    this.washT -= dt;
+    if (this.washT > 0 || this.washed >= WASH) return;
+    this.washT = 0.3;
+    this.fadeDecals(0.035);
+    this.washed += 0.035;
+  }
+
   private fadeDecals(a: number) {
     const d = this.dctx;
     d.globalCompositeOperation = 'destination-out';
@@ -2221,7 +2252,6 @@ export class Game {
     for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 150) this.damageZombie(z, 40, Math.atan2(z.y - p.y, z.x - p.x), false, 420);
     this.showBanner('HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
     this.sfx.play('wave');
-    if (D.borrowed) this.toast('🔫 Borrowed Minigun: wave 1 only');
   }
 
   /** After touchdown: the chase, the rescue and its perk pick, and the choppers coming and going. */
@@ -2433,31 +2463,40 @@ export class Game {
       const fade = clamp((60 - g.t) / 4, 0, 1);
       if (hot > 0) this.addLight(g.x, g.y, 50 + 40 * hot, 0.05, '#ff5a2a');
       ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.globalAlpha = fade * 0.4;
+      ctx.fillStyle = '#000';
       ctx.beginPath();
-      ctx.ellipse(g.x + 3, g.y + 4, 24, 9, g.rot, 0, Math.PI * 2);
+      ctx.ellipse(g.x + 3 + g.h * 0.2, g.y + 4, 34, 9, g.rot, 0, Math.PI * 2);
       ctx.fill();
+      ctx.globalAlpha = fade;
       ctx.translate(g.x, g.y - g.h * 0.7);
       ctx.rotate(g.rot);
-      const s = 1 + g.h / 160;
+      const s = HERO_SCALE * (1 + g.h / 160);
       ctx.scale(s, s);
-      // The ammo belt trails off the drum, and the barrels glow from orange back to steel as they cool.
-      ctx.scale(1.3, 1.3);
-      ctx.strokeStyle = '#b8902a';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([2, 1.5]);
-      ctx.beginPath();
-      ctx.moveTo(-10, 8);
-      ctx.quadraticCurveTo(-20, 22, -34, 16);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.translate(-20, 0);
-      drawGunTop(ctx, 'minigun', 38);
-      if (hot > 0) {
-        ctx.fillStyle = `rgba(255,${Math.round(90 + 90 * hot)},40,${0.8 * hot})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(24, i * 3.6 - 1, 19, 2);
+      ctx.translate(-26, 0);
+      // The ammo belt trails off the drum, round by round.
+      for (let i = 0; i < 9; i++) {
+        const u = i / 8;
+        const x = 15 - 30 * u;
+        const y = 7 + 13 * Math.sin(u * 2.4);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.atan2(31.2 * Math.cos(u * 2.4), -30) + Math.PI / 2);
+        ctx.fillStyle = '#3a2c14';
+        ctx.fillRect(-3.4, -1.7, 6.8, 3.4);
+        ctx.fillStyle = '#d9a441';
+        ctx.fillRect(-2.9, -1.2, 4.2, 2.4);
+        ctx.fillStyle = '#f7dc93';
+        ctx.fillRect(-2.9, -0.9, 4.2, 0.7);
+        ctx.fillStyle = '#b8632c';
+        ctx.fillRect(1.3, -0.9, 1.7, 1.8);
+        ctx.restore();
       }
+      const def = WEAPONS.find((w) => w.id === 'minigun')!;
+      drawGunTop(ctx, def.id, def.length);
+      drawGunRim(ctx, def.id, HERO_RIM);
+      // The barrels glow from orange back to steel as they cool.
+      this.drawSpin(def, 0, 0.3 + 0.7 * hot);
       ctx.restore();
     }
   }
@@ -3081,6 +3120,21 @@ export class Game {
 
   // ---------------------------------------------------------------- update
 
+  /** Back from a perk or the pause menu. The fight picks up speed over a moment, so you can find yourself in it. */
+  resume() {
+    this.state = 'playing';
+    if (!this.net) this.backT = BACK_T;
+  }
+
+  /** Stops the fight, or the break after it, and opens the pause menu. */
+  pause() {
+    if (!this.live) return;
+    // A break stays a break: that is what gets saved, and where Resume goes back to.
+    if (this.state === 'playing') this.state = 'paused';
+    this.input.reset();
+    this.hooks.onPause();
+  }
+
   update(rawDt: number) {
     this.clock += rawDt;
     this.updateButtons();
@@ -3091,11 +3145,12 @@ export class Game {
       this.input.clearPressed();
       return;
     }
-    if (this.state !== 'playing') {
+    if (!this.live) {
       if (this.state === 'between') this.updateRide(rawDt);
       this.input.clearPressed();
       return;
     }
+    const calm = this.state === 'between';
     const client = this.net === 'client';
     if (client && this.hostPaused) {
       this.input.clearPressed();
@@ -3110,14 +3165,14 @@ export class Game {
       return;
     }
     if (this.slowT > 0) this.slowT -= rawDt;
-    const dt = rawDt * (this.slowT > 0 ? 0.3 : 1);
-    this.runTime += rawDt;
+    this.backT = Math.max(0, this.backT - rawDt);
+    const dt = rawDt * (this.slowT > 0 ? 0.3 : 1) * (1 - 0.75 * (this.backT / BACK_T) ** 1.5);
+    if (!calm) this.runTime += rawDt;
 
     const inp = this.input;
+    inp.regrip();
     if (inp.consume('p') || inp.consume('escape') || inp.consume('pause')) {
-      this.state = 'paused';
-      inp.reset();
-      this.hooks.onPause();
+      this.pause();
       return;
     }
     if (this.drop.phase === 'heli') {
@@ -3134,7 +3189,8 @@ export class Game {
       if (inp.consume('f') || inp.consume('deploy')) this.deploy();
     }
 
-    for (const k of Object.keys(this.active) as PowerKind[]) if (this.active[k] > 0) this.active[k] -= dt;
+    // Powers don't run out during a break.
+    if (!calm) for (const k of Object.keys(this.active) as PowerKind[]) if (this.active[k] > 0) this.active[k] -= dt;
     if (this.comboT > 0) {
       this.comboT -= dt;
       if (this.comboT <= 0) this.combo = 0;
@@ -3145,9 +3201,12 @@ export class Game {
     else this.updatePlayer(dt);
     if (client) this.updateMirror(dt);
     else {
-      this.updateSpawning(dt);
-      this.rescueStragglers(dt);
-      this.updateZombies(dt);
+      if (calm) this.washFloor(dt);
+      else {
+        this.updateSpawning(dt);
+        this.rescueStragglers(dt);
+        this.updateZombies(dt);
+      }
       this.updateDrop(dt);
     }
     this.rotorSound();
@@ -3214,13 +3273,14 @@ export class Game {
         const share = left / (1 + this.allies.length) + this.clearBonus();
         this.gainCash(share);
         if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share) });
-        this.pickups = [];
+        // A medkit you didn't need yet stays for one more wave.
+        this.pickups = this.pickups.filter((pk) => pk.kind === 'health' && !pk.old);
+        for (const pk of this.pickups) pk.old = true;
         this.waveCleared();
       }
     }
   }
 
-  /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
   /**
    * Cash for clearing a wave (x1.5 without taking a hit). Kill cash alone left the first shop visits a wall
    * of greyed-out items: a pistol player couldn't afford a second gun until wave 4.
@@ -3229,6 +3289,7 @@ export class Game {
     return Math.round((30 + 15 * this.wave) * (this.hitThisWave ? 1 : 1.5));
   }
 
+  /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
   private waveCleared() {
     if (!this.hitThisWave) this.report.flawlessWaves++;
     this.gainBrains(1 + Math.floor(this.wave / 3));
@@ -3247,6 +3308,7 @@ export class Game {
     this.grenades = [];
     this.combo = 0;
     this.comboT = 0;
+    if (this.drop.borrowed) this.toast('🔫 The minigun was a loan. Back to your own gun');
     this.returnBorrowed();
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
     if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
@@ -3318,7 +3380,7 @@ export class Game {
   private updateButtons() {
     const inp = this.input;
     const btns: TouchButton[] = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
-    if (inp.touchMode && this.state === 'playing') {
+    if (inp.touchMode && this.live) {
       // Sized for thumbs: every button is at least 56px across, with clear gaps between them.
       // Settings scale the cluster, and left-handed mode mirrors it onto the left edge.
       const k = BUTTON_SCALE[settings.buttonSize];
@@ -5418,7 +5480,7 @@ export class Game {
       return;
     }
     this.power.t -= dt;
-    if (this.power.t <= 0) this.cutPower(9);
+    if (this.power.t <= 0 && this.state === 'playing') this.cutPower(9);
   }
 
   private cutPower(secs: number) {
@@ -5549,7 +5611,7 @@ export class Game {
     B.t -= dt;
     // Kill the Titan and the storm it called dies down with it.
     if (!this.map.blizzard && B.t > 1 && !this.zombies.some((z) => z.titan)) B.t = 1;
-    if (B.phase === 'calm' && B.t <= 0) {
+    if (B.phase === 'calm' && B.t <= 0 && this.state === 'playing') {
       B.phase = 'warn';
       B.t = 3;
       B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
@@ -5797,7 +5859,7 @@ export class Game {
   reviveNow() {
     if (!this.awaitingRevive) return;
     this.awaitingRevive = false;
-    this.state = 'playing';
+    this.resume();
     this.input.reset();
     this.standUp('REVIVED');
   }
@@ -6343,7 +6405,7 @@ export class Game {
       }
       if (!host) continue;
       v.t -= dt;
-      if (v.phase === 'idle' && v.t <= 0) {
+      if (v.phase === 'idle' && v.t <= 0 && this.state === 'playing') {
         v.phase = 'warn';
         v.t = 1.3;
         this.wsfx('hiss', 0.6);
@@ -6392,7 +6454,7 @@ export class Game {
         continue;
       }
       tr.t -= dt;
-      if (tr.phase === 'idle' && tr.t <= 0) {
+      if (tr.phase === 'idle' && tr.t <= 0 && this.state === 'playing') {
         tr.phase = 'warn';
         tr.t = 2.2;
         this.wsfx('horn');
@@ -6495,8 +6557,12 @@ export class Game {
       if (meta.data.tutorial || this.net !== '' || this.mode === 'campaign' || this.wave !== 1) return;
       this.coach = new Coach();
     }
-    // Banners, shouts and the chopper get the screen to themselves.
-    if (this.banner.t > 0 || this.drop.phase === 'heli') return;
+    const { move, aim, touchMode } = this.input;
+    const push = (s: Stick | null) => (s ? Math.max(0.01, Math.hypot(stickVec(s).x, stickVec(s).y)) : 0);
+    const early = touchMode && this.wave === 1 && this.runTime < 25;
+    this.coach.teach(dt, { move: push(move), aim: push(aim) }, { move: early, aim: early && !settings.autoFire });
+    // Banners, shouts and the chopper get the screen to themselves, and so does the picture of the thumb.
+    if (this.banner.t > 0 || this.drop.phase === 'heli' || this.coach.guiding || this.state !== 'playing') return;
     const p = this.p;
     const near = this.zombies.filter((z) => !z.dead && !z.lurk && this.inView(z));
     const see: CoachSight = {
@@ -6525,17 +6591,14 @@ export class Game {
     const btn = this.input.touchMode ? this.input.buttons.find((b) => b.id === C.tip) : undefined;
     ctx.save();
     ctx.globalAlpha = Math.min(1, C.t / 0.2);
-    ctx.font = `600 13px ${MONO}`;
-    const w = ctx.measureText(C.text).width + 24;
-    const h = 28;
     // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
-    const x = btn ? clamp(btn.x - w / 2, 8, this.w - 8 - w) : this.w / 2 - w / 2;
-    const y = btn ? btn.y - btn.r - 44 : Math.max(this.hudTop, 54) + 8;
-    plate(ctx, x, y, w, h, HUD_AMBER, 'rgba(8,13,19,0.86)');
-    ctx.fillStyle = '#f2f2e8';
+    const w = labelWidth(ctx, C.text, 15, `700 ${TEXT}`);
+    const x = btn ? clamp(btn.x, 10 + w / 2, this.w - 10 - w / 2) : this.w / 2;
+    const y = btn ? btn.y - btn.r - 28 : Math.max(this.hudTop, 54) + 22;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(C.text, x + w / 2, y + h / 2 + 1);
+    dim(ctx, x, y, w * 1.35, 56);
+    label(ctx, C.text, x, y, 15, '#ffe2a0', `700 ${TEXT}`);
     if (btn) {
       // Pulse on the button itself: "this one".
       const k = (C.t * 1.6) % 1;
@@ -7340,7 +7403,7 @@ export class Game {
   private heal(v: number) {
     if (this.has('d-heal')) v = Math.round(v / 2);
     this.p.hp = Math.min(this.stats.maxHp, this.p.hp + v);
-    this.addText(this.p.x, this.p.y - 26, `+${v}`, '#5dff7a', 15);
+    this.addText(this.p.x, this.p.y - 26, `+${Math.round(v)}`, '#5dff7a', 15);
     this.sfx.play('buy');
   }
 
@@ -7412,7 +7475,7 @@ export class Game {
     const p = this.p;
     const client = this.net === 'client';
     for (const d of this.deploys) {
-      if (d.life !== Infinity) d.life -= dt;
+      if (d.life !== Infinity && this.state === 'playing') d.life -= dt;
       d.t -= dt;
       d.age = (d.age ?? 0) + dt;
       if (d.kind === 'turret') {
@@ -7639,7 +7702,7 @@ export class Game {
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
     this.haptics.tick(rawDt);
-    this.news.tick(rawDt);
+    this.news.tick(rawDt, this.banner.t > 0 || this.shout.t > 0 || !!this.coach?.guiding);
     if (this.glare.t > 0) this.glare.t -= rawDt;
     if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
@@ -8480,7 +8543,7 @@ export class Game {
         const f = this.heliCam();
         this.rig.glide(this.cam, f.x, f.y, dt);
       } else if (this.ride && this.ride.off < 0) this.rig.glide(this.cam, p.x, p.y - 85, dt);
-      else if (this.state === 'playing') {
+      else if (this.live) {
         // Lean toward the fight while shooting or aiming, less while running, and ease home at rest.
         const power = this.firing || this.input.aim ? 1 : Math.hypot(p.vx, p.vy) > 60 ? 0.55 : 0.25;
         this.rig.track(this.cam, { x: p.x, y: p.y, angle: p.angle, power, halfW, halfH }, dt);
@@ -9337,7 +9400,7 @@ export class Game {
     // Erupting tendrils glow at the tips
     for (const s of this.spikes) if (s.t <= 0) glowDot(s.x2, s.y2, 30, '#ff5adc', 0.4 * (1 + s.t / SPIKE_LIFE));
     // Railgun charging glow at your muzzle
-    if (this.charge > 0 && this.state === 'playing') {
+    if (this.charge > 0 && this.live) {
       const w = this.weapons[this.wi];
       glowDot(this.p.x + Math.cos(this.p.angle) * (w.def.length + 4), this.p.y + Math.sin(this.p.angle) * (w.def.length + 4), 10 + this.charge * 26, '#7ae8ff', 0.5 + this.charge * 0.4);
     }
@@ -9419,10 +9482,10 @@ export class Game {
       } else if (d.kind === 'medic') for (const side of [-9, 9]) glowDot(d.x + side, d.y, 8, '#5dff7a', 0.4 + 0.25 * Math.sin(this.clock * 4));
     }
     const p = this.p;
-    if (this.active.rage > 0 && this.state === 'playing') glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
+    if (this.active.rage > 0 && this.live) glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
     ctx.globalAlpha = 1;
     // Laser sight
-    if (this.state === 'playing' && !this.down && this.drop.phase !== 'heli') {
+    if (this.live && !this.down && this.drop.phase !== 'heli') {
       const w = this.weapons[this.wi];
       if (w.def.kind !== 'flame' && w.def.kind !== 'frost') {
         const mx = p.x + Math.cos(p.angle) * (w.def.length + 4);
@@ -9505,7 +9568,7 @@ export class Game {
       this.unturn();
       ctx.globalAlpha = 1;
     }
-    const held = this.state === 'playing' && !this.down;
+    const held = this.live && !this.down;
     // Frozen to the floor, or stuck in a web.
     if (this.chillT > 0 && held) iceRing(this.putPiece, this.p.x, this.p.y, 27, 9, 0.62 * Math.min(1, this.chillT * 3), 1);
     if (this.webT > 0 && held) this.putPiece('web', this.p.x, this.p.y, 0.3, 1.3, Math.min(1, this.webT * 2.5));
@@ -9588,7 +9651,7 @@ export class Game {
       ctx.setLineDash([]);
     }
     // Railgun charge ring
-    if (this.charge > 0 && this.state === 'playing' && !this.down) {
+    if (this.charge > 0 && this.live && !this.down) {
       ctx.strokeStyle = this.charge >= 0.95 ? '#ffffff' : '#7ae8ff';
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -11775,19 +11838,14 @@ export class Game {
       }
     }
 
-    if (inp.touchMode && this.state === 'playing') {
+    if (inp.touchMode && this.live) {
       for (const s of [inp.move, inp.aim]) {
         if (!s) continue;
         const v = stickVec(s);
         stick(ctx, s.ox, s.oy, STICK_RADIUS, s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, s === inp.aim);
       }
-      if (this.wave === 1 && this.runTime < 8 && !meta.data.tutorial) {
-        ctx.textAlign = 'center';
-        const lh = settings.leftHanded;
-        if (!inp.move) label(ctx, 'drag here to move', this.w * (lh ? 0.78 : 0.22), this.h - 50, 13, '#e8e8e0');
-        if (!inp.aim) label(ctx, 'drag here to aim + shoot', this.w * (lh ? 0.32 : 0.68), this.h - 50, 13, '#e8e8e0');
-      }
-    } else if (this.state === 'playing') {
+      if (this.coach?.guiding) this.drawGuide(this.coach);
+    } else if (this.live) {
       const m = inp.mouse;
       ctx.strokeStyle = this.active.rage > 0 ? '#ff5a4a' : '#ffffff';
       ctx.lineWidth = 2;
@@ -11803,6 +11861,25 @@ export class Game {
       ctx.lineTo(m.x, m.y + 15);
       ctx.stroke();
     }
+  }
+
+  /** First run: a thumb on the glass shows how to move (and to aim, if the gun doesn't do that by itself). */
+  private drawGuide(C: Coach) {
+    const ctx = this.ctx;
+    const y = this.h * 0.68;
+    ctx.textAlign = 'center';
+    for (const [k, title, sub] of [['move', 'MOVE', settings.autoFire ? 'Your gun fires by itself' : ''], ['aim', 'AIM + SHOOT', '']] as const) {
+      const { shown } = C.guide[k];
+      if (shown <= 0) continue;
+      const left = (k === 'move') !== settings.leftHanded;
+      const x = this.w * (left ? 0.2 : 0.72);
+      ctx.globalAlpha = shown;
+      dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
+      guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, left ? -1 : 1, k === 'aim');
+      label(ctx, title, x, y + STICK_RADIUS + 16, 18, '#ffffff', FONT);
+      if (sub) label(ctx, sub, x, y + STICK_RADIUS + 35, 14, '#ffe2a0', `700 ${TEXT}`);
+    }
+    ctx.globalAlpha = 1;
   }
 
   /** How many you have, on a small badge at the upper right of its button. */
@@ -11821,10 +11898,10 @@ export class Game {
     const mid = this.w / 2;
     const maxW = this.w * 0.6;
     const { banner, shout } = this;
-    const showing = this.state === 'playing' && (shout.t > 0 || banner.t > 0);
+    const showing = this.live && (shout.t > 0 || banner.t > 0);
     this.textTop = showing ? top + (shout.t > 0 && shout.warn ? 40 : banner.t > 0 && banner.sub ? 66 : 46) : this.hudTop;
     ctx.textAlign = 'center';
-    if (this.state === 'playing') {
+    if (this.live) {
       if (shout.t > 0 && shout.warn) {
         const age = 1.6 - shout.t;
         ctx.save();
@@ -11862,7 +11939,7 @@ export class Game {
     }
     if (this.state === 'playing' || this.state === 'between') {
       // Above the bottom bar between waves.
-      this.news.draw(ctx, mid, this.h - (this.state === 'between' ? 76 : 16), this.w * 0.6);
+      this.news.draw(ctx, mid, this.h - (this.state === 'between' ? 112 : 16), this.w * 0.6);
     }
   }
 }

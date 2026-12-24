@@ -34,21 +34,34 @@ export class Input {
   unit = 1;
   private pressed = new Set<string>();
   private buttonPointers = new Map<number, string>();
+  /** Thumbs on the glass with the stick each one holds, and keys held down. A reset doesn't lift them: see regrip. */
+  private thumbs = new Map<number, { stick: Stick; side: 'move' | 'aim' }>();
+  private downKeys = new Set<string>();
+  private loose = false;
 
   constructor(private el: HTMLElement) {
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
-      if (!this.keys.has(k)) this.pressed.add(k);
+      if (!this.downKeys.has(k)) this.pressed.add(k);
       this.keys.add(k);
+      this.downKeys.add(k);
       if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener('blur', () => this.reset());
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.key.toLowerCase());
+      this.downKeys.delete(e.key.toLowerCase());
+    });
+    window.addEventListener('blur', () => {
+      this.reset();
+      this.thumbs.clear();
+      this.downKeys.clear();
+    });
 
     el.addEventListener('pointerdown', (e) => this.down(e));
     el.addEventListener('pointermove', (e) => this.moveP(e));
-    el.addEventListener('pointerup', (e) => this.up(e));
-    el.addEventListener('pointercancel', (e) => this.up(e));
+    // On the window: a thumb may leave the glass over a menu that opened under it.
+    window.addEventListener('pointerup', (e) => this.up(e));
+    window.addEventListener('pointercancel', (e) => this.up(e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener(
       'wheel',
@@ -59,6 +72,7 @@ export class Input {
     );
   }
 
+  /** Lets go of everything: the fight stops here. */
   reset() {
     this.keys.clear();
     this.mouse.down = false;
@@ -66,6 +80,18 @@ export class Input {
     this.aim = null;
     this.heldButtons.clear();
     this.buttonPointers.clear();
+    this.loose = true;
+  }
+
+  /**
+   * The fight goes on: thumbs and keys that were down all the time count again. Without this the soldier
+   * stands still after every perk, until you lift your thumb and press once more.
+   */
+  regrip() {
+    if (!this.loose) return;
+    this.loose = false;
+    for (const { stick, side } of this.thumbs.values()) this[side] = stick;
+    for (const k of this.downKeys) this.keys.add(k);
   }
 
   /** True once per press of `key` (keyboard key or touch button id). */
@@ -117,11 +143,12 @@ export class Input {
       this.buttonPointers.set(e.pointerId, b);
       return;
     }
-    const stick: Stick = { id: e.pointerId, ox: x, oy: y, x, y };
     // Move with the left thumb, aim with the right (swapped for left-handed players).
-    if (e.clientX < window.innerWidth / 2 !== settings.leftHanded) {
-      if (!this.move) this.move = stick;
-    } else if (!this.aim) this.aim = stick;
+    const side = e.clientX < window.innerWidth / 2 !== settings.leftHanded ? 'move' : 'aim';
+    if (this[side]) return;
+    const stick: Stick = { id: e.pointerId, ox: x, oy: y, x, y };
+    this[side] = stick;
+    this.thumbs.set(e.pointerId, { stick, side });
   }
 
   private moveP(e: PointerEvent) {
@@ -132,19 +159,17 @@ export class Input {
       this.mouse.y = y;
       return;
     }
-    for (const s of [this.move, this.aim]) {
-      if (s && s.id === e.pointerId) {
-        s.x = x;
-        s.y = y;
-        // Drag the stick base along so the thumb never runs out of range.
-        const dx = s.x - s.ox;
-        const dy = s.y - s.oy;
-        const d = Math.hypot(dx, dy);
-        if (d > STICK_RADIUS * 1.4) {
-          s.ox = s.x - (dx / d) * STICK_RADIUS * 1.4;
-          s.oy = s.y - (dy / d) * STICK_RADIUS * 1.4;
-        }
-      }
+    const s = this.thumbs.get(e.pointerId)?.stick;
+    if (!s) return;
+    s.x = x;
+    s.y = y;
+    // Drag the stick base along so the thumb never runs out of range.
+    const dx = s.x - s.ox;
+    const dy = s.y - s.oy;
+    const d = Math.hypot(dx, dy);
+    if (d > STICK_RADIUS * 1.4) {
+      s.ox = s.x - (dx / d) * STICK_RADIUS * 1.4;
+      s.oy = s.y - (dy / d) * STICK_RADIUS * 1.4;
     }
   }
 
@@ -158,8 +183,10 @@ export class Input {
       this.heldButtons.delete(b);
       this.buttonPointers.delete(e.pointerId);
     }
-    if (this.move && this.move.id === e.pointerId) this.move = null;
-    if (this.aim && this.aim.id === e.pointerId) this.aim = null;
+    const t = this.thumbs.get(e.pointerId);
+    if (!t) return;
+    this.thumbs.delete(e.pointerId);
+    if (this[t.side] === t.stick) this[t.side] = null;
   }
 
   private hitButton(x: number, y: number): string | null {
@@ -199,4 +226,26 @@ export function stickVec(s: Stick): { x: number; y: number } {
     y /= d;
   }
   return { x, y };
+}
+
+/**
+ * Browsers only make clicks out of the first finger on the glass. With a thumb resting on the stick, the other
+ * one could tap a perk card or GO as often as it liked and nothing happened. This gives every finger its click.
+ */
+export function clickWithAnyFinger() {
+  const taps = new Map<number, { on: HTMLElement; x: number; y: number }>();
+  const target = (e: PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('button, a, label, summary, [role="button"]');
+  document.addEventListener('pointerdown', (e) => {
+    const on = e.pointerType === 'touch' && !e.isPrimary && target(e);
+    if (on) taps.set(e.pointerId, { on, x: e.clientX, y: e.clientY });
+  });
+  document.addEventListener('pointerup', (e) => {
+    const tap = taps.get(e.pointerId);
+    if (!tap) return;
+    taps.delete(e.pointerId);
+    if (target(e) !== tap.on || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 24) return;
+    // `detail` is what tells a finger from a key press.
+    tap.on.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: e.clientX, clientY: e.clientY }));
+  });
+  document.addEventListener('pointercancel', (e) => taps.delete(e.pointerId));
 }

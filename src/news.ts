@@ -2,7 +2,7 @@
  * Small news at the bottom of the screen during a run: a line of text that comes and goes, or something
  * you just got, on its medal. One medal at a time; the rest wait their turn.
  */
-import { FONT, label, labelWidth, TEXT } from './hud';
+import { dim, FONT, label, labelWidth, TEXT } from './hud';
 import { drawMedal, type Medal } from './medals';
 import { glintSprite } from './vfx';
 
@@ -23,27 +23,13 @@ const AWARD_T = 2.8;
 /** With more waiting, the one on screen makes room early. */
 const BUSY_T = 1.7;
 const MEDAL_SIZE = 50;
-
-let shade: HTMLCanvasElement | undefined;
-
-/** A soft patch of dark, so words can be read over a burning car. It has no edge, so it isn't a box. */
-function shadow() {
-  if (shade) return shade;
-  shade = document.createElement('canvas');
-  shade.width = 128;
-  shade.height = 32;
-  const c = shade.getContext('2d')!;
-  c.scale(4, 1);
-  const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
-  for (const [at, a] of [[0, 0.72], [0.45, 0.6], [0.75, 0.25], [1, 0]]) g.addColorStop(at, `rgba(4,8,14,${a})`);
-  c.fillStyle = g;
-  c.fillRect(0, 0, 32, 32);
-  return shade;
-}
+/** The longest a medal waits for a better moment. */
+const PATIENCE = 6;
 
 export class News {
   private lines: { text: string; t: number }[] = [];
   private awards: (Award & { t: number })[] = [];
+  private waited = 0;
 
   /** A line of text. Symbols in it become icons. */
   say(text: string) {
@@ -60,11 +46,13 @@ export class News {
     this.awards = [];
   }
 
-  tick(dt: number) {
+  /** `busy`: something bigger is on the screen. The next medal waits for that to go. */
+  tick(dt: number, busy = false) {
     for (const l of this.lines) l.t += dt;
     this.lines = this.lines.filter((l) => l.t < LINE_T);
     const a = this.awards[0];
-    if (!a) return;
+    if (!a || (a.t === 0 && busy && (this.waited += dt) < PATIENCE)) return;
+    this.waited = 0;
     a.t += dt;
     if (a.t > (this.awards.length > 1 ? BUSY_T : AWARD_T)) this.awards.shift();
   }
@@ -72,7 +60,7 @@ export class News {
   /** Bottom up from `base`, around `mid`, no wider than `room`. */
   draw(ctx: CanvasRenderingContext2D, mid: number, base: number, room: number) {
     const a = this.awards[0];
-    if (a) base -= this.drawAward(ctx, a, mid, base, room);
+    if (a?.t) base -= this.drawAward(ctx, a, mid, base, room);
     const shown = this.lines.slice(-2);
     shown.forEach((l, i) => {
       ctx.globalAlpha = Math.min(1, l.t * 6, (LINE_T - l.t) * 2);
@@ -93,7 +81,7 @@ export class News {
     const gainW = labelWidth(ctx, a.gain, 16, FONT);
     const nameW = Math.min(room - MEDAL_SIZE - 22 - gainW, labelWidth(ctx, a.name, 17, FONT));
     const w = MEDAL_SIZE + 8 + nameW + 14 + gainW;
-    ctx.drawImage(shadow(), -w * 0.72, -38, w * 1.44, 76);
+    dim(ctx, 0, 0, w * 1.44, 76);
     const x = -w / 2;
     // The medal lands with a bounce and catches the light.
     const size = MEDAL_SIZE * (1 + 0.55 * (1 - pop) - 0.08 * Math.sin(Math.min(1, a.t / 0.4) * Math.PI));

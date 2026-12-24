@@ -358,6 +358,79 @@ export function gunPlate(ctx: Ctx, x: number, y: number, w: number, h: number, f
   put(ctx, c, x + w / 2, y + h / 2);
 }
 
+const part = (t: number, from: number, to: number) => {
+  const k = Math.max(0, Math.min(1, (t - from) / (to - from)));
+  return k * k * (3 - 2 * k);
+};
+
+/**
+ * For the first run: a stick that shows by itself how a thumb works it. `t` goes from 0 to 1: the thumb lands,
+ * pulls the knob out, swings it around and lets go. It comes in from the side `from` (-1 left, 1 right).
+ */
+export function guideStick(ctx: Ctx, x: number, y: number, r: number, t: number, from: number, aims: boolean) {
+  const out = r * 0.9 * part(t, 0.14, 0.32) * (1 - part(t, 0.84, 0.92));
+  const a = -0.35 - 2.5 * part(t, 0.36, 0.8);
+  const kx = x + Math.cos(a) * out;
+  const ky = y + Math.sin(a) * out;
+  stick(ctx, x, y, r, kx, ky, aims);
+  const was = ctx.globalAlpha;
+  const down = part(t, 0, 0.12) * (1 - part(t, 0.88, 1));
+  const ping = (t - 0.1) / 0.16;
+  if (ping > 0 && ping < 1) {
+    ctx.globalAlpha = was * (1 - ping);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(kx, ky, 20 + 22 * ping, 0, 7);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = was * down;
+  ctx.save();
+  ctx.translate(kx, ky);
+  ctx.rotate(from < 0 ? 0.62 : -0.62);
+  ctx.scale(1.25 - 0.25 * down, 1.25 - 0.25 * down);
+  put(
+    ctx,
+    once('thumb', 200, (c) => {
+      // Seen from above, like your own over the screen: the tip with its nail, fading out toward the hand.
+      const shape = () => {
+        c.beginPath();
+        c.moveTo(-19, 96);
+        c.bezierCurveTo(-22, 50, -20, 22, -17, 4);
+        c.bezierCurveTo(-14, -20, 14, -20, 17, 4);
+        c.bezierCurveTo(20, 22, 22, 50, 19, 96);
+      };
+      const skin = (a: number) => {
+        const g = c.createLinearGradient(0, -16, 0, 96);
+        g.addColorStop(0, `rgba(238,246,250,${a})`);
+        g.addColorStop(0.45, `rgba(214,230,240,${a * 0.75})`);
+        g.addColorStop(1, 'rgba(200,220,232,0)');
+        return g;
+      };
+      c.shadowColor = 'rgba(0,0,0,0.5)';
+      c.shadowBlur = 12;
+      shape();
+      c.fillStyle = skin(0.42);
+      c.fill();
+      c.shadowColor = 'transparent';
+      c.lineWidth = 2;
+      c.strokeStyle = skin(0.95);
+      c.stroke();
+      c.beginPath();
+      c.ellipse(0, -1, 9.5, 11, 0, 0, 7);
+      c.fillStyle = 'rgba(255,255,255,0.35)';
+      c.fill();
+      c.lineWidth = 1.2;
+      c.strokeStyle = 'rgba(255,255,255,0.7)';
+      c.stroke();
+    }),
+    0,
+    0,
+  );
+  ctx.restore();
+  ctx.globalAlpha = was;
+}
+
 /** Where a thumb is: the ring it moves in, and the knob under it. */
 export function stick(ctx: Ctx, x: number, y: number, r: number, kx: number, ky: number, aims: boolean) {
   const line = (a: number) => (aims ? `rgba(255,214,110,${a})` : `rgba(214,230,240,${a})`);

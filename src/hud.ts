@@ -70,6 +70,24 @@ function shaded(ctx: Ctx, text: string, x: number, y: number, color: string) {
   ctx.fillText(text, x, y);
 }
 
+let patch: HTMLCanvasElement | undefined;
+
+/** A soft patch of dark, so words can be read over a burning car. It has no edge, so it isn't a box. */
+export function dim(ctx: Ctx, x: number, y: number, w: number, h: number) {
+  if (!patch) {
+    patch = document.createElement('canvas');
+    patch.width = 128;
+    patch.height = 32;
+    const c = patch.getContext('2d')!;
+    c.scale(4, 1);
+    const g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    for (const [at, a] of [[0, 0.72], [0.45, 0.6], [0.75, 0.25], [1, 0]]) g.addColorStop(at, `rgba(4,8,14,${a})`);
+    c.fillStyle = g;
+    c.fillRect(0, 0, 32, 32);
+  }
+  ctx.drawImage(patch, x - w / 2, y - h / 2, w, h);
+}
+
 /** A slice of a leaning bar: `a` to `b` along it, `top` to `end` down it (all 0 to 1). */
 function slab(ctx: Ctx, x: number, y: number, w: number, h: number, a: number, b: number, top = 0, end = 1) {
   const lean = Math.min(6, h * 0.6);
