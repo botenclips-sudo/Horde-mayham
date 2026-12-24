@@ -1105,7 +1105,8 @@ export class Game {
   private flowT = 0;
   /** Seconds since the last kill; drives the straggler rescue. */
   private quietT = 0;
-  private mood: MusicMood | '' = '';
+  private moodKey = '';
+  private moodPhase = 0;
   private report: RunReport = Game.emptyReport();
   private reviveLeft = 0;
   /** The one paid/ad revive per run has been offered. */
@@ -1145,7 +1146,6 @@ export class Game {
   modeLabel = '';
   brainsPulse = 0;
   private clean = false;
-  private moodLevel = -1;
 
   // Co-op
   net: '' | 'host' | 'client' = '';
@@ -3211,17 +3211,28 @@ export class Game {
   private updateMusic() {
     let mood: MusicMood = 'menu';
     let level = 0;
+    let phase = 0;
+    let streak = 0;
     if (this.state === 'playing') {
-      if (this.zombies.some(isBoss)) mood = 'boss';
+      const boss = this.zombies.find(isBoss);
+      if (this.entrance && !this.entrance.landed) phase = -1;
+      // Most bosses have one mark, so their last fifth counts as the last gear.
+      else if (boss) phase = boss.hp < boss.maxHp * 0.2 ? 2 : Math.min(2, boss.stage ?? 0);
+      // Its last gear plays on, slowed down, until the boss has come apart.
+      else if (this.finales.length) phase = this.moodPhase;
+      if (boss || this.finales.length) mood = 'boss';
       else {
         mood = 'fight';
         level = Math.min(2, Math.floor(this.zombies.length / 15));
       }
+      streak = Math.min(4, COMBO_TIERS.filter(([at]) => this.combo >= at).length);
     } else if (this.state === 'between' || this.state === 'paused') mood = 'calm';
-    if (mood !== this.mood || level !== this.moodLevel) {
-      this.mood = mood;
-      this.moodLevel = level;
-      this.sfx.setMusic(mood, level / 2);
+    this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0);
+    const key = `${mood} ${level} ${phase} ${streak}`;
+    if (key !== this.moodKey) {
+      this.moodKey = key;
+      this.moodPhase = phase;
+      this.sfx.setMusic(mood, level / 2, { streak, phase });
     }
   }
 
