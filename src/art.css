@@ -128,33 +128,6 @@ x-icon {
   color: var(--muted);
 }
 
-/* ---------------------------------------------------------------- upgrade tree header */
-
-.up-head {
-  align-items: stretch;
-  flex-wrap: nowrap;
-}
-
-.up-head button.up-back {
-  align-self: flex-start;
-}
-
-.up-head .gun-case {
-  flex: 0 1 270px;
-  height: 118px;
-  border: 1px solid var(--edge);
-}
-
-.up-head .up-stats {
-  align-self: center;
-  max-width: 380px;
-}
-
-.up-head .wstats {
-  margin-top: 8px;
-  gap: 5px 8px;
-}
-
 /* ---------------------------------------------------------------- goals and mission briefings */
 
 .ng-icon .gunpic {

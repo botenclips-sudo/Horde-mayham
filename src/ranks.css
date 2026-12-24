@@ -2,8 +2,8 @@
 
 #base .ranks {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: calc(10 * var(--u));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(8 * var(--u));
 }
 
 .rk-board {
@@ -15,7 +15,7 @@
 .rk-board header {
   position: relative;
   display: grid;
-  grid-template-columns: calc(62 * var(--u)) minmax(0, 1fr) auto;
+  grid-template-columns: calc(46 * var(--u)) minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   align-items: center;
   column-gap: calc(10 * var(--u));
@@ -43,7 +43,7 @@
 }
 
 .rk-board header b {
-  grid-area: 1 / 2 / 2 / 4;
+  grid-area: 1 / 2;
   align-self: end;
   font: 400 calc(16 * var(--u)) / 1.1 var(--display);
   text-transform: uppercase;
@@ -51,7 +51,7 @@
 }
 
 .rk-board header small {
-  grid-area: 2 / 2;
+  grid-area: 2 / 2 / 3 / 4;
   align-self: start;
   overflow: hidden;
   font: 500 calc(12 * var(--u)) / 1.3 var(--body);
@@ -61,9 +61,9 @@
 }
 
 .rk-board header i {
-  grid-area: 2 / 3;
+  grid-area: 1 / 3;
   align-self: end;
-  margin: 0 calc(8 * var(--u)) calc(5 * var(--u)) 0;
+  margin: 0 calc(8 * var(--u)) calc(3 * var(--u)) 0;
   font: 700 calc(10.5 * var(--u)) / 1 var(--body);
   letter-spacing: calc(1.5 * var(--u));
   text-transform: uppercase;
@@ -79,7 +79,7 @@
 
 .rk-list li {
   display: grid;
-  grid-template-columns: calc(30 * var(--u)) minmax(0, 1fr) auto auto calc(38 * var(--u));
+  grid-template-columns: calc(30 * var(--u)) minmax(0, 1fr) auto calc(38 * var(--u));
   align-items: center;
   column-gap: calc(8 * var(--u));
   height: calc(27 * var(--u));
@@ -118,6 +118,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #fff;
+}
+
+.rk-list b x-icon {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
 }
 
 .rk-list em {
@@ -169,55 +174,6 @@
 .rk-none .buy {
   width: auto;
   margin: calc(4 * var(--u)) 0 0;
-}
-
-/* Your own best runs, under the badges. */
-#base .badge-grid + .tag {
-  margin-top: calc(14 * var(--u));
-}
-
-.rk-list.own {
-  background: rgba(12, 20, 28, 0.86);
-  border: 1px solid rgba(150, 200, 225, 0.24);
-}
-
-.rk-list.own li:not(.rk-none) {
-  grid-template-columns: calc(30 * var(--u)) minmax(0, 1fr) minmax(0, 2fr) auto calc(86 * var(--u));
-}
-
-.rk-list.own li > :last-child {
-  text-align: right;
-}
-
-/* Badges: a medal once it is yours, a bare plate until then. */
-#base .badge {
-  display: grid;
-  grid-template-columns: calc(56 * var(--u)) minmax(0, 1fr);
-  align-items: center;
-  gap: calc(9 * var(--u));
-  padding: calc(6 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)) calc(7 * var(--u));
-}
-
-.badge .bi {
-  width: auto;
-}
-
-.badge .rs-disc {
-  width: calc(56 * var(--u));
-  height: calc(56 * var(--u));
-}
-
-.badge .medal .rs-disc {
-  padding-top: calc(11 * var(--u));
-}
-
-.badge .rs-disc x-icon {
-  width: calc(30 * var(--u));
-  height: calc(30 * var(--u));
-}
-
-.badge:not(.got):not(.near) .rs-disc {
-  filter: brightness(0.7);
 }
 
 @media (max-width: 560px) {

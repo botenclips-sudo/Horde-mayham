@@ -164,55 +164,6 @@ button.buy:disabled {
   margin-top: auto;
 }
 
-.tr {
-  gap: 6px;
-}
-
-.tr-top {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.tr-ic {
-  flex: none;
-  width: 40px;
-  text-align: center;
-  font-size: 36px;
-  line-height: 1;
-}
-
-.tr .name {
-  font-size: 14px;
-  letter-spacing: 0;
-}
-
-.tr-top > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.tr-pips {
-  display: flex;
-  gap: 2px;
-  margin-top: 5px;
-}
-
-.tr-pips i {
-  flex: 1;
-  max-width: 18px;
-  height: 6px;
-  background: rgba(150, 200, 225, 0.16);
-}
-
-.tr-pips .on {
-  background: var(--accent);
-}
-
-.tr .sub {
-  line-height: 1.35;
-}
-
 .missions + .tag {
   margin-top: 10px !important;
 }

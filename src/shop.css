@@ -65,7 +65,6 @@
 }
 
 .shop-item:disabled .gunpic,
-.shop-item:disabled .ico,
 .shop-item:disabled .wstats {
   opacity: 0.45;
 }

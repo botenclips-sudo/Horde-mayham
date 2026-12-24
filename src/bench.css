@@ -1,0 +1,241 @@
+/* HQ > Armory > Upgrade: one gun on the bench. The gun on the left, its four tracks and the special on the
+   right, all on one screen. Blue belongs to the special: its card, and the mark every track has to reach. */
+
+.bench {
+  --blue: #8ad8ff;
+  display: grid;
+  grid-template: 1fr 1fr auto / minmax(0, 29fr) minmax(0, 35.5fr) minmax(0, 35.5fr);
+  gap: calc(8 * var(--u));
+  min-height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 70px);
+  max-height: 560px;
+}
+
+@supports (height: 1dvh) {
+  .bench {
+    min-height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 70px);
+  }
+}
+
+.bench section {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(9 * var(--u));
+  min-width: 0;
+  padding: calc(8 * var(--u)) calc(10 * var(--u));
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.94), rgba(12, 20, 28, 0.94));
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+/* ---------------------------------------------------------------- the gun */
+
+.bench .bn-gun {
+  grid-row: 1 / -1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 0 calc(9 * var(--u));
+}
+
+.bn-gun .gun-case {
+  flex: 1 1 calc(96 * var(--u));
+  min-height: calc(84 * var(--u));
+  margin-bottom: calc(7 * var(--u));
+}
+
+.bn-gun .gunpic {
+  width: 96%;
+  height: auto;
+}
+
+.bn-gun > :is(h3, p, .wstats) {
+  margin: 0 calc(11 * var(--u));
+}
+
+.bn-gun h3 {
+  font: 400 calc(20 * var(--u)) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+}
+
+.bn-gun p {
+  margin-top: 2px;
+  font: 600 calc(12.5 * var(--u)) / 1.2 var(--body);
+  color: #a9bcc7;
+}
+
+.bn-gun .wstats {
+  width: auto;
+  margin-top: calc(7 * var(--u));
+  gap: calc(6 * var(--u)) 9px;
+}
+
+.bn-gun .wstats span {
+  font-size: calc(11 * var(--u));
+  color: #a9bcc7;
+}
+
+.bn-gun .wstats i {
+  height: calc(6 * var(--u));
+}
+
+/* ---------------------------------------------------------------- the four tracks */
+
+.bn-ic {
+  flex: none;
+  width: calc(31 * var(--u));
+  font-size: calc(29 * var(--u));
+  line-height: 1;
+  text-align: center;
+}
+
+.bench section > div {
+  min-width: 0;
+}
+
+.bn-track > div {
+  flex: 1;
+}
+
+.bn-track b,
+.bn-special b {
+  display: block;
+  font: 700 calc(15 * var(--u)) / 1.1 var(--body);
+}
+
+.bn-track p,
+.bn-special p {
+  margin: 0;
+  font: 600 calc(14 * var(--u)) / 1.2 var(--body);
+  white-space: nowrap;
+}
+
+.bn-track p span {
+  color: var(--muted);
+}
+
+.bn-track em {
+  font-style: normal;
+  color: var(--hud);
+}
+
+.bn-pips {
+  display: flex;
+  gap: calc(3 * var(--u));
+  margin: calc(6 * var(--u)) 0 calc(7 * var(--u));
+}
+
+.bn-pips i {
+  position: relative;
+  width: calc(15 * var(--u));
+  height: calc(8 * var(--u));
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.bn-pips i.on {
+  background: var(--accent);
+}
+
+.bn-pips i.req::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 calc(-4 * var(--u));
+  height: calc(2.5 * var(--u));
+  background: var(--blue);
+}
+
+.bench .buy {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: calc(86 * var(--u));
+  min-height: max(48px, 52 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  font-size: calc(14 * var(--u));
+  letter-spacing: 0.3px;
+}
+
+.bench .buy span {
+  margin: 0;
+  font-size: calc(16 * var(--u));
+}
+
+.bench strong {
+  flex: none;
+  padding: 0 calc(12 * var(--u));
+  font: 400 calc(19 * var(--u)) / 1 var(--display);
+  color: var(--hud);
+}
+
+.bn-track.max {
+  border-color: color-mix(in srgb, var(--hud) 55%, transparent);
+}
+
+/* ---------------------------------------------------------------- the special */
+
+.bench .bn-special {
+  grid-column: 2 / -1;
+  border: 1px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  border-left: 4px solid var(--blue);
+}
+
+.bn-special > div {
+  flex: 1;
+}
+
+.bn-special .bn-ic,
+.bn-special b,
+.bench .bn-special strong {
+  color: var(--blue);
+}
+
+.bn-special p {
+  margin-top: 2px;
+  font-size: calc(13 * var(--u));
+  white-space: normal;
+}
+
+.bn-special .bn-need {
+  font-size: calc(12.5 * var(--u));
+  color: #a9bcc7;
+}
+
+.bn-special.ready .bn-need {
+  color: var(--hud);
+}
+
+.bn-special.ready {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--blue) 45%, transparent);
+}
+
+/* ---------------------------------------------------------------- just paid for */
+
+@media (prefers-reduced-motion: no-preference) {
+  .bn-pips i.new {
+    animation: bn-new 0.7s ease-out;
+  }
+  .bn-special.new {
+    animation: bn-got 0.9s ease-out;
+  }
+  .bn-gun .wstats .up {
+    transition: width 0.3s;
+  }
+}
+
+@keyframes bn-new {
+  0% {
+    transform: scale(1.7, 2.6);
+    background: #fff;
+    box-shadow: 0 0 18px #fff;
+  }
+}
+
+@keyframes bn-got {
+  0% {
+    background: #fff;
+    box-shadow: 0 0 40px var(--blue);
+  }
+}

@@ -7,6 +7,7 @@ import './art.css';
 import './title.css';
 import './missions.css';
 import './hq.css';
+import './bench.css';
 import './loading.css';
 import './exfil.css';
 import './pad.css';
@@ -16,7 +17,9 @@ import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { renderContracts } from './contracts';
+import { renderBadges } from './badgePage';
 import { renderRanks, scoreRows } from './ranks';
+import { renderTraining } from './trainingPage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
@@ -26,12 +29,12 @@ import { clickWithAnyFinger, Input } from './input';
 import { Pad } from './pad';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
-import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
+import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { BOSS_NAMES, evolutionFor, type PerkDef, WEAPONS, type ZombieKind } from './data';
 import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
-import { BadgeCtx, BadgeDef, BADGES, badgesInReach, inWaves } from './achievements';
+import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { baking, spare } from './bakery';
 import { booting, deploy, openTitle, prepare } from './loading';
@@ -815,7 +818,7 @@ function refreshMenu() {
   $('next-goal').classList.toggle('ready', g.frac >= 1);
   // First-time players see only the basics; Gear, Shop, Badges, Ranks and Save show up at level 3.
   const adv = d.level >= ADVANCED_TILES_LEVEL || d.totals.runs >= 5;
-  for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv || (el.dataset.tab === 'ranks' && !leaderboardsOn()));
+  for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv);
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
 }
@@ -1161,56 +1164,71 @@ $('rv-back').addEventListener('click', giveUp);
 let armGun: string | null = null;
 const UP_MAX = TRACK_MAX * 4 + 1;
 
-/** Switches between the gun grid and one gun's tree, starting at the top of the screen. */
-function openTree(id: string | null) {
+/** Puts a gun on the bench, starting at the top of the screen. */
+function openTree(id: string) {
   armGun = id;
   setTimeout(() => ($('base').scrollTop = 0));
 }
 
-/** One gun's upgrade tree: four tracks and the special. */
+/** The track that was just paid for: its new step lights up once. */
+let bought = -1;
+
+/** One gun's upgrade tree on one screen: the gun, its four tracks, and the special they open. */
 function renderUpgrades(body: HTMLElement, id: string) {
   const w = WEAPONS.find((x) => x.id === id)!;
   const u = meta.upgrades(id);
-  const head = document.createElement('div');
-  head.className = 'up-head';
-  head.appendChild(btn('‹ All guns', null, () => openTree(null), 'up-back'));
-  head.insertAdjacentHTML(
-    'beforeend',
-    `${gunCase(w)}<div class="up-stats"><div class="name">${esc(w.name)}</div><div class="sub">Upgrades ${meta.upgradePoints(id)}/${UP_MAX} · green = from upgrades</div>${gunStats(w, tuneWeapon(w, u))}</div>`,
-  );
-  body.appendChild(head);
-  const list = document.createElement('div');
-  list.className = 'up-tree';
+  const page = document.createElement('div');
+  page.className = 'bench';
+
+  const gun = document.createElement('section');
+  gun.className = 'bn-gun';
+  gun.innerHTML = `${gunCase(w)}<h3>${esc(w.name)}</h3><p>Upgrades: ${meta.upgradePoints(id)} of ${UP_MAX}</p>${gunStats(w, tuneWeapon(w, u))}`;
+  page.append(gun);
+
+  const amount = (t: (typeof TRACKS)[number], lv: number) => (lv ? t.desc(lv).split(' ')[0] : '0%');
   TRACKS.forEach((t, i) => {
     const lv = u[i];
-    const row = document.createElement('div');
-    row.className = `up-row${lv >= TRACK_MAX ? ' maxed' : ''}`;
-    const pips = Array.from({ length: TRACK_MAX }, (_, k) => `<i class="${k < lv ? 'on' : ''}${k === SPECIAL_REQ - 1 ? ' req' : ''}"></i>`).join('');
-    const now = lv ? esc(t.desc(lv)) : 'Not upgraded';
-    const next = lv < TRACK_MAX ? ` <span class="dim">→ next</span> <span class="hud">${esc(t.desc(lv + 1))}</span>` : ' · <span class="hud">MAX</span>';
-    row.innerHTML = `<div class="up-ic">${t.icon}</div><div class="up-txt"><div class="name">${esc(t.name)} <small>${lv}/${TRACK_MAX}</small></div><div class="up-pips">${pips}</div><div class="sub">${now}${next}</div></div>`;
-    if (lv < TRACK_MAX) row.appendChild(btn('Upgrade', meta.trackCost(id, i), () => meta.buyTrack(id, i) && sfx.play('buy')));
-    list.appendChild(row);
+    const max = lv >= TRACK_MAX;
+    const el = document.createElement('section');
+    el.className = `bn-track${max ? ' max' : ''}`;
+    const pips = Array.from({ length: TRACK_MAX }, (_, k) => `<i class="${k < lv ? 'on' : ''}${k === SPECIAL_REQ - 1 ? ' req' : ''}${bought === i && k === lv - 1 ? ' new' : ''}"></i>`).join('');
+    el.innerHTML = `<span class="bn-ic">${t.icon}</span><div><b>${esc(t.name)}</b><span class="bn-pips">${pips}</span><p>${amount(t, lv)}${max ? '' : ` <span>→</span> <em>${amount(t, lv + 1)}</em>`}</p></div>`;
+    if (max) el.insertAdjacentHTML('beforeend', '<strong>MAX</strong>');
+    else {
+      const buy = () => {
+        if (!meta.buyTrack(id, i)) return;
+        bought = i;
+        sfx.play('buy');
+      };
+      el.append(btn('Upgrade', meta.trackCost(id, i), buy));
+    }
+    page.append(el);
   });
+
   const sp = SPECIALS[id];
   if (sp) {
     const ready = meta.specialReady(id);
-    const row = document.createElement('div');
-    row.className = `up-row special${u[4] ? ' maxed' : ready ? '' : ' locked'}`;
-    const need = u[4] ? 'Unlocked' : ready ? 'Ready to unlock' : `Needs every track at level ${SPECIAL_REQ}`;
-    row.innerHTML = `<div class="up-ic">★</div><div class="up-txt"><div class="name">Special: ${esc(sp.name)}</div><div class="sub">${esc(sp.desc)}</div><div class="sub dim">${need}</div></div>`;
-    if (!u[4]) {
-      const b1 = btn('Unlock', meta.specialCost(id), () => meta.buySpecial(id) && sfx.play('perk'));
-      const b2 = dbtn('Unlock', SPECIAL_DIAMONDS, () => meta.buySpecial(id, true) && sfx.play('perk'));
+    const el = document.createElement('section');
+    el.className = `bn-special${u[4] ? ' max' : ready ? ' ready' : ''}${bought === 4 ? ' new' : ''}`;
+    const there = TRACKS.filter((_, i) => u[i] >= SPECIAL_REQ).length;
+    const need = u[4] ? '' : `<p class="bn-need">${ready ? '✓ Ready to unlock' : `Get all four to the blue mark (${there} of 4)`}</p>`;
+    el.innerHTML = `<span class="bn-ic">★</span><div><b>${esc(sp.name)}</b><p>${esc(sp.desc)}</p>${need}</div>`;
+    if (u[4]) el.insertAdjacentHTML('beforeend', '<strong>YOURS</strong>');
+    else {
+      const got = (diamonds: boolean) => () => {
+        if (!meta.buySpecial(id, diamonds)) return;
+        bought = 4;
+        sfx.play('perk');
+      };
+      const b1 = btn('Unlock', meta.specialCost(id), got(false));
+      const b2 = dbtn('Unlock', SPECIAL_DIAMONDS, got(true));
       if (!ready) b1.disabled = b2.disabled = true;
-      const bs = document.createElement('div');
-      bs.className = 'up-buys';
-      bs.append(b1, b2);
-      row.appendChild(bs);
+      el.append(b1, b2);
     }
-    list.appendChild(row);
+    page.append(el);
   }
-  body.appendChild(list);
+  bought = -1;
+  body.append(page);
 }
 
 /** Buys a crate and opens it on a screen of its own. False if there is no money or no room for what is in it. */
@@ -1298,20 +1316,11 @@ function renderBase() {
     }
     body.appendChild(grid);
   } else if (tab === 'training') {
-    const grid = document.createElement('div');
-    grid.className = 'meta-grid';
-    for (const t of TRAINING) {
-      const lv = meta.train(t.id);
-      const card = document.createElement('div');
-      card.className = `meta-card tr${lv >= t.max ? ' equipped' : ''}`;
-      const pips = Array.from({ length: t.max }, (_, i) => `<i${i < lv ? ' class="on"' : ''}></i>`).join('');
-      card.innerHTML =
-        `<div class="tr-top"><span class="tr-ic">${t.icon}</span><div><div class="name">${esc(t.name)}</div><div class="tr-pips" role="img" aria-label="Level ${lv} of ${t.max}">${pips}</div></div></div>` +
-        `<div class="sub">${lv ? `Now: <b>${esc(t.desc(lv))}</b>` : 'Not trained yet'}<br>${lv < t.max ? `Next: <b class="green">${esc(t.desc(lv + 1))}</b>` : 'Maxed out'}</div>`;
-      if (lv < t.max) card.appendChild(btn('Train', trainingCost(t, lv), () => meta.buyTraining(t.id) && sfx.play('perk')));
-      grid.appendChild(card);
-    }
-    body.appendChild(grid);
+    renderTraining(body, () => {
+      sfx.play('perk');
+      refreshMenu();
+      renderBase();
+    });
   } else if (tab === 'missions') {
     renderContracts(body, (id) => dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(id) && sfx.play('buy'), 'reroll'));
   } else if (tab === 'ranks') {
@@ -1321,40 +1330,7 @@ function renderBase() {
   } else if (tab === 'gear') {
     renderGear(body, soldierPic(), btn, () => openCrate(false));
   } else if (tab === 'badges') {
-    const have = new Set(d.badges);
-    const p = document.createElement('p');
-    p.className = 'tag';
-    p.textContent = `${have.size} of ${BADGES.length} badges. Each one pays brains once.`;
-    body.appendChild(p);
-    const grid = document.createElement('div');
-    grid.className = 'badge-grid';
-    // What you are closest to comes first, then the rest to earn, then the ones you have.
-    const reach = new Map(badgesInReach(d.badges, badgeProgress()).map((x) => [x.def.id, x]));
-    const order = [...[...reach.values()].map((x) => x.def), ...BADGES.filter((b) => !have.has(b.id) && !reach.has(b.id)), ...BADGES.filter((b) => have.has(b.id))];
-    for (const b of order) {
-      const at = reach.get(b.id);
-      const el = document.createElement('div');
-      el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
-      const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
-      el.innerHTML =
-        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink nb">${b.reward} 🧠</span>`}</div>` +
-        (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
-        '</div>';
-      grid.appendChild(el);
-    }
-    body.appendChild(grid);
-    const h = document.createElement('p');
-    h.className = 'tag';
-    h.innerHTML = '<b>Your top runs</b>';
-    body.appendChild(h);
-    const list = document.createElement('ol');
-    list.className = 'rk-list own';
-    list.innerHTML = d.records.length
-      ? d.records
-          .map((r, i) => `<li><i>${i + 1}</i><b>${WaveName(r.mode, r.wave)}</b><span>${esc(MODES.find((m) => m.id === r.mode)?.name ?? r.mode)} · ${esc(mapById(r.map).name)}</span><em>${r.kills.toLocaleString('en-US')} 💀</em><span>${esc(r.day)}</span></li>`)
-          .join('')
-      : '<li class="rk-none"><span>No runs yet. Go get eaten.</span></li>';
-    body.appendChild(list);
+    renderBadges(body, badgesInReach(d.badges, badgeProgress()));
   } else {
     renderSave(body, () => {
       refreshMenu();
@@ -1461,7 +1437,6 @@ function renderPostScore(s: RunSummary) {
   });
 }
 
-if (!leaderboardsOn()) for (const b of document.querySelectorAll<HTMLElement>('[data-tab="ranks"]')) b.classList.add('hidden');
 
 // ------------------------------------------------------------------ clips on the game-over screen
 

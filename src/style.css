@@ -236,11 +236,6 @@ button.ghost {
   color: var(--pink);
 }
 
-/* A number and its icon stay on one line. */
-.nb {
-  white-space: nowrap;
-}
-
 .profile {
   display: flex;
   align-items: center;
@@ -313,15 +308,6 @@ a.link {
 .panel.base {
   max-width: 820px;
   text-align: left;
-}
-
-.base-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
 }
 
 .tabs {
@@ -621,51 +607,6 @@ button.buy:disabled {
   white-space: nowrap;
 }
 
-.badge-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 8px;
-}
-
-.badge {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--edge);
-  background: rgba(255, 255, 255, 0.03);
-  opacity: 0.55;
-}
-
-.badge.got {
-  opacity: 1;
-  border-color: #ffd23f;
-  background: rgba(255, 210, 63, 0.08);
-}
-
-.badge.near {
-  opacity: 1;
-}
-
-.badge .bt {
-  flex: 1;
-  min-width: 0;
-}
-
-.badge .bi {
-  font-size: 26px;
-}
-
-.badge:not(.got):not(.near) .bi x-icon {
-  filter: grayscale(1);
-}
-
-.badge .name {
-  font-weight: 800;
-  font-size: 14px;
-}
-
 @media (max-height: 500px) {
   .challenge-row {
     margin-top: 6px;
@@ -796,15 +737,6 @@ button.buy.price {
   font-weight: 800;
 }
 
-.swatch {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 3px solid;
-  vertical-align: -2px;
-}
-
 .mission button.reroll {
   margin-top: 6px;
 }
@@ -867,14 +799,6 @@ button.buy.price {
 
 .notice.hidden {
   display: none;
-}
-
-/* Story mode: mission picker and briefing */
-
-.op-stars {
-  color: var(--accent);
-  letter-spacing: 2px;
-  font-size: 13px;
 }
 
 /* Five fight types fit on one row (Story joined the list). */

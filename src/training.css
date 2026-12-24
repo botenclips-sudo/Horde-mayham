@@ -1,0 +1,153 @@
+/* HQ > Training (trainingPage.ts): nine cards on one screen. --c is the light a picture sits in. */
+
+.tr-page {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(calc(74 * var(--u)), 1fr);
+  gap: calc(8 * var(--u));
+  min-height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 68px);
+}
+
+@supports (height: 1dvh) {
+  .tr-page {
+    min-height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 68px);
+  }
+}
+
+.tr-card {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / calc(82 * var(--u)) minmax(0, 1fr);
+  column-gap: calc(11 * var(--u));
+  min-width: 0;
+  margin: 0;
+  padding: 0 calc(8 * var(--u)) 0 0;
+  overflow: hidden;
+  text-align: left;
+  color: var(--text);
+  background:
+    radial-gradient(ellipse calc(76 * var(--u)) 90% at calc(40 * var(--u)) 38%, color-mix(in srgb, var(--c) 42%, transparent), transparent),
+    linear-gradient(180deg, rgba(27, 41, 54, 0.94), rgba(12, 20, 28, 0.94));
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+.tr-card:not(:disabled):active {
+  border-color: var(--accent);
+}
+
+/* ---------------------------------------------------------------- the picture and the price under it */
+
+.tr-pic {
+  display: grid;
+  place-items: center;
+}
+
+.tr-pic > * {
+  height: calc(50 * var(--u));
+}
+
+.tr-pic .tr-own {
+  aspect-ratio: 4 / 3;
+  background: var(--training) no-repeat;
+  background-size: 300% 100%;
+}
+
+.tr-pic .kit-pic {
+  width: calc(48 * var(--u));
+}
+
+.tr-cost {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: calc(23 * var(--u));
+  background: linear-gradient(180deg, #4d9a52, #35733b);
+  font: 700 calc(15 * var(--u)) / 1 var(--mono);
+  color: #fff;
+}
+
+.tr-cost x-icon {
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
+}
+
+.tr-card:disabled .tr-cost {
+  background: rgba(255, 255, 255, 0.09);
+  color: #9db1bd;
+}
+
+/* ---------------------------------------------------------------- what it is and what it gives */
+
+.tr-what {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.tr-card b {
+  font: 700 calc(15 * var(--u)) / 1.15 var(--body);
+}
+
+.tr-pips {
+  display: flex;
+  gap: calc(2.5 * var(--u));
+  margin: calc(5 * var(--u)) 0 calc(6 * var(--u));
+}
+
+.tr-pips i {
+  flex: 0 1 calc(16 * var(--u));
+  height: calc(6 * var(--u));
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.tr-pips i.on {
+  background: var(--accent);
+}
+
+.tr-gain {
+  font: 500 calc(13 * var(--u)) / 1.2 var(--body);
+  color: #b9cad4;
+}
+
+.tr-card em {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--hud);
+}
+
+.tr-card.max {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.tr-card.max .tr-cost {
+  background: none;
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tr-pips i.new {
+    animation: tr-step 0.7s ease-out;
+  }
+  .tr-card.new .tr-pic {
+    animation: tr-got 0.45s ease-out;
+  }
+}
+
+@keyframes tr-step {
+  0% {
+    transform: scale(1.7, 2.8);
+    background: #fff;
+    box-shadow: 0 0 18px #fff;
+  }
+}
+
+@keyframes tr-got {
+  0% {
+    transform: scale(1.35);
+    filter: brightness(2);
+  }
+}

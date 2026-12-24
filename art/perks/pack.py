@@ -16,7 +16,7 @@ LIGHT = {
     'amber': '#ffb04a', 'green': '#58e873', 'cyan': '#45c4ff', 'red': '#ff5040', 'ice': '#90e0ff', 'violet': '#a870ff',
     'orange': '#ff8238', 'blue': '#5a8cff', 'gold': '#ffce45', 'steel': '#c9d6de',
 }
-COLS = 6
+COLS = min(6, len(PERKS))
 
 
 def load(p):
