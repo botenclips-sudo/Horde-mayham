@@ -1,5 +1,6 @@
 // Who leads which wave (src/casts.ts): that newcomers are introduced, that the waves of a run differ, that a led
-// wave really is about its leaders, and that you are told who is coming. Also the blasts that set each other off.
+// wave really is about its leaders, and that you are told who is coming. Which boss comes when (src/bossPlan.ts).
+// Also the blasts that set each other off.
 // Usage: npm run test:casts. SHOTS=dir saves a picture of the break and the shop.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -23,6 +24,9 @@ await page.waitForFunction(() => window.ui);
 await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
   window.casts = await import('/src/casts.ts');
+  window.bosses = await import('/src/bossPlan.ts');
+  window.places = (await import('/src/maps.ts')).MAPS;
+  window.bossKinds = (await import('/src/data.ts')).BOSS_KINDS;
   // The same dice every time.
   let s = 7;
   Math.random = () => {
@@ -241,6 +245,85 @@ const plain = await page.evaluate(() => {
   return { title: document.getElementById('breather-title').textContent, led: document.getElementById('breather').classList.contains('led') };
 });
 check(plain.title === 'NEXT: WAVE 13' && !plain.led, 'a wave nobody leads just has its number', plain);
+
+// 6. The bosses: every map has its own at wave 10, and the small ones before and after it differ from run to run.
+const bosses = await page.evaluate(() => {
+  const { BossPlan } = window.bosses;
+  const homes = window.places.map((m) => m.boss);
+  const fifth = {};
+  let [away, home, early, twice, back] = [0, 0, 0, 0, 0];
+  for (let run = 0; run < 400; run++) {
+    const at = homes[run % 7];
+    const plan = new BossPlan(at);
+    const got = [];
+    for (let w = 5; w <= 35; w += 5) got.push(plan.next(w));
+    if (got[1] === at) home++;
+    if (got[0] === at || got[0] === 'zero') early++;
+    if (new Set(got).size < 7) twice++;
+    for (let w = 40; w <= 90; w += 5) {
+      const k = plan.next(w);
+      if (k === got.at(-1)) back++;
+      got.push(k);
+    }
+    if (at === 'boss') fifth[got[0]] = (fifth[got[0]] ?? 0) + 1, away++;
+  }
+  // A run that goes on after a break has met two of them already.
+  let again = 0;
+  for (let i = 0; i < 100; i++) if (['titan', 'boss'].includes(new BossPlan('boss', Math.random, ['walker', 'titan', 'boss']).next(15))) again++;
+  return { maps: new Set(homes).size, home, early, twice, back, again, kinds: Object.keys(fifth).length, most: Math.max(...Object.values(fifth)) / away };
+});
+check(bosses.maps === 7 && bosses.home === 400, 'every map has a boss of its own, waiting at wave 10', bosses);
+check(bosses.kinds === 5 && bosses.most < 0.45 && !bosses.early, 'the first small boss is one of five, never Patient Zero, never the one who lives here', bosses);
+check(!bosses.twice && !bosses.back && !bosses.again, 'all seven get their turn before anyone comes back', bosses);
+const met = await page.evaluate(() => {
+  const g = window.game;
+  return ['graveyard', 'outpost'].map((map) => {
+    window.lead(undefined, 9, map);
+    const { kind } = g.ahead();
+    g.wave = 9;
+    g.zombies = [];
+    g.startWave();
+    return [kind, g.zombies.find((z) => window.bossKinds.has(z.def.kind))?.def.kind];
+  });
+});
+check(met.join() === 'reaper,reaper,titan,titan', 'and that is who you were told about, and who comes', met);
+
+// 7. The Daily Run really is the same for everyone.
+const daily = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const g = window.game;
+  const run = (best, runs) => {
+    [meta.data.best, meta.data.totals.runs] = [best, runs];
+    g.configure('daily');
+    g.newRun();
+    const out = [];
+    for (let w = 1; w <= 24; w++) {
+      g.wave = w - 1;
+      const { kind, cast } = g.ahead();
+      g.wave = w;
+      g.planEvent();
+      out.push(`${kind || cast?.id || '-'}+${g.nextUp}`);
+    }
+    return out.join(' ');
+  };
+  const [a, b] = [run(0, 0), run(30, 50)];
+  const real = Date.now;
+  const D = Date;
+  // The same player, tomorrow.
+  window.Date = class extends D {
+    constructor(...x) {
+      super(...(x.length ? x : [real() + 864e5]));
+    }
+    static now() {
+      return real() + 864e5;
+    }
+  };
+  const c = run(30, 50);
+  window.Date = D;
+  return { a, b, c };
+});
+check(daily.a === daily.b, 'a beginner and a veteran get the same daily run', daily);
+check(daily.a !== daily.c, 'and tomorrow another one', daily);
 
 if (errors.length) console.log('page errors', errors.slice(0, 5));
 await browser.close();

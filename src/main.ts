@@ -23,7 +23,7 @@ import { renderTraining } from './trainingPage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
-import { PERK_SLOTS } from './pacing';
+import { FIRST_BOSS, PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { clickWithAnyFinger, Input } from './input';
 import { Pad } from './pad';
@@ -31,7 +31,7 @@ import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon 
 import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { BOSS_NAMES, evolutionFor, type PerkDef, WEAPONS, type ZombieKind } from './data';
+import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, WEAPONS, type ZombieKind } from './data';
 import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
@@ -48,6 +48,8 @@ import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, type GearItem, RARITY_COLOR } from './gear';
 import { gearPic, playCrate, renderGear, stopCrate } from './gearPage';
 import { renderSave } from './savePage';
+import { card, type Choice, choiceRow, linkRow, sliderRow, switchRow } from './settingsPage';
+import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
 import { MAX_SQUAD, NetMsg, Room } from './net';
@@ -55,7 +57,7 @@ import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
 import { FORCE_MOCK_PAY } from './monetize/config';
-import { AD_DIAMONDS, BADGE_DIAMONDS, BRAIN_BUNDLE, LEVEL_DIAMONDS, DIAMOND_PRICE, REVIVE_TOKEN_MAX, SKINS, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
+import { BADGE_DIAMONDS, DIAMOND_PRICE } from './diamonds';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 watchIcons(document.body);
@@ -414,6 +416,14 @@ let allGuns = false;
 /** The picture of a supply in the shop. */
 const supplyPic = (id: string) => hudPicEl(id === 'heal' ? 'medkit' : (id.replace('kit:', '') as HudPic));
 
+/** The most any gun in the shop, or in your hands, does to a crowd and to a boss. */
+let top: [number, number] = [1, 1];
+/** What a gun on sale does at the level it comes at, with the Armory's upgrades. */
+function powerOf(item: ShopItem) {
+  const w = WEAPONS.find((o) => o.id === item.id.split(':')[1])!;
+  return gunPower(tuneWeapon(w, meta.data.upgrades[w.id]), item.level);
+}
+
 /** One shop column (upgrades, new guns, supplies) with its cards. */
 function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
   const col = document.createElement('div');
@@ -427,14 +437,14 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.dataset.id = item.id;
     b.disabled = !item.enabled;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    const pic = gun ? gunCase(gun) : `<div class="gun-case">${supplyPic(item.id)}</div>`;
+    const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${supplyPic(item.id)}</div>`;
     b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
     b.classList.toggle('supply', !gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
     b.querySelector('.price')!.textContent = `🪙 ${item.price}`;
-    // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
-    if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
+    // What is it good for, and is it better than what you have? For an upgrade the line of text says it all.
+    if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', powerBars(powerOf(item), { top, mine: game.bestPower() }));
     b.addEventListener('click', () => {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
@@ -468,6 +478,8 @@ function showShop() {
   const wrap = $('shop-items');
   wrap.innerHTML = '';
   const items = game.shopItems();
+  const best = game.bestPower();
+  top = [0, 1].map((i) => Math.max(best[i], ...items.filter((x) => x.id.startsWith('buy:')).map((x) => powerOf(x)[i]))) as [number, number];
   const isUp = (i: ShopItem) => i.id.startsWith('up:');
   const isGun = (i: ShopItem) => i.id.startsWith('buy:');
   const affordableFirst = (a: ShopItem, b: ShopItem) => Number(b.enabled) - Number(a.enabled);
@@ -607,7 +619,7 @@ const GUN_STATS: [string, (w: Gun) => number][] = [
   ['DMG', (w) => w.damage * w.pellets],
   ['RATE', (w) => w.fireRate],
   ['MAG', (w) => w.mag],
-  ['RNG', (w) => w.speed * w.life],
+  ['RNG', gunReach],
 ];
 const GUN_MAX = GUN_STATS.map(([, f]) => Math.max(...WEAPONS.map(f)));
 function gunStats(w: Gun, up?: Gun) {
@@ -621,6 +633,25 @@ function gunStats(w: Gun, up?: Gun) {
   });
   return `<div class="wstats">${rows.join('')}</div>`;
 }
+
+/**
+ * What a gun does to a crowd and to a boss. `up` = the same gun with the Armory's upgrades: a green tail. `mine` = the
+ * most your guns do: a mark on each bar, and the difference in numbers.
+ */
+function powerBars([a, b]: [number, number], o: { top: [number, number]; up?: [number, number]; mine?: [number, number] }) {
+  const rows = [a, b].map((v, i) => {
+    const at = (x: number) => Math.min(100, Math.max(4, (x / o.top[i]) * 100));
+    const base = o.mine ? Math.min(v, o.mine[i]) : v;
+    const extra = at(o.up?.[i] ?? v) - at(base);
+    const pct = o.mine ? Math.round((v / o.mine[i] - 1) * 100) : 0;
+    const than = o.mine ? `<em class="${pct > 4 ? 'more' : pct < -4 ? 'less' : ''}">${Math.abs(pct) < 5 ? 'SAME' : `${pct > 0 ? '+' : '−'}${Math.abs(pct)}%`}</em>` : '';
+    return `<span>${i ? 'BOSSES' : 'CROWDS'}</span><i><b style="width:${at(base)}%"></b>${extra > 0.5 ? `<b class="up" style="width:${extra}%"></b>` : ''}${o.mine ? `<u style="left:${at(o.mine[i])}%"></u>` : ''}</i>${than}`;
+  });
+  return `<div class="wstats power${o.mine ? ' than' : ''}">${rows.join('')}</div>`;
+}
+
+/** The most any gun does to a crowd and to a boss. */
+const TOP_POWER: [number, number] = [Math.max(...WEAPONS.map((w) => w.power[0])), Math.max(...WEAPONS.map((w) => w.power[1]))];
 
 /** A gun on display, lit in the colour it shoots. */
 const gunCase = (w: { id: string; color: string }, tags = '') => `<div class="gun-case" style="--c:${w.color}">${gunPic(w.id)}${tags}</div>`;
@@ -908,13 +939,6 @@ function storeCard(title: string, sub: string, cls = '') {
   return card;
 }
 
-/** A card with a big picture on top, in light of this color. */
-function picCard(pic: string, light: string, title: string, sub: string, cls = '') {
-  const card = storeCard(title, sub, cls);
-  card.insertAdjacentHTML('afterbegin', `<div class="skin-pic store-pic" style="--trim:${light}">${pic}</div>`);
-  return card;
-}
-
 function storeHead(text: string, note = '') {
   const h = document.createElement('h3');
   h.className = 'store-head';
@@ -931,35 +955,42 @@ function renderStore(body: HTMLElement) {
     body.appendChild(p);
     storeMsg = '';
   }
-  // Free diamonds first: nobody should feel they have to pay.
-  body.appendChild(storeHead('Free diamonds', ads.test ? 'TEST ADS' : ''));
-  const free = document.createElement('div');
-  free.className = 'meta-grid';
-  const left = meta.adDiamondsLeft();
-  const adCard = storeCard('📺 Watch an ad', left ? `+${AD_DIAMONDS} 💎 · ${left} left today` : 'Come back tomorrow for more');
-  const adB = abtn(left ? `Watch +${AD_DIAMONDS} 💎` : 'All watched today', async () => {
-    if (await watchAd('diamonds')) {
-      const n = meta.rewardDiamondAd();
-      storeMsg = n ? `+${n} 💎 Thanks for watching!` : '';
-      sfx.play('power');
-    }
-    refreshMenu();
+  const prism = WEAPONS.find((w) => w.id === 'prism')!;
+  const go = (t: string) => {
+    sfx.play('ui');
+    tab = t;
     renderBase();
-  }, 'pay');
-  adB.disabled = !left;
-  adCard.appendChild(adB);
-  free.appendChild(adCard);
-  free.appendChild(storeCard('📋 Daily missions', 'The first three missions of a day pay 4 to 12 💎 each.'));
-  free.appendChild(storeCard('⬆ Level ups & badges', `+${LEVEL_DIAMONDS} 💎 every level, +${BADGE_DIAMONDS} 💎 every badge.`));
-  body.appendChild(free);
+  };
+  const kit: StoreKit = {
+    soldier: (color) => titleArt.portrait(jacketLight(color)),
+    light: jacketLight,
+    button: (label, cost, act) => (cost === null ? btn(label, null, act) : dbtn(label, cost, act)),
+    ad: async () => {
+      if (await watchAd('diamonds')) {
+        const n = meta.rewardDiamondAd();
+        storeMsg = n ? `+${n} 💎 Thanks for watching!` : '';
+        sfx.play('power');
+      }
+      refreshMenu();
+      renderBase();
+    },
+    adNote: ads.test ? 'TEST ADS' : '',
+    prism: gunCase(prism),
+    prismPower: powerBars(gunPower(prism), { top: TOP_POWER }),
+    openCrate: () => {
+      if (!openCrate(true) && d.gear.length >= meta.gearMax()) storeMsg = 'Your stash is full. Scrap something first.';
+    },
+    sound: (kind) => sfx.play(kind),
+    go,
+  };
+  body.append(freeStrip(kit));
 
   // Until real payments are switched on, test purchases would hand out free diamonds on the live site,
   // so the packs only show in dev builds or with ?mockpay.
   const showPacks = !pay.test || import.meta.env.DEV || FORCE_MOCK_PAY;
-  body.appendChild(storeHead('Diamond packs', pay.test && showPacks ? 'TEST MODE · NO REAL MONEY' : ''));
+  if (showPacks) body.append(storeHead('Diamond packs', pay.test ? 'TEST MODE · NO REAL MONEY' : ''));
   const packs = document.createElement('div');
   packs.className = 'meta-grid packs';
-  if (!showPacks) packs.appendChild(storeCard('💎 Coming soon', 'Diamond packs open here soon. Until then, earn diamonds free from ads, missions, level ups and badges.'));
   for (const pk of showPacks ? PACKS : []) {
     const card = storeCard(`💎 ${pk.diamonds.toLocaleString()}`, `${pk.bonus ? `<span class="green">${pk.bonus} bonus</span>` : 'Starter'}${pk.tag ? ` · <b class="gold">${pk.tag}</b>` : ''}`, 'pack');
     const b = abtn(pk.price, async (b) => {
@@ -977,61 +1008,12 @@ function renderStore(body: HTMLElement) {
     card.appendChild(b);
     packs.appendChild(card);
   }
-  body.appendChild(packs);
+  if (showPacks) body.append(packs);
 
-  body.appendChild(storeHead('Exclusive'));
-  const ex = document.createElement('div');
-  ex.className = 'meta-grid';
-  const prism = WEAPONS.find((w) => w.id === 'prism')!;
-  const ownPrism = d.unlocked.includes('prism');
-  const pc = storeCard(esc(prism.name), 'Diamond-only gun. A laser that slices through 10 zombies in a line. Weaker against big crowds.', 'exclusive');
-  pc.classList.add('gun-card');
-  pc.insertAdjacentHTML('afterbegin', gunCase(prism));
-  if (ownPrism) pc.appendChild(btn('Owned · equip in Armory', null, () => (tab = 'armory'), 'on'));
-  else pc.appendChild(dbtn('Unlock', DIAMOND_PRICE.prism, () => meta.buyPrism() && sfx.play('levelup')));
-  ex.appendChild(pc);
-  for (const sk of SKINS) {
-    const own = d.skins.includes(sk.id);
-    const on = d.skin === sk.id;
-    const c = storeCard(esc(sk.name), 'Skin: your soldier wears it in every run.', 'exclusive skin');
-    const pic = document.createElement('div');
-    pic.className = 'skin-pic';
-    pic.style.setProperty('--trim', sk.colors[2]);
-    pic.append(titleArt.portrait(jacketLight(sk.colors[0])));
-    if (on) pic.insertAdjacentHTML('beforeend', '<span class="gun-tag">WEARING</span>');
-    c.prepend(pic);
-    if (!own) c.appendChild(dbtn('Buy', sk.price, () => meta.buySkin(sk.id) && sfx.play('perk')));
-    else c.appendChild(btn(on ? 'Take off' : 'Wear', null, () => meta.wearSkin(on ? '' : sk.id)));
-    ex.appendChild(c);
-  }
-  const st = picCard('🎒', '#86a05a', 'Bigger stash', d.stash ? `Done: your stash holds ${meta.gearMax()} items.` : `+${STASH_BONUS} gear slots, forever.`);
-  if (!d.stash) st.appendChild(dbtn('Expand', DIAMOND_PRICE.stash, () => meta.buyStash() && sfx.play('buy')));
-  ex.appendChild(st);
-  body.appendChild(ex);
-
-  body.appendChild(storeHead('Boosts'));
-  const bo = document.createElement('div');
-  bo.className = 'meta-grid';
-  const crate = picCard(gearPic('crate', 'elite'), '#8a5cff', 'Elite crate', 'One piece of gear, always epic, 1 in 5 legendary.');
-  crate.appendChild(
-    dbtn('Open', DIAMOND_PRICE.eliteCrate, () => {
-      if (!openCrate(true) && d.gear.length >= meta.gearMax()) storeMsg = 'Your stash is full. Scrap something first.';
-    }),
-  );
-  bo.appendChild(crate);
-  const br = picCard('🧠', '#ff5fa8', `${BRAIN_BUNDLE} brains`, 'Skip some grinding for guns and training.');
-  br.appendChild(dbtn('Buy', DIAMOND_PRICE.brains, () => meta.buyBrains() && sfx.play('buy')));
-  bo.appendChild(br);
-  const rt = picCard('👼', '#f0b429', 'Revive token', `Get back up on the death screen. You have ${d.reviveTokens}/${REVIVE_TOKEN_MAX}.`);
-  if (d.reviveTokens < REVIVE_TOKEN_MAX) rt.appendChild(dbtn('Buy', DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && sfx.play('buy')));
-  bo.appendChild(rt);
-  const xp = picCard('⭐', '#ffcf3a', 'Double XP', `2x XP for your next ${XP_BOOST_RUNS} runs.${d.xpBoost ? ` ${d.xpBoost} runs left.` : ''}`);
-  xp.appendChild(dbtn('Buy', DIAMOND_PRICE.xpBoost, () => meta.buyXpBoost() && sfx.play('buy')));
-  bo.appendChild(xp);
-  body.appendChild(bo);
+  renderStorePage(body, kit);
   const fine = document.createElement('p');
   fine.className = 'sub';
-  fine.textContent = 'Diamonds live in your save, like brains. Back it up with the Save tab before switching phones.';
+  fine.textContent = `${showPacks ? '' : 'Diamond packs open here soon. '}Diamonds live in your save, like brains. Back it up with the Save tab before switching phones.`;
   body.appendChild(fine);
 }
 
@@ -1308,7 +1290,7 @@ function renderBase() {
       card.className = `meta-card gun-card${owned ? '' : ' locked'}${inLo ? ' equipped' : ''}`;
       const star = meta.upgrades(w.id)[4] ? ' <span class="cyan">★</span>' : '';
       const tags = `${inLo ? '<span class="gun-tag">EQUIPPED</span>' : ''}${pts ? `<span class="gun-tag up">+${pts}</span>` : ''}`;
-      card.innerHTML = `${gunCase(w, tags)}<div class="name">${esc(w.name)}${star}</div>${gunStats(w, owned ? tuneWeapon(w, d.upgrades[w.id]) : undefined)}`;
+      card.innerHTML = `${gunCase(w, tags)}<div class="name">${esc(w.name)}${star}</div>${powerBars(gunPower(w), { top: TOP_POWER, up: owned ? gunPower(tuneWeapon(w, d.upgrades[w.id])) : undefined })}`;
       const buys = document.createElement('div');
       buys.className = 'gun-buys';
       if (!owned && w.exclusive) buys.appendChild(btn('💎 In the Shop', null, () => (tab = 'store')));
@@ -1644,13 +1626,15 @@ function renderModes() {
       `<p>The same run for everyone, new every day.</p>` +
       muts.map((x) => `<p class="ms-mut"><b>${esc(x.name)}</b> ${esc(x.desc)}</p>`).join('') +
       `<p><b class="gold">${played.runs ? `Your best today: wave ${played.best}` : 'First run today pays +50 🧠'}</b></p>`;
+    info.append(homeBoss(ds.map));
   } else {
     const cur = mapById(peek || d.map);
     const locked = d.level < cur.unlock;
     stagePic(cur.id, locked);
     name.textContent = cur.name;
-    info.innerHTML = `<p>${esc(cur.desc)}</p>${locked ? `<p><b class="gold">🔒 Unlocks at level ${cur.unlock}</b></p>` : `<p>${d.mode === 'bossrush' ? `${esc(MODES.find((m) => m.id === d.mode)!.desc)}<br>Pick ${DRAFT} perks and shop before the first one.` : d.mode === 'hardcore' ? '' : esc(MODES.find((m) => m.id === d.mode)!.desc)}</p>`}`;
-    if (!locked && d.mode === 'bossrush') renderBosses(cur.boss);
+    info.innerHTML = `<p>${esc(cur.desc)}</p>${locked ? `<p><b class="gold">🔒 Unlocks at level ${cur.unlock}</b></p>` : `${d.mode === 'bossrush' ? `<p>${esc(MODES.find((m) => m.id === d.mode)!.desc)}<br>Pick ${DRAFT} perks and shop before the first one.</p>` : ''}`}`;
+    if (d.mode !== 'bossrush') info.append(homeBoss(cur.id));
+    else if (!locked) renderBosses(cur.boss);
     if (!locked && d.mode === 'hardcore') renderRules();
     if (locked) {
       start.disabled = true;
@@ -1678,8 +1662,18 @@ function renderModes() {
   }
 }
 
+/** Who lives on this map, and when you meet. */
+function homeBoss(map: string): HTMLElement {
+  const { boss } = mapById(map);
+  const el = document.createElement('div');
+  el.className = 'ms-home';
+  el.innerHTML = `<p>Wave ${FIRST_BOSS.wave}<b>${BOSS_NAMES[boss]}</b></p>`;
+  el.prepend(foeTile(boss));
+  return el;
+}
+
 /** Boss Rush: who is waiting, in the order they come, and how many of them you have beaten in one go. */
-function renderBosses(home?: ZombieKind) {
+function renderBosses(home: ZombieKind) {
   const done = beaten(meta.data.bests.bossrush ?? 0, meta.data.badges.includes('rush7'));
   $('ms-extra').replaceChildren(
     ...bossesOn(home).map((kind, i) => {
@@ -2341,6 +2335,9 @@ $('set-reset').addEventListener('click', () => {
   setSetting('sfx', 100);
   setSetting('quality', 'auto');
   setSetting('shake', true);
+  setSetting('flashes', true);
+  setSetting('haptics', true);
+  setSetting('autoFire', true);
   setSetting('buttonSize', 'normal');
   setSetting('leftHanded', false);
   sfx.setVolumes(1, 1);
@@ -2351,130 +2348,69 @@ $('set-reset').addEventListener('click', () => {
   renderSettings();
 });
 
-type Choice = { label: string; on: boolean; pick: () => void };
-function segRow(name: string, hint: string, choices: Choice[]) {
-  const row = document.createElement('div');
-  row.className = 'set-row';
-  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div><div class="seg"></div>`;
-  const seg = row.querySelector('.seg')!;
-  for (const c of choices) {
-    const b = document.createElement('button');
-    b.textContent = c.label;
-    b.className = c.on ? 'on' : '';
-    b.setAttribute('aria-pressed', String(c.on));
-    b.addEventListener('click', () => {
-      c.pick();
-      renderSettings();
-    });
-    seg.appendChild(b);
-  }
-  return row;
-}
-function sliderRow(name: string, value: number, set: (v: number) => void, test: () => void) {
-  const row = document.createElement('div');
-  row.className = 'set-row';
-  row.innerHTML = `<div class="set-name">${name}<b class="set-val">${value}%</b></div><input type="range" class="set-range" min="0" max="100" step="5" aria-label="${name}" />`;
-  const r = row.querySelector<HTMLInputElement>('input')!;
-  const val = row.querySelector('.set-val')!;
-  const paint = () => r.style.setProperty('--fill', `${r.value}%`);
-  r.value = String(value);
-  paint();
-  r.addEventListener('input', () => {
-    val.textContent = `${r.value}%`;
-    paint();
-    set(Number(r.value));
-  });
-  r.addEventListener('change', test);
-  return row;
-}
-function linkRow(name: string, hint: string, el: HTMLElement) {
-  const row = document.createElement('div');
-  row.className = 'set-row';
-  row.innerHTML = `<div class="set-name">${name}<span class="set-hint">${hint}</span></div>`;
-  el.className = 'set-link';
-  row.appendChild(el);
-  return row;
-}
-function section(title: string, rows: HTMLElement[]) {
-  const s = document.createElement('section');
-  s.className = 'set-sec';
-  s.innerHTML = `<div class="t-label">${title}</div>`;
-  for (const r of rows) s.appendChild(r);
-  return s;
-}
 function renderSettings() {
-  const body = $('set-body');
-  body.innerHTML = '';
-  const onOff = (v: boolean, set: (v: boolean) => void): Choice[] => [
-    { label: 'On', on: v, pick: () => set(true) },
-    { label: 'Off', on: !v, pick: () => set(false) },
-  ];
   const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
-  body.appendChild(
-    section('Sound', [
-      segRow('Sound', 'Everything on or off (M key)', onOff(!sfx.muted, (v) => (sfx.unlock(), sfx.setMuted(!v)))),
-      sliderRow('Music', settings.music, (v) => (setSetting('music', v), vol()), () => {}),
-      sliderRow('Effects', settings.sfx, (v) => (setSetting('sfx', v), vol()), () => (sfx.unlock(), sfx.play('shotgun'))),
+  const flag = (k: 'shake' | 'flashes' | 'haptics' | 'autoFire') => (v: boolean) => setSetting(k, v);
+  const q = (v: Quality, label: string, hint: string): Choice => ({ label, hint, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
+  const size = (v: ButtonSize, label: string): Choice => ({ label, hint: 'In the fight', on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
+  const hand = (left: boolean): Choice => ({ label: left ? 'Left' : 'Right', hint: `Walk with the ${left ? 'right' : 'left'}`, on: settings.leftHanded === left, pick: () => setSetting('leftHanded', left) });
+
+  const picture = [
+    choiceRow('Quality', [q('auto', 'Auto', 'Follows your phone'), q('high', 'High', 'Full detail'), q('low', 'Low', 'For old phones')]),
+    choiceRow('Enemies', [
+      { label: 'Swarm', hint: 'Alien bugs', on: swarmOn(), pick: () => setSwarm(true) },
+      { label: 'Classic', hint: 'Zombies', on: !swarmOn(), pick: () => setSwarm(false) },
     ]),
-  );
-  const q = (v: Quality, label: string): Choice => ({ label, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
-  body.appendChild(
-    section('Graphics', [
-      segRow('Quality', settings.quality === 'auto' ? 'As sharp as your phone can keep up with' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
-      segRow('Enemies', 'Alien bugs or classic zombies', [
-        { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
-        { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
-      ]),
-      segRow('Screen shake', 'Big explosions, recoil and hits you take', onOff(settings.shake, (v) => setSetting('shake', v))),
-      segRow('Vibration', 'Hits tick, kills knock, damage thuds', onOff(settings.haptics, (v) => setSetting('haptics', v))),
-    ]),
-  );
-  const size = (v: ButtonSize, label: string): Choice => ({ label, on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
-  body.appendChild(
-    section('Controls', [
-      segRow('Auto-fire', 'Shoots the nearest zombie while your aim thumb is free', onOff(settings.autoFire, (v) => setSetting('autoFire', v))),
-      segRow('Aim assist', 'Bends touch aim toward zombies', onOff(game.aimAssist, setAimAssist)),
-      segRow('Button size', 'Dash, grenade, swap, reload', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
-      segRow('Hand', settings.leftHanded ? 'Move right, aim + buttons left' : 'Move left, aim + buttons right', [
-        { label: 'Right', on: !settings.leftHanded, pick: () => setSetting('leftHanded', false) },
-        { label: 'Left', on: settings.leftHanded, pick: () => setSetting('leftHanded', true) },
-      ]),
-    ]),
-  );
-  const gameRows: HTMLElement[] = [];
-  if (ClipRecorder.supported()) {
-    const why = clips.resting ? 'Off by itself: filming slowed your fights down' : 'Records your best moments, ready to share after a run';
-    gameRows.push(segRow('Highlight clips', why, onOff(clips.enabled && !clips.resting, (v) => clips.setEnabled(v))));
-  }
+    switchRow('Bright flashes', 'Off is easier on the eyes', settings.flashes, flag('flashes')),
+  ];
+  if (ClipRecorder.supported()) picture.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
+  else picture.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
+
+  const yours: HTMLElement[] = [];
+  if (ClipRecorder.supported()) yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
   if (settingsFrom === 'menu') {
     const save = document.createElement('button');
-    save.textContent = '💾 Open';
+    save.textContent = 'Open';
     save.addEventListener('click', () => openBase('save'));
-    gameRows.push(linkRow('Save code', 'Back up your progress or move it to another phone', save));
+    yours.push(linkRow('Save code', 'Back up, or move to a new phone', save));
   }
   const mail = document.createElement('a');
   mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
   mail.target = '_blank';
   mail.rel = 'noopener';
-  mail.textContent = '✉ Email us';
-  gameRows.push(linkRow('Support', 'Bugs, ideas, anything', mail));
-  body.appendChild(section('Game', gameRows));
-  body.appendChild(
-    section('Privacy', [
-      segRow('Share play data', 'Anonymous stats (waves, deaths, menu taps) that help improve the game', onOff(settings.analytics, (v) => {
-        // Logged while it's still on: an opt-out is sent before stopping, an opt-in right after starting.
-        if (!v) track('settings', 'analytics', 'off');
-        setSetting('analytics', v);
-        if (v) track('settings', 'analytics', 'on');
-      })),
-    ]),
+  mail.textContent = 'Email us';
+  yours.push(
+    linkRow('Support', 'Bugs, ideas, anything', mail),
+    switchRow('Share play data', 'Anonymous, helps the game', settings.analytics, (v) => {
+      // Logged while it's still on: an opt-out is sent before stopping, an opt-in right after starting.
+      if (!v) track('settings', 'analytics', 'off');
+      setSetting('analytics', v);
+      if (v) track('settings', 'analytics', 'on');
+    }),
   );
   const how = document.createElement('div');
-  how.className = 'set-help';
-  how.innerHTML = `<p><b>Phone</b> Left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap, reload and anything you deploy.</p>
-    <p><b>PC</b> WASD move, mouse aim and fire, Space dash, G grenade, F deploy, Q or 1-9 swap, R reload, M mute, P pause.</p>
-    <p><b>Co-op</b> Host a game and send your friends the room code. If someone goes down, stand next to them to revive.</p>`;
-  body.appendChild(section('How to play', [how]));
+  how.className = 'sg-how';
+  how.innerHTML = `<p><b>Phone</b>Left thumb walks, right thumb aims and fires. The buttons dash, throw, swap and reload.</p>
+    <p><b>Computer</b>WASD walks, the mouse aims and fires. Space dash, G grenade, F deploy, Q or 1 to 9 swap, R reload, M mute, P pause.</p>
+    <p><b>Co-op</b>Host a game and send your friends the room code. If someone goes down, stand next to them to get them up.</p>`;
+
+  $('set-body').replaceChildren(
+    card('Sound', [
+      switchRow('Sound', 'All of it', !sfx.muted, (v) => (sfx.unlock(), sfx.setMuted(!v))),
+      sliderRow('Music', settings.music, (v) => (setSetting('music', v), vol()), () => {}),
+      sliderRow('Effects', settings.sfx, (v) => (setSetting('sfx', v), vol()), () => (sfx.unlock(), sfx.play('shotgun'))),
+      switchRow('Vibration', 'Hits, kills and damage', settings.haptics, flag('haptics')),
+    ]),
+    card('Picture', picture),
+    card('Controls', [
+      switchRow('Auto-fire', 'While your aim thumb rests', settings.autoFire, flag('autoFire')),
+      switchRow('Aim assist', 'Bends your shots to enemies', game.aimAssist, setAimAssist),
+      choiceRow('Buttons', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
+      choiceRow('Aim with', [hand(true), hand(false)]),
+    ]),
+    card('Your game', yours),
+    card('How to play', [how], 'wide'),
+  );
 }
 window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') {

@@ -134,26 +134,6 @@ button.buy:disabled {
   display: none;
 }
 
-.set-sec {
-  padding: 10px 12px 14px;
-  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(13, 21, 30, 0.92));
-  border: 1px solid var(--edge);
-}
-
-.set-sec .t-label {
-  font: 400 15px var(--display);
-  letter-spacing: 1px;
-}
-
-.set-name {
-  gap: 1px 8px;
-}
-
-.set-hint {
-  font: 12px var(--body);
-  text-align: left;
-}
-
 /* ---------------------------------------------------------------- cards */
 
 .meta-grid {
@@ -166,44 +146,4 @@ button.buy:disabled {
 
 .missions + .tag {
   margin-top: 10px !important;
-}
-
-/* ---------------------------------------------------------------- skins: the soldier wearing it */
-
-.skin-pic {
-  position: relative;
-  height: 118px;
-  margin: -8px -10px 2px;
-  overflow: hidden;
-  background: radial-gradient(ellipse at 45% 60%, color-mix(in srgb, var(--trim) 45%, transparent), transparent 70%), #0b131b;
-  border-bottom: 1px solid var(--edge);
-}
-
-.skin-pic .portrait {
-  position: absolute;
-  left: 50%;
-  top: 6px;
-  width: auto;
-  height: 128px;
-  translate: -50% 0;
-}
-
-.store-pic {
-  display: grid;
-  place-items: center;
-  font-size: 74px;
-  line-height: 1;
-}
-
-.store-pic .gr-pic {
-  width: 134px;
-}
-
-.store-pic x-icon,
-.store-pic .gr-pic {
-  filter: drop-shadow(0 8px 7px rgba(0, 0, 0, 0.6));
-}
-
-.store-pic .elite {
-  filter: hue-rotate(185deg) saturate(1.5) brightness(1.15) drop-shadow(0 8px 7px rgba(0, 0, 0, 0.6));
 }

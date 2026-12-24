@@ -16,6 +16,8 @@ export interface WeaponDef {
   life: number; // bullet lifetime in seconds
   price: number;
   upgradeBase: number;
+  /** What it does to a crowd and to a boss at the same level, against the Assault Rifle. Measured: tests/value.mjs. */
+  power: [crowd: number, boss: number];
   shake: number;
   color: string;
   length: number; // drawn barrel length
@@ -39,31 +41,55 @@ export interface WeaponDef {
 }
 
 export const WEAPONS: WeaponDef[] = [
-  { id: 'pistol', name: 'Pistol', kind: 'bullet', damage: 22, fireRate: 4.5, mag: 12, reload: 0.9, spread: 0.04, pellets: 1, speed: 950, life: 0.6, price: 0, upgradeBase: 80, shake: 0.12, color: '#ffe08a', length: 22 },
-  { id: 'smg', name: 'SMG', kind: 'bullet', damage: 13, fireRate: 12, mag: 36, reload: 1.5, spread: 0.14, pellets: 1, speed: 900, life: 0.5, price: 250, upgradeBase: 140, shake: 0.08, color: '#ffd166', length: 26 },
-  { id: 'shotgun', name: 'Shotgun', kind: 'bullet', damage: 15, fireRate: 1.5, mag: 6, reload: 1.9, spread: 0.42, pellets: 8, speed: 820, life: 0.38, price: 450, upgradeBase: 180, shake: 0.35, color: '#ffb36b', length: 30 },
-  { id: 'rifle', name: 'Assault Rifle', kind: 'bullet', damage: 26, fireRate: 9, mag: 30, reload: 1.7, spread: 0.06, pellets: 1, speed: 1150, life: 0.6, price: 900, upgradeBase: 260, shake: 0.14, color: '#a0f0ff', length: 34 },
-  { id: 'flamer', name: 'Flamethrower', kind: 'flame', damage: 7, fireRate: 28, mag: 140, reload: 2.2, spread: 0.32, pellets: 1, speed: 430, life: 0.42, price: 1300, upgradeBase: 380, shake: 0.02, color: '#ff8a2b', length: 30 },
-  { id: 'rocket', name: 'Rocket Launcher', kind: 'rocket', damage: 130, fireRate: 1.1, mag: 4, reload: 2.4, spread: 0.02, pellets: 1, speed: 620, life: 1.4, price: 1900, upgradeBase: 520, shake: 0.4, color: '#ffcf5a', length: 36 },
-  { id: 'launcher', name: 'Grenade Launcher', kind: 'grenade', damage: 105, fireRate: 1.6, mag: 6, reload: 2.3, spread: 0.04, pellets: 1, speed: 700, life: 0.55, price: 1500, upgradeBase: 420, shake: 0.3, color: '#9fd06a', length: 32 },
-  { id: 'sniper', name: 'Sniper Rifle', kind: 'bullet', damage: 150, fireRate: 1.25, mag: 5, reload: 2.1, spread: 0, pellets: 1, speed: 2300, life: 0.75, price: 1700, upgradeBase: 460, shake: 0.32, color: '#ffffff', length: 42, pierce: 6 },
-  { id: 'freeze', name: 'Freeze Ray', kind: 'frost', damage: 8, fireRate: 24, mag: 130, reload: 2.2, spread: 0.26, pellets: 1, speed: 540, life: 0.5, price: 1900, upgradeBase: 500, shake: 0.02, color: '#9fe8ff', length: 30 },
-  { id: 'tesla', name: 'Tesla Gun', kind: 'tesla', damage: 34, fireRate: 4, mag: 32, reload: 2.2, spread: 0.5, pellets: 1, speed: 0, life: 0, price: 2300, upgradeBase: 600, shake: 0.08, color: '#8ad8ff', length: 30 },
-  { id: 'minigun', name: 'Minigun', kind: 'bullet', damage: 15, fireRate: 24, mag: 180, reload: 3.2, spread: 0.17, pellets: 1, speed: 1050, life: 0.55, price: 2800, upgradeBase: 700, shake: 0.07, color: '#ffe9a0', length: 38, spinup: 0.7, moveSlow: 0.6 },
-  { id: 'crossbow', name: 'Crossbow', kind: 'bullet', damage: 95, fireRate: 1.9, mag: 8, reload: 1.6, spread: 0.01, pellets: 1, speed: 1500, life: 0.7, price: 1100, upgradeBase: 320, shake: 0.18, color: '#d8f0a0', length: 30, pierce: 3, width: 3.5 },
-  { id: 'autoshotgun', name: 'Auto Shotgun', kind: 'bullet', damage: 12, fireRate: 4, mag: 16, reload: 2.4, spread: 0.36, pellets: 6, speed: 800, life: 0.34, price: 1600, upgradeBase: 430, shake: 0.24, color: '#ffb36b', length: 32, width: 2.5 },
-  { id: 'ripper', name: 'Ripper', kind: 'bullet', damage: 70, fireRate: 2.4, mag: 10, reload: 2, spread: 0.03, pellets: 1, speed: 640, life: 1.5, price: 2100, upgradeBase: 560, shake: 0.12, color: '#dfe6ee', length: 30, pierce: 2, ricochet: 1, bounce: 3, width: 5 },
-  { id: 'acid', name: 'Acid Cannon', kind: 'bullet', damage: 30, fireRate: 3, mag: 14, reload: 1.9, spread: 0.08, pellets: 1, speed: 620, life: 0.6, price: 1400, upgradeBase: 400, shake: 0.12, color: '#9aff3a', length: 30, width: 6, goo: true },
-  { id: 'swarm', name: 'Swarm Launcher', kind: 'rocket', damage: 42, fireRate: 1.6, mag: 8, reload: 2.4, spread: 0.2, pellets: 3, speed: 540, life: 1.6, price: 2400, upgradeBase: 620, shake: 0.16, color: '#ff9a5a', length: 32, homing: true, blast: 72 },
-  { id: 'glaive', name: 'Glaive', kind: 'bullet', damage: 46, fireRate: 1.8, mag: 6, reload: 1.7, spread: 0.02, pellets: 1, speed: 780, life: 0.5, price: 1250, upgradeBase: 360, shake: 0.1, color: '#e0f4ff', length: 26, pierce: 99, width: 5, boomerang: true },
-  { id: 'harpoon', name: 'Harpoon Gun', kind: 'bullet', damage: 90, fireRate: 1.3, mag: 5, reload: 1.9, spread: 0.01, pellets: 1, speed: 1300, life: 0.55, price: 1500, upgradeBase: 420, shake: 0.24, color: '#c8d0d8', length: 36, pierce: 3, width: 3, harpoon: true },
-  { id: 'cluster', name: 'Cluster Bomb', kind: 'grenade', damage: 85, fireRate: 1, mag: 4, reload: 2.4, spread: 0.04, pellets: 1, speed: 660, life: 0.55, price: 2200, upgradeBase: 600, shake: 0.28, color: '#ffcf5a', length: 32, cluster: true },
-  { id: 'railgun', name: 'Railgun', kind: 'bullet', damage: 230, fireRate: 1.6, mag: 6, reload: 2.2, spread: 0, pellets: 1, speed: 0, life: 0, price: 2500, upgradeBase: 640, shake: 0.5, color: '#7ae8ff', length: 40, charge: 0.6 },
-  { id: 'plasma', name: 'Plasma Cutter', kind: 'bullet', damage: 9, fireRate: 20, mag: 160, reload: 2.4, spread: 0, pellets: 1, speed: 0, life: 0, price: 2000, upgradeBase: 540, shake: 0.03, color: '#ff5adc', length: 32, beam: 360 },
-  { id: 'mindray', name: 'Mind Ray', kind: 'bullet', damage: 14, fireRate: 5, mag: 20, reload: 2, spread: 0.05, pellets: 1, speed: 560, life: 0.8, price: 1800, upgradeBase: 480, shake: 0.05, color: '#c77dff', length: 30, width: 7, charm: true },
-  { id: 'singularity', name: 'Singularity', kind: 'grenade', damage: 170, fireRate: 0.8, mag: 3, reload: 2.6, spread: 0.02, pellets: 1, speed: 640, life: 0.5, price: 2600, upgradeBase: 680, shake: 0.3, color: '#c08aff', length: 34, vortex: true },
-  { id: 'prism', name: 'Prism Laser', kind: 'bullet', damage: 34, fireRate: 5, mag: 24, reload: 1.8, spread: 0, pellets: 1, speed: 2600, life: 0.5, price: 2000, upgradeBase: 520, shake: 0.06, color: '#7af0ff', length: 34, pierce: 10, width: 3, exclusive: true },
+  { id: 'pistol', name: 'Pistol', kind: 'bullet', damage: 22, fireRate: 4.5, mag: 12, reload: 0.9, spread: 0.04, pellets: 1, speed: 950, life: 0.6, power: [0.65, 0.55], price: 0, upgradeBase: 80, shake: 0.12, color: '#ffe08a', length: 22 },
+  { id: 'smg', name: 'SMG', kind: 'bullet', damage: 13, fireRate: 12, mag: 36, reload: 1.5, spread: 0.14, pellets: 1, speed: 900, life: 0.5, power: [0.65, 0.75], price: 250, upgradeBase: 140, shake: 0.08, color: '#ffd166', length: 26 },
+  { id: 'shotgun', name: 'Shotgun', kind: 'bullet', damage: 15, fireRate: 1.5, mag: 6, reload: 1.9, spread: 0.42, pellets: 8, speed: 820, life: 0.38, power: [0.9, 1], price: 450, upgradeBase: 180, shake: 0.35, color: '#ffb36b', length: 30 },
+  { id: 'rifle', name: 'Assault Rifle', kind: 'bullet', damage: 26, fireRate: 9, mag: 30, reload: 1.7, spread: 0.06, pellets: 1, speed: 1150, life: 0.6, power: [1, 1], price: 900, upgradeBase: 260, shake: 0.14, color: '#a0f0ff', length: 34 },
+  { id: 'flamer', name: 'Flamethrower', kind: 'flame', damage: 9, fireRate: 28, mag: 140, reload: 2.2, spread: 0.32, pellets: 1, speed: 430, life: 0.42, power: [1.5, 0.9], price: 1300, upgradeBase: 380, shake: 0.02, color: '#ff8a2b', length: 30 },
+  { id: 'rocket', name: 'Rocket Launcher', kind: 'rocket', damage: 160, fireRate: 1.1, mag: 4, reload: 2.4, spread: 0.02, pellets: 1, speed: 620, life: 1.4, power: [2.1, 1.35], price: 1900, upgradeBase: 520, shake: 0.4, color: '#ffcf5a', length: 36 },
+  { id: 'launcher', name: 'Grenade Launcher', kind: 'grenade', damage: 105, fireRate: 1.6, mag: 6, reload: 2.3, spread: 0.04, pellets: 1, speed: 700, life: 0.55, power: [1.85, 0.6], price: 1500, upgradeBase: 420, shake: 0.3, color: '#9fd06a', length: 32 },
+  { id: 'sniper', name: 'Sniper Rifle', kind: 'bullet', damage: 190, fireRate: 1.25, mag: 5, reload: 2.1, spread: 0, pellets: 1, speed: 2300, life: 0.75, power: [1.5, 1.15], price: 1700, upgradeBase: 460, shake: 0.32, color: '#ffffff', length: 42, pierce: 6 },
+  { id: 'freeze', name: 'Freeze Ray', kind: 'frost', damage: 13, fireRate: 24, mag: 130, reload: 2.2, spread: 0.26, pellets: 1, speed: 600, life: 0.55, power: [1.9, 0.65], price: 1900, upgradeBase: 500, shake: 0.02, color: '#9fe8ff', length: 30 },
+  { id: 'tesla', name: 'Tesla Gun', kind: 'tesla', damage: 34, fireRate: 4, mag: 32, reload: 2.2, spread: 0.5, pellets: 1, speed: 0, life: 0, power: [2.1, 0.8], price: 2300, upgradeBase: 600, shake: 0.08, color: '#8ad8ff', length: 30 },
+  { id: 'minigun', name: 'Minigun', kind: 'bullet', damage: 17, fireRate: 24, mag: 180, reload: 3.2, spread: 0.17, pellets: 1, speed: 1050, life: 0.55, power: [2, 1.75], price: 2800, upgradeBase: 700, shake: 0.07, color: '#ffe9a0', length: 38, spinup: 0.7, moveSlow: 0.8, pierce: 1 },
+  { id: 'crossbow', name: 'Crossbow', kind: 'bullet', damage: 95, fireRate: 1.9, mag: 8, reload: 1.6, spread: 0.01, pellets: 1, speed: 1500, life: 0.7, power: [1.45, 1], price: 1100, upgradeBase: 320, shake: 0.18, color: '#d8f0a0', length: 30, pierce: 3, width: 3.5 },
+  { id: 'autoshotgun', name: 'Auto Shotgun', kind: 'bullet', damage: 14, fireRate: 4, mag: 16, reload: 2.4, spread: 0.36, pellets: 6, speed: 800, life: 0.34, power: [1.2, 1.6], price: 1600, upgradeBase: 430, shake: 0.24, color: '#ffb36b', length: 32, width: 2.5 },
+  { id: 'ripper', name: 'Ripper', kind: 'bullet', damage: 90, fireRate: 2.4, mag: 10, reload: 2, spread: 0.03, pellets: 1, speed: 640, life: 1.5, power: [1.75, 1], price: 2100, upgradeBase: 560, shake: 0.12, color: '#dfe6ee', length: 30, pierce: 2, ricochet: 1, bounce: 3, width: 5 },
+  { id: 'acid', name: 'Acid Cannon', kind: 'bullet', damage: 30, fireRate: 3, mag: 14, reload: 1.9, spread: 0.08, pellets: 1, speed: 620, life: 0.6, power: [1.9, 1.15], price: 1400, upgradeBase: 400, shake: 0.12, color: '#9aff3a', length: 30, width: 6, goo: true },
+  { id: 'swarm', name: 'Swarm Launcher', kind: 'rocket', damage: 56, fireRate: 1.6, mag: 8, reload: 2.4, spread: 0.2, pellets: 3, speed: 540, life: 1.6, power: [2.4, 1.05], price: 2400, upgradeBase: 620, shake: 0.16, color: '#ff9a5a', length: 32, homing: true, blast: 72 },
+  { id: 'glaive', name: 'Glaive', kind: 'bullet', damage: 46, fireRate: 1.8, mag: 6, reload: 1.7, spread: 0.02, pellets: 1, speed: 780, life: 0.5, power: [1.5, 0.6], price: 1250, upgradeBase: 360, shake: 0.1, color: '#e0f4ff', length: 26, pierce: 99, width: 5, boomerang: true },
+  { id: 'harpoon', name: 'Harpoon Gun', kind: 'bullet', damage: 140, fireRate: 1.3, mag: 5, reload: 1.9, spread: 0.01, pellets: 1, speed: 1300, life: 0.55, power: [1.35, 0.95], price: 1500, upgradeBase: 420, shake: 0.24, color: '#c8d0d8', length: 36, pierce: 3, width: 3, harpoon: true },
+  { id: 'cluster', name: 'Cluster Bomb', kind: 'grenade', damage: 85, fireRate: 1, mag: 4, reload: 2.4, spread: 0.04, pellets: 1, speed: 660, life: 0.55, power: [2.25, 0.9], price: 2200, upgradeBase: 600, shake: 0.28, color: '#ffcf5a', length: 32, cluster: true },
+  { id: 'railgun', name: 'Railgun', kind: 'bullet', damage: 360, fireRate: 1.6, mag: 6, reload: 2.2, spread: 0, pellets: 1, speed: 0, life: 0, power: [1.75, 1.65], price: 2500, upgradeBase: 640, shake: 0.5, color: '#7ae8ff', length: 40, charge: 0.5 },
+  { id: 'plasma', name: 'Plasma Cutter', kind: 'bullet', damage: 9, fireRate: 20, mag: 160, reload: 2.4, spread: 0, pellets: 1, speed: 0, life: 0, power: [1, 1.9], price: 2000, upgradeBase: 540, shake: 0.03, color: '#ff5adc', length: 32, beam: 360 },
+  { id: 'mindray', name: 'Mind Ray', kind: 'bullet', damage: 18, fireRate: 5, mag: 20, reload: 2, spread: 0.05, pellets: 1, speed: 560, life: 0.8, power: [1.5, 0.8], price: 1800, upgradeBase: 480, shake: 0.05, color: '#c77dff', length: 30, width: 7, charm: true },
+  { id: 'singularity', name: 'Singularity', kind: 'grenade', damage: 130, fireRate: 0.8, mag: 3, reload: 2.6, spread: 0.02, pellets: 1, speed: 640, life: 0.5, power: [2.8, 0.7], price: 2600, upgradeBase: 680, shake: 0.3, color: '#c08aff', length: 34, vortex: true },
+  { id: 'prism', name: 'Prism Laser', kind: 'bullet', damage: 34, fireRate: 5, mag: 24, reload: 1.8, spread: 0, pellets: 1, speed: 2600, life: 0.5, power: [1.75, 0.85], price: 2000, upgradeBase: 520, shake: 0.06, color: '#7af0ff', length: 34, pierce: 10, width: 3, exclusive: true },
 ];
+
+/** The furthest a gun can be upgraded in a run. */
+export const GUN_LEVELS = 20;
+/** What a gun's level does to its damage and fire rate. */
+export const DMG_UP = (level: number) => 1 + 0.25 * (level - 1);
+export const RATE_UP = (level: number) => 1 + 0.08 * (level - 1);
+/** The next level of a gun that is at this one, in coins. */
+export const upgradePrice = (w: WeaponDef, level: number) => Math.round(w.upgradeBase * 1.55 ** (level - 1));
+/** All the upgrades that got a gun to this level. */
+export const upgradeCost = (w: WeaponDef, level: number) => {
+  let sum = 0;
+  for (let l = 1; l < level; l++) sum += upgradePrice(w, l);
+  return sum;
+};
+/** What you paid for upgrades counts this many times for the next gun, as dear guns cost more to upgrade. */
+export const CARRY_OVER = 1.5;
+/** What a gun of this level does to a crowd and to a boss, with the Armory's upgrades if it has any. */
+export function gunPower(w: WeaponDef, level = 1): [crowd: number, boss: number] {
+  const plain = WEAPONS.find((o) => o.id === w.id) ?? w;
+  const k = (w.damage / plain.damage) * (w.fireRate / plain.fireRate) * DMG_UP(level) * RATE_UP(level);
+  return [w.power[0] * k, w.power[1] * k];
+}
+/** How far it shoots. */
+export const gunReach = (w: WeaponDef) => (w.charge ? 1500 : w.kind === 'tesla' ? 390 : (w.beam ?? w.speed * w.life));
 
 export type ZombieKind =
   | 'walker'
@@ -156,10 +182,8 @@ export const ZOMBIES: Record<ZombieKind, ZombieDef> = {
 
 export const BOSS_NAMES: Partial<Record<ZombieKind, string>> = { boss: 'THE ABOMINATION', brood: 'MOTHER BROOD', juggernaut: 'THE JUGGERNAUT', reaper: 'THE REAPER', sludge: 'THE SLUDGE KING', titan: 'THE FROST TITAN', zero: 'PATIENT ZERO' };
 
-/** Boss waves cycle through these, one every 10 waves. */
+/** The seven, from the first fight to the last. Which of them comes when: bossPlan.ts and rush.ts. */
 export const BOSS_ORDER: ZombieKind[] = ['boss', 'brood', 'juggernaut', 'reaper', 'sludge', 'titan', 'zero'];
-/** Mini-boss waves (5, 15, 25, 35...) preview the bosses you haven't met yet, at 40% health. */
-export const MINI_BOSS_ORDER: ZombieKind[] = ['titan', 'zero', 'sludge', 'reaper', 'juggernaut', 'brood', 'boss'];
 export const BOSS_KINDS = new Set<ZombieKind>(BOSS_ORDER);
 
 export type EliteKind = 'fast' | 'armored' | 'splitting' | 'vampiric' | 'explosive';

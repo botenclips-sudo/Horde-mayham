@@ -34,12 +34,14 @@ export class Planner {
   private last: EventKind | '' = '';
   private skipped = false;
 
+  constructor(private dice: () => number = Math.random) {}
+
   /** What happens in this wave. `runs`: how many the player has behind them. */
   next(wave: number, runs: number): EventKind | '' {
     // Waves 1 and 2 are for finding your feet, and every 5th has a boss.
     if (wave < 3 || wave % 5 === 0) return '';
     if (runs < 3 && FIRST_RUNS[wave]) return (this.last = FIRST_RUNS[wave]);
-    if (!this.skipped && Math.random() > OFTEN) {
+    if (!this.skipped && this.dice() > OFTEN) {
       this.skipped = true;
       return '';
     }
@@ -48,7 +50,7 @@ export class Planner {
     // Every one gets its turn before any comes back.
     if (!this.bag.some(fits)) this.bag = [...this.bag, ...EVENTS];
     const open = this.bag.filter(fits);
-    const kind = open[Math.floor(Math.random() * open.length)];
+    const kind = open[Math.floor(this.dice() * open.length)];
     this.bag.splice(this.bag.indexOf(kind), 1);
     return (this.last = kind);
   }

@@ -1,10 +1,12 @@
 import { place, under } from './affine';
 import { MusicMood, Sfx, SfxKind } from './audio';
 import { crackFloor, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
-import { baseStats, BOSS_KINDS, BOSS_NAMES, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
+import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
-import { Challenge, dailySetup, meta, RunReport } from './meta';
+import { Challenge, dailySetup, meta, RunReport, today } from './meta';
+import { BossPlan } from './bossPlan';
+import { diceOf } from './dice';
 import { type Cast, castById, Casting, faces, FIRST_WAVE, specials, voiceOf } from './casts';
 import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
@@ -269,6 +271,7 @@ interface Spike {
   /** Warning time left; below zero it's erupting. */
   t: number;
   hit: object[];
+  soft: number;
 }
 const SPIKE_WARN = 0.85;
 const SPIKE_LIFE = 0.45;
@@ -560,6 +563,8 @@ interface Spit {
   web?: boolean;
   /** Icer shards: chill whoever they hit. */
   shard?: boolean;
+  /** A boss's: see Game.softness. */
+  soft?: number;
 }
 
 const spitDanger = (s: Spit) => (s.soul || s.web ? 'mind' : s.shard ? 'ice' : 'poison');
@@ -618,8 +623,8 @@ interface Mortar {
   max: number;
   /** The Frost Titan's ice boulders: bigger, and they leave a sheet of ice. */
   ice?: boolean;
-  /** Thrown by a mini-boss: hits softer (see MINI_DMG). */
-  mini?: boolean;
+  /** See Game.softness. */
+  soft: number;
 }
 
 /** The Frost Titan's frost nova: a ring of cold that rolls outward. Dash through it. */
@@ -629,8 +634,7 @@ interface Nova {
   r: number;
   max: number;
   hit: object[];
-  /** Thrown by a mini-boss: hits softer. */
-  mini?: boolean;
+  soft: number;
 }
 
 /** Blizzards on the Frozen Outpost (and when the Titan rages): calm, a warning, then wind and snow. */
@@ -706,6 +710,12 @@ const RUN_IN = 200;
 const BOSS_BODY = 44;
 /** How fast the Juggernaut turns, radians a second: it is heavy, and slower at it than you are at running round it. */
 const JUG_TURN = 0.9;
+/** What a rocket adds to its blast for the one it hits head on. */
+const WARHEAD = 0.8;
+/** A mind too strong for the Mind Ray burns instead. */
+const MIND_BURN = 2.2;
+/** Frozen solid, everything hurts more. */
+const BRITTLE = 1.5;
 /** After a charge it stands there gasping this long, with its back to whoever stepped aside. */
 const SPENT_T = 2;
 /** A boss that charges into a wall sees stars. */
@@ -730,6 +740,8 @@ export interface ShopItem {
   sub: string;
   price: number;
   enabled: boolean;
+  /** The level a new gun comes at, or the one yours is at. */
+  level?: number;
 }
 
 export interface RunSummary {
@@ -868,20 +880,24 @@ interface Ride {
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
 const WEAPON_BLURB: Record<string, string> = {
+  pistol: 'Small and quick',
+  smg: 'Good on the run',
+  shotgun: 'Deadly up close',
+  rifle: 'Good at everything',
   prism: '💎 Exclusive: a laser that slices through 10 zombies in a line',
   flamer: 'Sets the horde on fire',
-  rocket: 'Huge explosions',
-  minigun: 'Spins up, shreds everything',
+  rocket: 'Big blast, bigger still for whoever it hits head on',
+  minigun: 'Spins up, then shreds whole rows',
   launcher: 'Explodes on contact',
   sniper: 'Punches through 6 zombies',
-  freeze: 'Freezes zombies solid',
+  freeze: 'Freezes them solid, and ice makes them brittle',
   tesla: 'Lightning chains between zombies',
   crossbow: 'Bolts punch through 3 zombies',
   autoshotgun: 'Full-auto buckshot',
   ripper: 'Saw discs bounce off walls',
   railgun: 'Hold to charge, pierces everything in a line',
   plasma: 'A beam that heats up the longer it stays on target',
-  mindray: 'Turns zombies to fight for you',
+  mindray: 'Turns zombies to fight for you, burns bosses',
   acid: 'Leaves pools of acid that eat zombies',
   swarm: 'Three rockets that hunt zombies down',
   singularity: 'A black hole drags the horde in, then pops',
@@ -896,6 +912,8 @@ const ELITE_KINDS = Object.keys(ELITES) as EliteKind[];
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+/** How much of a flash is left when the player asked for soft ones. */
+const soften = (left = 0.35) => (settings.flashes ? 1 : left);
 /** Turns an angle toward another the short way round, at most `step`. */
 const swing = (from: number, to: number, step: number) => from + clamp(Math.atan2(Math.sin(to - from), Math.cos(to - from)), -step, step);
 /** Where on its way from (x0, y0) to (x1, y1) something first touches a circle, 0 to 1. Infinity if it doesn't, or only flies out of it. */
@@ -1403,9 +1421,13 @@ export class Game {
 
   newRun() {
     this.callOffEvent();
-    this.planner = new Planner();
-    this.casting = new Casting();
+    // The Daily Run throws the same dice for everyone.
+    const dice = (what: string) => (this.mode === 'daily' ? diceOf(`${today()} ${what}`) : Math.random);
+    this.planner = new Planner(dice('surprises'));
+    this.casting = new Casting(dice('line-ups'));
     this.casts.clear();
+    this.bossPlan = new BossPlan(this.map.boss, dice('bosses'));
+    this.bosses.clear();
     this.lastHitBy = '';
     this.coach = null;
     this.drop = Game.emptyDrop();
@@ -1627,9 +1649,22 @@ export class Game {
   castOf(wave: number): Cast | null {
     if (this.op || this.rush) return null;
     let cast = this.casts.get(wave);
-    // In co-op the host decides.
-    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, meta.data.best, this.map.natives)));
+    // In co-op the host decides. The Daily Run introduces nobody: its waves are the same for beginners and veterans.
+    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, this.mode === 'daily' ? Infinity : meta.data.best, this.map.natives)));
     return cast;
+  }
+  /** The boss or mini-boss of a wave, if it has one. Settled the first time anybody asks, too. */
+  private bossOf(wave: number): ZombieKind | '' {
+    if (wave % 5) return '';
+    if (this.rush) return bossesOn(this.map.boss)[(wave / 10 - 1) % ROUND];
+    let kind = this.bosses.get(wave);
+    if (!kind && this.net !== 'client') this.bosses.set(wave, (kind = this.bossPlan.next(wave)));
+    return kind ?? '';
+  }
+  /** Co-op: the host says who comes in a wave, a boss or a cast. */
+  private told(wave: number, who: string) {
+    if (BOSS_KINDS.has(who as ZombieKind)) this.bosses.set(wave, who as ZombieKind);
+    else this.casts.set(wave, castById(who, wave));
   }
   /** How many more waves until it does. */
   wavesToShop() {
@@ -1780,6 +1815,7 @@ export class Game {
     this.reviveLeft = s.reviveLeft;
     this.reviveOffered = s.reviveOffered;
     this.report = { ...Game.emptyReport(), ...s.report };
+    this.bossPlan = new BossPlan(this.map.boss, Math.random, Object.keys(this.report.killsByKind));
     this.kills = s.kills;
     this.earned = s.earned;
     this.runTime = s.time;
@@ -1797,14 +1833,6 @@ export class Game {
     this.state = 'between';
     this.getReady(this.nextWave());
     this.input.reset();
-  }
-
-  /** The boss or mini-boss of a wave, if it has one. */
-  private bossOf(wave: number): ZombieKind | '' {
-    if (wave % 10 === 5) return MINI_BOSS_ORDER[((wave - 5) / 10) % MINI_BOSS_ORDER.length];
-    if (wave % 10) return '';
-    const order = bossesOn(this.map.boss);
-    return order[(wave / 10 - 1) % order.length];
   }
 
   /** Boss Rush jumps straight from boss wave to boss wave. */
@@ -1834,7 +1862,7 @@ export class Game {
     this.ride = null;
     this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
-    // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
+    // Halfway between two bosses: a smaller one.
     const miniBoss = !boss && this.wave % 10 === 5;
     this.toSpawn = waveSize(this.grade);
     if (boss) this.toSpawn = Math.round(this.toSpawn * (this.rush ? 0.3 : BOSS_CROWD));
@@ -2009,6 +2037,8 @@ export class Game {
   private planner = new Planner();
   private casting = new Casting();
   private casts = new Map<number, Cast | null>();
+  private bossPlan = new BossPlan('boss');
+  private bosses = new Map<number, ZombieKind>();
   private event: WaveEvent | null = null;
   /** What this wave still has up its sleeve, how many it began with, and how long it has been going. */
   private nextUp: EventKind | '' = '';
@@ -2022,7 +2052,7 @@ export class Game {
   private stripAt = 0;
 
   private planEvent() {
-    this.nextUp = this.flowRun && !this.rush ? this.planner.next(this.wave, meta.data.totals.runs) : '';
+    this.nextUp = this.flowRun && !this.rush ? this.planner.next(this.wave, this.mode === 'daily' ? Infinity : meta.data.totals.runs) : '';
     this.waveN = Math.max(1, this.toSpawn + this.zombies.length);
     this.waveT = 0;
     if (this.nextUp) loadPieces();
@@ -3359,11 +3389,12 @@ export class Game {
 
   // ---------------------------------------------------------------- perks & shop
 
+  /** What a gun's level makes of its damage and of its fire rate. */
   weaponDamage(w: OwnedWeapon) {
-    return w.def.damage * (1 + 0.25 * (w.level - 1)) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
+    return w.def.damage * DMG_UP(w.level) * this.stats.damage * (this.active.rage > 0 ? 2 : 1);
   }
   private weaponRate(w: OwnedWeapon) {
-    return w.def.fireRate * (1 + 0.08 * (w.level - 1)) * this.stats.fireRate * (this.active.rage > 0 ? 1.5 : 1);
+    return w.def.fireRate * RATE_UP(w.level) * this.stats.fireRate * (this.active.rage > 0 ? 1.5 : 1);
   }
   private weaponMag(w: OwnedWeapon) {
     return Math.max(1, Math.round(w.def.mag * this.stats.mag));
@@ -3449,17 +3480,35 @@ export class Game {
       }
     for (const def of WEAPONS) {
       const owned = this.weapons.find((w) => w.def.id === def.id);
-      if (!owned && def.exclusive && !meta.data.unlocked.includes(def.id)) continue;
+      if (!owned && (!def.price || (def.exclusive && !meta.data.unlocked.includes(def.id)))) continue;
       if (!owned) {
-        const sub =
-          WEAPON_BLURB[def.id] ?? `${def.pellets > 1 ? `${def.pellets}x` : ''}${def.damage} dmg, ${def.fireRate}/s`;
-        items.push({ id: `buy:${def.id}`, label: def.name, sub, price: def.price, enabled: this.cash >= def.price });
-      } else if (owned.level < 10) {
-        const price = Math.round(def.upgradeBase * Math.pow(1.55, owned.level - 1));
-        items.push({ id: `up:${def.id}`, label: def.name, sub: `Level ${owned.level + 1}: +25% damage, +8% fire rate`, price, enabled: this.cash >= price });
+        items.push({ id: `buy:${def.id}`, label: def.name, sub: WEAPON_BLURB[def.id], price: def.price, enabled: this.cash >= def.price, level: this.startLevel(def) });
+      } else if (owned.level < GUN_LEVELS) {
+        const price = upgradePrice(def, owned.level);
+        items.push({ id: `up:${def.id}`, label: def.name, sub: `Level ${owned.level + 1}: +25% damage, +8% fire rate`, price, enabled: this.cash >= price, level: owned.level });
       }
     }
     return items;
+  }
+
+  /**
+   * The level a gun comes at when you buy it: what you paid for the upgrades of your best gun counts for it too. A dear
+   * gun used to start from nothing, weaker than the upgraded one in your hands, so nobody who did the sums bought one.
+   * It never comes at a higher level than that best gun.
+   */
+  startLevel(def: WeaponDef): number {
+    const mine = this.weapons.filter((w) => !w.loaner);
+    const most = Math.max(1, ...mine.map((w) => w.level));
+    let credit = CARRY_OVER * Math.max(0, ...mine.map((w) => upgradeCost(w.def, w.level)));
+    let level = 1;
+    while (level < most && (credit -= upgradePrice(def, level)) >= 0) level++;
+    return level;
+  }
+
+  /** The most your guns do to a crowd and to a boss, to compare a new one with. */
+  bestPower(): [crowd: number, boss: number] {
+    const all = this.weapons.filter((w) => !w.loaner).map((w) => gunPower(w.def, w.level));
+    return [Math.max(0.1, ...all.map((p) => p[0])), Math.max(0.1, ...all.map((p) => p[1]))];
   }
 
   buy(id: string): boolean {
@@ -3473,6 +3522,7 @@ export class Game {
     else if (id.startsWith('buy:')) {
       const def = WEAPONS.find((w) => w.id === id.slice(4))!;
       const w = this.makeWeapon(def);
+      w.level = this.startLevel(def);
       w.ammo = this.weaponMag(w);
       this.weapons.push(w);
       this.wi = this.weapons.length - 1;
@@ -3639,7 +3689,7 @@ export class Game {
         // Everyone gets the full clear bonus on top of their share of the floor cash.
         const share = left / (1 + this.allies.length) + this.clearBonus();
         this.gainCash(share);
-        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.castOf(this.nextWave())?.id ?? '' });
+        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.bossOf(this.nextWave()) || (this.castOf(this.nextWave())?.id ?? '') });
         // A medkit you didn't need yet stays for one more wave.
         this.pickups = this.pickups.filter((pk) => pk.kind === 'health' && !pk.old);
         for (const pk of this.pickups) pk.old = true;
@@ -4428,7 +4478,7 @@ export class Game {
     let hp = def.hp * (fodder ? fodderHp(wv) : hpScale(wv)) * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
-    else if (BOSS_KINDS.has(kind) && this.firstBoss && !this.rush) hp *= FIRST_BOSS.hp;
+    else if (BOSS_KINDS.has(kind) && this.firstBoss && !this.rush) hp *= FIRST_BOSS.ease[kind][0];
     else if (this.op?.goal.type === 'boss' && this.op.goal.kind === kind) hp *= this.op.goal.hp;
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
@@ -4872,7 +4922,7 @@ export class Game {
           const base = Math.atan2(dy, dx);
           for (let i = 0; i < n; i++) {
             const a = base + (i / n) * Math.PI * 2;
-            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 2, soul: true });
+            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 2, soul: true, soft: this.softness(z) });
           }
           this.ring({ x: z.x, y: z.y, r: 0, max: 110, life: 0.45, color: 'rgba(122,255,234,' });
           this.wsfx('raise', 0.7);
@@ -4980,7 +5030,7 @@ export class Game {
               const x = clamp(sp2.x, BORDER + 30, WORLD_W - BORDER - 30);
               const y = clamp(sp2.y, BORDER + 30, WORLD_H - BORDER - 30);
               const fl = rand(1.05, 1.3);
-              this.mortars.push({ x, y, sx: z.x, sy: z.y, t: fl, max: fl, mini: z.mini });
+              this.mortars.push({ x, y, sx: z.x, sy: z.y, t: fl, max: fl, soft: this.softness(z) });
             }
           }
           this.wsfx('mortar');
@@ -5016,7 +5066,7 @@ export class Game {
             this.spawnParticle(z.x + Math.cos(a) * z.r * 2, z.y + Math.sin(a) * z.r * 2, -Math.cos(a) * 160, -Math.sin(a) * 160, 0.35, rand(3, 5), '#dff6ff', 1, false, true);
           }
           if (T.windup <= 0) {
-            this.novas.push({ x: z.x, y: z.y, r: z.r, max: T.enraged ? 560 : 460, hit: [], mini: !!z.mini });
+            this.novas.push({ x: z.x, y: z.y, r: z.r, max: T.enraged ? 560 : 460, hit: [], soft: this.softness(z) });
             this.wsfx('nova');
             this.addLight(z.x, z.y, 320, 0.4, '#bfe8ff');
           }
@@ -5031,7 +5081,7 @@ export class Game {
             if (T.enraged) for (let i = 0; i < 2; i++) spots.push({ x: t.x + rand(-220, 220), y: t.y + rand(-220, 220) });
             for (const sp2 of spots) {
               const fl = rand(1.2, 1.45);
-              this.mortars.push({ x: clamp(sp2.x, BORDER + 40, WORLD_W - BORDER - 40), y: clamp(sp2.y, BORDER + 40, WORLD_H - BORDER - 40), sx: z.x, sy: z.y, t: fl, max: fl, ice: true, mini: z.mini });
+              this.mortars.push({ x: clamp(sp2.x, BORDER + 40, WORLD_W - BORDER - 40), y: clamp(sp2.y, BORDER + 40, WORLD_H - BORDER - 40), sx: z.x, sy: z.y, t: fl, max: fl, ice: true, soft: this.softness(z) });
             }
           }
           this.wsfx('mortar');
@@ -5090,7 +5140,7 @@ export class Game {
           const base = Math.atan2(dy, dx);
           for (let i = -2; i <= 2; i++) {
             const a = base + i * 0.22;
-            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, life: 1.5 });
+            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, life: 1.5, soft: this.softness(z) });
           }
           this.wsfx('spit');
         }
@@ -5578,7 +5628,7 @@ export class Game {
         const td = Math.hypot(t.x - z.x, t.y - z.y);
         if (td < 300) {
           const a = Math.atan2(t.y - z.y, t.x - z.x);
-          this.hurtPlayer(10, null, t, { x: Math.cos(a) * 700, y: Math.sin(a) * 700 }, 'slam');
+          this.hurtPlayer(10 * this.softness(z), null, t, { x: Math.cos(a) * 700, y: Math.sin(a) * 700 }, 'slam');
         }
       }
       // The lights die when it changes.
@@ -5653,7 +5703,7 @@ export class Game {
         const x1 = z.x + Math.cos(a) * z.r * 0.8;
         const y1 = z.y + Math.sin(a) * z.r * 0.8;
         const len = this.rayWall(x1, y1, a, 560);
-        this.spikes.push({ x1, y1, x2: x1 + Math.cos(a) * len, y2: y1 + Math.sin(a) * len, t: SPIKE_WARN, hit: [] });
+        this.spikes.push({ x1, y1, x2: x1 + Math.cos(a) * len, y2: y1 + Math.sin(a) * len, t: SPIKE_WARN, hit: [], soft: this.softness(z) });
       }
     }
     this.wsfx('dig', 0.7);
@@ -5676,7 +5726,7 @@ export class Game {
         for (const t of this.targets()) {
           if (s.hit.includes(t) || segDist(t.x, t.y, s.x1, s.y1, s.x2, s.y2) > SPIKE_W + PLAYER_R * 0.6) continue;
           s.hit.push(t);
-          this.hurtPlayer(26 * (1 + 0.03 * this.grade), { x: s.x1, y: s.y1 }, t, undefined, 'spikes');
+          this.hurtPlayer(26 * (1 + 0.03 * this.grade) * s.soft, { x: s.x1, y: s.y1 }, t, undefined, 'spikes');
         }
       }
       if (s.t > -SPIKE_LIFE) keep.push(s);
@@ -5712,7 +5762,7 @@ export class Game {
     for (const t of this.targets()) {
       if (Z.laserHit.includes(t) || segDist(t.x, t.y, ex, ey, x2, y2) > 14 + PLAYER_R * 0.6) continue;
       Z.laserHit.push(t);
-      this.hurtPlayer(34 * (1 + 0.03 * this.grade), null, t, undefined, 'laser');
+      this.hurtPlayer(34 * (1 + 0.03 * this.grade) * this.softness(z), null, t, undefined, 'laser');
     }
     // It doesn't care what else is in the way.
     for (const o of this.zombies) {
@@ -6162,12 +6212,18 @@ export class Game {
     return this.flowRun && this.mode === 'endless' && !this.challenge ? (ROOKIE[meta.data.totals.runs] ?? 1) : 1;
   }
 
+  /**
+   * The share of its damage a boss does. Small ones (waves 5, 15, 25) hit softer than the real thing, and so does the
+   * first big one of a run. Whatever they throw carries it along, or the ones who throw would be twice as deadly.
+   */
+  private softness(z: Zombie): number {
+    return z.mini ? MINI_DMG : this.firstBoss && isBoss(z) ? FIRST_BOSS.ease[z.def.kind][1] : 1;
+  }
+
   /** Hurts the local player, or (on the co-op host) tells a guest it got hurt. */
   private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }, cause = 'hazard') {
-    // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
-    // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
-    if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
-    else if (this.firstBoss && from && BOSS_KINDS.has((from as Partial<Zombie>).def?.kind as ZombieKind)) amount *= FIRST_BOSS.damage;
+    // A hit by hand, or by something that was thrown.
+    if (from) amount *= 'def' in from ? this.softness(from as Zombie) : ((from as Partial<Spit>).soft ?? 1);
     if (who === this.drop.survivor) {
       this.hurtSurvivor(amount, from);
       return;
@@ -6509,13 +6565,19 @@ export class Game {
       b.x = at ? x + (ex - x) * at : z.x;
       b.y = at ? y + (ey - y) * at : z.y;
       if (b.kind === 'rocket') {
+        // Whoever it hits head on gets the warhead as well as the blast.
+        if (!b.homing) {
+          this.how = 'blast';
+          this.damageZombie(z, b.dmg * WARHEAD, a, false, 300);
+          this.how = undefined;
+        }
         this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
         return 'gone';
       }
       b.hits.push(z.id);
       if (b.charm) {
         if (this.net !== 'client') this.addPsi(z);
-        this.damageZombie(z, b.dmg, a, false, 30, false, 16);
+        this.damageZombie(z, b.dmg * (isBoss(z) ? MIND_BURN : 1), a, false, 30, false, 16);
         for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(120, 260), rand(0.18, 0.3), 2, '#e0b0ff', 5, 0.02);
         this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.8, 0.12);
         this.rings.push({ x: b.x, y: b.y, r: 6, max: 34, life: 0.25, color: 'rgba(200,130,255,' });
@@ -6852,7 +6914,7 @@ export class Game {
       for (const t of ts) {
         if (n.hit.includes(t) || Math.abs(Math.hypot(t.x - n.x, t.y - n.y) - n.r) > NOVA_W + PLAYER_R * 0.5) continue;
         n.hit.push(t);
-        this.hurtPlayer(16 * (1 + 0.03 * this.grade) * (n.mini ? MINI_DMG : 1), null, t, undefined, 'nova');
+        this.hurtPlayer(16 * (1 + 0.03 * this.grade) * n.soft, null, t, undefined, 'nova');
         this.chillPlayer(t, 2.4, 0.45);
       }
       return n.r < n.max;
@@ -7222,6 +7284,7 @@ export class Game {
     // Fire melts ice.
     if (fx & 4 && (z.def.kind === 'titan' || z.def.kind === 'icer')) dmg *= 1.6;
     if ((z.stun ?? 0) > 0) dmg *= 1.5;
+    if (z.frozenT > 0) dmg *= BRITTLE;
     // A harpoon-strength shove: slam them into a wall soon and it hurts.
     if (knock >= 500 && !isBoss(z)) {
       z.pin = 0.7;
@@ -8736,8 +8799,8 @@ export class Game {
     this.powers = (s.pw as Row[]).map(([x, y, k, life]) => ({ x, y, kind: POWER_KINDS[k], life: life / 10 }));
     this.spits = (s.sp as Row[]).map(([x, y, vx, vy, life, f]) => ({ x, y, vx, vy, life: life / 100, soul: !!(f & 1), web: !!(f & 2), shard: !!(f & 4) }));
     this.puddles = (s.pd as Row[]).map(([x, y, r, life, max, k]) => ({ x, y, r, life: life / 100, max: max / 100, kind: PUDDLE_KINDS[k] ?? 'acid' }));
-    this.mortars = ((s.mo as Row[]) ?? []).map(([x, y, sx, sy, t, max, ice]) => ({ x, y, sx, sy, t: t / 100, max: max / 100, ice: !!ice }));
-    this.novas = ((s.nv as Row[]) ?? []).map(([x, y, r, max]) => ({ x, y, r, max, hit: [] }));
+    this.mortars = ((s.mo as Row[]) ?? []).map(([x, y, sx, sy, t, max, ice]) => ({ x, y, sx, sy, t: t / 100, max: max / 100, ice: !!ice, soft: 1 }));
+    this.novas = ((s.nv as Row[]) ?? []).map(([x, y, r, max]) => ({ x, y, r, max, hit: [], soft: 1 }));
     const bz = s.bz as Row | undefined;
     if (bz) {
       this.blizzard.phase = (['calm', 'warn', 'blow'] as const)[bz[0]] ?? 'calm';
@@ -8765,7 +8828,7 @@ export class Game {
     this.grenades = [...this.grenades.filter((g) => !g.remote), ...(s.gr as Row[]).map(([x, y, vx, vy, z, vz, fuse, radius, vort]) => ({ x, y, vx, vy, z, vz, fuse: fuse / 100, radius, vortex: !!(vort & 1), cluster: !!(vort & 2), bomblet: !!(vort & 4), remote: true }))];
     if (s.sk) {
       // Keep the local hit lists so a spike can't hurt the same guest twice.
-      this.spikes = (s.sk as Row[]).map(([x1, y1, x2, y2, t]) => ({ x1, y1, x2, y2, t: t / 100, hit: [] }));
+      this.spikes = (s.sk as Row[]).map(([x1, y1, x2, y2, t]) => ({ x1, y1, x2, y2, t: t / 100, hit: [], soft: 1 }));
     }
     ((s.cs as Row[]) ?? []).forEach(([ph, pos, dir, cd, hold, t], i) => {
       const c = this.consoles[i];
@@ -8862,14 +8925,14 @@ export class Game {
         break;
       case 'wave':
         this.wave = num('w');
-        this.casts.set(this.wave, castById(String(m.c ?? ''), this.wave));
+        this.told(this.wave, String(m.b || m.c || ''));
         this.beginWave();
         this.waveIntro((m.b as ZombieKind) || '', !!m.m);
         break;
       case 'clear':
         if (this.state === 'playing' || this.state === 'paused') {
           this.gainCash(num('c'));
-          this.casts.set(this.nextWave(), castById(String(m.n ?? ''), this.nextWave()));
+          this.told(this.nextWave(), String(m.n ?? ''));
           this.waveCleared();
         }
         break;
@@ -9306,7 +9369,7 @@ export class Game {
       }
       hole(lamp.x, lamp.y, 260, 0.9 * this.lampLevel(lamp));
     }
-    for (const lt of this.lights) hole(lt.x, lt.y, lt.r * (0.6 + 0.4 * (lt.life / lt.max)), Math.min(1, (lt.life / lt.max) * 1.4));
+    for (const lt of this.lights) hole(lt.x, lt.y, lt.r * (0.6 + 0.4 * (lt.life / lt.max)), Math.min(1, (lt.life / lt.max) * 1.4) * soften());
     // Hot Drop: the survivor carries a torch, and each chopper sweeps a spotlight below it.
     const sv = this.drop.survivor;
     if (sv && sv.state !== 'dead') hole(sv.x, sv.y, 170, 0.75);
@@ -9475,7 +9538,7 @@ export class Game {
     const ctx = this.ctx;
     for (const f of this.flashes) {
       const k = f.life / f.max;
-      ctx.globalAlpha = Math.min(1, k * 1.7);
+      ctx.globalAlpha = Math.min(1, k * 1.7) * soften();
       if (f.style === 'glint') {
         const r = 26 * f.size * (0.55 + 0.45 * k);
         this.turnTo(f.x, f.y, f.a + (1 - k) * 0.7);
@@ -9509,7 +9572,7 @@ export class Game {
     }
     // In a chain the newest blast stays bright and the rest dim, and anything burning over you is thinned out,
     // so you never lose yourself or what is next to you.
-    const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
+    const flash = shareLight(this.booms, this.booms.map((b) => 0.75 * this.world.takes * soften() * Math.max(0, 1 - (b.max - b.life) / 0.14) ** 2), MOST_LIGHT * this.world.takes);
     this.booms.forEach((b, i) => {
       const t = 1 - b.life / b.max;
       const over = this.overYou(b.x, b.y, b.r);
@@ -9644,7 +9707,7 @@ export class Game {
     };
     // Colored light tints
     const takes = this.world.takes;
-    const power = shareLight(this.lights, this.lights.map((lt) => 0.5 * takes * (lt.life / lt.max)), MOST_LIGHT * takes);
+    const power = shareLight(this.lights, this.lights.map((lt) => 0.5 * takes * soften() * (lt.life / lt.max)), MOST_LIGHT * takes);
     this.lights.forEach((lt, i) => {
       const R = lt.r * (this.liteZombies ? 0.6 : 0.8);
       ctx.globalAlpha = power[i];
@@ -9871,7 +9934,7 @@ export class Game {
 
     this.bolts.forEach((bo, i) => {
       glowDot(bo.x2, bo.y2, 30, bo.color, 0.3);
-      drawBolt(ctx, bo, i, this.clock, clamp(bo.life / 0.06, 0, 1));
+      drawBolt(ctx, bo, i, this.clock, clamp(bo.life / 0.06, 0, 1) * soften(0.6));
     });
     ctx.globalAlpha = 1;
 
@@ -10295,7 +10358,7 @@ export class Game {
     const R = Math.max(this.w, this.h);
     const low = this.p.hp / this.stats.maxHp;
     if (this.state !== 'menu' && (this.hurtFlash > 0 || (low < 0.3 && this.state === 'playing'))) {
-      const a = this.hurtFlash > 0 ? this.hurtFlash * 1.2 : (0.3 - low) * (0.6 + 0.4 * Math.sin(this.clock * 6));
+      const a = this.hurtFlash > 0 ? this.hurtFlash * 1.2 * soften(0.6) : (0.3 - low) * (0.6 + 0.4 * Math.sin(this.clock * 6));
       const rg = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.3, this.w / 2, this.h / 2, R * 0.7);
       rg.addColorStop(0, 'rgba(180,0,0,0)');
       rg.addColorStop(1, `rgba(180,0,0,${clamp(a, 0, 0.6).toFixed(2)})`);
@@ -11121,7 +11184,7 @@ export class Game {
 
   /** What state a zombie is in, for its looks. */
   private lookOf(z: Zombie) {
-    const hit = z.flash > 0;
+    const hit = z.flash > 0 && settings.flashes;
     const windup = z.boss?.state === 'windup' || z.leap?.state === 'crouch' || (z.jug?.windup ?? 0) > 0 || (z.titan?.windup ?? 0) > 0 || z.zapT > 0 || (z.yank?.windup ?? 0) > 0 || (z.zero ? z.zero.yankT > 0 || z.zero.laserW > 0 || z.zero.trans > 0 : false);
     const icy = this.active.freeze > 0 || z.frozenT > 0;
     const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
@@ -11850,7 +11913,7 @@ export class Game {
       toss: since < TOSS_T ? since / TOSS_T : -1,
       flash: fx.flash === 'none' ? 0 : (1 - (this.clock - this.shotAt) / FLASH_T) * Math.min(1, 0.4 + fx.size * 0.45),
       glow: fx.glow,
-      hit: this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0,
+      hit: this.hurtFlash > 0 && settings.flashes && Math.floor(this.hurtFlash * 30) % 2 === 0,
       lite: this.liteZombies,
       extra: w.def.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
     };

@@ -97,6 +97,10 @@ x-icon {
   grid-template-columns: auto 1fr auto 1fr;
 }
 
+.gun-card .wstats.power {
+  grid-template-columns: auto 1fr;
+}
+
 .gun-buys {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));

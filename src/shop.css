@@ -89,6 +89,62 @@
   margin: 5px 0 1px;
 }
 
+/* What a gun does to a crowd and to a boss, next to the best of yours. */
+.wstats.power {
+  grid-template-columns: auto 1fr;
+  gap: 4px 6px;
+}
+
+.wstats.power.than {
+  grid-template-columns: auto 1fr auto;
+}
+
+.wstats.power i {
+  position: relative;
+  height: 5px;
+}
+
+.wstats.power u {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.wstats.power em {
+  min-width: 36px;
+  font: 700 11px/1 var(--mono);
+  text-align: right;
+  color: var(--muted);
+}
+
+.wstats.power em.more {
+  color: var(--hud);
+}
+
+.shop-item:disabled .wstats.power {
+  opacity: 0.6;
+}
+
+/* On a narrow phone the numbers say it without the bars. */
+@media (max-width: 800px) {
+  .wstats.power.than {
+    grid-template-columns: 1fr auto;
+  }
+
+  .wstats.power.than i {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  #shop .cash span {
+    display: none;
+  }
+}
+
 .shop-pic {
   display: flex;
   flex-direction: column;

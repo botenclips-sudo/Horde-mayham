@@ -296,6 +296,32 @@
   gap: 7px;
 }
 
+/* Who lives on the map. */
+.ms-home {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: clamp(8px, 1.6vw, 16px);
+}
+
+.ms-home .foe-tile {
+  flex: none;
+  width: clamp(46px, 7vw, 72px);
+  --rim: #ff6a4a;
+}
+
+.ms-home p {
+  margin: 0;
+  line-height: 1.15;
+}
+
+.ms-home b {
+  display: block;
+  font: 400 clamp(16px, 2.3vw, 24px) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+  color: #ff9a80;
+}
+
 /* Faces in frames: the bosses of a Boss Rush in the order they come, or whoever leads the next wave. */
 .foe-row {
   display: flex;

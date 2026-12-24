@@ -717,11 +717,6 @@ button.buy.dia-buy span {
   letter-spacing: 0.5px;
 }
 
-.store-card.exclusive {
-  border-color: #3a8aa8;
-  background: linear-gradient(160deg, rgba(106, 228, 255, 0.08), transparent 60%), var(--panel-3);
-}
-
 .store-card.pack {
   border-color: #3a8aa8;
 }

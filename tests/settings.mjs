@@ -1,0 +1,141 @@
+// The Settings screen (src/settingsPage.ts): what you need in a fight fits on the first screen, every switch does what
+// it says and is still set tomorrow, and "Bright flashes" off really is easier on the eyes.
+// Usage: npm run test:settings. SHOTS=dir saves a picture.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const errors = [];
+let bad = 0;
+const check = (ok, what, more) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok || more === undefined ? '' : `: ${JSON.stringify(more)}`}`);
+  if (!ok) bad++;
+};
+const open = async (over = {}) => {
+  const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1, ...over });
+  page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+  await page.goto(url);
+  await page.waitForFunction(() => window.ui);
+  await page.evaluate(async () => {
+    window.settings = (await import('/src/settings.ts')).settings;
+    window.settingsBtn = () => document.querySelector('#settings-btn').click();
+  });
+  return page;
+};
+const page = await open();
+
+// 1. What you need in a fight is on the first screen, on any phone.
+for (const [width, height] of [[844, 390], [740, 360], [667, 375]]) {
+  await page.setViewportSize({ width, height });
+  const fit = await page.evaluate(() => {
+    window.settingsBtn();
+    const cards = [...document.querySelectorAll('.sg-card')].slice(0, 3).map((c) => c.getBoundingClientRect());
+    const wide = [...document.querySelectorAll('.set-body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length;
+    // A name must never run under its buttons.
+    const under = [...document.querySelectorAll('.sg-row')].filter((r) => {
+      const b = r.querySelector('.sg-name b');
+      if (!b || !r.lastElementChild) return false;
+      const text = document.createRange();
+      text.selectNodeContents(b);
+      return text.getBoundingClientRect().right > (r.querySelector('.sg-pick, u, .sg-link, .set-range')?.getBoundingClientRect().left ?? 1e9) + 0.5;
+    }).map((r) => r.textContent);
+    const small = [...document.querySelectorAll('.sg-row button, .sg-row a, button.sg-row')].filter((b) => b.getBoundingClientRect().height < 43.5 || b.getBoundingClientRect().width < 43.5).map((b) => b.textContent);
+    return { bottom: Math.round(Math.max(...cards.map((r) => r.bottom))), high: innerHeight, side: new Set(cards.map((r) => Math.round(r.top))).size, wide, under, small };
+  });
+  check(fit.bottom <= fit.high && fit.side === 1 && !fit.wide, `sound, picture and controls fit on one screen at ${width}x${height}`, fit);
+  check(!fit.under.length && !fit.small.length, 'nothing overlaps, and everything is big enough for a thumb', fit);
+}
+await page.setViewportSize({ width: 844, height: 390 });
+if (SHOTS) await page.waitForTimeout(400), await page.screenshot({ path: `${SHOTS}/settings.png` });
+
+// 2. Every switch and choice does what it says, and is remembered.
+const row = (name) => `.sg-row:has(.sg-name b:text-is("${name}"))`;
+const SWITCHES = { Vibration: 'haptics', 'Bright flashes': 'flashes', 'Screen shake': 'shake', 'Auto-fire': 'autoFire', 'Share play data': 'analytics' };
+for (const name of Object.keys(SWITCHES)) await page.click(row(name));
+await page.click(`${row('Quality')} button:text-is("Low")`);
+await page.click(`${row('Buttons')} button:text-is("L")`);
+await page.click(`${row('Aim with')} button:text-is("Left")`);
+await page.click(`${row('Enemies')} button:text-is("Classic")`);
+await page.click(row('Aim assist'));
+await page.fill(`${row('Music')} input`, '30');
+const now = () =>
+  page.evaluate(async () => {
+    const { settings } = await import('/src/settings.ts');
+    const { swarmOn } = await import('/src/swarmArt.ts');
+    return { ...settings, swarm: swarmOn(), assist: window.game.aimAssist };
+  });
+const WANT = { music: 30, sfx: 100, quality: 'low', shake: false, flashes: false, buttonSize: 'large', leftHanded: true, autoFire: false, haptics: false, analytics: false, swarm: false, assist: false };
+const same = (a) => Object.entries(WANT).filter(([k, v]) => a[k] !== v).map(([k]) => `${k}: ${a[k]}`);
+let got = await now();
+check(!same(got).length, 'every switch and choice does what it says', same(got));
+const shown = await page.evaluate(() => [...document.querySelectorAll('.sg-switch')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.querySelector('b').textContent));
+check(!shown.some((n) => n in SWITCHES || n === 'Aim assist'), 'and shows it', shown);
+await page.reload();
+await page.waitForFunction(() => window.ui);
+got = await now();
+check(!same(got).length, 'it is all still set the next time', same(got));
+
+// 3. Back to how it was.
+await page.evaluate(() => document.querySelector('#settings-btn').click());
+await page.click('#set-reset');
+got = await now();
+const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, swarm: true, assist: true };
+check(Object.entries(fresh).every(([k, v]) => got[k] === v) && got.analytics === false, 'reset puts everything back, except your choice not to share data', got);
+
+// 4. Whoever asked their phone for less motion starts without flashes and shaking.
+const calm = await open({ reducedMotion: 'reduce' });
+const quiet = await calm.evaluate(() => [window.settings.flashes, window.settings.shake]);
+check(quiet.join() === 'false,false', 'a phone set to less motion starts calm', quiet);
+await calm.close();
+
+// 5. The same blast, with and without bright flashes: how much brighter does the picture jump?
+const blast = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const { settings } = await import('/src/settings.ts');
+  meta.data.totals.runs = 9;
+  meta.data.tutorial = 99;
+  const g = window.game;
+  const jump = (flashes) => {
+    settings.flashes = flashes;
+    g.configure('endless');
+    g.setMap('lot');
+    g.newRun();
+    window.ui.show(null);
+    g.state = 'playing';
+    g.wave = 5;
+    g.toSpawn = 0;
+    g.zombies = [];
+    g.drop.phase = 'done';
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [84, 39];
+    const x = c.getContext('2d', { willReadFrequently: true });
+    const light = () => {
+      g.render(0);
+      x.drawImage(document.querySelector('canvas#game'), 0, 0, 84, 39);
+      const d = x.getImageData(0, 0, 84, 39).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) n += d[i] + d[i + 1] + d[i + 2];
+      return n / (d.length / 4) / 3;
+    };
+    for (let i = 0; i < 30; i++) g.update(1 / 60);
+    const before = light();
+    for (let i = 0; i < 4; i++) g.explode(g.p.x + 120 + i * 60, g.p.y - 60 + i * 30, 130, 0, 0);
+    let most = 0;
+    for (let i = 0; i < 12; i++) g.update(1 / 60), (most = Math.max(most, light() - before));
+    return most;
+  };
+  return { on: jump(true), off: jump(false) };
+});
+check(blast.on > 4 && blast.off < blast.on * 0.75, 'without bright flashes a blast lights the screen up much less', blast);
+
+if (errors.length) console.log('page errors', errors.slice(0, 5));
+await browser.close();
+await server.close();
+console.log(bad || errors.length ? 'SETTINGS FAILED' : 'SETTINGS PASSED');
+process.exit(bad || errors.length ? 1 : 0);

@@ -204,6 +204,8 @@ export class Casting {
   private last: Cast | null = null;
   private mixed = false;
 
+  constructor(private dice: () => number = Math.random) {}
+
   /** Who leads this wave, or null when everyone comes. `best`: the furthest the player has ever been. */
   next(wave: number, best: number, natives?: Natives): Cast | null {
     // Every 5th wave has a boss.
@@ -211,7 +213,7 @@ export class Casting {
     const news = (Object.keys(NEW) as ZombieKind[]).filter((k) => firstWave(k, natives) === wave && best < FIRST_WAVE[k]!);
     if (news.length) return introduce(news, wave);
     if (wave < 4) return null;
-    if (!this.mixed && Math.random() > OFTEN) {
+    if (!this.mixed && this.dice() > OFTEN) {
       this.mixed = true;
       return null;
     }
@@ -220,7 +222,7 @@ export class Casting {
     // Everyone gets their turn before anyone comes back.
     if (!this.bag.some(fits)) this.bag = [...CASTS];
     const open = this.bag.filter(fits);
-    const cast = open[Math.floor(Math.random() * open.length)];
+    const cast = open[Math.floor(this.dice() * open.length)];
     this.bag.splice(this.bag.indexOf(cast), 1);
     return (this.last = cast);
   }

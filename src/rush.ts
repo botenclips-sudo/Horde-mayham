@@ -12,8 +12,8 @@ export const SPOILS = 3;
 export const PURSE = 1500;
 /** One round: every boss once. */
 export const ROUND = BOSS_ORDER.length;
-/** The order they come in. A map with a boss of its own opens with that one. */
-export const bossesOn = (home?: ZombieKind) => (home ? [home, ...BOSS_ORDER.filter((k) => k !== home)] : BOSS_ORDER);
+/** The order they come in: whoever lives on the map opens. */
+export const bossesOn = (home: ZombieKind) => [home, ...BOSS_ORDER.filter((k) => k !== home)];
 
 /**
  * How hard a fight is, as the wave of a normal run it compares to. It starts low, because you come in with five

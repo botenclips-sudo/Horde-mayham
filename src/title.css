@@ -582,30 +582,3 @@ h1.tt-logo {
     animation: none;
   }
 }
-
-/* ---------------------------------------------------------------- settings: links and the how-to */
-
-.set-link {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  border: 1px solid var(--edge-hi);
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--text);
-  font: 14px var(--mono);
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  text-decoration: none;
-}
-
-.set-help p {
-  margin: 0 0 8px;
-  font: 13px/1.45 var(--body);
-  color: var(--muted);
-  text-align: left;
-}
-
-.set-help b {
-  color: var(--text);
-}
