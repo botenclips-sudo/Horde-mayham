@@ -32,7 +32,7 @@ import { goalText, type OpDef, OPS, star3Text } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
-import { spare } from './bakery';
+import { baking, spare } from './bakery';
 import { booting, deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
@@ -596,15 +596,19 @@ function startOp(i: number) {
   void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map, op.level, op), go: () => beginOp(op, i) });
 }
 
-/** Whether a map's floor is painted, and how to paint it (and whoever you meet first), for the deploy card. */
-const mapWork = (map: string, wave: number, op: OpDef | null = null) => ({
-  built: game.ready(map),
-  build: () => {
-    game.sharpen();
-    game.setMap(map);
-    game.getReady(wave, op);
-  },
-});
+/** Whether a map's floor is painted and whoever you meet first has their pictures, and how to get there, for the deploy card. */
+function mapWork(map: string, wave: number, op: OpDef | null = null) {
+  const here = game.ready(map);
+  if (here) game.getReady(wave, op);
+  return {
+    built: here && !baking(),
+    build() {
+      game.sharpen();
+      if (!here) game.setMap(map);
+      game.getReady(wave, op);
+    },
+  };
+}
 
 function beginOp(op: OpDef, i: number) {
   abandonSave();

@@ -5,6 +5,7 @@
 import fxUrl from './assets/fx.webp?url';
 import lightUrl from './assets/fx-light.webp?url';
 import { type M, place, under } from './affine';
+import { bake, type Recipe } from './bakery';
 import { FX, LIGHT } from './fxAtlas';
 import { picture, RUN } from './load';
 
@@ -168,7 +169,22 @@ export function drawThrown(c: Ctx, name: 'boulder' | 'glob', from: Point, to: Po
 // ------------------------------------------------------------------ light
 
 /** Only the brightest spots of the lights: they stay white in every color. */
-let hot: HTMLCanvasElement | undefined;
+const hots = new Map<Light, HTMLCanvasElement>();
+function hot(name: Light): HTMLCanvasElement {
+  let cv = hots.get(name);
+  if (cv) return cv;
+  const [x, y, w, h] = LIGHT[name];
+  cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const c = cv.getContext('2d')!;
+  c.drawImage(lights, x, y, w, h, 0, 0, w, h);
+  c.globalCompositeOperation = 'multiply';
+  for (let i = 0; i < 3; i++) c.drawImage(lights, x, y, w, h, 0, 0, w, h);
+  hots.set(name, cv);
+  return cv;
+}
+
 const colored = new Map<string, HTMLCanvasElement>();
 /** How many colored pictures stay in memory; the oldest goes first. */
 const KEEP = 24;
@@ -177,15 +193,6 @@ function light(name: Light, color: string): HTMLCanvasElement | undefined {
   const key = name + color;
   const had = colored.get(key);
   if (had || !lit) return had;
-  if (!hot) {
-    hot = document.createElement('canvas');
-    hot.width = lights.naturalWidth;
-    hot.height = lights.naturalHeight;
-    const h = hot.getContext('2d')!;
-    h.drawImage(lights, 0, 0);
-    h.globalCompositeOperation = 'multiply';
-    for (let i = 0; i < 3; i++) h.drawImage(lights, 0, 0);
-  }
   if (colored.size >= KEEP) colored.delete(colored.keys().next().value!);
   const [x, y, w, h] = LIGHT[name];
   const cv = document.createElement('canvas');
@@ -197,9 +204,17 @@ function light(name: Light, color: string): HTMLCanvasElement | undefined {
   c.globalCompositeOperation = 'multiply';
   c.drawImage(lights, x, y, w, h, 0, 0, w, h);
   c.globalCompositeOperation = 'lighter';
-  c.drawImage(hot, x, y, w, h, 0, 0, w, h);
+  c.drawImage(hot(name), 0, 0);
   colored.set(key, cv);
   return cv;
+}
+
+/** Shock waves in these colors can happen any moment: colors them ahead. */
+export function wantShocks(colors: string[]) {
+  bake('shocks', function* (): Recipe {
+    yield hot('shock');
+    for (const c of colors) yield light('shock', c);
+  }, false, () => lit);
 }
 
 /** The spot where lightning or a beam strikes: threads of light in all directions. */

@@ -8,7 +8,8 @@ import { Challenge, dailySetup, meta, RunReport } from './meta';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
-import { drawTorches, type Torch } from './world/light';
+import { bake, type Recipe } from './bakery';
+import { drawTorches, type Torch, wantTorch } from './world/light';
 import { Storm } from './world/storm';
 import type { View } from './world/scene';
 import { dried, GORE, splat, wantBlood } from './world/blood';
@@ -40,16 +41,16 @@ import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, sw
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
-import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantSoldier } from './soldier';
+import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantLit, wantSoldier } from './soldier';
 import { type EventKind, type Field, makeEvent, Planner, type WaveEvent } from './events';
 import { loadPieces } from './events/art';
 import { drawStrip } from './events/strip';
-import { drawGunSide, drawGunRim, drawGunTop } from './gunArt';
+import { drawGunSide, drawGunRim, drawGunTop, wantGunRim } from './gunArt';
 import { type Award, News } from './news';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
-import { drawFire, drawPuff, fireReady } from './fire';
-import { boneRow, drawBubble, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece } from './fx';
+import { drawFire, drawPuff, fireReady, wantFire, wantPuffs } from './fire';
+import { boneRow, drawBubble, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece, wantShocks } from './fx';
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
@@ -957,6 +958,14 @@ const DEFAULT_JACKET = '#c9d2d8';
 const HAIR = ['', '#4a4240', '#c0622a', '#e0b86a'];
 /** The line of light around you. Nobody else on the field has a white one. */
 const HERO_RIM = '225,242,255';
+/** The ring around your feet, and what it blinks to when you are nearly dead. */
+const RING = '90,225,255';
+const RING_LOW = '255,255,255';
+/** The trails of crystals and coins that fly to you. */
+const XP_TRAIL = '#3ab4ff';
+const CASH_TRAIL = '#ffc03a';
+/** The shock waves of the first waves: crits, the rescue, a new level, explosions. */
+const FIRST_SHOCKS = ['rgba(255,230,140,1)', 'rgba(93,255,122,1)', 'rgba(69,196,255,1)', 'rgba(255,170,60,1)'];
 const SURVIVOR: Look = { jacket: '#ff8a2b', rim: '255,206,160', civ: true };
 /** How long the left arm needs for a throw. */
 const TOSS_T = 0.42;
@@ -1290,9 +1299,13 @@ export class Game {
     this.beam.width = this.light.width;
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
-    this.zoom = clamp(Math.min(innerWidth, innerHeight) / 410, 0.7, 1.8) / unit;
-    swarmDetail(this.zoom * this.dpr);
-    soldierDetail(this.zoom * this.dpr * HERO_SCALE);
+    const zoomFor = (short: number) => clamp(short / 410, 0.7, 1.8) / unit;
+    const short = Math.min(innerWidth, innerHeight);
+    this.zoom = zoomFor(short);
+    // START takes a phone to full screen. Pictures get that size right away, or the tap would throw out all that are made already.
+    const later = document.fullscreenEnabled && matchMedia('(pointer: coarse)').matches ? Math.max(short, Math.min(screen.width, screen.height)) : short;
+    swarmDetail(zoomFor(later) * this.dpr);
+    soldierDetail(zoomFor(later) * this.dpr * HERO_SCALE);
     hudPixels(this.dpr);
   }
 
@@ -1446,8 +1459,7 @@ export class Game {
     this.reviveOffered = false;
     this.awaitingRevive = false;
     this.skin = meta.skinColors();
-    wantSoldier(this.clothesOf(-1));
-    if (this.hotDropOn()) wantSoldier(SURVIVOR);
+    this.wantBasics();
     this.getReady(this.op?.level ?? this.nextWave());
     wantPools();
     if (this.has('glass')) {
@@ -1559,7 +1571,7 @@ export class Game {
   private makeWeapon(def: WeaponDef): OwnedWeapon {
     // Permanent Armory upgrades ride on a tuned copy of the gun.
     const tuned = tuneWeapon(def, meta.data.upgrades[def.id]);
-    wantFlash(def);
+    this.wantGun(def);
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
@@ -4233,10 +4245,36 @@ export class Game {
   getReady(wave: number, op = this.op) {
     const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
     for (const kind of ['walker' as const, ...kinds]) this.getKind(kind);
+    // Two of them are on the survivor's heels.
+    if (wave === 1 && !op && this.hotDropOn()) this.getKind('runner');
     if (!swarmOn()) return;
     const goal = op?.goal;
     const boss = goal ? (goal.type === 'boss' ? goal.kind : '') : this.bossOf(wave);
     if (boss) wantRig(boss, this.zombies.map((z) => z.def.kind));
+  }
+
+  /** What the first seconds of every run show. */
+  private wantBasics() {
+    wantSoldier(this.clothesOf(-1));
+    if (this.hotDropOn()) {
+      this.wantGun(WEAPON_BY_ID.get('minigun')!);
+      wantSoldier(SURVIVOR);
+    }
+    wantTorch();
+    bake('basics', function* (): Recipe {
+      for (const rgb of [RING, RING_LOW]) yield ringSprite(rgb);
+      for (const color of [XP_TRAIL, CASH_TRAIL]) yield tracerSprite(color);
+    });
+    wantShocks(FIRST_SHOCKS);
+    wantFire();
+  }
+
+  /** A gun is about to be in your hands: its flash, its line of light, and its light on you. */
+  private wantGun(def: WeaponDef) {
+    wantFlash(def);
+    wantGunRim(def.id, HERO_RIM);
+    wantLit(fxFor(def.id).glow);
+    if (def.id === 'flamer' || def.id === 'freeze') wantPuffs(def.id === 'freeze');
   }
 
   private getKind(kind: ZombieKind) {
@@ -10777,7 +10815,7 @@ export class Game {
         const len = Math.min(46, v * 0.07);
         this.turnTo(pk.x, y, Math.atan2(pk.vy, pk.vx));
         ctx.globalAlpha = 0.5;
-        ctx.drawImage(tracerSprite(xp ? '#3ab4ff' : '#ffc03a'), -len, -5, len + 4, 10);
+        ctx.drawImage(tracerSprite(xp ? XP_TRAIL : CASH_TRAIL), -len, -5, len + 4, 10);
         return this.unturn();
       }
       const k = lootGlint(this.clock, seed);
@@ -11636,7 +11674,7 @@ export class Game {
     const ctx = this.ctx;
     const { x, y, hp } = this.p;
     // Never red: red outlines mean enemies. Low health blinks the ring white (the HUD bar and screen edge go red).
-    const rgb = hp < this.stats.maxHp * 0.3 && Math.sin(this.clock * 12) > 0 ? '255,255,255' : '90,225,255';
+    const rgb = hp < this.stats.maxHp * 0.3 && Math.sin(this.clock * 12) > 0 ? RING_LOW : RING;
     const ready = clamp(1 - this.dashCd / DASH_COOLDOWN, 0, 1);
     if (ready < 1) ctx.globalAlpha = 0.5;
     ctx.drawImage(ringSprite(rgb), x - RING_BOX, y - RING_BOX, RING_BOX * 2, RING_BOX * 2);

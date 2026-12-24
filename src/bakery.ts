@@ -12,6 +12,8 @@ export type Recipe = Generator<unknown, void>;
 
 /** First what is seen all the time, then the rest: hit flashes and wounds. */
 const lines: [Recipe[], Recipe[]] = [[], []];
+/** Sets that can't start yet: the sheet they are cut from isn't in. */
+let later: { when: () => boolean; line: Recipe[]; recipe: Recipe }[] = [];
 const started = new Set<string>();
 /** Closed until the title is on screen: nothing may hold that up. */
 let open = false;
@@ -21,7 +23,18 @@ let cost = 4;
 /** The share of that time that has to be free. Drops while nothing fits, so a busy phone still gets on with it. */
 let picky = 1.3;
 
-const todo = () => lines[0].length + lines[1].length > 0;
+function todo(): boolean {
+  if (later.length)
+    later = later.filter((l) => {
+      if (!l.when()) return true;
+      l.line.push(l.recipe);
+      return false;
+    });
+  return lines[0].length + lines[1].length > 0;
+}
+
+/** Is there still something to make that you would miss in the first seconds of a run? */
+export const baking = () => todo() && lines[0].length > 0;
 
 function step() {
   const t = performance.now();
@@ -43,17 +56,25 @@ function idle(left: () => number) {
 }
 
 function ask() {
-  if (asked || !open || !todo()) return;
+  if (asked || !open) return;
+  const work = todo();
+  if (!work && !later.length) return;
   asked = true;
+  if (!work) return void setTimeout(() => idle(() => 0), 250);
   if ('requestIdleCallback' in window) requestIdleCallback((d) => idle(() => d.timeRemaining()));
   else setTimeout(() => idle(() => 8), 80);
 }
 
-/** Puts a set of pictures in line, once per `key`. With `second` it waits until every first set is done. */
-export function bake(key: string, recipe: () => Recipe, second = false) {
+/**
+ * Puts a set of pictures in line, once per `key`. With `second` it waits until every first set is done.
+ * `when` = are the sheets in that it is cut from?
+ */
+export function bake(key: string, recipe: () => Recipe, second = false, when?: () => boolean) {
   if (started.has(key)) return;
   started.add(key);
-  lines[second ? 1 : 0].push(recipe());
+  const line = lines[second ? 1 : 0];
+  if (when && !when()) later.push({ when, line, recipe: recipe() });
+  else line.push(recipe());
   ask();
 }
 

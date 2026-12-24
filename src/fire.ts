@@ -6,6 +6,7 @@
 import boomUrl from './assets/boom-fire.webp?url';
 import fireUrl from './assets/fire.webp?url';
 import { mul, place, under } from './affine';
+import { bake, type Recipe } from './bakery';
 import { picture, RUN } from './load';
 
 type Ctx = CanvasRenderingContext2D;
@@ -83,6 +84,18 @@ const puff = (f: number, frost: boolean) =>
     c.fillStyle = f < 3 ? '#e8faff' : '#8fd4ff';
     c.fillRect(0, 0, PUFF, PUFF);
   });
+
+/** Cuts the flames out of their sheet before anything burns. */
+export const wantFire = () =>
+  bake('fire', function* (): Recipe {
+    for (let f = 0; f < FRAMES; f++) for (const flip of [false, true]) yield tongue(f, flip);
+  }, true, () => burning);
+
+/** The same for the puffs of the flamethrower or the freezer. */
+export const wantPuffs = (frost: boolean) =>
+  bake(`puffs ${frost}`, function* (): Recipe {
+    for (let f = 0; f < PUFFS; f++) yield puff(f, frost);
+  }, false, () => rolling);
 
 /** A puff out of the flamethrower or the freezer: `t` = how much of its way it has behind it, 0 to 1. */
 export function drawPuff(c: Ctx, x: number, y: number, a: number, t: number, clock: number, seed: number, frost: boolean) {

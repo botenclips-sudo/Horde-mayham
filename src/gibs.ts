@@ -63,11 +63,14 @@ function dye(name: Bit, shell: string, inside: string): Looks {
   const c = out.fresh.getContext('2d', { willReadFrequently: true })!;
   c.drawImage(src, 0, 0);
   const pic = c.getImageData(0, 0, w, h);
-  const [hard, soft] = [rgb(shell), rgb(inside)];
+  const hard = rgb(shell);
+  const soft = rgb(inside);
   const d = pic.data;
   for (let i = 0; i < d.length; i += 4) {
     if (!d[i + 3]) continue;
-    const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
     const grey = Math.min(g, b);
     const bone = Math.min(1, Math.max(0, (r - b) / (r * 0.15 + 1))) * Math.min(1, Math.max(0, (g / (r + 1) - 0.6) / 0.2));
     const shine = Math.max(0, grey - 195) * 1.7;
@@ -104,10 +107,9 @@ const looksOf = (part: Bit, kind: string, classic: string) => (swarmOn(kind) ? d
 
 /** Someone of this kind is on the way: paints its parts in quiet moments. `classic` = its color in the old look. */
 export function wantGibs(kind: string, classic: string) {
-  if (!bitsReady()) return;
   bake(`gibs ${kind} ${swarmOn()}`, function* (): Recipe {
     for (const part of partsOf(kind)) yield looksOf(part, kind, classic);
-  }, true);
+  }, true, bitsReady);
 }
 
 interface Piece {

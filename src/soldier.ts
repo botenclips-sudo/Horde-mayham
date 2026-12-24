@@ -43,15 +43,10 @@ let arrived = 0;
 /** Pixels per game unit of the finished pictures: half of what the sheets have on small screens. */
 let px = SOLDIER_PX;
 const cache = new Map<string, HTMLCanvasElement>();
-const wanted = new Map<string, Look>();
 
 export function loadSoldier() {
   if (sheets.length) return;
-  sheets = soldierSheets.map((u) =>
-    picture(u, RUN, () => {
-      if (++arrived === soldierSheets.length) for (const l of wanted.values()) wantSoldier(l);
-    }),
-  );
+  sheets = soldierSheets.map((u) => picture(u, RUN, () => void arrived++));
 }
 
 export const soldierReady = () => arrived === soldierSheets.length;
@@ -66,16 +61,21 @@ export function soldierDetail(need: number) {
 
 /** Somebody in these clothes is about to walk around: gets every picture ready in quiet moments. */
 export function wantSoldier(look: Look) {
-  const key = `${look.jacket} ${look.hair ?? ''} ${look.rim} ${look.civ ? 'civ' : ''}`;
-  if (!soldierReady()) return void wanted.set(key, look);
-  bake(`soldier ${key}`, function* (): Recipe {
+  bake(`soldier ${look.jacket} ${look.hair ?? ''} ${look.rim} ${look.civ ? 'civ' : ''}`, function* (): Recipe {
     for (const n of [...(look.civ ? [...UPPER_CIV, 'civdown'] : [...UPPER, 'down']), ...LEGS]) {
       yield part(n, look);
       yield shape(n, 'rim', look);
       yield shape(n, 'shade', look);
     }
     if (!look.civ) for (const n of UPPER) yield part(n, look, true);
-  });
+  }, false, soldierReady);
+}
+
+/** Shots in this color are about to light them up. */
+export function wantLit(color: string) {
+  bake(`lit ${color}`, function* (): Recipe {
+    for (const n of UPPER) yield lit(n, color);
+  }, false, soldierReady);
 }
 
 function sheetOf(w: number, h: number) {
