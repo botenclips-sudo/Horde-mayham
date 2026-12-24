@@ -34,6 +34,7 @@ import { spare } from './bakery';
 import { deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
+import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
 import { dealPerks, perkKey, perkPic } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
@@ -226,7 +227,7 @@ function resumeWave() {
 }
 
 /**
- * Flow runs, after a wave: any level-ups still owed, then the shop every 5th wave, otherwise a few
+ * Flow runs, after a wave: any level-ups still owed, then the shop after some waves (shopWave), otherwise a few
  * seconds' breather with a Shop button before the next wave rolls in by itself.
  */
 function afterClear() {
@@ -236,7 +237,7 @@ function afterClear() {
   }
   if (game.levelsQueued > 0) {
     sfx.play('xplevel');
-    showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
+    showPerks(`Level ${game.level + 1}!`, () => {
       game.levelsQueued--;
       afterClear();
     });
@@ -279,10 +280,11 @@ function showBreather() {
   show(null);
   $('breather').classList.remove('hidden');
   $('breather-title').textContent = `WAVE ${game.wave} CLEARED`;
-  const next = 5 - (game.wave % 5);
+  const next = game.wavesToShop();
   $('breather-shop-note').textContent = next === 1 ? 'Supply drop next wave' : `Supply drop in ${next} waves`;
-  $('breather-cash').textContent = `$${Math.floor(game.cash)}`;
+  $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   breatherT = BREATHER_S;
+  $('breather').style.setProperty('--breather', `${BREATHER_S + 1}s`);
   clearInterval(breatherTimer);
   tickBreather();
   breatherTimer = window.setInterval(tickBreather, 1000);
@@ -361,6 +363,9 @@ function evoHint(perk: PerkDef) {
 /** The whole gun list is unfolded in the shop. */
 let allGuns = false;
 
+/** The picture of a supply in the shop. */
+const supplyPic = (id: string) => hudPicEl(id === 'heal' ? 'medkit' : (id.replace('kit:', '') as HudPic));
+
 /** One shop column (upgrades, new guns, supplies) with its cards. */
 function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
   const col = document.createElement('div');
@@ -374,14 +379,12 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.dataset.id = item.id;
     b.disabled = !item.enabled;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    const price = '<div class="price"></div>';
-    b.innerHTML = gun
-      ? `<div class="shop-pic">${gunCase(gun)}${price}</div><div><div class="label"></div><div class="sub"></div></div>`
-      : `<div><div class="top"><div class="label"></div>${price}</div><div class="sub"></div></div>`;
-    b.classList.toggle('gun', !!gun);
+    const pic = gun ? gunCase(gun) : `<div class="gun-case">${supplyPic(item.id)}</div>`;
+    b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
+    b.classList.toggle('supply', !gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
-    b.querySelector('.price')!.textContent = `$${item.price}`;
+    b.querySelector('.price')!.textContent = `🪙 ${item.price}`;
     // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
     if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
@@ -403,7 +406,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
 }
 
 function showShop() {
-  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
+  $('shop-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   const wrap = $('shop-items');
   wrap.innerHTML = '';
   const items = game.shopItems();
@@ -581,6 +584,7 @@ function startOp(i: number) {
 const mapWork = (map: string, wave: number, op: OpDef | null = null) => ({
   built: game.ready(map),
   build: () => {
+    game.sharpen();
     game.setMap(map);
     game.getReady(wave, op);
   },
@@ -1279,7 +1283,7 @@ function renderBase() {
       el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
       const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
       el.innerHTML =
-        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink nb">${b.reward} 🧠</span>`}</div>` +
         (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
         '</div>';
       grid.appendChild(el);
@@ -2352,7 +2356,7 @@ function renderSettings() {
   const q = (v: Quality, label: string): Choice => ({ label, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
   body.appendChild(
     section('Graphics', [
-      segRow('Quality', settings.quality === 'auto' ? 'Drops detail if your phone lags' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
+      segRow('Quality', settings.quality === 'auto' ? 'As sharp as your phone can keep up with' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
       segRow('Enemies', 'Alien bugs or classic zombies', [
         { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
         { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
@@ -2435,7 +2439,10 @@ function frame(now: number) {
   game.update(dt);
   game.netTick(dt);
   // The title picture and the results screen hide the game: don't draw what nobody sees.
-  if (!covered) game.render(dt);
+  if (!covered) {
+    game.render(dt);
+    clips.shoot(now);
+  }
   // No fight going on: a good moment to make the pictures for the next one.
   if (game.state !== 'playing') spare(6);
   requestAnimationFrame(frame);

@@ -14,7 +14,7 @@ const SHAPES: Record<Splat, string[]> = {
 };
 
 /** Blood colors by what bleeds. Kept dark: bright colors on the floor are reserved for danger. */
-export const GORE = { red: '#a8130f', toxic: '#566a16', slime: '#26735a', chill: '#7fb4cc' };
+export const GORE = { red: '#a8130f', toxic: '#566a16', slime: '#26735a', chill: '#3f6f8a', ember: '#8a3c10', amber: '#8a5c12', violet: '#6a2a72' };
 
 const cache = new Map<string, HTMLCanvasElement>();
 

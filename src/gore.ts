@@ -35,6 +35,8 @@ export interface Wreck {
   max: number;
   parts: Piece[];
   seed: number;
+  /** What color it bleeds. */
+  blood: string;
 }
 
 /** Seconds each death takes. */
@@ -42,10 +44,10 @@ const TIME: Record<Death, number> = { drop: 0.6, throw: 0.7, burn: 1.15, freeze:
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-export function makeWreck(how: Death, img: HTMLCanvasElement, bounds: [number, number, number, number], x: number, y: number, r: number, face: number, angle: number, lite: boolean): Wreck {
+export function makeWreck(how: Death, img: HTMLCanvasElement, bounds: [number, number, number, number], x: number, y: number, r: number, face: number, angle: number, lite: boolean, blood: string): Wreck {
   const [bx, by, bw, bh] = bounds;
   const life = TIME[how] * rand(0.9, 1.15) * (lite ? 0.75 : 1);
-  const w: Wreck = { how, img, bx, by, bw, bh, x, y, r, face, life, max: life, parts: [], seed: Math.random() * 100 };
+  const w: Wreck = { how, img, bx, by, bw, bh, x, y, r, face, life, max: life, parts: [], seed: Math.random() * 100, blood };
   const c = Math.cos(face);
   const s = Math.sin(face);
   /** Cuts one rectangle out of the body and throws it: `push` along the shot, `burst` away from the middle. */

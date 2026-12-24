@@ -1,4 +1,5 @@
-/** Things on the map that move by themselves: flashing police lights, a smoldering wreck, hazard lights, mist. */
+/** Things on the map that move by themselves: flashing police lights, a burning wreck, hazard lights, mist. */
+import { drawFire } from '../fire';
 import { canvas, colorBlob } from './assets';
 import type { Piece, View } from './scene';
 
@@ -36,7 +37,7 @@ export function carPools(c: CanvasRenderingContext2D, v: View, p: Piece, t: numb
     if (on) glow(c, red ? '255,34,30' : '40,96,255', p.x - 12, p.y + (red ? -70 : 70), 220, 0.24);
   } else if (p.name === 'car_red') {
     if (blink(t)) for (const x of [66, -69]) glow(c, '255,140,30', p.x + x, p.y, 74, 0.24);
-  } else if (p.name === 'car_burnt') glow(c, '255,96,24', p.x + 44, p.y + 2, 130, 0.26 * ember(t));
+  } else if (p.name === 'car_burnt') glow(c, '255,104,30', p.x + 50, p.y, 190, 0.34 * ember(t));
 }
 
 /** The lamps themselves, drawn additively after the darkness. `t` = seconds. */
@@ -52,10 +53,14 @@ export function carLights(c: CanvasRenderingContext2D, v: View, p: Piece, t: num
     // Hazard lights somebody left on.
     if (blink(t)) for (const [dx, dy] of [[66, -25], [66, 25], [-69, -25], [-69, 25]]) glow(c, '255,180,80', p.x + dx, p.y + dy, 13, 0.85);
   } else if (p.name === 'car_burnt') {
-    // Embers under the hood.
+    // Still burning under the hood.
     const f = ember(t);
-    glow(c, '255,120,36', p.x + 48, p.y - 4, 26, 0.5 * f);
-    glow(c, '255,180,90', p.x + 52 + Math.sin(t * 7) * 2, p.y + 6, 9, 0.7 * f);
+    const [x, y] = up(v, p.x + 50, p.y, 24);
+    glow(c, '255,120,36', x, y, 44, 0.5 * f);
+    c.globalCompositeOperation = 'source-over';
+    drawFire(c, x, y, 23, t, 4, 0.9);
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 1;
   }
 }
 

@@ -1,6 +1,7 @@
-// Replay clips: the canvas (plus game audio) is recorded all the time by two overlapping
+// Replay clips: the game (plus its sound) is recorded all the time by two overlapping
 // recorders, so whenever something big happens the older one already holds the last
 // 8 to 16 seconds. Grabbing a clip stops that recorder, keeps its video and restarts it.
+// They film a small copy of the picture: encoding video costs a phone far more than drawing it.
 
 export interface Clip {
   label: string;
@@ -10,6 +11,8 @@ export interface Clip {
 }
 
 const SEGMENT = 16; // seconds each recorder runs before restarting
+const FILM = 540; // pixels on the short side of a clip, however sharp the game itself is drawn
+const FPS = 30;
 const TYPES: [string, string][] = [
   ['video/mp4;codecs=avc1', 'mp4'],
   ['video/mp4', 'mp4'],
@@ -35,11 +38,14 @@ export class ClipRecorder {
   private ending = false;
   private pending = false;
   private lastMark = 0;
+  private film = document.createElement('canvas');
+  private lens = this.film.getContext('2d', { alpha: false })!;
+  private shot = 0;
   enabled: boolean;
   onClip: ((c: Clip) => void) | null = null;
 
   constructor(
-    private canvas: HTMLCanvasElement,
+    private game: HTMLCanvasElement,
     private audio: () => MediaStream | null,
   ) {
     let on = '1';
@@ -74,7 +80,11 @@ export class ClipRecorder {
     try {
       this.type = this.type ?? TYPES.find(([t]) => MediaRecorder.isTypeSupported(t)) ?? null;
       if (!this.type) return;
-      const s = this.canvas.captureStream(30);
+      const k = Math.min(1, FILM / Math.min(this.game.width, this.game.height));
+      // Video wants even sides.
+      this.film.width = Math.round((this.game.width * k) / 2) * 2;
+      this.film.height = Math.round((this.game.height * k) / 2) * 2;
+      const s = this.film.captureStream(FPS);
       const a = this.audio();
       for (const t of a?.getAudioTracks() ?? []) s.addTrack(t);
       this.stream = s;
@@ -117,6 +127,13 @@ export class ClipRecorder {
         /* ignore */
       }
     }
+  }
+
+  /** Call this after every picture the game has drawn. */
+  shoot(now: number) {
+    if (this.slots[0]?.rec.state !== 'recording' || now - this.shot < 1000 / FPS - 4) return;
+    this.shot = now;
+    this.lens.drawImage(this.game, 0, 0, this.film.width, this.film.height);
   }
 
   /** Something clip-worthy happened: keep recording a moment longer, then save the clip. */

@@ -1,0 +1,110 @@
+/**
+ * How sharp the game is drawn, in canvas pixels per CSS pixel. "Auto" looks for the sharpest picture this phone can
+ * keep up with: it starts with a guess, draws fewer pixels the moment a fight lags, and after a run without any lag
+ * it tries one step more. What it found out is remembered on the device.
+ */
+import { settings } from './settings';
+
+const STEPS = [1, 1.2, 1.5, 2, 2.5, 3];
+/** Below this step fewer pixels no longer help much, so the game also has to draw simpler enemies. */
+const PLENTY = 2;
+const KEY = 'horde-sharpness';
+/** Seconds of smooth fighting before a sharper picture is worth a try. */
+const SMOOTH = 45;
+/** So many times that before it tries a step again that lagged once: maybe the phone was only hot that day. */
+const AGAIN = 8;
+
+export class Sharpness {
+  private at = guess();
+  /** The highest step that has not lagged yet. */
+  private top = STEPS.length - 1;
+  private due = false;
+  private rounds = 0;
+  private avg = 1 / 60;
+  private slow = 0;
+  private smooth = 0;
+
+  constructor() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+      const ok = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < STEPS.length;
+      if (ok(s.at) && ok(s.top)) [this.at, this.top, this.due] = [Math.min(s.at, s.top), s.top, !!s.due];
+    } catch {
+      /* no storage, or a broken entry: the guess will do */
+    }
+  }
+
+  get ratio(): number {
+    const screen = window.devicePixelRatio || 1;
+    return Math.min(screen, settings.quality === 'low' ? 1 : settings.quality === 'high' ? 3 : STEPS[this.at]);
+  }
+
+  /**
+   * Watches the frame rate of a fight with `crowd` enemies. 'pixels' = draw fewer of them from now on (ratio has
+   * changed), 'lite' = that and simpler enemies.
+   */
+  watch(dt: number, crowd: number): '' | 'pixels' | 'lite' {
+    this.avg += (dt - this.avg) * 0.05;
+    if (settings.quality !== 'auto') return '';
+    const plenty = this.at > PLENTY;
+    this.slow = this.avg > (plenty ? 1 / 50 : 1 / 45) && (plenty || crowd > 25) ? this.slow + dt : 0;
+    if (this.slow > (plenty ? 1 : 2)) {
+      this.at = Math.max(0, this.at - 1);
+      this.top = this.at;
+      this.due = false;
+      this.rounds = 0;
+      this.save();
+      // Give the new setting a fair try before stepping down again.
+      this.rest();
+      return plenty ? 'pixels' : 'lite';
+    }
+    if (crowd > 20 && this.avg < 1 / 56) this.smooth += dt;
+    if (this.smooth > SMOOTH) this.praise();
+    return '';
+  }
+
+  /** Forgets the last fight's frame rate. */
+  rest() {
+    this.avg = 1 / 60;
+    this.slow = this.smooth = 0;
+  }
+
+  private praise() {
+    this.smooth = 0;
+    if (this.due || STEPS[this.at] >= (window.devicePixelRatio || 1)) return;
+    if (this.at >= this.top) {
+      if (++this.rounds < AGAIN || this.at >= STEPS.length - 1) return;
+      this.top++;
+      this.rounds = 0;
+    }
+    this.due = true;
+    this.save();
+  }
+
+  /** Whether a sharper picture should be tried. Every enemy has to be made anew for it: do that behind a loading card. */
+  get waiting() {
+    return this.due && settings.quality === 'auto';
+  }
+
+  /** Takes that step. */
+  step() {
+    if (!this.waiting) return;
+    this.due = false;
+    this.at = Math.min(this.at + 1, this.top);
+    this.save();
+  }
+
+  private save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ at: this.at, top: this.top, due: this.due }));
+    } catch {
+      /* it will find out again next time */
+    }
+  }
+}
+
+/** Where to start on a device nobody has played on: by its memory (Safari does not tell, and is quick enough). */
+function guess(): number {
+  const gb = (navigator as { deviceMemory?: number }).deviceMemory ?? 8;
+  return Math.max(PLENTY, (gb >= 8 ? 4 : gb >= 4 ? 3 : 2) - ((navigator.hardwareConcurrency || 8) < 6 ? 1 : 0));
+}

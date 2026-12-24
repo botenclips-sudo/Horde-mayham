@@ -18,8 +18,12 @@ from mathutils import Matrix, Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', 'swarm')]
-import build_swarm as sw  # noqa: E402
+import build_rig as rig  # noqa: E402
+import chitin as C  # noqa: E402
+import drones  # noqa: E402
+import faces  # noqa: E402
 import hero  # noqa: E402
+from bosses import RIGS  # noqa: E402
 
 op = hero.op
 OUT, BLEND, LAYER = (sys.argv + ['all'])[1:4]
@@ -52,83 +56,38 @@ def lamp(kind, loc, target, power, size, color, spread=None):
 
 # ------------------------------------------------------------------ the swarm
 
-def fix_scale(k):
-    """Shading distances in the swarm materials are in body radii: bring them to metres."""
-    for m in sw.MATS.values():
-        for n in m.node_tree.nodes:
-            if n.type == 'AMBIENT_OCCLUSION':
-                n.inputs['Distance'].default_value = 0.25 * k
-                n.samples = 4
-        if m.name.split('.')[0] in ('eye',):
-            b = m.node_tree.nodes['Principled BSDF']
-            b.inputs['Emission Strength'].default_value = EYE_GLOW
-
-
-EYE_GLOW = 1.6
 _kinds = {}
 
 
 def bug_model(kind, pose):
-    """One posed bug as a collection that can be placed many times."""
+    """One posed creature as a collection that can be placed many times."""
     key = (kind, pose)
     if key in _kinds:
         return _kinds[key]
     before = set(bpy.data.objects)
-    sw.build(kind, pose * 1.3, True, pose % 2 == 1)
-    fix_scale(1.0)
-    sw.MATS.clear()
-    _kinds[key] = fuse([o for o in bpy.data.objects if o not in before], f'{kind}{pose}')
-    return _kinds[key]
-
-
-def fuse(objs, name):
-    """Many small parts -> one plain mesh, so ninety bugs cost ninety objects and not five thousand."""
-    for o in objs:
-        for md in o.modifiers:
-            if md.type == 'SUBSURF':
-                md.levels = min(md.render_levels, 1)
-    bpy.context.view_layer.update()
-    dg = bpy.context.evaluated_depsgraph_get()
-    co, loops, sizes, mats, slots, base = [], [], [], [], [], 0
-    for o in objs:
-        if o.type not in ('MESH', 'CURVE') or o.hide_render:
-            continue
-        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), depsgraph=dg)
-        n, p, q = len(me.vertices), len(me.polygons), len(me.loops)
-        v, lp, sz = np.empty(n * 3, np.float32), np.empty(q, np.int32), np.empty(p, np.int32)
-        me.vertices.foreach_get('co', v)
-        me.loops.foreach_get('vertex_index', lp)
-        me.polygons.foreach_get('loop_total', sz)
-        w = np.array(o.matrix_world)
-        co.append(v.reshape(-1, 3) @ w[:3, :3].T + w[:3, 3])
-        loops.append(lp + base)
-        sizes.append(sz)
-        m = o.data.materials[0] if o.data.materials else None
-        if m not in mats:
-            mats.append(m)
-        slots.append(np.full(p, mats.index(m), np.int32))
-        base += n
-        bpy.data.meshes.remove(me)
-    out = bpy.data.meshes.new(name)
-    co, loops, sizes, slots = map(np.concatenate, (co, loops, sizes, slots))
-    out.vertices.add(len(co))
-    out.vertices.foreach_set('co', co.astype(np.float32).ravel())
-    out.loops.add(len(loops))
-    out.loops.foreach_set('vertex_index', loops)
-    out.polygons.add(len(sizes))
-    out.polygons.foreach_set('loop_start', np.r_[0, np.cumsum(sizes)[:-1]].astype(np.int32))
-    for m in mats:
-        out.materials.append(m)
-    out.polygons.foreach_set('material_index', slots)
-    out.update(calc_edges=True)
-    out.polygons.foreach_set('use_smooth', np.ones(len(sizes), bool))
-    for o in objs:
-        bpy.data.objects.remove(o, do_unlink=True)
-    return out
+    C.MATS.clear()
+    faces.ready(kind)
+    if kind in RIGS:
+        arms = rig.whole(kind)
+        for s in (-1, 1):  # scythes up
+            faces.swing(arms[s], (0.35, s * 0.50, 0.6), s * 12, -50)
+    else:
+        faces.finish(kind, drones.BUGS[kind][0](pose * 1.3, True, pose % 2 == 1))
+    faces.aim(Vector((9, 0, 1.3)))
+    for m in C.MATS.values():
+        for n in m.node_tree.nodes:
+            if n.type == 'AMBIENT_OCCLUSION':  # measured in metres, not in body lengths
+                n.inputs['Distance'].default_value *= 0.6
+    col = _kinds[key] = bpy.data.collections.new(f'{kind}{pose}')
+    for o in [o for o in bpy.data.objects if o not in before]:
+        bpy.context.scene.collection.objects.unlink(o)
+        col.objects.link(o)
+    return col
 
 
 def bug(kind, x, y, s, pose=0, turn=0.0, z=0.0, pitch=0.0, roll=0.0, at=None):
-    e = op.link(bpy.data.objects.new(f'bug_{kind}', bug_model(kind, pose)))
+    e = op.link(bpy.data.objects.new(f'bug_{kind}', None))
+    e.instance_type, e.instance_collection = 'COLLECTION', bug_model(kind, pose)
     t = at or HERO
     yaw = math.atan2(t.y - y, t.x - x) + turn
     e.matrix_world = Matrix.Translation((x, y, z)) @ Matrix.Rotation(yaw, 4, 'Z') @ Matrix.Rotation(pitch, 4, 'Y') @ Matrix.Rotation(roll, 4, 'X') @ Matrix.Scale(s, 4)
@@ -386,15 +345,16 @@ def flash(at, axis):
     """The minigun's muzzle flash: a hot star and the light it throws."""
     hot = op.mat('hot', (1.0, 0.75, 0.35), emit=(1.0, 0.46, 0.10), emit_str=42)
     core = op.mat('core', (1.0, 0.95, 0.8), emit=(1.0, 0.80, 0.50), emit_str=110)
+    tongue = lambda a, b, r, m: C.spike('fl', a, b, r, m, rings=0, sharp=0.003, nu=14, nv=24)
     out = []
     q = axis.to_track_quat('X', 'Z')
     up, sd = q @ Vector((0, 0, 1)), q @ Vector((0, 1, 0))
     for i in range(9):
         a = i / 9 * math.tau + 0.35
         d = (axis * rnd.uniform(0.5, 1.2) + (up * math.sin(a) + sd * math.cos(a)) * rnd.uniform(0.7, 1.1)).normalized()
-        out.append(sw.cone('fl', at, at + d * rnd.uniform(0.09, 0.19), 0.02, hot, tip_r=0.002))
-    out.append(sw.cone('fl', at - axis * 0.02, at + axis * 0.42, 0.045, hot, tip_r=0.004))
-    out.append(sw.cone('fl', at - axis * 0.01, at + axis * 0.27, 0.034, core, tip_r=0.004))
+        out.append(tongue(at, at + d * rnd.uniform(0.09, 0.19), 0.02, hot))
+    out.append(tongue(at - axis * 0.02, at + axis * 0.42, 0.045, hot))
+    out.append(tongue(at - axis * 0.01, at + axis * 0.27, 0.034, core))
     # Tracers on their way out.
     tr = op.mat('tracer', (1.0, 0.8, 0.4), emit=(1.0, 0.55, 0.16), emit_str=34)
     for k, (dist, ln, dy, dz) in enumerate([(0.95, 0.42, 0.01, 0.0), (2.2, 0.55, -0.07, 0.06), (4.0, 0.8, 0.12, 0.0), (6.4, 1.0, -0.1, 0.10)]):
@@ -441,6 +401,7 @@ def tag(name, objs):
 
 def build(path):
     op.reset()
+    faces.wear()
     g = hero.build(os.environ.get('GUN', 'minigun'))
     root = op.link(bpy.data.objects.new('soldier', None))
     for o in [o for o in bpy.data.objects if o is not root and o.parent is None]:
@@ -473,8 +434,7 @@ def build(path):
     new = fresh()
     bake_all(new)
     tag('street', new)
-    horde()
-    tag('swarm', fresh())
+    tag('swarm', horde())
     bpy.context.scene['muzzle'] = list(muzzle)
     bpy.context.scene['axis'] = list(axis)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(path))
@@ -496,24 +456,11 @@ def shoot():
     sc.render.film_transparent = LAYER in ('hero', 'mask')
     sc.view_settings.look = os.environ.get('AGX', 'AgX - Punchy')
     sc.view_settings.exposure = env('EXP', 0.6)
-    C = {c.name: c for c in bpy.data.collections}
+    layer = {c.name: c for c in bpy.data.collections}
     muzzle, axis = Vector(sc['muzzle']), Vector(sc['axis'])
-    queen = {m.name for m in bpy.data.objects['bug_boss'].data.materials if m}
     for m in bpy.data.materials:
-        kind = m.name.split('.')[0]
-        if kind in ('eye', 'pupil', 'shine'):
-            # At night the whole eye burns: no friendly pupils and highlights out here.
-            b = m.node_tree.nodes['Principled BSDF']
-            for i in ('Base Color', 'Emission Color'):
-                for l in list(b.inputs[i].links):
-                    m.node_tree.links.remove(l)
-            hot = (1.0, 0.10, 0.10) if m.name in queen else (1.0, 0.36, 0.03)
-            core = (1.0, 0.45, 0.30) if m.name in queen else (1.0, 0.70, 0.22)
-            b.inputs['Base Color'].default_value = (0.02, 0.01, 0.0, 1)
-            b.inputs['Emission Color'].default_value = (*(hot if kind == 'eye' else core), 1)
-            b.inputs['Emission Strength'].default_value = env('EYES', 3) * (1 if kind == 'eye' else 2.6)
-        if kind in ('glow', 'mark'):
-            m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = env('SACS', 1.6)
+        if m.name.split('.')[0] == 'eyeball':  # at night they burn
+            m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = env('EYES', 3)
     op.world((0.006, 0.014, 0.024), 1.0)
     if LAYER in ('all', 'bg') and env('FOG', 0.03) > 0:
         fog(env('FOG', 0.03))
@@ -545,7 +492,7 @@ def shoot():
               lamp('AREA', (1.6, 4.6, 3.0), HERO + Vector((0, 0, 1.4)), 90 * env('RIM', 1), 0.6, (0.55, 0.86, 1.0)),
               lamp('AREA', (-1.2, 0.6, 2.2), HERO + Vector((0, 0, 1.2)), env('FILL', 22), 1.4, (0.75, 0.88, 1.0)),
               lamp('AREA', (1.05, 1.5, 2.1), muzzle - axis * 0.45, env('GUNL', 16), 0.5, (1.0, 0.72, 0.45))):
-        o.light_linking.receiver_collection = C['hero']
+        o.light_linking.receiver_collection = layer['hero']
 
     cam = op.camera(CAM, CAM + Vector((0, 5, env('TILT', 0.17))), lens=env('LENS', 26))
     cam.data.dof.use_dof = LAYER in ('all', 'bg')
@@ -553,11 +500,11 @@ def shoot():
     cam.data.dof.aperture_fstop = 1.8
     hide = {'hero': ('street', 'swarm'), 'mask': ('street', 'swarm', 'flash', 'casings'), 'bg': ('hero', 'flash', 'casings')}.get(LAYER, ())
     for c in hide:
-        for o in list(C[c].all_objects):
+        for o in list(layer[c].all_objects):
             o.visible_camera = False
     if LAYER == 'mask':
         on = op.mat('on', (1, 1, 1), emit=(1, 1, 1), emit_str=1)
-        for o in list(C['hero'].all_objects):
+        for o in list(layer['hero'].all_objects):
             if o.type in ('MESH', 'CURVE'):
                 if o.data.materials and o.data.materials[0].name.startswith('puffer'):
                     o.data.materials[0] = on

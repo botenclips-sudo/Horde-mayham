@@ -160,7 +160,7 @@ check(!r.guns.includes('Borrowed Minigun') && r.guns[0] === 'Pistol', `own guns 
 // Flow run: no perk + shop screens after wave 1, just any level-ups owed and then the short breather.
 for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
 check(await page.isVisible('#breather'), 'wave 1 clear shows the breather, not the perk and shop screens');
-check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens every 5th wave or from the breather)');
+check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens after wave 2, every 5th wave or from the breather)');
 await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 2, null, { timeout: 8000 });
 check(true, 'the next wave starts by itself after the breather');
 

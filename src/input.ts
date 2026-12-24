@@ -30,6 +30,8 @@ export class Input {
   aim: Stick | null = null;
   buttons: TouchButton[] = [];
   heldButtons = new Set<string>();
+  /** Page pixels per pixel of the game (see Game.resize). */
+  unit = 1;
   private pressed = new Set<string>();
   private buttonPointers = new Map<number, string>();
 
@@ -86,12 +88,14 @@ export class Input {
 
   private down(e: PointerEvent) {
     e.preventDefault();
+    const x = e.clientX / this.unit;
+    const y = e.clientY / this.unit;
     if (e.pointerType === 'mouse') {
       this.touchMode = false;
-      this.mouse.x = e.clientX;
-      this.mouse.y = e.clientY;
+      this.mouse.x = x;
+      this.mouse.y = y;
       // Buttons (like pause) are clickable with the mouse too.
-      const b = this.hitButton(e.clientX, e.clientY);
+      const b = this.hitButton(x, y);
       if (b) {
         this.pressed.add(b);
         return;
@@ -106,14 +110,14 @@ export class Input {
     } catch {
       /* ignore */
     }
-    const b = this.hitButton(e.clientX, e.clientY);
+    const b = this.hitButton(x, y);
     if (b) {
       this.pressed.add(b);
       this.heldButtons.add(b);
       this.buttonPointers.set(e.pointerId, b);
       return;
     }
-    const stick: Stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+    const stick: Stick = { id: e.pointerId, ox: x, oy: y, x, y };
     // Move with the left thumb, aim with the right (swapped for left-handed players).
     if (e.clientX < window.innerWidth / 2 !== settings.leftHanded) {
       if (!this.move) this.move = stick;
@@ -121,15 +125,17 @@ export class Input {
   }
 
   private moveP(e: PointerEvent) {
+    const x = e.clientX / this.unit;
+    const y = e.clientY / this.unit;
     if (e.pointerType === 'mouse') {
-      this.mouse.x = e.clientX;
-      this.mouse.y = e.clientY;
+      this.mouse.x = x;
+      this.mouse.y = y;
       return;
     }
     for (const s of [this.move, this.aim]) {
       if (s && s.id === e.pointerId) {
-        s.x = e.clientX;
-        s.y = e.clientY;
+        s.x = x;
+        s.y = y;
         // Drag the stick base along so the thumb never runs out of range.
         const dx = s.x - s.ox;
         const dy = s.y - s.oy;

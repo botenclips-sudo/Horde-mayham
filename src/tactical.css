@@ -1103,25 +1103,58 @@ button:not(:disabled):active {
   letter-spacing: 0.06em;
 }
 .breather-btn {
-  min-width: 118px;
-  min-height: 46px;
-  padding: 0 12px;
-  background: rgba(8, 10, 12, 0.7);
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font: inherit;
-  font-size: 15px;
-  font-weight: 700;
+  --cut: 9px;
+  position: relative;
+  isolation: isolate;
+  min-width: 124px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  background: linear-gradient(165deg, #a9bac4, #4c6270 45%, #22313c);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  color: var(--text);
+  font: 400 15px var(--display);
+  letter-spacing: 1px;
   cursor: pointer;
 }
+.breather-btn::before {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background: linear-gradient(180deg, #22323d, #0d151c);
+  clip-path: inherit;
+}
 .breather-btn small {
-  font-size: 12px;
-  font-weight: 400;
-  color: #cfd6dc;
+  margin-left: 4px;
+  font: 400 14px var(--display);
+  color: #ffd23f;
 }
 .breather-btn.go {
-  background: var(--accent);
-  color: #111;
+  background: linear-gradient(165deg, #fff0c4, #f0b429 45%, #8a5a0c);
+  color: #15120a;
+}
+.breather-btn.go::before {
+  background: linear-gradient(180deg, #f8ca50, #dd9d17);
+}
+/* The seconds until the next wave starts by itself, running out along the bottom edge. */
+.breather-btn.go::after {
+  content: '';
+  position: absolute;
+  inset: auto 1.5px 1.5px;
+  height: 4px;
+  z-index: -1;
+  background: repeating-linear-gradient(115deg, #2a1c02 0 7px, transparent 7px 14px), rgba(42, 28, 2, 0.35);
+  transform-origin: left;
+  animation: breather-run var(--breather, 4s) linear forwards;
+}
+.breather-btn:active {
+  filter: brightness(1.2);
+}
+@keyframes breather-run {
+  to {
+    transform: scaleX(0);
+  }
 }
 
 /* Pause screen: the perks you picked this run, moved here from the fight screen. */
@@ -1262,4 +1295,28 @@ button:not(:disabled):active {
 .ng-line b {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------- tablets and computers */
+
+/* Menus sized in a phone's pixels grow with the screen. Title, results and "Revive?" do that by themselves. */
+:is(#modes, #coop, #base, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost) {
+  zoom: var(--grow, 1);
+  /* What is sized in --u follows the screen already. */
+  --u: calc(var(--u1) / var(--grow, 1));
+}
+@media (min-width: 1100px) and (min-height: 600px) {
+  :root {
+    --grow: 1.2;
+  }
+}
+@media (min-width: 1360px) and (min-height: 720px) {
+  :root {
+    --grow: 1.4;
+  }
+}
+@media (min-width: 1800px) and (min-height: 940px) {
+  :root {
+    --grow: 1.8;
+  }
 }

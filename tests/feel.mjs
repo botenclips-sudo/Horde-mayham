@@ -159,7 +159,6 @@ r = await page.evaluate(async () => {
   density(3); // a phone screen
   const lag = (quality) => {
     settings.quality = quality;
-    g.autoRes = 1.5;
     g.resize();
     g.state = 'playing';
     g.zombies = [];
@@ -174,13 +173,12 @@ r = await page.evaluate(async () => {
   const out = { auto: lag('auto'), high: lag('high') };
   settings.quality = was;
   density(ratio);
-  g.autoRes = 1.5;
   g.liteZombies = false;
   g.zombies = [];
   g.resize();
   return out;
 });
-check(r.auto.at(-1) === 1 && r.auto.length === 3 && r.high.length === 1, `slow phones step down in resolution, High stays sharp (${JSON.stringify(r)})`);
+check(r.auto.at(-1) === 1 && r.auto.length >= 3 && r.auto.every((v, i) => !i || v < r.auto[i - 1]) && r.high.length === 1, `slow phones step down in resolution, High stays sharp (${JSON.stringify(r)})`);
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();

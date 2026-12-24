@@ -171,8 +171,14 @@ const show = await page.evaluate(async (kinds) => {
     const parts = g.finales.length;
     step(1);
     const slow = g.slowT > 0;
+    // What it carried stays under it until it blows, then flies out.
+    const far = () => Math.max(0, ...g.pickups.map((k) => Math.hypot(k.x - b.x, k.y - b.y)));
+    step(20);
+    const loot = [g.pickups.length, far()];
+    step(50);
+    loot.push(far());
     for (let i = 0; i < 130; i++) g.render(1 / 60);
-    out[kind] = { began, held, over, marks, parts, slow, left: g.finales.length };
+    out[kind] = { began, held, over, marks, parts, slow, loot, left: g.finales.length };
     g.bossOf = bossOf;
   }
   // A button press cuts the entrance short, and co-op never stops for one.
@@ -201,6 +207,7 @@ for (const kind of kinds) {
   check(s.began && s.held && s.over, `${kind}: the entrance holds the game, then lets go`);
   check(s.marks[2] === (['sludge', 'zero'].includes(kind) ? 2 : 1), `${kind}: changes at its health marks (${s.marks})`);
   check(s.parts === 1 && s.slow && s.left === 0, `${kind}: comes apart in slow motion and is cleaned up`);
+  check(s.loot[0] > 20 && s.loot[1] < 1 && s.loot[2] > 60, `${kind}: its loot bursts out when it blows (${s.loot.map(Math.round)})`);
 }
 check(show.left < 40, `a button skips the entrance (${show.left} frames left)`);
 check(show.coop, 'co-op keeps running and shows the banner');

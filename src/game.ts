@@ -1,10 +1,10 @@
 import { MusicMood, Sfx, SfxKind } from './audio';
-import { crackFloor, drawFissures, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
+import { crackFloor, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
@@ -20,15 +20,21 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flameSprite, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, TEXT, topShade, warningStrip } from './hud';
+import { bar, FONT, HUD_AMBER, label, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
+import { badge, disc, faceBadge, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
+import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
+import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
+import { COIN_ROUND, drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
+import { Sharpness } from './sharpness';
+import { drawShot, type Shot } from './shots';
 import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
@@ -37,7 +43,8 @@ import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, wal
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
-import { boneRow, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece } from './fx';
+import { drawFire, drawPuff, fireReady } from './fire';
+import { boneRow, drawBubble, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece } from './fx';
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
@@ -132,6 +139,8 @@ interface Zombie {
   joltA?: number;
   /** What hit it last, for the death effect. */
   how?: Death;
+  /** Looks only: its life bar. The share of life last seen, the pale part behind it and the seconds it stays up. */
+  bar?: { now: number; was: number; t: number };
   slow: number;
   burn: number;
   attackCd: number;
@@ -323,6 +332,8 @@ interface Particle {
   streak?: number;
   /** A spent casing: tumbles, then stays on the floor. */
   casing?: { w: number; h: number; a: number; spin: number };
+  /** Something wet. Everything else that is solid is a splinter. */
+  drop?: boolean;
 }
 
 /** A muzzle flash or impact flare: a cached sprite drawn for a few frames. */
@@ -377,6 +388,12 @@ interface Pickup {
   kind: 'cash' | 'health' | 'crate' | 'xp';
   value: number; // for crates: loot luck; for xp gems: run XP
   pulled: boolean;
+  /** Still under a boss that is coming apart, and how long it flies free once that has blown. */
+  held?: boolean;
+  fly?: number;
+  /** Only for show: when it dropped, and where its spin started (0 to 1). */
+  born?: number;
+  seed?: number;
 }
 
 export type DeployKind = 'turret' | 'mine' | 'barricade' | 'medic';
@@ -398,11 +415,11 @@ interface Deployable {
   shots?: number;
 }
 
-export const DEPLOYS: Record<DeployKind, { icon: string; name: string; desc: string; price: (wave: number) => number }> = {
-  turret: { icon: '🤖', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
-  mine: { icon: '💢', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
-  barricade: { icon: '🧱', name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
-  medic: { icon: '⛑️', name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
+export const DEPLOYS: Record<DeployKind, { name: string; desc: string; price: (wave: number) => number }> = {
+  turret: { name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
+  mine: { name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
+  barricade: { name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
+  medic: { name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
 };
 
 const KINDS = Object.keys(ZOMBIES) as ZombieKind[];
@@ -508,6 +525,7 @@ interface Spit {
 const spitDanger = (s: Spit) => (s.soul || s.web ? 'mind' : s.shard ? 'ice' : 'poison');
 /** Solid spark and glow colors for enemy shots, matching DANGER. */
 const SPIT_HEX = { mind: '#e15fff', ice: '#78d7ff', poison: '#96ff32' };
+const shotOf = (s: Spit): Shot => (s.soul ? 'soul' : s.web ? 'web' : s.shard ? 'shard' : 'acid');
 
 interface Puddle {
   x: number;
@@ -885,18 +903,6 @@ function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2:
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
 
-/** Tactical corner brackets around a HUD box. */
-function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, len = 7, color = HUD_AMBER) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x, y + len); ctx.lineTo(x, y); ctx.lineTo(x + len, y);
-  ctx.moveTo(x + w - len, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + len);
-  ctx.moveTo(x + w, y + h - len); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - len, y + h);
-  ctx.moveTo(x + len, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - len);
-  ctx.stroke();
-}
-
 const spriteCache = new Map<string, HTMLCanvasElement>();
 /** A soft radial blob in one color, cached so glows cost one drawImage instead of a gradient. */
 type GlowDot = (x: number, y: number, r: number, color: string, a: number) => void;
@@ -921,14 +927,13 @@ const SURVIVOR_JACKET = '#ff8a2b';
 /** Flashes pale for a moment when you take a hit. */
 const HURT_JACKET = '#ffe4de';
 
+/** Who doesn't bleed red. The floor gets a dull shade of it: bright colors down there mean danger. */
+const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', psyker: 'violet', zero: 'violet' };
 /** What color of blood a zombie leaves on the floor. */
-const goreOf = (kind: ZombieKind) => (kind === 'bloater' || kind === 'spitter' || kind === 'sludger' || kind === 'sludge' ? GORE.toxic : kind === 'blob' ? GORE.slime : GORE.red);
+const goreOf = (kind: ZombieKind) => GORE[BLEEDS[kind] ?? 'red'];
 
-/** Swarm bugs with something moving on top of their sprite: shields, plates, sparks, lights. */
-const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'electric', 'bomber', 'psyker', 'sludger']);
-
-/** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
-const AUTO_RES = [1.5, 1.2, 1];
+/** Swarm bugs with something on top of their sprite that moves or breaks off: shields, plates, rubble, bubbles. */
+const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'psyker', 'sludger']);
 
 export class Game {
   state: State = 'menu';
@@ -940,10 +945,7 @@ export class Game {
   private zoomKick = 0;
   /** Set when the device can't hold ~45 fps in a big fight: zombies drop their animated arms and feet. */
   liteZombies = false;
-  private frameAvg = 1 / 60;
-  private lagT = 0;
-  /** Auto graphics: the sharpest this device has kept up with since the game was opened (see render). */
-  private autoRes = AUTO_RES[0];
+  private sharp = new Sharpness();
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
   /** The HD map: floor, props, walls and lamps. */
@@ -1087,6 +1089,10 @@ export class Game {
   /** The same, plus the message that is showing: damage numbers fade out under this line. */
   private textTop = 32;
   private cashPulse = 0;
+  /** How long the coin beside your money has been turning. */
+  private coinTurn = 0;
+  /** The most enemies this wave ever had left, for its progress bar. */
+  private waveSeen = { wave: 0, most: 1 };
   private combo = 0;
   private comboT = 0;
   private comboPop = 0;
@@ -1117,6 +1123,13 @@ export class Game {
   private corpses: { x: number; y: number }[] = [];
   /** Guns thrown on the floor, and the time left drawing your sidearm after a throw. */
   tossed: TossedGun[] = [];
+  /** Bone armor that was shot off enemies. */
+  /** Armor, shell and legs that came off. */
+  private shed = new Shed({
+    solid: (x, y) => this.pointInWall(x, y),
+    drip: (x, y, blood) => this.spawnParticle(x, y, rand(-14, 14), rand(-14, 14), rand(0.15, 0.35), rand(1.5, 3), blood, 3, true, false, 0, true),
+    lands: (x, y, size, blood) => splat(this.dctx, 'drop', x, y, size * rand(1.1, 1.9), 0, blood, 0.7),
+  });
   swapT = 0;
   private nadeBlast = false;
   private cause: '' | 'train' | 'barrel' | 'vent' | 'pin' | 'laser' = '';
@@ -1213,11 +1226,14 @@ export class Game {
   // ---------------------------------------------------------------- setup
 
   resize() {
-    // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
-    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : settings.quality === 'auto' ? this.autoRes : 1.5);
     this.vignette = null;
-    this.w = window.innerWidth;
-    this.h = window.innerHeight;
+    const { innerWidth, innerHeight } = window;
+    // The game's own pixels: the size of the page's on a phone, larger on a tablet or computer, or the readouts would be tiny there.
+    const unit = clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
+    this.input.unit = unit;
+    this.dpr = this.sharp.ratio * unit;
+    this.w = innerWidth / unit;
+    this.h = innerHeight / unit;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
     this.light.width = Math.ceil(this.w / 2);
@@ -1225,8 +1241,9 @@ export class Game {
     this.beam.width = this.light.width;
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
-    this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
+    this.zoom = clamp(Math.min(innerWidth, innerHeight) / 410, 0.7, 1.8) / unit;
     swarmDetail(this.zoom * this.dpr);
+    hudPixels(this.dpr);
   }
 
   /** Bakes the map's ground into one big canvas (once per map). */
@@ -1290,9 +1307,16 @@ export class Game {
     return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, drives: [], gen: null, zone: null };
   }
 
-  /** Is this map the current one, with its floor painted? */
+  /** Can a run on this map start at once: is it the current one, with its floor painted? */
   ready(id: string) {
-    return this.map.id === id && this.world.hd;
+    return this.map.id === id && this.world.hd && !this.sharp.waiting;
+  }
+
+  /** Behind the loading card: if the last fights ran smoothly, draw the next one a step sharper. */
+  sharpen() {
+    if (!this.sharp.waiting) return;
+    this.sharp.step();
+    this.resize();
   }
 
   /** Switches the arena; takes effect for the next run and the title screen. */
@@ -1311,7 +1335,7 @@ export class Game {
   applyQuality() {
     this.liteZombies = settings.quality === 'low';
     this.sfx.bugs = swarmOn();
-    this.lagT = 0;
+    this.sharp.rest();
     this.resize();
     // The floor is baked sharper on High than on Low.
     if (this.world.hd) this.ground = this.buildGround(this.map);
@@ -1323,10 +1347,11 @@ export class Game {
     this.drop = Game.emptyDrop();
     this.ride = null;
     this.tossed = [];
+    this.shed.clear();
     this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
     this.sfx.bugs = swarmOn();
-    this.lagT = 0;
+    this.sharp.rest();
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
     this.stats = baseStats();
@@ -1486,9 +1511,14 @@ export class Game {
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
+  /** The run level you are on, the one your badge shows: level-ups you still have to pick a perk for don't count yet. */
+  get level() {
+    return this.xpLevel - this.levelsQueued + 1;
+  }
+
   /**
    * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
-   * wave, and the shop only opens by itself every 5th wave. Co-op keeps the old between-wave picks
+   * wave, and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
    * because the host can't pause everyone's game for one player's level-up.
    */
   get flowRun() {
@@ -1499,8 +1529,14 @@ export class Game {
     return xpForLevel(level);
   }
   /** The shop opens by itself after this wave (flow runs; between other waves it's a button). */
-  shopWave() {
-    return this.wave % 5 === 0;
+  shopWave(wave = this.wave) {
+    return wave === FIRST_SHOP || wave % 5 === 0;
+  }
+  /** How many more waves until it does. */
+  wavesToShop() {
+    let n = 1;
+    while (!this.shopWave(this.wave + n)) n++;
+    return n;
   }
   /**
    * Extraction runs (solo Endless / Hardcore): every 5th wave the chopper comes back. Get on and
@@ -1532,7 +1568,7 @@ export class Game {
   chopperAt = 0;
   /** The chopper still waits for an answer after this wave. */
   chopperWaiting() {
-    return this.extractable() && this.shopWave() && this.chopperAt !== this.wave;
+    return this.extractable() && this.wave % 5 === 0 && this.chopperAt !== this.wave;
   }
   /** Leaving without the chopper (quit): half the haul stays behind, like dying. */
   forfeitHaul() {
@@ -1581,7 +1617,7 @@ export class Game {
     const cash = 40 + 10 * this.wave;
     this.gainCash(cash);
     this.heal(this.stats.maxHp * 0.2);
-    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +$${cash}`, '#5ae6ff', 14);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, '#5ae6ff', 14);
     this.sfx.play('levelup');
   }
   private gainXp(v: number) {
@@ -1936,6 +1972,19 @@ export class Game {
     return clamp((this.clock - z.cue.at) / total, 0, 1);
   }
 
+  /** A boss stands on its own warning: what it is about to do must not hide what it is. */
+  private bossOver(z: Zombie) {
+    if (!z.rigOn || !z.rig) return;
+    const { ctx } = this;
+    const { tint, hurt } = this.lookOf(z);
+    ctx.globalAlpha = 0.85;
+    drawRig(ctx, z.rig, z.r * swarmVis(z.def.kind), tint === Tint.Hit ? Tint.None : tint, hurt);
+    ctx.globalCompositeOperation = 'lighter';
+    if (!this.liteZombies) this.glowRig(z);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
   /** Warnings on the floor for everything a boss is about to do. */
   private drawBossWarnings() {
     const ctx = this.ctx;
@@ -1952,20 +2001,29 @@ export class Game {
         const len = CHARGE_REACH + z.r;
         const side = Math.abs(Math.sin(to - z.face)) * d;
         warnLane(ctx, z.x, z.y, z.face, len, z.r, w(DANGER.impact, this.warnQ(z, 'charge', z.boss.t, 0.8), side < z.r + PLAYER_R && d < len && off(z.face) < 1.5));
+        this.bossOver(z);
       }
-      if (z.jug && z.jug.windup > 0) warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, 0.9), d < SLAM_R));
+      if (z.jug && z.jug.windup > 0) {
+        warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, 0.9), d < SLAM_R));
+        this.bossOver(z);
+      }
       const R = z.reap;
-      if (R && R.windup > 0) warnCone(ctx, z.x, z.y, SWEEP_R, R.aim - SWEEP_ARC, R.aim + SWEEP_ARC, w(DANGER.impact, this.warnQ(z, 'sweep', R.windup, 0.7), d < SWEEP_R && off(R.aim) < SWEEP_ARC));
+      if (R && R.windup > 0) {
+        warnCone(ctx, z.x, z.y, SWEEP_R, R.aim - SWEEP_ARC, R.aim + SWEEP_ARC, w(DANGER.impact, this.warnQ(z, 'sweep', R.windup, 0.7), d < SWEEP_R && off(R.aim) < SWEEP_ARC));
+        this.bossOver(z);
+      }
       const T = z.titan;
       if (T && T.windup > 0) {
         const reach = T.enraged ? 560 : 460;
         warnCircle(ctx, z.x, z.y, reach, { ...w(DANGER.ice, this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
+        this.bossOver(z);
       }
       const Z = z.zero;
       if (Z && Z.laserW > 0) {
         const end = Z.laserA + Z.laserDir * 1.95;
         const [a, b] = [Math.min(Z.laserA, end), Math.max(Z.laserA, end)];
         warnCone(ctx, z.x, z.y, 700, a, b, w(DANGER.impact, this.warnQ(z, 'laser', Z.laserW, 0.9), d < 700 && off((a + b) / 2) < 0.98));
+        this.bossOver(z);
       }
       // From here on: attacks that used to come out of nowhere. Only the host knows these timers.
       if (this.net === 'client') continue;
@@ -2647,10 +2705,7 @@ export class Game {
       // Above the floating HELP! shouts, or under their feet when a banner is up there.
       const over = sp.y - 58 * this.zoom - 8;
       const y = over < this.textTop + 14 ? sp.y + 30 * this.zoom + 14 : over;
-      ctx.fillStyle = HUD_PLATE;
-      ctx.fillRect(sp.x - w / 2 - 2, y - 2, w + 4, 8);
-      ctx.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e';
-      ctx.fillRect(sp.x - w / 2, y, w * frac, 4);
+      bar(ctx, sp.x - w / 2, y, w, 5, frac, frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e', trailing('survivor', frac, this.clock));
       ctx.font = `600 11px ${MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
@@ -2666,15 +2721,8 @@ export class Game {
       const y = cy + Math.sin(a) * t;
       const pulse = 1 + 0.12 * Math.sin(this.clock * 8);
       ctx.translate(x, y);
-      ctx.fillStyle = HUD_PLATE;
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = frac > 0.25 ? '#ff8a2b' : '#e0483e';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
-      ctx.stroke();
+      disc(ctx, 0, 0, 22);
+      timeRing(ctx, 0, 0, 20.5, frac, frac > 0.25 ? '#ff8a2b' : '#e0483e');
       ctx.rotate(a);
       ctx.scale(pulse, pulse);
       ctx.fillStyle = '#ff8a2b';
@@ -2979,21 +3027,21 @@ export class Game {
     const items: ShopItem[] = [];
     const heal = 30 + this.wave * 6;
     const missing = this.stats.maxHp - this.p.hp;
-    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: '🩹 Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
+    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
     const armorLvl = Math.round((this.armor - 0.03 * meta.train('armor') - this.gear.dr) / 0.08);
     if (armorLvl < 5) {
       const price = 150 * (armorLvl + 1);
-      items.push({ id: 'armor', label: '🛡️ Armor plate', sub: `Take ${Math.round((this.armor + 0.08) * 100)}% less damage`, price, enabled: this.cash >= price });
+      items.push({ id: 'armor', label: 'Armor plate', sub: `Take ${Math.round((this.armor + 0.08) * 100)}% less damage`, price, enabled: this.cash >= price });
     }
     if (this.grenadesMax < 6 + meta.train('nades') + this.gear.nades) {
       const price = 120 * (this.grenadesMax - 1 - meta.train('nades') - this.gear.nades);
-      items.push({ id: 'nade', label: '💣 Grenade belt', sub: `Carry ${this.grenadesMax + 1} grenades per wave`, price, enabled: this.cash >= price });
+      items.push({ id: 'nade', label: 'Grenade belt', sub: `Carry ${this.grenadesMax + 1} grenades per wave`, price, enabled: this.cash >= price });
     }
     if (this.kit.length < 4)
       for (const [k, d] of Object.entries(DEPLOYS) as [DeployKind, (typeof DEPLOYS)[DeployKind]][]) {
         const price = d.price(this.wave);
         const have = this.kit.filter((x) => x === k).length;
-        items.push({ id: `kit:${k}`, label: `${d.icon} ${d.name}`, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
+        items.push({ id: `kit:${k}`, label: d.name, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
       }
     for (const def of WEAPONS) {
       const owned = this.weapons.find((w) => w.def.id === def.id);
@@ -3106,6 +3154,7 @@ export class Game {
     }
     this.rotorSound();
     this.updateTossed(dt);
+    this.shed.update(dt);
     this.updateBullets(dt);
     this.updateGrenades(dt);
     this.updateHazards(dt);
@@ -3142,12 +3191,13 @@ export class Game {
       this.input.reset();
       this.sfx.play('xplevel');
       this.haptics.play('reward');
-      this.hooks.onLevelUp(this.xpLevel - this.levelsQueued);
+      this.hooks.onLevelUp(this.level);
       return;
     }
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
-      this.clearT = 1.6;
-      this.showBanner('WAVE CLEARED', `+$${this.clearBonus()} ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
+      // The last one was a boss: give it the time to blow first.
+      this.clearT = 1.6 + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
+      this.showBanner('WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
       for (const pk of this.pickups) if (pk.kind !== 'health') pk.pulled = true;
@@ -3201,7 +3251,7 @@ export class Game {
     this.comboT = 0;
     this.returnBorrowed();
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
-    if (this.flowRun && !this.shopWave() && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
+    if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
     this.state = 'between';
     if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
@@ -3270,7 +3320,7 @@ export class Game {
       add('dash', 58, 18, 36, 'DASH');
       add('nade', 142, 34, 31, 'NADE');
       // Deployables sit alone on the other edge, under the combo, so the thumb side only ever has two buttons.
-      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 17, r: 26, label: DEPLOYS[this.kit[0]].icon });
+      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 18, r: 26, label: '' });
       // Two thumb buttons only: reloads happen by themselves, and the weapon plate (top right) is the
       // swap button (or a manual reload when you carry one gun).
       const plateW = this.plateW || 120;
@@ -3820,6 +3870,7 @@ export class Game {
     const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
     for (const kind of ['walker' as const, ...kinds]) {
       wantBlood(goreOf(kind));
+      wantGibs(kind, ZOMBIES[kind].body);
       if (swarmOn()) wantSwarm(kind);
     }
     if (!swarmOn()) return;
@@ -4088,8 +4139,27 @@ export class Game {
     if (z.guard > 0) return;
     z.guard = 0;
     this.addText(z.x, z.y - z.r - 8, 'SHIELD BROKEN', '#ffd23f', 15);
-    for (let i = 0; i < 14; i++) this.spawnParticle(z.x + Math.cos(z.face) * z.r, z.y + Math.sin(z.face) * z.r, rand(-260, 260), rand(-260, 260), rand(0.3, 0.6), rand(3, 6), i % 2 ? '#c8dce8' : '#7a8a98', 5, true, false);
+    this.shatterGuard(z);
     this.sfx.play('clank');
+  }
+
+  /** The shield bursts: slabs of bone fly off its front, with splinters in between. */
+  private shatterGuard(z: Zombie) {
+    const bone = swarmOn();
+    for (let i = 0; i < 14; i++) this.spawnParticle(z.x + Math.cos(z.face) * z.r, z.y + Math.sin(z.face) * z.r, rand(-260, 260), rand(-260, 260), rand(0.3, 0.6), rand(3, 6), bone ? (i % 2 ? '#e8d8b4' : '#8a7350') : i % 2 ? '#c8dce8' : '#7a8a98', 5, true, false);
+    if (!bone) return;
+    for (let i = 0; i < 7; i++) {
+      const a = z.face + (i - 3) * 0.32;
+      this.shed.add(i % 2 ? 'slab0' : 'slab1', z.r, z.x + Math.cos(a) * z.r * 1.3, z.y + Math.sin(a) * z.r * 1.3, a + rand(-0.4, 0.4), rand(90, 230));
+    }
+  }
+
+  /** One of the Guard's plates comes off. */
+  private dropScute(z: Zombie) {
+    if (!swarmOn()) return;
+    const s = SCUTES[Math.min(z.plates, SCUTES.length - 1)];
+    const [c, q] = [Math.cos(z.face), Math.sin(z.face)];
+    this.shed.add(s.bit, z.r, z.x + (s.x * c - s.y * q) * z.r, z.y + (s.x * q + s.y * c) * z.r, rand(0, Math.PI * 2), rand(110, 210));
   }
 
   private updateZombies(dt: number) {
@@ -4114,7 +4184,7 @@ export class Game {
       if (z.burn > 0) {
         z.burn -= dt;
         z.hp -= 12 * this.stats.damage * dt;
-        if (Math.random() < dt * 14) this.spawnParticle(z.x + rand(-z.r, z.r) * 0.6, z.y + rand(-z.r, z.r) * 0.6, rand(-20, 20), rand(-60, -20), rand(0.3, 0.5), rand(4, 8), Math.random() < 0.5 ? '#ff8a2b' : '#ffd23f', 2, false, true, -8);
+        if (Math.random() < dt * 14) this.spawnParticle(z.x + rand(-z.r, z.r) * 0.6, z.y + rand(-z.r, z.r) * 0.6, rand(-20, 20), rand(-60, -20), rand(0.3, 0.5), fireReady() ? rand(1.2, 2.6) : rand(4, 8), Math.random() < 0.5 ? '#ff8a2b' : '#ffd23f', 2, false, true, fireReady() ? 0 : -8);
         if (Math.random() < dt * 4) this.addLight(z.x, z.y, 90, 0.2, '#ff7a20');
         if (z.hp <= 0) {
           z.how = 'burn';
@@ -4881,7 +4951,7 @@ export class Game {
     if (prey && d <= reach + 2 && z.attackCd <= 0) {
       z.attackCd = 0.6;
       this.damageZombie(prey, z.dmg * 3 + 12 * this.stats.damage, z.face, false, 160);
-      this.spawnBlood(prey.x, prey.y, z.face, '#7a1010');
+      this.spawnBlood(prey.x, prey.y, z.face, bloodOf(prey.def.kind));
     }
     if (Math.random() < dt * 6) this.spawnParticle(z.x + rand(-6, 6), z.y - z.r, 0, -40, 0.4, 3, '#c77dff', 1, false, true);
   }
@@ -4906,7 +4976,7 @@ export class Game {
     }
     if (this.invT > 0) return;
     const dps = 6 * (1 + 0.04 * this.wave) * (1 - this.armor);
-    p.hp -= dps * dt;
+    p.hp -= dps * dt * this.mercy();
     this.hurtFlash = Math.max(this.hurtFlash, 0.1);
     if (Math.random() < dt * 8) this.spawnBlood(p.x, p.y, rand(0, Math.PI * 2), '#b0201a');
     this.lastHitBy = 'parasite';
@@ -5459,6 +5529,8 @@ export class Game {
     if (this.net === 'client') return;
     if (!this.map.blizzard && B.phase === 'calm') return;
     B.t -= dt;
+    // Kill the Titan and the storm it called dies down with it.
+    if (!this.map.blizzard && B.t > 1 && !this.zombies.some((z) => z.titan)) B.t = 1;
     if (B.phase === 'calm' && B.t <= 0) {
       B.phase = 'warn';
       B.t = 3;
@@ -5478,7 +5550,10 @@ export class Game {
 
   private startBlizzard(len: number) {
     const B = this.blizzard;
-    if (B.phase !== 'blow') B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
+    if (B.phase !== 'blow') {
+      B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
+      B.t = 0; // until now it counted the calm
+    }
     B.phase = 'blow';
     B.t = Math.max(B.t, len);
     this.wsfx('wind');
@@ -5530,6 +5605,11 @@ export class Game {
     this.wsfx('raise');
   }
 
+  /** The share of the damage that gets through: new players are let off a little (ROOKIE). */
+  private mercy(): number {
+    return this.flowRun && this.mode === 'endless' && !this.challenge ? (ROOKIE[meta.data.totals.runs] ?? 1) : 1;
+  }
+
   /** Hurts the local player, or (on the co-op host) tells a guest it got hurt. */
   private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }, cause = 'hazard') {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
@@ -5555,7 +5635,7 @@ export class Game {
       this.p.vx += knock.x;
       this.p.vy += knock.y;
     }
-    const dmg = amount * (1 - this.armor);
+    const dmg = amount * (1 - this.armor) * this.mercy();
     this.p.hp -= dmg;
     const z = from as Partial<Zombie> | null;
     this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : cause;
@@ -5825,9 +5905,10 @@ export class Game {
       }
       if (b.ghost) {
         // A teammate's shot: stops on the first zombie, their game does the damage.
-        if (b.kind === 'flame' || b.kind === 'frost' || b.boomerang || !this.zombies.some((z) => !z.dead && !offLimits(z) && (z.x - b.x) ** 2 + (z.y - b.y) ** 2 < (z.r + 4) ** 2)) out.push(b);
+        const hit = b.kind === 'flame' || b.kind === 'frost' || b.boomerang ? undefined : this.zombies.find((z) => !z.dead && !offLimits(z) && (z.x - b.x) ** 2 + (z.y - b.y) ** 2 < (z.r + 4) ** 2);
+        if (!hit) out.push(b);
         else if (b.goo) this.addGoo(b.x, b.y, 0, true);
-        else if (b.kind === 'bullet') this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, false);
+        else if (b.kind === 'bullet') this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, false, bloodOf(hit.def.kind));
         continue;
       }
       // Barrels
@@ -5909,7 +5990,7 @@ export class Game {
         this.how = fxFor(b.fx).death;
         this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
         this.how = undefined;
-        this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, crit);
+        this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, crit, bloodOf(z.def.kind));
         if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
         if (b.payload) {
           b.payload = false;
@@ -5950,7 +6031,7 @@ export class Game {
     } else if (b.bounce !== undefined) {
       if (r < (lite ? 0.2 : 0.5)) this.spark(b.x, b.y, Math.atan2(b.vy, b.vx) + Math.PI + rand(-0.7, 0.7), rand(120, 280), rand(0.08, 0.16), 1.5, '#fff2b0', 6);
     } else if (b.goo) {
-      if (r < (lite ? 0.15 : 0.4)) this.spawnParticle(b.x + rand(-3, 3), b.y + rand(-3, 3), b.vx * 0.05, b.vy * 0.05, rand(0.15, 0.3), rand(2, 3.5), '#7adf2a', 6, true, false);
+      if (r < (lite ? 0.15 : 0.4)) this.spawnParticle(b.x + rand(-3, 3), b.y + rand(-3, 3), b.vx * 0.05, b.vy * 0.05, rand(0.15, 0.3), rand(2, 3.5), '#7adf2a', 6, true, false, 0, true);
       if (!lite && r > 0.6) this.particles.push({ x: b.x, y: b.y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.25, max: 0.25, size: 3, grow: -6, color: '#b6ff5a', drag: 3, decal: false, glow: true });
     } else if (b.charm) {
       if (!lite || r < 0.5) {
@@ -6037,9 +6118,10 @@ export class Game {
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.life -= dt;
-      if (Math.random() < 0.5) this.spawnParticle(s.x, s.y, rand(-20, 20), rand(-20, 20), 0.3, 4, SPIT_HEX[spitDanger(s)], 4, false, true);
+      this.shotTrail(s);
       const hit = ts.find((t) => Math.hypot(s.x - t.x, s.y - t.y) < PLAYER_R + 8);
       if (hit) {
+        this.shotBreaks(s);
         if (s.web) {
           this.hurtPlayer(4 * (1 + 0.04 * this.wave), null, hit, undefined, 'web');
           this.webPlayer(hit);
@@ -6055,6 +6137,7 @@ export class Game {
         continue;
       }
       if (s.life <= 0 || this.pointInWall(s.x, s.y)) {
+        this.shotBreaks(s);
         if (!client && !s.soul && !s.web && !s.shard) {
           this.puddles.push({ x: s.x, y: s.y, r: 40, life: 3.5, max: 3.5, kind: 'acid' });
           this.wsfx('splat', 0.4);
@@ -6078,7 +6161,7 @@ export class Game {
     this.poolGrace = inPool ? Math.min(POOL_GRACE, this.poolGrace + dt) : Math.max(0, this.poolGrace - dt);
     if (inPool && this.poolGrace >= POOL_GRACE) {
       const burn = dps * dt * (1 - this.armor);
-      p.hp -= burn;
+      p.hp -= burn * this.mercy();
       this.hurtFlash = Math.max(this.hurtFlash, 0.12);
       this.lastHitBy = 'pool';
       this.poolHurt(burn, dt);
@@ -6430,9 +6513,7 @@ export class Game {
     // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
     const x = btn ? clamp(btn.x - w / 2, 8, this.w - 8 - w) : this.w / 2 - w / 2;
     const y = btn ? btn.y - btn.r - 44 : Math.max(this.hudTop, 54) + 8;
-    ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(x, y, w, h);
-    brackets(ctx, x, y, w, h, 6, HUD_AMBER);
+    plate(ctx, x, y, w, h, HUD_AMBER, 'rgba(8,13,19,0.86)');
     ctx.fillStyle = '#f2f2e8';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -6569,7 +6650,8 @@ export class Game {
       if (z.plateHp <= 0) {
         z.plates--;
         z.plateHp = z.maxHp * 0.25;
-        for (let i = 0; i < 6; i++) this.spawnParticle(z.x, z.y, rand(-220, 220), rand(-220, 220), rand(0.4, 0.7), rand(4, 7), '#8a9298', 4, true, false);
+        for (let i = 0; i < 6; i++) this.spawnParticle(z.x, z.y, rand(-220, 220), rand(-220, 220), rand(0.4, 0.7), rand(4, 7), swarmOn() ? '#d8c49a' : '#8a9298', 4, true, false);
+        this.dropScute(z);
         this.sfx.play('plate');
         if (z.plates === 0) this.addText(z.x, z.y - z.r - 8, 'ARMOR BROKEN', '#c9d1d8', 12);
       }
@@ -6598,7 +6680,7 @@ export class Game {
     if (quiet ? z.r >= 22 : z.how !== 'blast' || z.hp > 0) this.hitNumber(z, dmg, crit, z.how);
     if (quiet) return;
     if (!this.killer && z.hp > 0) this.haptics.play('hit');
-    if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), z.def.kind === 'bloater' ? '#6a8f10' : '#7a1010');
+    if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), bloodOf(z.def.kind));
     this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y);
   }
 
@@ -6755,7 +6837,7 @@ export class Game {
     else if (this.cause === 'laser') rep.laserKills++;
     const g = this.op?.goal;
     if (g?.type === 'kill' && (!g.kind || g.kind === kind) && !this.opS.done) this.opS.n++;
-    this.countBurst(x, y);
+    this.countBurst(x, y, bloodOf(kind));
     if (boss) {
       rep.bosses++;
       this.gainBrains(25 + this.wave, x, y - r - 20);
@@ -6847,9 +6929,13 @@ export class Game {
         d.fill();
       }
     };
-    const gib = [z.def.dark, kind === 'sludge' ? '#4a6a10' : '#5e1616', z.def.body];
+    const wet = bloodOf(kind);
     const blood = (n: number, spread: number, scale: number) => {
-      for (let i = 0; i < (lite ? n >> 1 : n); i++) this.spawnBlood(z.x, z.y, angle + rand(-spread, spread), kind === 'blob' ? (i % 2 ? '#7ad8b0' : '#2a6a5a') : kind === 'sludge' ? (i % 2 ? '#8ab81e' : '#4a6a10') : i % 3 ? '#8a1414' : z.def.dark, rand(1, scale) * (kind === 'parasite' ? 0.5 : 1));
+      for (let i = 0; i < (lite ? n >> 1 : n); i++) this.spawnBlood(z.x, z.y, angle + rand(-spread, spread), wet, rand(1, scale) * (kind === 'parasite' ? 0.5 : 1));
+    };
+    /** Pieces of it that fly this way. */
+    const gibs = (n: number, lo: number, hi: number, dir = 0, spread = Math.PI) => {
+      if (!this.shed.burst(kind, z.def.body, z.r, z.x, z.y, lite ? n >> 1 : n, dir, spread, lo * 0.45, hi * 0.45, goreColor)) bits(n, [z.def.body, z.def.dark], lo, hi, z.r * 0.5, false, dir, spread);
     };
 
     this.addWreck(z, how, angle);
@@ -6870,17 +6956,18 @@ export class Game {
         break;
       case 'blast':
         blood(18, Math.PI, 2.4);
-        bits(big ? 12 : 7, gib, 220, 560, big ? 12 : 9, false);
+        gibs(big ? 11 : 7, 220, 560);
         gore([rand(0, Math.PI * 2)], 0, 0.9);
         break;
       case 'shred':
         blood(20, 0.75, 2.6);
-        bits(big ? 9 : 5, gib, 200, 480, big ? 11 : 8, false, angle, 0.8);
+        gibs(big ? 8 : 5, 200, 480, angle, 0.8);
         gore([angle], 0, 1.3);
         break;
       case 'slice':
         // Blood sprays along the cut, both ways.
-        for (const d of [angle, angle + Math.PI]) for (let i = 0; i < (lite ? 3 : 8); i++) this.spawnBlood(z.x, z.y, d + rand(-0.18, 0.18), '#9a1212', 2.3);
+        for (const d of [angle, angle + Math.PI]) for (let i = 0; i < (lite ? 3 : 8); i++) this.spawnBlood(z.x, z.y, d + rand(-0.18, 0.18), wet, 2.3);
+        gibs(2, 120, 300);
         gore([angle, angle + Math.PI], 0, 0.75);
         break;
       case 'shock':
@@ -6901,12 +6988,12 @@ export class Game {
         break;
       default:
         blood(how === 'throw' ? 16 : 12, how === 'throw' ? 0.35 : 1, 1.9);
-        bits(big ? 8 : 3, gib, 120, 360, big ? 11 : 7, false, angle, 1.2);
+        gibs(big ? 7 : 3, 120, 360, angle, 1.2);
         gore([angle]);
     }
     if (boss && !icy) {
       blood(50, Math.PI, 3);
-      bits(16, gib, 120, 420, 11, false);
+      gibs(16, 160, 620);
       gore([], 3);
     }
     this.sfxAt('death', z.x, z.y, boss ? 2 : 1);
@@ -6931,7 +7018,7 @@ export class Game {
     }
     if (!img) return;
     if (this.wrecks.length >= (this.liteZombies ? 8 : 24)) this.wrecks.shift();
-    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12));
+    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12, bloodOf(kind)));
   }
 
   /** Burning and flying bodies leave smoke, embers or blood behind them. */
@@ -6942,12 +7029,12 @@ export class Game {
     const y = w.y + p.y;
     if (w.how === 'burn' && Math.random() < dt * 9) this.spark(x + rand(-w.r, w.r) * 0.6, y, -Math.PI / 2 + rand(-0.4, 0.4), rand(50, 130), rand(0.4, 0.8), rand(1.2, 2), '#ffb347', 1.5, 0.05);
     else if (w.how === 'blast' && w.life > w.max * 0.5 && Math.random() < dt * 16) this.spawnParticle(x, y, 0, 0, 0.45, 4, 'rgba(50,44,40,0.4)', 2, false, false, 16);
-    else if ((w.how === 'shred' || w.how === 'throw' || w.how === 'slice') && w.life > w.max * 0.55 && Math.random() < dt * 24) this.spawnParticle(x, y, 0, 0, 0.12, rand(3, 6), '#7a1010', 5, true, false);
+    else if ((w.how === 'shred' || w.how === 'throw' || w.how === 'slice') && w.life > w.max * 0.55 && Math.random() < dt * 24) this.spawnParticle(x, y, 0, 0, 0.12, rand(3, 6), w.blood, 5, true, false, 0, true);
     return true;
   }
 
   /** Kills landing within a blink of each other count as one burst: big ones get slow-mo and a shout. */
-  private countBurst(x: number, y: number) {
+  private countBurst(x: number, y: number, blood: string) {
     if (this.burstT <= 0) this.burst = 0;
     this.burst++;
     this.burstT = 0.3;
@@ -6966,7 +7053,7 @@ export class Game {
       this.haptics.play('streak');
       this.sfx.play('combo');
       // Extra gore for the camera.
-      for (let i = 0; i < 10; i++) this.spawnBlood(x, y, rand(0, Math.PI * 2), '#9a1010', 2.2);
+      for (let i = 0; i < 10; i++) this.spawnBlood(x, y, rand(0, Math.PI * 2), blood, 2.2);
       if (n >= 15) this.hooks.onHighlight?.(n >= 25 ? 'Massacre' : 'Mega kill');
     }
   }
@@ -7154,11 +7241,31 @@ export class Game {
     return { x: this.p.x + Math.cos(a) * 44, y: this.p.y + Math.sin(a) * 44 - 6 };
   }
 
+  /** Something landed in your pocket. */
+  private lootSpark(color: string) {
+    if (this.flashes.length < 14) this.addFlash(this.p.x + rand(-13, 13), this.p.y + rand(-13, 13), rand(0, 1.5), 'glint', color, 0.5, 0.16);
+  }
+
   private updatePickups(dt: number) {
     const ts = this.targets();
     const range = 110 * this.stats.magnet;
     const keep: Pickup[] = [];
     for (const pk of this.pickups) {
+      if (this.covered(pk)) {
+        pk.held = true;
+        keep.push(pk);
+        continue;
+      }
+      if (pk.held) {
+        // The boss just blew: everything it carried bursts out before it comes to you.
+        const a = rand(0, Math.PI * 2);
+        const s = pk.kind === 'crate' ? 200 : rand(800, 1700);
+        pk.vx = Math.cos(a) * s;
+        pk.vy = Math.sin(a) * s;
+        pk.held = pk.pulled = false;
+        pk.fly = 0.26;
+      }
+      if (pk.fly && (pk.fly = Math.max(0, pk.fly - dt)) === 0 && this.clearT >= 0 && pk.kind !== 'health') pk.pulled = true;
       // Floats to whoever is closest; your own magnet perk reaches further for you.
       const p = ts.length > 1 ? this.nearest(ts, pk.x, pk.y) : ts[0];
       const dx = p.x - pk.x;
@@ -7166,7 +7273,7 @@ export class Game {
       const d = Math.hypot(dx, dy) || 1;
       // XP gems reach a little further than cash: walking near the fight should be enough.
       const reach = pk.kind === 'xp' ? 1.4 : 1;
-      if (pk.pulled || d < (p === this.p ? range : 110) * reach) {
+      if (!pk.fly && (pk.pulled || d < (p === this.p ? range : 110) * reach)) {
         pk.pulled = true;
         const s = 700;
         pk.vx += (dx / d) * s * dt * 6;
@@ -7189,11 +7296,13 @@ export class Game {
         } else if (pk.kind === 'cash') {
           this.gainCash(pk.value);
           this.sfx.play('coin');
+          this.lootSpark('#ffd86a');
         } else if (pk.kind === 'crate') {
           this.openCrate(pk);
         } else if (pk.kind === 'xp') {
           this.gainXp(pk.value);
           this.sfx.play('gem');
+          this.lootSpark('#7ad8ff');
         } else this.heal(pk.value);
         continue;
       }
@@ -7202,7 +7311,7 @@ export class Game {
     this.pickups = keep;
     this.powers = this.powers.filter((pw) => {
       pw.life -= dt;
-      if (ts.some((p) => Math.hypot(pw.x - p.x, pw.y - p.y) < PLAYER_R + 18)) {
+      if (!this.covered(pw) && ts.some((p) => Math.hypot(pw.x - p.x, pw.y - p.y) < PLAYER_R + 18)) {
         this.activatePower(pw.kind);
         return false;
       }
@@ -7502,6 +7611,11 @@ export class Game {
     if (this.banner.t > 0) this.banner.t -= rawDt;
     if (this.shout.t > 0) this.shout.t -= rawDt;
     if (this.cashPulse > 0) this.cashPulse -= rawDt;
+    // It spins while money comes in, and stops with its face to you.
+    if (this.cashPulse > 0 || this.coinTurn > 0) {
+      this.coinTurn += rawDt;
+      if (this.coinTurn >= COIN_ROUND) this.coinTurn = this.cashPulse > 0 ? this.coinTurn - COIN_ROUND : 0;
+    }
     if (this.xpPulse > 0) this.xpPulse -= rawDt;
     if (this.brainsPulse > 0) this.brainsPulse -= rawDt;
     if (this.comboPop > 0) this.comboPop -= rawDt;
@@ -7513,8 +7627,8 @@ export class Game {
     if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
 
-  private spawnParticle(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, drag: number, decal: boolean, glow: boolean, grow = 0) {
-    this.particles.push({ x, y, vx, vy, life, max: life, size, grow, color, drag, decal, glow });
+  private spawnParticle(x: number, y: number, vx: number, vy: number, life: number, size: number, color: string, drag: number, decal: boolean, glow: boolean, grow = 0, drop = false) {
+    this.particles.push({ x, y, vx, vy, life, max: life, size, grow, color, drag, decal, glow, drop });
   }
 
   /** A spark that draws as a motion streak (impacts, debris, embers). */
@@ -7614,7 +7728,7 @@ export class Game {
   }
 
   /** A shot landed on a zombie: a hot flare and sparks thrown back at the shooter. */
-  private hitFx(x: number, y: number, a: number, fxId: string | undefined, crit: boolean) {
+  private hitFx(x: number, y: number, a: number, fxId: string | undefined, crit: boolean, blood: string) {
     const fx = fxFor(fxId);
     const lite = this.liteZombies;
     const back = a + Math.PI;
@@ -7639,14 +7753,14 @@ export class Game {
         break;
       case 'shred':
         // Every pellet tears a chunk out of the far side.
-        for (let i = 0; i < (lite ? 1 : 3); i++) this.spawnBlood(x, y, a + rand(-0.7, 0.7), '#a01810', 1.8);
+        for (let i = 0; i < (lite ? 1 : 3); i++) this.spawnBlood(x, y, a + rand(-0.7, 0.7), blood, 1.8);
         sparks(crit ? 4 : 1, back, 1.2, 120, 300, 1.6);
         break;
       case 'pierce':
         // In small, out big: a tight jet along the shot.
         flare('star', 0.28, 0.05);
         sparks(crit ? 8 : 4, a, 0.22, 320, 640, 1.8);
-        for (let i = 0; i < (lite ? 1 : 2); i++) this.spawnBlood(x, y, a + rand(-0.2, 0.2), '#a01810', 1.7);
+        for (let i = 0; i < (lite ? 1 : 2); i++) this.spawnBlood(x, y, a + rand(-0.2, 0.2), blood, 1.7);
         break;
       case 'cut':
         for (const side of [1, -1]) sparks(crit ? 4 : 2, a + side * 1.45, 0.25, 220, 460, 1.7);
@@ -7678,7 +7792,7 @@ export class Game {
 
   private spawnBlood(x: number, y: number, angle: number, color: string, scale = 1) {
     const s = rand(60, 260) * scale;
-    this.spawnParticle(x, y, Math.cos(angle) * s, Math.sin(angle) * s, rand(0.2, 0.5), rand(2, 5) * Math.min(scale, 1.6), color, 7, true, false);
+    this.spawnParticle(x, y, Math.cos(angle) * s, Math.sin(angle) * s, rand(0.2, 0.5), rand(2, 5) * Math.min(scale, 1.6), color, 7, true, false, 0, true);
   }
 
   /** Lights up the screen from a spot in the world, or tints its edges when there is none. */
@@ -7761,9 +7875,10 @@ export class Game {
     return false;
   }
 
-  /** Where you are on the screen. */
+  /** Where you are on the page. */
   heroAt() {
-    return this.toScreen(this.p.x, this.p.y);
+    const s = this.toScreen(this.p.x, this.p.y);
+    return { x: s.x * this.input.unit, y: s.y * this.input.unit };
   }
 
   private toScreen(x: number, y: number) {
@@ -7943,11 +8058,18 @@ export class Game {
         z.leap.dy = Math.sin(z.face);
       }
       if (z.jug) z.jug.windup = jw / 100;
+      if (plates < z.plates) {
+        z.plates = plates;
+        this.dropScute(z);
+      }
       z.plates = plates;
       z.charm = fl & 131072 ? 1 : 0;
       z.healing = !!(fl & 262144);
       z.latch = fl & 1048576 ? 1 : 0;
-      if (z.def.kind === 'shield') z.guard = fl & 2097152 ? 0 : 1;
+      if (z.def.kind === 'shield') {
+        if (z.guard && fl & 2097152) this.shatterGuard(z);
+        z.guard = fl & 2097152 ? 0 : 1;
+      }
       if (z.yank) z.yank.windup = fl & 524288 ? 0.5 : 0;
       if (z.zero && zf) {
         const Z = z.zero;
@@ -8304,21 +8426,10 @@ export class Game {
   render(dt: number) {
     const ctx = this.ctx;
     if (this.state === 'playing' && dt > 0) {
-      // Watch the frame rate; if the horde is dragging it down for a couple of seconds, switch to lighter
-      // zombies for the rest of the run and draw fewer pixels. Filling the screen is most of a frame's cost.
-      this.frameAvg += (dt - this.frameAvg) * 0.05;
-      this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2 && settings.quality === 'auto') {
-        this.liteZombies = true;
-        const lower = AUTO_RES.find((v) => v < this.dpr);
-        if (lower) {
-          this.autoRes = lower;
-          this.resize();
-        }
-        // Give the new setting a fair try before stepping down again.
-        this.frameAvg = 1 / 60;
-        this.lagT = 0;
-      }
+      // Too much for this phone: draw fewer pixels, and if that is not enough, lighter zombies for the rest of the run.
+      const less = this.sharp.watch(dt, this.zombies.length);
+      if (less === 'lite') this.liteZombies = true;
+      if (less) this.resize();
     }
     const p = this.p;
     const playing = this.state !== 'menu';
@@ -8387,6 +8498,7 @@ export class Game {
     this.drawBarrels();
     this.drawDeploys();
     this.drawTossed();
+    this.shed.draw(ctx, false, (x, y, pad) => this.sees(x, y, pad));
     for (const { c } of this.choppers()) drawChopperGround(ctx, c, this.clock, v.lite || this.liteZombies);
     this.drawSurvivor();
     for (const w of this.wrecks) drawWreck(ctx, w);
@@ -8420,34 +8532,23 @@ export class Game {
         ctx.drawImage(glowSprite(q.color), q.x - q.size * 0.8, q.y - q.size * 0.8, q.size * 1.6, q.size * 1.6);
         continue;
       }
-      ctx.globalAlpha = Math.min(1, q.life / q.max + 0.3);
+      ctx.globalAlpha = Math.min(1, q.life / q.max + 0.4);
       const v = Math.hypot(q.vx, q.vy);
-      if (q.decal && v > 40) {
-        // Flying blood: drops stretched along their path.
-        const k = Math.min(0.05, 22 / v);
-        ctx.strokeStyle = q.color;
-        ctx.lineCap = 'round';
-        ctx.lineWidth = q.size * 0.75;
-        ctx.beginPath();
-        ctx.moveTo(q.x, q.y);
-        ctx.lineTo(q.x - q.vx * k, q.y - q.vy * k);
-        ctx.stroke();
-        continue;
+      if (q.drop) {
+        // Drawn out by its speed, round once it slows down.
+        const w = q.size * 0.95;
+        const len = w * (1.4 + Math.min(1.8, v / 140));
+        this.turnTo(q.x, q.y, Math.atan2(q.vy, q.vx));
+        ctx.drawImage(dropPic(q.color), -len * 0.7, -w / 2, len, w);
+      } else {
+        const r = q.size * 0.65;
+        this.turnTo(q.x, q.y, q.max * 90 + q.life * (4 + v * 0.03));
+        ctx.drawImage(chipPic(q.color, Math.floor(q.max * 997)), -r, -r, r * 2, r * 2);
       }
-      // Torn bits: ragged four-cornered chunks that tumble while they fly.
-      const a = q.max * 90 + q.life * (4 + v * 0.03);
-      const c = Math.cos(a) * q.size * 0.62;
-      const n = Math.sin(a) * q.size * 0.62;
-      ctx.fillStyle = q.color;
-      ctx.beginPath();
-      ctx.moveTo(q.x + c, q.y + n);
-      ctx.lineTo(q.x - n * 0.6, q.y + c * 0.6);
-      ctx.lineTo(q.x - c * 0.8, q.y - n * 0.8);
-      ctx.lineTo(q.x + n * 0.45 + c * 0.3, q.y - c * 0.45 + n * 0.3);
-      ctx.fill();
     }
-    ctx.lineCap = 'butt';
+    this.unturn();
     ctx.globalAlpha = 1;
+    this.shed.draw(ctx, true, (x, y, pad) => this.sees(x, y, pad));
     if (hd) {
       this.world.drawTall(ctx, v, this.clock);
       this.world.drawSteam(ctx, v, this.vents, this.clock);
@@ -8473,6 +8574,7 @@ export class Game {
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
     this.drawSpits();
+    this.drawLifeBars(dt);
     this.drawChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -8755,7 +8857,9 @@ export class Game {
       const y = w.y + p.y;
       if (w.how === 'burn') {
         glowDot(x, y, w.r * 2.4, '#ff6a1f', 0.45 * (1 - t));
-        this.flames(x, y, w.r * (1.1 - t * 0.5), Math.min(1, (1 - t) * 1.8), w.seed);
+        ctx.globalCompositeOperation = 'source-over';
+        drawFire(ctx, x, y, w.r * (1.05 - t * 0.35), this.clock, Math.floor(w.seed), Math.min(0.92, (1 - t) * 1.8), this.liteZombies || this.wrecks.length > 10);
+        ctx.globalCompositeOperation = 'lighter';
       } else if (w.how === 'melt') {
         glowDot(x, y, w.r * (1.4 + t), '#ff9aee', 0.8 * (1 - t));
         glowDot(x, y, w.r * 0.8, '#ffffff', 0.9 * (1 - t) ** 2);
@@ -8829,21 +8933,22 @@ export class Game {
     this.ctx.globalAlpha = 1;
   }
 
-  /** Fire standing on something: a couple of tongues licking up the screen. */
-  private flames(x: number, y: number, r: number, a: number, seed: number) {
+  /** Flames on everything that is on fire. Solid, in the middle of the light pass. */
+  private drawBurning() {
+    if (!fireReady()) return;
+    const lit = this.zombies.filter((z) => z.burn > 0 && !z.lurk && this.sees(z.x, z.y, z.r * 3));
+    if (!lit.length) return;
     const ctx = this.ctx;
-    const n = this.liteZombies || this.wrecks.length > 10 ? 1 : 2;
-    for (let i = 0; i < n; i++) {
-      const f = Math.floor(this.clock * 14 + seed + i * 5);
-      const len = r * (2.1 + 0.5 * Math.sin(this.clock * 17 + seed + i * 2));
-      ctx.save();
-      ctx.translate(x + (i - (n - 1) / 2) * r * 0.8, y + r * 0.3);
-      ctx.rotate(-Math.PI / 2 + Math.sin(this.clock * 11 + seed + i) * 0.25);
-      ctx.globalAlpha = a;
-      ctx.drawImage(flameSprite(1, f % 3), -len * 0.3, -len * 0.38, len, len * 0.76);
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    const few = this.liteZombies || lit.length > 24;
+    for (const z of lit) drawFire(ctx, z.x, z.y, z.r * (isBoss(z) ? 0.9 : 1), this.clock, z.id, Math.min(0.92, z.burn * 3), few);
+    ctx.globalCompositeOperation = 'lighter';
+  }
+
+  /** The Bastion's shield as it looks right now. Guests only know if it is still there. */
+  private guardBit(z: Zombie) {
+    if (z.def.kind !== 'shield' || z.guard === 0 || !bitsReady()) return undefined;
+    return shieldBit(this.net === 'client' ? 1 : (z.guard ?? 1) / (z.maxHp * 0.8));
   }
 
   /** Plasma Cutter: a white core with two strands twisting around it. Heat makes it fat, fast and white. */
@@ -8887,7 +8992,6 @@ export class Game {
 
   private drawGlow() {
     const ctx = this.ctx;
-    const hd = this.world.hd;
     const lite = this.view.lite || this.liteZombies;
     if (this.poison) {
       // Poison shines a little by itself, so you see it in the dark too.
@@ -8936,28 +9040,29 @@ export class Game {
     const share = crowdShare(this.zombies);
     for (const [i, z] of this.zombies.entries()) {
       const r = z.r;
+      if (z.lurk && this.sees(z.x, z.y, 130)) this.lightCrate(z.x, z.y, lootHeight(9 + this.clock, 0.5), glowDot);
       if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6 || (hidden && isBoss(z))) continue;
-      if (z.stage && z.rig) {
-        this.unturn();
-        const open = z.stage / STAGES[z.def.kind]!.length;
-        drawFissures(ctx, z.x, z.y, r * 1.15, z.rig.face, z.id, 0.2 + 0.4 * open, BOSS_COLORS[z.def.kind]!, 0.5 + 0.3 * Math.sin(this.clock * (3 + 4 * open)));
-      }
       const icy = this.active.freeze > 0;
       const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
       const bugEyes = rigE || (swarmOn() && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
       // Swarm bio-lights: what glows on it and its eyes, in one picture, added over the darkness.
-      const lit = !rigE && bugEyes && z.bugF !== undefined ? (this.liteZombies ? swarmEyes(z.def.kind, icy) : swarmGlow(z.def.kind, z.bugF, icy)) : null;
-      if (lit) {
-        const span = (this.liteZombies ? EYE_HALO * 2 : swarmSpan(z.def.kind)) * r;
+      const lit = !rigE && bugEyes && z.bugF !== undefined ? (this.liteZombies ? swarmEyes(z.def.kind, icy) : swarmGlow(z.def.kind, z.bugF, icy, this.guardBit(z))) : null;
+      const rolling = bugEyes && !rigE && bitsReady() && z.def.kind === 'roller' && z.leap?.state === 'leap';
+      if (rolling) {
         this.turnTo(z.x, z.y, z.face);
         ctx.globalAlpha = 0.85 * Math.sqrt(share[i]);
+        drawBitGlow(ctx, ballBit(this.clock), r * 1.1);
+      } else if (lit) {
+        const span = (this.liteZombies ? EYE_HALO * 2 : swarmSpan(z.def.kind)) * r;
+        this.turnTo(z.x, z.y, z.face);
+        // Ice dims what shines inside it.
+        ctx.globalAlpha = (z.frozenT > 0 ? 0.4 : 0.85) * Math.sqrt(share[i]);
         ctx.drawImage(lit, (this.liteZombies ? bugEyes![0] * r : 0) - span / 2, -span / 2, span, span);
       } else if (z.def.kind !== 'egg') {
         this.unturn();
         const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
         if (rigE && !this.liteZombies) {
-          ctx.globalAlpha = 0.85;
-          drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind));
+          this.glowRig(z);
         }
         // Rigged bosses: the eyes follow the animated head.
         const hc = Math.cos(rigE ? rigE[2] : z.face);
@@ -8966,45 +9071,76 @@ export class Game {
         const ey = rigE ? rigE[1] : z.y + hs * r * fwd;
         const ox = -hs * r * side;
         const oy = hc * r * side;
-        // Two hot pinpricks in the eye sockets
-        ctx.fillStyle = icy ? '#9fe8ff' : z.def.eye;
-        const es = Math.max(1, r * (bugEyes ? 0.045 : 0.065));
-        ctx.fillRect(ex + ox - es, ey + oy - es, es * 2, es * 2);
-        ctx.fillRect(ex - ox - es, ey - oy - es, es * 2, es * 2);
-        glowDot(ex, ey, r * 0.9, z.def.eye, 0.25);
+        // Two hot pinpricks in the eye sockets. A boss has eyes that burn by themselves.
+        if (!rigE || this.liteZombies) {
+          ctx.fillStyle = icy ? '#9fe8ff' : z.def.eye;
+          const es = Math.max(1, r * (bugEyes ? 0.045 : 0.065));
+          ctx.fillRect(ex + ox - es, ey + oy - es, es * 2, es * 2);
+          ctx.fillRect(ex - ox - es, ey - oy - es, es * 2, es * 2);
+        }
+        glowDot(ex, ey, r * 0.9, z.def.eye, rigE ? 0.14 : 0.25);
       }
       const aura = (x: number, y: number, ar: number, color: string, a: number) => glowDot(x, y, ar, color, a * share[i]);
-      if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', 0.18 + 0.08 * Math.sin(this.clock * 6 + z.id));
-      if (z.burn > 0) {
-        aura(z.x, z.y, r * 2, '#ff6a1f', 0.3);
-        this.unturn();
-        this.flames(z.x, z.y, r, 0.8, z.id);
+      const [fx, fy] = [Math.cos(z.face) * r, Math.sin(z.face) * r];
+      // The sculpted ones carry their own lights: a strong haze around them would only wash them out.
+      const haze = bugEyes && !rigE ? 0.5 : 1;
+      if (z.def.kind === 'egg' && swarmOn()) {
+        const ripe = 1 - clamp(z.abilityCd / 3.6, 0, 1);
+        this.turnTo(z.x, z.y, z.id * 2.1);
+        ctx.globalAlpha = 0.5 + 0.4 * ripe;
+        drawBitGlow(ctx, eggBit(ripe), r * 1.2);
+        aura(z.x, z.y, r * (1.2 + ripe), '#ff9a2a', 0.1 + 0.25 * ripe);
       }
+      if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', (0.18 + 0.08 * Math.sin(this.clock * 6 + z.id)) * haze);
+      if (z.burn > 0) aura(z.x, z.y, r * 2, '#ff6a1f', 0.35);
       if (z.elite) aura(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
       if (z.buff > 0) aura(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
-      if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2);
-      if (z.def.kind === 'electric') aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22);
-      if (z.def.kind === 'bomber') aura(z.x, z.y, r * (z.fuse > 0 ? 3 : 1.6), '#ff4a2a', z.fuse > 0 ? 0.35 + 0.25 * (Math.floor(this.clock * 24) % 2) : 0.15);
-      if (z.def.kind === 'wraith') aura(z.x, z.y, r * 2.2, '#7affea', 0.16);
+      if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2 * haze);
+      if (z.def.kind === 'electric') {
+        aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), bugEyes ? '#ffd23f' : '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22 * haze);
+        if (bugEyes && !this.liteZombies) {
+          // The current jumps between its crystals, and between the two poles on its head.
+          this.unturn();
+          drawZap(ctx, z.x + fx * 0.83, z.y + fy * 0.83, r * 0.55, '#ffe27a', this.clock + z.id, 0.9);
+          if (z.zapT > 0 || Math.sin(this.clock * 7 + z.id * 3) > -0.2) drawZap(ctx, z.x - fx * 0.35, z.y - fy * 0.35, r * (z.zapT > 0 ? 1.6 : 1.05), '#ffd23f', this.clock + z.id * 1.3, z.zapT > 0 ? 1 : 0.7);
+        }
+      }
+      if (z.def.kind === 'bomber') {
+        // The bomb on its back beats like a heart, and like a machine gun once it is lit.
+        const beat = z.fuse > 0 ? Math.floor(this.clock * 24) % 2 : Math.max(0, Math.sin(this.clock * 5 + z.id)) ** 4;
+        const back = bugEyes ? 0.28 : 0;
+        aura(z.x - fx * back, z.y - fy * back, r * (z.fuse > 0 ? 3 : 1.5), '#ff4a2a', (z.fuse > 0 ? 0.35 : 0.14) + (z.fuse > 0 ? 0.25 : 0.12) * beat);
+        if (bugEyes) aura(z.x - fx * back, z.y - fy * back, r * 0.75, '#ffb03a', (z.fuse > 0 ? 0.5 : 0.16) * (0.4 + 0.6 * beat));
+      }
+      if (z.def.kind === 'wraith') aura(z.x, z.y, r * 2.2, '#7affea', 0.16 * haze);
       if (z.def.kind === 'reaper') aura(z.x, z.y, r * 2.6, '#7affea', 0.14 + 0.06 * Math.sin(this.clock * 4));
-      if (z.def.kind === 'medic') aura(z.x, z.y, r * 2.2, '#5dff7a', 0.14 + 0.1 * Math.max(0, 1 - z.abilityCd));
-      if (z.def.kind === 'icer') aura(z.x, z.y, r * 2, '#bfe8ff', 0.16);
+      if (z.def.kind === 'medic') aura(z.x, z.y, r * 2.2, '#5dff7a', 0.14 * haze + 0.1 * Math.max(0, 1 - z.abilityCd));
+      if (z.def.kind === 'icer') aura(z.x, z.y, r * 2, '#bfe8ff', 0.16 * haze);
       if (z.def.kind === 'titan') aura(z.x, z.y, r * (z.titan && z.titan.windup > 0 ? 3.4 : 2.2), '#bfe8ff', z.titan && z.titan.windup > 0 ? 0.16 + 0.06 * Math.sin(this.clock * 30) : 0.06);
-      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') aura(z.x, z.y, r * 2, '#c8ff3a', 0.14 + 0.05 * Math.sin(this.clock * 5 + z.id));
-      if (z.def.kind === 'juggernaut') aura(z.x - Math.cos(z.face) * r * 0.62, z.y - Math.sin(z.face) * r * 0.62, r * 0.9, '#ffa040', 0.5);
-      if (z.frozenT > 0) aura(z.x, z.y, r * 2, '#9fe8ff', 0.25);
+      if (z.def.kind === 'sludger' || z.def.kind === 'sludge') aura(z.x, z.y, r * 2, '#c8ff3a', (0.14 + 0.05 * Math.sin(this.clock * 5 + z.id)) * haze);
+      if (z.def.kind === 'juggernaut') {
+        // The furnace in its back: that is where to shoot.
+        const [face, back] = z.rigOn && z.rig ? [z.rig.face, r * 0.6 * swarmVis('juggernaut')] : [z.face, r * 0.62];
+        aura(z.x - Math.cos(face) * back, z.y - Math.sin(face) * back, r * (0.8 + 0.12 * Math.sin(this.clock * 6)), '#ff8a30', 0.5 + 0.15 * Math.sin(this.clock * 6));
+      }
+      if (z.frozenT > 0) aura(z.x, z.y, r * 2, '#9fe8ff', bitsReady() ? 0.1 : 0.25);
       if (z.charm > 0) aura(z.x, z.y, r * 2.2, '#b060ff', 0.3 + 0.1 * Math.sin(this.clock * 8 + z.id));
       if (z.healing) aura(z.x, z.y, r * 2.2, '#7aff5a', 0.2 + 0.12 * Math.sin(this.clock * 10 + z.id));
-      if (z.def.kind === 'psyker') aura(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18);
-      if (z.def.kind === 'blob') aura(z.x, z.y, r * 1.6, '#7ad8b0', 0.12);
+      if (z.def.kind === 'psyker') aura(z.x, z.y, r * ((z.yank?.windup ?? 0) > 0 ? 3.4 : 2.2), '#e08aff', (z.yank?.windup ?? 0) > 0 ? 0.45 : 0.18 * haze);
+      if (z.def.kind === 'blob') aura(z.x, z.y, r * 1.6, '#7ad8b0', 0.12 * haze);
       if (z.zero) {
-        aura(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', 0.35 + 0.15 * Math.sin(this.clock * 4));
+        // The sculpted one lights its own brain, and its big eye must stay clear to see where it looks.
+        const beat = Math.sin(this.clock * 4);
+        aura(z.x - Math.cos(z.face) * r * 0.5, z.y - Math.sin(z.face) * r * 0.5, r * 0.9, '#ff5adc', rigE ? (z.zero.phase < 3 ? 0.12 + 0.06 * beat : 0) : 0.35 + 0.15 * beat);
         if (z.zero.trans > 0) aura(z.x, z.y, r * 3, '#ff5adc', 0.4);
-        if (z.zero.phase === 3) aura(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
+        if (z.zero.phase === 3 && !rigE) aura(z.x + Math.cos(z.face) * r * 0.05, z.y + Math.sin(z.face) * r * 0.05, r * 0.8, '#ff3ad0', 0.5);
       }
       if (z.def.kind === 'brood' && this.countKind('egg') > 0) aura(z.x, z.y, r * 1.9, '#ffcf5a', 0.2 + 0.08 * Math.sin(this.clock * 5));
     }
     this.unturn();
+    this.drawBurning();
+    // Dizzy stars shine, so you see in the dark who takes extra damage right now.
+    if (bitsReady()) for (const z of this.zombies) if ((z.stun ?? 0) > 0 && this.sees(z.x, z.y, z.r * 3)) drawStars(ctx, z.x, z.y - z.r - 5, z.r * 0.8, this.clock + z.id);
     ctx.globalAlpha = 1;
 
     // Bullets, flames, rockets
@@ -9013,17 +9149,17 @@ export class Game {
       if (b.kind === 'flame' || b.kind === 'frost') {
         const t = 1 - b.life / b.max;
         const r = 6 + t * 22;
-        if (b.kind === 'flame') {
-          // Tongues of fire that swell, roll and cool from white to dark red.
-          const v = Math.abs(Math.floor(b.vx + b.vy)) % 3;
-          const len = 30 + t * 74;
-          ctx.globalAlpha = Math.min(1, (1 - t) * 2.2) * (t < 0.2 ? 0.5 : 0.7); // they overlap and add up
-          ctx.save();
-          ctx.translate(b.x, b.y);
-          ctx.rotate(Math.atan2(b.vy, b.vx) + Math.sin(this.clock * 21 + v * 2 + b.max * 40) * 0.22);
-          ctx.drawImage(flameSprite(t < 0.18 ? 0 : t < 0.62 ? 1 : 2, v), -len * 0.5, -len * 0.45, len * 1.2, len * 0.9);
-          ctx.restore();
-          if (!this.liteZombies) glowDot(b.x, b.y, r * 1.8, '#ff6a1a', 0.22 * (1 - t));
+        if (fireReady()) {
+          // Rolling puffs, the young hot ones on top. Solid like the fireballs, or a long burst burns to white.
+          const [frost, seed] = [b.kind === 'frost', Math.floor(b.max * 9000 + Math.abs(b.vx)) % 97];
+          if (!this.liteZombies) glowDot(b.x, b.y, r * 2.1, frost ? '#4ab8ff' : '#ff6a1a', (frost ? 0.14 : 0.2) * (1 - t));
+          ctx.globalCompositeOperation = 'source-over';
+          drawPuff(ctx, b.x, b.y, Math.atan2(b.vy, b.vx), t, this.clock, seed, frost);
+          ctx.globalCompositeOperation = 'lighter';
+        } else if (b.kind === 'flame') {
+          // A licking tongue of fire: hot core that cools to red smoke-edged flame.
+          glowDot(b.x, b.y, r * 1.25, t < 0.5 ? '#ff6a1a' : '#a0200a', 0.4 * (1 - t * 0.7));
+          glowDot(b.x - b.vx * 0.02, b.y - b.vy * 0.02, r * 0.75, t < 0.3 ? '#fff0b0' : t < 0.6 ? '#ffb347' : '#ff5a1f', 0.6 * (1 - t));
         } else {
           glowDot(b.x, b.y, r * 1.2, '#4ab8ff', 0.3 * (1 - t * 0.6));
           glowDot(b.x, b.y, r * 0.7, t < 0.4 ? '#ffffff' : '#bfefff', 0.5 * (1 - t * 0.7));
@@ -9174,7 +9310,7 @@ export class Game {
     }
 
     // Spit
-    for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 26 : s.shard ? 18 : 22, SPIT_HEX[spitDanger(s)], 0.75);
+    for (const s of this.spits) glowDot(s.x, s.y, s.soul ? 36 : 28, SPIT_HEX[spitDanger(s)], 0.42);
     for (const n of this.novas) drawRime(ctx, n.x, n.y, n.r, 0.35 + 0.55 * (1 - n.r / n.max), lite);
     this.vortexes.forEach((v, i) => {
       const k = Math.min(1, (v.max - v.t) * 4);
@@ -9216,14 +9352,7 @@ export class Game {
     ctx.globalAlpha = 1;
     this.drawFlashes(glowDot);
 
-    // Coins glint
-    for (const pk of this.pickups) {
-      if (this.covered(pk)) continue;
-      if (pk.kind === 'cash') glowDot(pk.x, pk.y, hd ? 20 : 14, '#ffd23f', hd ? 0.22 : 0.35);
-      else if (hd && pk.kind === 'xp') glowDot(pk.x, pk.y, pk.value >= 3 ? 26 : 19, '#35d8ff', 0.4);
-      else if (hd && pk.kind === 'health') glowDot(pk.x, pk.y, 34, '#4dff9a', 0.16 + 0.06 * Math.sin(this.clock * 5));
-      else if (hd) glowDot(pk.x, pk.y, 46, '#ffc13a', 0.24 + 0.08 * Math.sin(this.clock * 6));
-    }
+    this.lightPickups(glowDot);
 
     // The plate under a power-up is lit in the color of what it holds.
     for (const pw of this.powers) {
@@ -9484,27 +9613,34 @@ export class Game {
     ctx.globalAlpha = 1;
   }
 
-  /**
-   * Enemy shots: a dark ball with a thick rim in its danger color. Your own shots are thin, bright
-   * streaks, so the two never read alike.
-   */
-  private drawSpits() {
-    const ctx = this.ctx;
-    for (const s of this.spits) {
-      const rgb = DANGER[spitDanger(s)];
-      const r = (s.soul ? 9 : s.shard ? 6.5 : 8) + Math.sin(this.clock * 22 + s.x * 0.05) * 0.8;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(12,8,16,0.92)';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = `rgb(${rgb})`;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, r * 0.32, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
+  /** What a flying enemy shot leaves behind. */
+  private shotTrail(s: Spit) {
+    if (s.web || Math.random() > (this.liteZombies ? 0.12 : 0.4)) return;
+    if (s.soul || s.shard) this.spawnParticle(s.x - s.vx * 0.05 + rand(-5, 5), s.y - s.vy * 0.05 + rand(-5, 5), rand(-20, 20), rand(-20, 20), rand(0.2, 0.4), rand(2, 3.4), SPIT_HEX[spitDanger(s)], 4, false, true);
+    else this.spawnParticle(s.x - s.vx * 0.04, s.y - s.vy * 0.04, s.vx * 0.3 + rand(-40, 40), s.vy * 0.3 + rand(-40, 40), rand(0.2, 0.4), rand(2, 3.6), '#74c41e', 5, false, false, 0, true);
+  }
+
+  /** It hit something, or its strength ran out. */
+  private shotBreaks(s: Spit) {
+    if (!this.sees(s.x, s.y, 40)) return;
+    const n = this.liteZombies ? 3 : 7;
+    if (s.soul || s.shard) this.addFlash(s.x, s.y, rand(0, 6), s.soul ? 'energy' : 'glint', SPIT_HEX[spitDanger(s)], s.soul ? 0.8 : 0.6, 0.12);
+    for (let i = 0; i < n; i++) {
+      const a = Math.atan2(s.vy, s.vx) + (i % 2 ? rand(-0.7, 0.7) : rand(1.6, 4.6));
+      const v = rand(50, 210);
+      const [color, soft] = s.soul ? ['#e15fff', true] : s.shard ? ['#c4ecff', false] : s.web ? ['#d8c6ee', false] : ['#74c41e', false];
+      this.spawnParticle(s.x, s.y, Math.cos(a) * v, Math.sin(a) * v, rand(0.2, 0.45), rand(2.5, 5), color as string, 6, false, soft as boolean, 0, !s.soul && !s.shard && !s.web);
     }
+  }
+
+  /** Enemy shots, on top of the dark and the glow: you always see what is coming. */
+  private drawSpits() {
+    for (const s of this.spits) {
+      if (!this.sees(s.x, s.y, 45)) continue;
+      this.turnTo(s.x, s.y, Math.atan2(s.vy, s.vx));
+      drawShot(this.ctx, shotOf(s), this.clock, Math.abs(s.vx * 0.013 + s.vy * 0.0071) % 1);
+    }
+    this.unturn();
   }
 
   private drawScreenFx() {
@@ -10183,69 +10319,72 @@ export class Game {
 
   private drawPickups() {
     const ctx = this.ctx;
-    const hd = this.world.hd;
+    // Whatever flies at you throws its shadow on the floor too.
+    ctx.globalAlpha = 0.5;
+    for (const s of this.spits) if (this.sees(s.x, s.y, 30)) ctx.drawImage(glowSprite('#000000'), s.x - 11, s.y - 3, 28, 24);
+    ctx.globalAlpha = 1;
     for (const pw of this.powers) this.putProp('pod', pw.x, pw.y, 1);
-    for (const pk of this.pickups) {
-      if (hd) {
-        const bob = pk.pulled ? 4 : 2.5 + Math.sin(this.clock * 4 + pk.x) * 1.5;
-        const name = pk.kind === 'cash' ? 'coin' : pk.kind === 'xp' ? (pk.value >= 3 ? 'gem_big' : 'gem') : pk.kind === 'crate' ? 'lootbox' : 'medkit';
-        this.world.drawItem(ctx, this.view, name, pk.x, pk.y, pk.kind === 'cash' ? 0.78 : pk.kind === 'health' ? 0.86 : 1, bob);
-        if (pk.kind === 'crate' && Math.random() < 0.1) this.addLight(pk.x, pk.y, 120, 0.3, '#ffd23f');
-        continue;
+    for (const pass of [0, 1])
+      this.pickups.forEach((pk, i) => {
+        if (!this.sees(pk.x, pk.y, 45)) return;
+        const { name, h, seed } = this.lootLook(pk, i);
+        if (pass) drawLoot(ctx, name, pk.x, pk.y, h, this.clock, seed);
+        else drawLootShadow(ctx, name, pk.x, pk.y, h);
+      });
+  }
+
+  /** What a pickup looks like right now. Guests get a new list with every message, so theirs don't bounce. */
+  private lootLook(pk: Pickup, i: number): { name: Loot; h: number; seed: number } {
+    const guest = this.net === 'client';
+    pk.born ??= guest ? -9 : this.clock;
+    pk.seed ??= guest ? (i * 0.37) % 1 : Math.random();
+    const name = pk.kind === 'cash' ? 'coin' : pk.kind === 'xp' ? (pk.value >= 3 ? 'gem_big' : 'gem') : pk.kind === 'crate' ? 'crate' : 'medkit';
+    return { name, seed: pk.seed, h: pk.pulled && !guest ? 9 : lootHeight(this.clock - pk.born, pk.seed) };
+  }
+
+  /** The light around everything worth picking up. */
+  private lightPickups(glowDot: GlowDot) {
+    const ctx = this.ctx;
+    const lite = this.view.lite || this.liteZombies;
+    // A heap of crystals shines like one: added up, they would burn to white.
+    const heaps = new Set<number>();
+    this.pickups.forEach((pk, i) => {
+      if (!this.sees(pk.x, pk.y, 130) || this.covered(pk)) return;
+      const { name, h, seed } = this.lootLook(pk, i);
+      const y = pk.y - h;
+      if (pk.kind === 'crate') return this.lightCrate(pk.x, pk.y, h, glowDot);
+      if (pk.kind === 'health') return glowDot(pk.x, y, 34, '#2ae07a', 0.15 + 0.06 * Math.sin(this.clock * 5));
+      const xp = pk.kind === 'xp';
+      const heap = (Math.round(pk.x / 15) * 4096 + Math.round(pk.y / 15)) * 2 + (xp ? 1 : 0);
+      if (!heaps.has(heap)) glowDot(pk.x, y, name === 'gem_big' ? 34 : xp ? 23 : 17, xp ? '#0a78ff' : '#ff9a1a', xp ? 0.42 : 0.16);
+      heaps.add(heap);
+      if (lite) return;
+      const v = Math.hypot(pk.vx, pk.vy);
+      if (pk.pulled && v > 160) {
+        // It flies to you and leaves a streak behind.
+        const len = Math.min(46, v * 0.07);
+        this.turnTo(pk.x, y, Math.atan2(pk.vy, pk.vx));
+        ctx.globalAlpha = 0.5;
+        ctx.drawImage(tracerSprite(xp ? '#3ab4ff' : '#ffc03a'), -len, -5, len + 4, 10);
+        return this.unturn();
       }
-      if (pk.kind === 'cash') {
-        ctx.fillStyle = '#7a5d10';
-        ctx.beginPath();
-        ctx.arc(pk.x + 1, pk.y + 2, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffd23f';
-        ctx.beginPath();
-        ctx.arc(pk.x, pk.y, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fff3b0';
-        ctx.fillRect(pk.x - 2, pk.y - 3, 2, 4);
-      } else if (pk.kind === 'xp') {
-        // XP gem: a small spinning cyan diamond, bigger for boss shards.
-        const r = pk.value >= 3 ? 7 : 5;
-        const sq = Math.abs(Math.cos(this.clock * 5 + pk.x * 0.05));
-        ctx.fillStyle = 'rgba(90,230,255,0.25)';
-        ctx.beginPath();
-        ctx.arc(pk.x, pk.y, r + 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#5ae6ff';
-        ctx.beginPath();
-        ctx.moveTo(pk.x, pk.y - r - 2);
-        ctx.lineTo(pk.x + r * sq, pk.y);
-        ctx.lineTo(pk.x, pk.y + r + 2);
-        ctx.lineTo(pk.x - r * sq, pk.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#e8fbff';
-        ctx.fillRect(pk.x - 1, pk.y - r + 1, 2, 3);
-      } else if (pk.kind === 'crate') {
-        const bob = Math.sin(this.clock * 4) * 2;
-        ctx.fillStyle = 'rgba(255,210,63,0.25)';
-        ctx.beginPath();
-        ctx.arc(pk.x, pk.y, 22 + Math.sin(this.clock * 6) * 3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#8a5a20';
-        ctx.fillRect(pk.x - 13, pk.y - 11 + bob, 26, 22);
-        ctx.strokeStyle = '#ffd23f';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(pk.x - 13, pk.y - 11 + bob, 26, 22);
-        ctx.beginPath();
-        ctx.moveTo(pk.x - 13, pk.y - 3 + bob);
-        ctx.lineTo(pk.x + 13, pk.y - 3 + bob);
-        ctx.stroke();
-        if (Math.random() < 0.1) this.addLight(pk.x, pk.y, 120, 0.3, '#ffd23f');
-      } else {
-        ctx.fillStyle = '#eee';
-        ctx.fillRect(pk.x - 10, pk.y - 8, 20, 16);
-        ctx.fillStyle = '#d0302a';
-        ctx.fillRect(pk.x - 2.5, pk.y - 6, 5, 12);
-        ctx.fillRect(pk.x - 6, pk.y - 2.5, 12, 5);
-      }
-    }
+      const k = lootGlint(this.clock, seed);
+      if (k <= 0) return;
+      const r = (name === 'gem_big' ? 15 : 10) * k;
+      ctx.globalAlpha = k;
+      ctx.drawImage(glintSprite(xp ? '#c8f4ff' : '#fff0b8'), pk.x - 2 - r, y - 3 - r, r * 2, r * 2);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  /** Light leaks out of a supply crate and stands above it, so you see it from across the map. */
+  private lightCrate(x: number, y: number, h: number, glowDot: GlowDot) {
+    const k = 0.5 + 0.5 * Math.sin(this.clock * 3.2);
+    glowDot(x, y - h + 6, 54, '#ff9a2a', 0.12 + 0.05 * k);
+    this.ctx.globalAlpha = 0.5 + 0.12 * k;
+    const w = 40 + 4 * k;
+    this.ctx.drawImage(lootBeam(), x - w / 2, y - h - 112, w, 128);
+    this.ctx.globalAlpha = 1;
   }
 
   /** Crawlers hide in the dark until they're close. */
@@ -10270,6 +10409,16 @@ export class Game {
    * Swarm bosses: the Blender part rig (see bossRig.ts). Called inside drawZombie's
    * boss-local transform. Returns false while the parts are still loading.
    */
+  /** What shines on a boss. Its wounds let light out, breathing faster the closer it is to the end. */
+  private glowRig(z: Zombie) {
+    const open = (z.stage ?? 0) / (STAGES[z.def.kind]?.length ?? 1);
+    const cracks = open > 0 ? { level: open < 1 ? 1 : 2, alpha: 0.6 + 0.3 * Math.sin(this.clock * (3 + 4 * open)) } : undefined;
+    // Patient Zero burns brighter with every form.
+    const heat = z.zero && z.zero.phase > 1 ? 0.2 * z.zero.phase + 0.12 * Math.sin(this.clock * 5) : 0;
+    this.ctx.globalAlpha = 0.85;
+    drawRigGlow(this.ctx, z.rig!, z.r * swarmVis(z.def.kind), heat, cracks);
+  }
+
   private drawBossRig(z: Zombie, tint: Tint, windup: boolean, hurt: number, alpha: number) {
     const kind = z.def.kind;
     if (!rigReady(kind)) return false;
@@ -10358,12 +10507,18 @@ export class Game {
   private drawZombie(z: Zombie) {
     // Bosses go through even out of sight: their limbs keep walking.
     if (!isBoss(z) && !this.sees(z.x, z.y, z.r * 3.4)) return;
+    if (z.elite && bitsReady()) {
+      this.unturn();
+      drawEliteRing(this.ctx, z.x, z.y, z.r * 1.35 + 9, ELITES[z.elite].color, this.clock + z.id, (0.75 + 0.2 * Math.sin(this.clock * 6 + z.id)) * this.crawlerAlpha(z));
+      this.ctx.globalAlpha = 1;
+    }
     if (this.drawPlain(z)) return this.drawMarks(z);
     this.unturn();
     const ctx = this.ctx;
     const r = z.r;
     const def = z.def;
     const kind = def.kind;
+    const bits = swarmOn() && bitsReady();
     if (kind === 'egg') {
       this.drawEgg(z);
       return;
@@ -10371,6 +10526,12 @@ export class Game {
     if (z.lurk) {
       this.drawMimicCrate(z);
       return;
+    }
+    if (z.def.kind === 'roller' && z.leap?.state === 'leap' && bits) {
+      const { tint } = this.lookOf(z);
+      this.turnTo(z.x, z.y, z.face);
+      drawBit(ctx, ballBit(this.clock), r * 1.1, tint);
+      return this.drawMarks(z);
     }
     if (z.def.kind === 'roller' && z.leap?.state === 'leap') {
       // Curled up into a rolling ball of frozen flesh.
@@ -10399,16 +10560,23 @@ export class Game {
       // A mound of churned earth moving under the floor.
       const rise = z.dig.state === 'rise';
       const wob = Math.sin(this.clock * 14 + z.id) * 2;
-      ctx.fillStyle = '#4a3a28';
-      ctx.beginPath();
-      ctx.ellipse(z.x, z.y, r * (rise ? 1.4 : 1.1) + wob, r * (rise ? 1.2 : 0.8), z.face, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#6a5236';
-      for (let i = 0; i < 5; i++) {
-        const a = i * 1.26 + this.clock * 3;
+      if (bits) {
+        this.turnTo(z.x, z.y, z.face);
+        // It heaves, and swells right before something breaks out of it.
+        drawBit(ctx, moundBit(this.clock + z.id), (r + wob * 0.4) * (rise ? 1.35 + 0.3 * (1 - clamp(z.dig.t / 0.5, 0, 1)) : 1.05));
+        this.unturn();
+      } else {
+        ctx.fillStyle = '#4a3a28';
         ctx.beginPath();
-        ctx.arc(z.x + Math.cos(a) * r * 0.55, z.y + Math.sin(a) * r * 0.45, r * 0.28, 0, Math.PI * 2);
+        ctx.ellipse(z.x, z.y, r * (rise ? 1.4 : 1.1) + wob, r * (rise ? 1.2 : 0.8), z.face, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = '#6a5236';
+        for (let i = 0; i < 5; i++) {
+          const a = i * 1.26 + this.clock * 3;
+          ctx.beginPath();
+          ctx.arc(z.x + Math.cos(a) * r * 0.55, z.y + Math.sin(a) * r * 0.45, r * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       if (!rise) return;
     }
@@ -10610,13 +10778,14 @@ export class Game {
       ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
       ctx.stroke();
     }
-    if (kind === 'shield' && z.guard !== 0) {
+    const guard = art && this.guardBit(z);
+    if (guard) drawBit(ctx, guard, r, tint);
+    else if (kind === 'shield' && z.guard !== 0) {
       // Scuffed riot shield held out front.
       const g = ctx.createLinearGradient(r * 0.9, -r, r * 1.5, r);
-      // Riot shield for zombies; a bony chitin face plate for the swarm.
-      g.addColorStop(0, hit ? '#fff' : art ? 'rgba(240,222,186,0.97)' : 'rgba(200,220,235,0.95)');
-      g.addColorStop(0.5, hit ? '#fff' : art ? 'rgba(186,150,104,0.97)' : 'rgba(130,150,165,0.95)');
-      g.addColorStop(1, hit ? '#fff' : art ? 'rgba(110,80,50,0.97)' : 'rgba(70,85,100,0.95)');
+      g.addColorStop(0, hit ? '#fff' : 'rgba(200,220,235,0.95)');
+      g.addColorStop(0.5, hit ? '#fff' : 'rgba(130,150,165,0.95)');
+      g.addColorStop(1, hit ? '#fff' : 'rgba(70,85,100,0.95)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(r * 0.35, 0, r * 1.25, -1.05, 1.05);
@@ -10625,8 +10794,8 @@ export class Game {
       ctx.strokeStyle = '#20262c';
       ctx.lineWidth = r * 0.06;
       ctx.stroke();
-      ctx.fillStyle = art ? 'rgba(70,45,25,0.6)' : 'rgba(20,30,40,0.7)';
-      if (!art) ctx.fillRect(r * 1.18, -r * 0.35, r * 0.16, r * 0.7);
+      ctx.fillStyle = 'rgba(20,30,40,0.7)';
+      ctx.fillRect(r * 1.18, -r * 0.35, r * 0.16, r * 0.7);
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
       ctx.lineWidth = r * 0.04;
       ctx.beginPath();
@@ -10640,7 +10809,15 @@ export class Game {
       ctx.lineTo(r * 1.32, r * 0.75);
       ctx.stroke();
     }
-    if (kind === 'soldier' && z.plates > 0) {
+    if (kind === 'soldier' && z.plates > 0 && art && bits) {
+      for (const { bit, x, y, a } of SCUTES.slice(0, z.plates)) {
+        ctx.save();
+        ctx.translate(x * r, y * r);
+        ctx.rotate(a);
+        drawBit(ctx, bit, r, tint);
+        ctx.restore();
+      }
+    } else if (kind === 'soldier' && z.plates > 0) {
       // Armor plates, one per side and one on the back; they fall off as they break.
       const spots = [
         [0, -r * 0.62],
@@ -10649,18 +10826,6 @@ export class Game {
       ];
       for (let i = 0; i < z.plates; i++) {
         const [px, py] = spots[i];
-        if (art) {
-          // Swarm guards wear extra chitin scutes instead of metal plates.
-          ctx.fillStyle = flat('#5e7a3a');
-          ctx.beginPath();
-          ctx.ellipse(px, py, r * 0.36, r * 0.24, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = flat('#b8d878');
-          ctx.beginPath();
-          ctx.ellipse(px - r * 0.04, py - r * 0.06, r * 0.22, r * 0.1, 0, 0, Math.PI * 2);
-          ctx.fill();
-          continue;
-        }
         ctx.fillStyle = flat('#5a6268');
         ctx.fillRect(px - r * 0.35, py - r * 0.22, r * 0.7, r * 0.44);
         ctx.fillStyle = flat('#a8b0b8');
@@ -10670,7 +10835,7 @@ export class Game {
         ctx.fillRect(px + r * 0.24, py - r * 0.03, r * 0.04, r * 0.06);
       }
     }
-    if (kind === 'juggernaut') {
+    if (kind === 'juggernaut' && !rigged) {
       // Glowing weak spot on the back.
       const pulseA = 0.6 + 0.4 * Math.sin(this.clock * 6);
       ctx.fillStyle = `rgba(255,${120 + Math.floor(60 * Math.sin(this.clock * 6))},40,1)`;
@@ -10682,7 +10847,7 @@ export class Game {
       ctx.arc(-r * 0.64, -r * 0.04, r * 0.08, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (kind === 'electric') {
+    if (kind === 'electric' && !art) {
       // Jagged sparks crawling over the body.
       ctx.strokeStyle = '#d8faff';
       ctx.lineWidth = Math.max(1.2, r * 0.08);
@@ -10712,7 +10877,7 @@ export class Game {
       ctx.fillStyle = '#e8dcb0';
       for (const side of [-1, 1]) ctx.fillRect(r * 0.6, side * r * (open ? 0.24 : 0.13) - r * 0.03, r * 0.14, r * 0.06);
     }
-    if (kind === 'bomber') {
+    if (kind === 'bomber' && !art) {
       const lit = z.fuse > 0 ? Math.floor(this.clock * 24) % 2 : Math.floor(this.clock * 3) % 2;
       ctx.fillStyle = lit ? '#ff3a2a' : '#5a1a10';
       ctx.beginPath();
@@ -10773,27 +10938,32 @@ export class Game {
       ctx.stroke();
       ctx.restore();
     }
-    if (kind === 'zero' && z.zero) this.drawZeroParts(z, hit);
+    if (kind === 'zero' && z.zero && !rigged) this.drawZeroParts(z, hit);
     if (kind === 'psyker') {
       // A ring of floating debris held up by its mind.
       ctx.fillStyle = flat('#8a7a90');
       const wind = (z.yank?.windup ?? 0) > 0;
       for (let i = 0; i < 5; i++) {
         const a = this.clock * (wind ? 6 : 1.5) + i * 1.26 + z.id;
-        const rr = r * (wind ? 1.25 : 1.5);
-        ctx.fillRect(Math.cos(a) * rr - 1.5, Math.sin(a) * rr - 1.5, 3 + (i % 2), 3);
+        const rr = r * (wind ? 1.25 : 1.5) * (1 + 0.06 * Math.sin(this.clock * 3 + i * 2));
+        if (!bits) {
+          ctx.fillRect(Math.cos(a) * rr - 1.5, Math.sin(a) * rr - 1.5, 3 + (i % 2), 3);
+          continue;
+        }
+        ctx.save();
+        ctx.translate(Math.cos(a) * rr, Math.sin(a) * rr);
+        ctx.rotate(this.clock * (1 + i * 0.4) * (i % 2 ? 1 : -1) + i);
+        drawBit(ctx, `debris${(i + z.id) % 4}` as 'debris0', r * (0.95 + 0.12 * (i % 3)), tint);
+        ctx.restore();
       }
     }
     if (kind === 'sludger' || kind === 'sludge') {
       // Fresh sludge bubbling up and dripping off.
-      ctx.fillStyle = flat('#b8e040');
       for (let i = 0; i < 3; i++) {
         const t = (this.clock * 0.8 + i / 3 + z.id * 0.37) % 1;
         const a = i * 2.1 + z.id;
-        ctx.globalAlpha = alpha * (1 - t);
-        ctx.beginPath();
-        ctx.arc(Math.cos(a) * r * (0.4 + t * 0.6), Math.sin(a) * r * (0.4 + t * 0.6), r * 0.14 * (1 - t * 0.5), 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = alpha * Math.min(1, (1 - t) * 1.8);
+        drawBubble(ctx, Math.cos(a) * r * (0.4 + t * 0.6), Math.sin(a) * r * (0.4 + t * 0.6), r * (rigged ? 0.13 : 0.18) * Math.min(1, t * 5) * (1 - t * 0.4));
       }
       ctx.globalAlpha = alpha;
     }
@@ -10802,14 +10972,15 @@ export class Game {
     this.drawMarks(z);
   }
 
-  /** What shows a zombie's state around it: stars, ice, rings and its health bar. */
+  /** What shows a zombie's state around it: stars, ice and rings. */
   private drawMarks(z: Zombie) {
-    const bar = z.hp < z.maxHp && !isBoss(z) && !z.latch && this.crawlerAlpha(z) > 0.5;
-    if (!bar && !((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && !z.elite) return;
+    const bits = bitsReady();
+    if (!((z.stun ?? 0) > 0) && z.frozenT <= 0 && z.charm <= 0 && (!z.elite || bits)) return;
     this.unturn();
     const ctx = this.ctx;
     const r = z.r;
-    if ((z.stun ?? 0) > 0) {
+    if ((z.stun ?? 0) > 0 && bits) drawStars(ctx, z.x, z.y - r - 5, r * 0.8, this.clock + z.id);
+    else if ((z.stun ?? 0) > 0) {
       // Dizzy stars
       ctx.fillStyle = '#ffd23f';
       for (let i = 0; i < 3; i++) {
@@ -10819,7 +10990,13 @@ export class Game {
         ctx.fill();
       }
     }
-    if (z.frozenT > 0) {
+    if (z.frozenT > 0 && bits) {
+      this.turnTo(z.x, z.y, z.id * 1.7);
+      ctx.globalAlpha = clamp(z.frozenT * 5, 0, 1);
+      drawBit(ctx, 'ice', r * 1.12);
+      ctx.globalAlpha = 1;
+      this.unturn();
+    } else if (z.frozenT > 0) {
       // Ice block
       ctx.fillStyle = 'rgba(190,235,255,0.45)';
       ctx.strokeStyle = 'rgba(230,250,255,0.8)';
@@ -10834,7 +11011,8 @@ export class Game {
       ctx.lineTo(z.x - r * 0.5, z.y - r * 0.9);
       ctx.stroke();
     }
-    if (z.charm > 0) {
+    if (z.charm > 0 && bits) drawSwayed(ctx, z.x, z.y - r - 12, 11, this.clock);
+    else if (z.charm > 0) {
       // A little spiral over its head while it fights for you.
       ctx.strokeStyle = '#d8a8ff';
       ctx.lineWidth = 2;
@@ -10846,7 +11024,7 @@ export class Game {
       }
       ctx.stroke();
     }
-    if (z.elite) {
+    if (z.elite && !bits) {
       const c = ELITES[z.elite].color;
       ctx.strokeStyle = c;
       ctx.globalAlpha = 0.55 + 0.25 * Math.sin(this.clock * 8 + z.id);
@@ -10856,47 +11034,38 @@ export class Game {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    if (z.charm > 0) {
+  }
+
+  /** A bar over every enemy you just hurt. It goes away when you leave that one alone. A boss has its own at the top. */
+  private drawLifeBars(dt: number) {
+    const ctx = this.ctx;
+    for (const z of this.zombies) {
+      const now = clamp(z.hp / z.maxHp, 0, 1);
+      if ((now === 1 && !z.bar && z.charm <= 0) || z.latch || isBoss(z)) continue;
+      const b = (z.bar ??= { now: 1, was: 1, t: 0 });
+      const big = z.r >= 24 || !!z.elite || z.def.kind === 'egg';
+      if (now < b.now - 0.001) b.t = big ? 3 : 1.5;
+      b.now = now;
+      b.was = Math.max(now, b.was + (now - b.was) * Math.min(1, dt * 6));
+      b.t -= dt;
+      const shown = z.charm > 0 || z.healing ? 1 : clamp(b.t * 3, 0, 1);
+      if (shown <= 0 || !this.sees(z.x, z.y, z.r * 2) || this.crawlerAlpha(z) <= 0.5) continue;
+      const w = clamp(z.r * 1.5, 19, 64);
+      const y = z.y - z.r * 1.3 - 9;
       // Turned: the bar shows how long until its brain fries.
-      const w = Math.max(20, r * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - w / 2, z.y - r - 6, w, 3);
-      ctx.fillStyle = '#c77dff';
-      ctx.fillRect(z.x - w / 2, z.y - r - 6, w * Math.min(1, z.charm / 7), 3);
-    } else if (bar) {
-      const w = r * 2;
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - w / 2, z.y - r - 10, w, 4);
-      ctx.fillStyle = z.healing ? '#7aff5a' : '#e0483e';
-      ctx.fillRect(z.x - w / 2, z.y - r - 10, w * Math.max(0, z.hp / z.maxHp), 4);
+      if (z.charm > 0) lifeBar(ctx, z.x, y, w, Math.min(1, z.charm / 7), 0, '#c77dff');
+      else lifeBar(ctx, z.x, y, w, now, b.was, z.healing ? '#7aff5a' : z.def.kind === 'egg' ? '#ffcf5a' : '#f0503f', shown);
     }
   }
 
   /** A mimic still in disguise: drawn exactly like a loot crate, give or take a twitch. */
   private drawMimicCrate(z: Zombie) {
-    const ctx = this.ctx;
-    const twitch = Math.sin(this.clock * 1.3 + z.id) > 0.97 ? rand(-1.5, 1.5) : 0;
-    const x = z.x + twitch;
-    if (this.world.hd) {
-      this.world.drawItem(ctx, this.view, 'lootbox', x, z.y, 1, 2.5 + Math.sin(this.clock * 4 + z.x) * 1.5);
-      if (z.flash > 0) this.addFlash(x, z.y, 0, 'glint', '#ffffff', 0.9, 0.05);
-      if (Math.random() < 0.1) this.addLight(x, z.y, 120, 0.3, '#ffd23f');
-      return;
-    }
-    const bob = Math.sin(this.clock * 4) * 2;
-    ctx.fillStyle = 'rgba(255,210,63,0.25)';
-    ctx.beginPath();
-    ctx.arc(x, z.y, 22 + Math.sin(this.clock * 6) * 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = z.flash > 0 ? '#fff' : '#8a5a20';
-    ctx.fillRect(x - 13, z.y - 11 + bob, 26, 22);
-    ctx.strokeStyle = '#ffd23f';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x - 13, z.y - 11 + bob, 26, 22);
-    ctx.beginPath();
-    ctx.moveTo(x - 13, z.y - 3 + bob);
-    ctx.lineTo(x + 13, z.y - 3 + bob);
-    ctx.stroke();
+    const x = z.x + (Math.sin(this.clock * 1.3 + z.id) > 0.97 ? rand(-1.5, 1.5) : 0);
+    const h = lootHeight(9 + this.clock, 0.5);
+    this.unturn();
+    drawLootShadow(this.ctx, 'crate', x, z.y, h);
+    drawLoot(this.ctx, 'crate', x, z.y, h, 0, 0);
+    if (z.flash > 0) this.addFlash(x, z.y, 0, 'glint', '#ffffff', 0.9, 0.05);
   }
 
   /** Patient Zero's moving parts: restraints (form 1), glowing cracks (form 2+), the eye (form 3). */
@@ -10993,19 +11162,18 @@ export class Game {
     ctx.save();
     ctx.translate(z.x, z.y);
     ctx.rotate(wob);
-    stamp(ctx, eggSprite(z.def, z.flash > 0 ? Tint.Hit : Tint.None), z.r);
-    // Whatever is inside darkens and twitches as it gets ready to hatch.
-    ctx.fillStyle = `rgba(120,30,20,${ripe * 0.45})`;
-    ctx.beginPath();
-    ctx.ellipse(Math.sin(this.clock * 20 + z.id) * ripe * 2, 2, z.r * 0.45, z.r * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    if (z.hp < z.maxHp) {
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(z.x - z.r, z.y - z.r - 14, z.r * 2, 4);
-      ctx.fillStyle = '#ffcf5a';
-      ctx.fillRect(z.x - z.r, z.y - z.r - 14, z.r * 2 * Math.max(0, z.hp / z.maxHp), 4);
+    if (swarmOn() && bitsReady()) {
+      ctx.rotate(z.id * 2.1);
+      drawBit(ctx, eggBit(ripe), z.r * 1.2 * (1 + 0.05 * ripe * Math.sin(this.clock * 9 + z.id)), z.flash > 0 ? Tint.Hit : Tint.None);
+    } else {
+      stamp(ctx, eggSprite(z.def, z.flash > 0 ? Tint.Hit : Tint.None), z.r);
+      // Whatever is inside darkens and twitches as it gets ready to hatch.
+      ctx.fillStyle = `rgba(120,30,20,${ripe * 0.45})`;
+      ctx.beginPath();
+      ctx.ellipse(Math.sin(this.clock * 20 + z.id) * ripe * 2, 2, z.r * 0.45, z.r * 0.6, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.restore();
   }
 
   private drawPlayer() {
@@ -11237,14 +11405,15 @@ export class Game {
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */
   private drawSquadHud(pad: number, y: number) {
     const ctx = this.ctx;
+    const top = y + this.allies.length * 18 + 40;
     ctx.textAlign = 'left';
     for (const a of this.allies) {
       const f = a.down ? a.revive : clamp(a.hp / a.maxHp, 0, 1);
-      bar(ctx, pad, y - 2, 40, 4, f, a.down ? '#5dff7a' : f > 0.3 ? '#4fbf4a' : '#e0483e');
-      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 47, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 96);
-      ctx.fillStyle = SUITS[a.slot][2];
-      ctx.fillRect(pad - 5, y - 6, 3, 12);
-      y += 17;
+      const suit = SUITS[a.slot][2];
+      mateBadge(ctx, pad + 6, y, 9, suit);
+      bar(ctx, pad + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
+      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 90);
+      y += 18;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
       const m = 28;
@@ -11253,17 +11422,9 @@ export class Game {
         const cy = this.h / 2;
         const ang = Math.atan2(sp.y - cy, sp.x - cx);
         const t = Math.min(Math.abs((cx - m) / (Math.cos(ang) || 1e-6)), Math.abs((cy - m) / (Math.sin(ang) || 1e-6)));
-        ctx.save();
-        ctx.translate(cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t));
-        ctx.rotate(ang);
-        ctx.fillStyle = a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : SUITS[a.slot][2];
-        ctx.beginPath();
-        ctx.moveTo(12, 0);
-        ctx.lineTo(-8, -9);
-        ctx.lineTo(-8, 9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        // Beside the readouts in the corner, not on them.
+        const [ax, ay] = [cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t)];
+        pointer(ctx, ay < top ? Math.max(192, ax) : ax, ay, ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
       }
     }
     ctx.textAlign = 'center';
@@ -11274,10 +11435,7 @@ export class Game {
       ctx.font = `600 12px ${TEXT}`;
       ctx.fillStyle = '#fff';
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(this.w / 2 - 70, this.h * 0.7 + 30, 140, 6);
-      ctx.fillStyle = '#5dff7a';
-      ctx.fillRect(this.w / 2 - 70, this.h * 0.7 + 30, 140 * this.reviveProg, 6);
+      bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
     }
     if (this.hostPaused) {
       ctx.font = `28px ${FONT}`;
@@ -11336,22 +11494,7 @@ export class Game {
       const ex = clamp(s.x, mg, this.w - mg);
       const ey = clamp(s.y, mg + 40, this.h - mg);
       const bob = Math.sin(this.clock * 6) * 4;
-      ctx.save();
-      ctx.translate(ex + Math.cos(a) * bob, ey + Math.sin(a) * bob);
-      ctx.rotate(a);
-      if (m.hot) ctx.scale(1.6 + 0.2 * Math.sin(this.clock * 24), 1.6 + 0.2 * Math.sin(this.clock * 24));
-      ctx.fillStyle = m.color;
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(16, 0);
-      ctx.lineTo(-8, -11);
-      ctx.lineTo(-3, 0);
-      ctx.lineTo(-8, 11);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
-      ctx.restore();
+      pointer(ctx, ex + Math.cos(a) * bob, ey + Math.sin(a) * bob, a, m.color, m.hot ? 1.6 + 0.2 * Math.sin(this.clock * 24) : 1);
     }
   }
 
@@ -11377,12 +11520,15 @@ export class Game {
     const bh = 22 + lines.length * 16;
     const x = this.w / 2 - maxW / 2;
     ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
-    ctx.fillStyle = 'rgba(8,12,10,0.6)';
-    ctx.fillRect(x, top + 2, maxW, bh);
-    ctx.fillStyle = color;
-    ctx.fillRect(x, top + 2, 3, bh);
+    plate(ctx, x, top + 2, maxW, bh, color);
     ctx.textAlign = 'left';
-    label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
+    const nameW = label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
+    // Somebody is talking: a voice that moves while the line is on.
+    ctx.fillStyle = color;
+    for (let i = 0; i < 9; i++) {
+      const loud = sb.t > 1 ? 1.5 + 4 * Math.abs(Math.sin(this.clock * (7 + (i % 4) * 2.3) + i * 1.9)) : 1;
+      ctx.fillRect(x + 20 + nameW + i * 4, top + 12 - loud, 2, loud * 2);
+    }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
     lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
@@ -11398,90 +11544,105 @@ export class Game {
     ctx.textBaseline = 'middle';
     topShade(ctx, this.w);
 
-    // Top left: health, XP under it, then what you are carrying.
-    const hw = Math.min(170, this.w * 0.22);
-    const frac = clamp(this.p.hp / this.stats.maxHp, 0, 1);
+    // Top left: the level badge, health with XP under it, then what you are carrying.
+    const left = pad + 36;
+    const hw = Math.min(150, this.w * 0.185);
+    const maxHp = this.stats.maxHp;
+    const frac = clamp(this.p.hp / maxHp, 0, 1);
     const low = frac <= 0.3;
-    bar(ctx, pad, pad, hw, 9, frac, low ? (Math.sin(this.clock * 9) > 0 ? '#ff5a4a' : '#b3261e') : '#a6e05a');
+    const blink = Math.sin(this.clock * 9) > 0;
+    badge(ctx, pad + 15, pad + 14, 18, low && blink ? 'red' : this.xpPulse > 0 ? 'cyan' : 'steel');
+    ctx.textAlign = 'center';
+    if (this.flowRun) label(ctx, String(this.level), pad + 15, pad + 15, 16, '#fff', FONT, 24);
+    else label(ctx, '❤', pad + 15, pad + 15, 14, '#fff');
     ctx.textAlign = 'left';
-    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), pad + hw + 7, pad + 5, 14, low ? '#ff6a5a' : '#fff');
+    bar(ctx, left, pad, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
+    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, pad + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.flowRun) bar(ctx, pad, pad + 12, hw, this.xpPulse > 0 ? 4 : 3, this.xp / this.xpNeed(), '#5ae6ff');
-    let lx = pad;
-    const ly = pad + 28;
-    lx += label(ctx, `$${Math.floor(this.cash)}`, lx, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
+    if (this.flowRun) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    let lx = left - 6;
+    const ly = pad + 31;
+    drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
+    lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
     if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
 
     // Squad, then the combo, stacked down the left edge.
-    let leftY = pad + 50;
+    let leftY = pad + 53;
     if (this.allies.length) {
       this.drawSquadHud(pad, leftY);
-      leftY += this.allies.length * 17;
+      leftY += this.allies.length * 18;
     }
     if (this.combo >= 3) {
       const pop = 1 + Math.max(0, this.comboPop) * 1.6;
+      const hot = this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f';
       ctx.textAlign = 'left';
-      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f', FONT);
-      label(ctx, `+${Math.min(this.combo, 100)}% $`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
-      bar(ctx, pad, leftY + 20, 64, 2, this.comboT / COMBO_TIME, '#ffd23f');
+      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, hot, FONT);
+      label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
+      bar(ctx, pad, leftY + 21, 74, 4, this.comboT / COMBO_TIME, hot);
     }
 
     // Top middle: one line for the wave or the mission, the boss under it, then power-ups.
     ctx.textAlign = 'center';
     // Whatever is free between the health bar and the gun label (its size is from the last frame).
-    const room = 2 * Math.min(mid - pad - hw - 44, mid - 70 - this.plateW);
+    const room = 2 * Math.min(mid - left - hw - 40, mid - 70 - this.plateW);
     if (this.op) label(ctx, this.opHudLine(), mid, pad + 6, 15, '#ffd23f', FONT, room);
     else {
-      const left = `${this.toSpawn + this.zombies.length} LEFT`;
+      const still = this.toSpawn + this.zombies.length;
+      if (this.waveSeen.wave !== this.wave) this.waveSeen = { wave: this.wave, most: 1 };
+      this.waveSeen.most = Math.max(this.waveSeen.most, still);
+      const count = `${still} LEFT`;
       const goal = this.challenge ? (this.wave > this.challenge.wave ? '  ✓ BEATEN' : `  BEAT ${this.challenge.wave}`) : '';
       const wave = `WAVE ${this.wave}`;
       ctx.font = `17px ${FONT}`;
       const w1 = ctx.measureText(wave).width;
       ctx.font = `13px ${MONO}`;
-      const w2 = ctx.measureText(left).width;
+      const w2 = ctx.measureText(count).width;
       const w3 = goal ? ctx.measureText(goal).width : 0;
       ctx.textAlign = 'left';
-      const x = mid - (w1 + 10 + w2 + w3) / 2;
-      label(ctx, wave, x, pad + 6, 17, '#fff', FONT);
-      label(ctx, left, x + w1 + 10, pad + 7, 13, '#c9d1b8');
-      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 7, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
+      const all = w1 + 10 + w2 + w3;
+      const x = mid - all / 2;
+      label(ctx, wave, x, pad + 4, 17, '#fff', FONT);
+      label(ctx, count, x + w1 + 10, pad + 5, 13, '#c9d1b8');
+      // How far the wave is.
+      bar(ctx, x, pad + 16, all, 3, 1 - still / this.waveSeen.most, '#d9e2e6');
+      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 5, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
     }
-    let top = pad + 20;
+    let top = pad + 22;
     const boss = this.zombies.find(isBoss);
     if (boss) {
-      const bw = Math.min(300, room);
-      const bx = mid - bw / 2;
-      const color = BOSS_COLORS[boss.def.kind] ?? '#b05bd6';
+      const face = 40; // room for its face
+      const all = Math.min(320, room);
+      const bx = mid - all / 2 + face;
+      const bw = all - face;
+      const kind = boss.def.kind;
+      const color = BOSS_COLORS[kind] ?? '#b05bd6';
       const zero = boss.zero;
-      const state = boss.def.kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : boss.titan?.enraged ? 'ENRAGED' : boss.stage ? 'WOUNDED' : '';
+      const state = kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : boss.titan?.enraged ? 'ENRAGED' : boss.stage ? 'WOUNDED' : '';
+      const f = boss.hp / boss.maxHp;
       ctx.textAlign = 'left';
-      label(ctx, BOSS_NAMES[boss.def.kind]!, bx, top + 9, 12, color, FONT, state ? bw * 0.66 : bw);
+      label(ctx, BOSS_NAMES[kind]!, bx, top + 9, 13, '#fff', FONT, state ? bw * 0.64 : bw);
       ctx.textAlign = 'right';
-      if (state) label(ctx, state, bx + bw, top + 9, 12, '#fff', MONO, bw * 0.3);
-      bar(ctx, bx, top + 18, bw, 6, boss.hp / boss.maxHp, color);
-      // A tick where it will change, bright until it has, and a white flicker while Patient Zero transforms.
-      STAGES[boss.def.kind]!.forEach((f, i) => {
-        ctx.fillStyle = i < (boss.stage ?? 0) ? 'rgba(255,255,255,0.35)' : '#fff';
-        ctx.fillRect(bx + bw * f - 1, top + 16, 2, 10);
-      });
-      if (zero && zero.trans > 0) {
-        ctx.fillStyle = `rgba(255,255,255,${0.3 + 0.3 * Math.sin(this.clock * 30)})`;
-        ctx.fillRect(bx, top + 18, bw, 6);
-      }
-      top += 30;
+      if (state) label(ctx, state, bx + bw, top + 9, 12, color, MONO, bw * 0.32);
+      // The marks are where it will change.
+      bar(ctx, bx, top + 19, bw, 9, f, zero && zero.trans > 0 && Math.sin(this.clock * 30) > 0 ? '#fff' : color, trailing('boss', f, this.clock), STAGES[kind]!.length + 1);
+      faceBadge(ctx, kind, bx - 21, top + 16, 20, color);
+      top += 35;
     }
-    // Power-ups: the icon and its time left. The name was on the banner when you grabbed it.
+    // Power-ups: the icon in a ring that runs out. The name was on the banner when you grabbed it.
     const act = (Object.keys(this.active) as PowerKind[]).filter((k) => this.active[k] > 0);
     if (act.length) {
       ctx.textAlign = 'center';
       act.forEach((k, i) => {
         const def = POWERUPS[k];
-        const x = mid + (i - (act.length - 1) / 2) * 42;
-        label(ctx, def.icon, x, top + 11, 16, def.color, TEXT);
-        bar(ctx, x - 14, top + 22, 28, 3, this.active[k] / def.duration, def.color);
+        const x = mid + (i - (act.length - 1) / 2) * 40;
+        const t = this.active[k];
+        disc(ctx, x, top + 17, 16);
+        timeRing(ctx, x, top + 17, 14.5, t / def.duration, def.color);
+        // The last two seconds blink.
+        if (t > 2 || Math.sin(this.clock * 16) > -0.3) label(ctx, def.icon, x, top + 18, 14, def.color, TEXT);
       });
-      top += 30;
+      top += 37;
     }
 
     // Top right: the gun. On touch it is also the swap button, so it gets a faint outline there.
@@ -11494,14 +11655,8 @@ export class Game {
     const swap = touch && canSwap ? 20 : 0;
     const boxW = Math.max(118, nameW + swap) + 16;
     this.plateW = boxW;
+    gunPlate(ctx, this.w - 58 - boxW, 5, boxW, 49, touch && canSwap);
     if (touch && canSwap) {
-      ctx.fillStyle = 'rgba(8,10,7,0.3)';
-      ctx.strokeStyle = 'rgba(240,180,41,0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(this.w - 58 - boxW, 6, boxW, 46, 6);
-      ctx.fill();
-      ctx.stroke();
       ctx.textAlign = 'left';
       label(ctx, '⇄', this.w - 51 - boxW, 16, 15, HUD_AMBER);
     }
@@ -11515,20 +11670,20 @@ export class Game {
       const ht = this.drop.heat;
       const danger = ht > 0.75;
       label(ctx, danger ? 'TOO HOT!' : `HEAT ${Math.round(ht * 100)}%`, right, 34, 14, danger ? (Math.floor(this.clock * 6) % 2 ? '#ff6a4a' : '#fff') : '#e8e4d0');
-      bar(ctx, right - barW, 45, barW, 3, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
+      bar(ctx, right - barW, 45, barW, 4, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
     } else if (w.reloadT > 0) {
       label(ctx, 'RELOAD', right, 34, 15, '#ffb347');
-      bar(ctx, right - barW, 45, barW, 3, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
+      bar(ctx, right - barW, 45, barW, 4, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
     } else if (this.active.ammo > 0) {
       label(ctx, '∞', right, 34, 20, '#ffd23f');
-      bar(ctx, right - barW, 45, barW, 3, 1, '#ffd23f');
+      bar(ctx, right - barW, 45, barW, 4, 1, '#ffd23f');
     } else {
       const few = w.ammo <= mag * 0.25;
       const rest = `/${mag}`;
       label(ctx, rest, right, 35, 12, '#aab29c');
       ctx.font = `12px ${MONO}`;
       label(ctx, String(w.ammo), right - ctx.measureText(rest).width - 1, 34, 18, few ? '#ff6a5a' : '#fff');
-      bar(ctx, right - barW, 45, barW, 3, w.ammo / mag, few ? '#ff5a4a' : '#d9dfc9');
+      bar(ctx, right - barW, 45, barW, 4, w.ammo / mag, few ? '#ff5a4a' : '#d9e2e6', 0, mag <= 30 ? mag : 0); // small magazines show every bullet
     }
 
     this.drawObjectiveArrows();
@@ -11548,7 +11703,7 @@ export class Game {
   buildSummary(): string[] {
     const out: string[] = [];
     if (this.modeLabel) out.push(this.modeLabel);
-    if (this.flowRun) out.push(`Level ${this.xpLevel + 1}`);
+    if (this.flowRun) out.push(`Level ${this.level}`);
     if (this.armor > 0) out.push(`🛡️ Armor ${Math.round(this.armor * 100)}%`);
     for (const p of PERKS) {
       const n = this.perkCounts.get(p.id);
@@ -11568,39 +11723,40 @@ export class Game {
       const empty = b.id === 'nade' && this.grenadeCount === 0;
       // Parasite on you: the way out flashes.
       const urge = b.id === 'dash' && latched && this.dashCd <= 0 && Math.sin(this.clock * 14) > 0;
-      const r = b.id === 'pause' ? 16 : b.r;
-      ctx.fillStyle = held ? 'rgba(240,180,41,0.35)' : urge ? 'rgba(255,74,106,0.6)' : 'rgba(8,10,7,0.38)';
-      ctx.strokeStyle = held ? HUD_AMBER : urge ? '#fff' : `rgba(235,238,225,${empty ? 0.15 : 0.38})`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      const ink = empty ? 'rgba(255,255,255,0.3)' : '#fff';
-      ctx.fillStyle = ink;
-      ctx.strokeStyle = ink;
+      const mood = held ? 'held' : urge ? 'urge' : empty ? 'empty' : 'idle';
       ctx.textAlign = 'center';
       if (b.id === 'pause') {
-        ctx.fillRect(b.x - 5, b.y - 6, 3.5, 12);
-        ctx.fillRect(b.x + 1.5, b.y - 6, 3.5, 12);
-      } else if (b.id === 'dash' || b.id === 'nade') {
-        const cooling = b.id === 'dash' && this.dashCd > 0;
-        ctx.save();
-        ctx.globalAlpha = cooling ? 0.4 : 1;
-        ctx.translate(b.x, b.y - b.r * 0.2);
-        (b.id === 'dash' ? dashIcon : grenadeIcon)(ctx, b.r * 0.36);
-        ctx.restore();
-        label(ctx, b.id === 'dash' ? 'DASH' : `NADE ${this.grenadeCount}`, b.x, b.y + b.r * 0.5, 11, ink);
-        if (cooling) {
-          ctx.strokeStyle = '#8fc0ff';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, b.r - 1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - this.dashCd / DASH_COOLDOWN));
-          ctx.stroke();
-        }
-      } else {
-        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', TEXT);
-        if (this.kit.length > 1) label(ctx, `x${this.kit.length}`, b.x, b.y + 14, 11, '#fff');
+        disc(ctx, b.x, b.y, 17, mood);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(b.x - 5.5, b.y - 6, 3.5, 12);
+        ctx.fillRect(b.x + 2, b.y - 6, 3.5, 12);
+        continue;
+      }
+      disc(ctx, b.x, b.y, b.r, mood);
+      // Pressed in while your thumb is on it.
+      const size = b.r * (held ? 1.24 : 1.36);
+      if (b.id === 'deploy') {
+        hudPic(ctx, this.kit[0], b.x, b.y, size);
+        if (this.kit.length > 1) this.countBadge(b, String(this.kit.length), '#fff');
+        continue;
+      }
+      const cooling = b.id === 'dash' && this.dashCd > 0;
+      ctx.globalAlpha = cooling || empty ? 0.32 : 1;
+      hudPic(ctx, b.id as 'dash' | 'nade', b.x, b.y - b.r * 0.12, size);
+      ctx.globalAlpha = 1;
+      label(ctx, b.id === 'dash' ? 'DASH' : 'NADE', b.x, b.y + b.r * 0.62, 11, empty ? 'rgba(255,255,255,0.4)' : '#fff');
+      if (b.id === 'nade') this.countBadge(b, String(this.grenadeCount), empty ? '#ff6a5a' : '#fff');
+      if (cooling) timeRing(ctx, b.x, b.y, b.r - 1.5, 1 - this.dashCd / DASH_COOLDOWN, '#8fc0ff', 3.5);
+      else if (b.id === 'dash' && this.dashCd > -0.3) {
+        // Ready again: a ring runs off the button.
+        const k = -this.dashCd / 0.3;
+        ctx.globalAlpha = 1 - k;
+        ctx.strokeStyle = '#d7e9ff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + k * 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -11608,15 +11764,7 @@ export class Game {
       for (const s of [inp.move, inp.aim]) {
         if (!s) continue;
         const v = stickVec(s);
-        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(s.ox, s.oy, STICK_RADIUS, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = s === inp.aim ? 'rgba(255,214,90,0.35)' : 'rgba(255,255,255,0.28)';
-        ctx.beginPath();
-        ctx.arc(s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, 20, 0, Math.PI * 2);
-        ctx.fill();
+        stick(ctx, s.ox, s.oy, STICK_RADIUS, s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, s === inp.aim);
       }
       if (this.wave === 1 && this.runTime < 8 && !meta.data.tutorial) {
         ctx.textAlign = 'center';
@@ -11640,6 +11788,13 @@ export class Game {
       ctx.lineTo(m.x, m.y + 15);
       ctx.stroke();
     }
+  }
+
+  /** How many you have, on a small badge at the upper right of its button. */
+  private countBadge(b: TouchButton, n: string, color: string) {
+    const [x, y] = [b.x + b.r * 0.76, b.y - b.r * 0.72];
+    badge(this.ctx, x, y, 11);
+    label(this.ctx, n, x, y + 0.5, 13, color, FONT, 16);
   }
 
   /**

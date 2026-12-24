@@ -4,12 +4,13 @@
  * layout fits small phones, tablets and a desktop window.
  */
 :root {
-  --u: clamp(0.8px, min(0.27778vh, 0.13514vw), 2px);
+  --u1: clamp(0.8px, min(0.27778vh, 0.13514vw), 2px);
+  --u: var(--u1);
 }
 
 @supports (height: 1dvh) {
   :root {
-    --u: clamp(0.8px, min(0.27778dvh, 0.13514vw), 2px);
+    --u1: clamp(0.8px, min(0.27778dvh, 0.13514vw), 2px);
   }
 }
 

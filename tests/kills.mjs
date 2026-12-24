@@ -71,6 +71,11 @@ for (const look of ['swarm', 'classic']) {
     g.spawnZombie('tank', 960, 960);
     for (let i = 0; i < 20; i++) g.render(1 / 60);
   });
+  // Wait for them, however busy this machine is: without a picture there is no body.
+  await page.evaluate(async () => {
+    const { swarmFrame, swarmOn } = await import('/src/swarmArt.ts');
+    for (let i = 0; i < 100 && swarmOn() && !(swarmFrame('walker', 0, 0, 0) && swarmFrame('tank', 0, 0, 0)); i++) await new Promise((r) => setTimeout(r, 100));
+  });
   await page.waitForTimeout(700);
 
   const styles = ['drop', 'throw', 'shred', 'blast', 'burn', 'freeze', 'slice', 'shock', 'acid', 'melt', 'void'];

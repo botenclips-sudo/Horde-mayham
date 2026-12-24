@@ -1,5 +1,5 @@
-// Small drawing helpers for the in-run HUD. The rules: no boxes behind text unless you can tap it, one big
-// message on screen at a time, and every line is shrunk to fit the room it has.
+// Text and gauges of the in-run HUD (buttons and badges: hudArt.ts). The rules: no boxes behind text unless you can
+// tap it, one big message on screen at a time, and every line is shrunk to fit the room it has.
 
 import { drawIcon, iconParts } from './icons';
 
@@ -8,8 +8,6 @@ export const MONO = "'Share Tech Mono', ui-monospace, 'Roboto Mono', monospace";
 /** For sentences, names and damage numbers: the menus' font. Set the weight in front of the size (600 or 700). */
 export const TEXT = "'Chakra Petch', system-ui, sans-serif";
 export const HUD_AMBER = '#f0b429';
-export const HUD_PLATE = 'rgba(8,10,7,0.72)';
-const TRACK = 'rgba(0,0,0,0.55)';
 /** Width of an icon inside a line of text, in font sizes. */
 const ICON = 1.3;
 
@@ -66,11 +64,102 @@ function shaded(ctx: Ctx, text: string, x: number, y: number, color: string) {
   ctx.fillText(text, x, y);
 }
 
-export function bar(ctx: Ctx, x: number, y: number, w: number, h: number, frac: number, color: string) {
-  ctx.fillStyle = TRACK;
-  ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+/** A slice of a leaning bar: `a` to `b` along it, `top` to `end` down it (all 0 to 1). */
+function slab(ctx: Ctx, x: number, y: number, w: number, h: number, a: number, b: number, top = 0, end = 1) {
+  const lean = Math.min(6, h * 0.6);
+  const run = w - lean;
+  const x0 = x + lean * (1 - top);
+  const x1 = x + lean * (1 - end);
+  ctx.beginPath();
+  ctx.moveTo(x0 + run * a, y + h * top);
+  ctx.lineTo(x0 + run * b, y + h * top);
+  ctx.lineTo(x1 + run * b, y + h * end);
+  ctx.lineTo(x1 + run * a, y + h * end);
+  ctx.closePath();
+}
+
+/** A gauge. `was` shows in pale what it just lost, `marks` cuts it into that many pieces. */
+export function bar(ctx: Ctx, x: number, y: number, w: number, h: number, frac: number, color: string, was = 0, marks = 0) {
+  const f = Math.max(0, Math.min(1, frac));
+  const edge = h >= 6 ? 2 : 1;
+  ctx.fillStyle = 'rgba(4,7,11,0.78)';
+  slab(ctx, x - edge - 0.5, y - edge, w + edge * 2 + 1, h + edge * 2, 0, 1);
+  ctx.fill();
+  if (h >= 6) {
+    ctx.strokeStyle = 'rgba(140,164,178,0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(150,180,200,0.13)';
+    slab(ctx, x, y, w, h, 0, 1);
+    ctx.fill();
+  }
+  if (was > f) {
+    ctx.fillStyle = '#fff0d0';
+    slab(ctx, x, y, w, h, f, Math.min(1, was));
+    ctx.fill();
+  }
+  if (f > 0) {
+    ctx.fillStyle = color;
+    slab(ctx, x, y, w, h, 0, f);
+    ctx.fill();
+    if (h >= 4) {
+      // Light on its upper half, shade along the bottom, and a bright end.
+      ctx.fillStyle = 'rgba(255,255,255,0.30)';
+      slab(ctx, x, y, w, h, 0, f, 0, 0.42);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      slab(ctx, x, y, w, h, 0, f, 0.72, 1);
+      ctx.fill();
+      const tip = 1.5 / w;
+      if (f > tip * 2) {
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        slab(ctx, x, y, w, h, f - tip, f);
+        ctx.fill();
+      }
+    }
+  }
+  if (marks > 1) {
+    ctx.fillStyle = 'rgba(4,7,11,0.62)';
+    const half = 0.5 / w;
+    for (let i = 1; i < marks; i++) {
+      slab(ctx, x, y, w, h, i / marks - half, i / marks + half);
+      ctx.fill();
+    }
+  }
+}
+
+/** The small bar over an enemy, `x` its middle, in world units. `was` shows in pale what the last hits took. */
+export function lifeBar(ctx: Ctx, x: number, y: number, w: number, frac: number, was: number, color: string, alpha = 1) {
+  const h = 4;
+  x -= w / 2;
+  ctx.globalAlpha = alpha * 0.8;
+  ctx.fillStyle = '#05080c';
+  ctx.fillRect(x - 1.2, y - 1.2, w + 2.4, h + 2.4);
+  ctx.globalAlpha = alpha;
+  if (was > frac) {
+    ctx.fillStyle = '#ffe6bd';
+    ctx.fillRect(x + w * frac, y, w * (was - frac), h);
+  }
   ctx.fillStyle = color;
-  ctx.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
+  ctx.fillRect(x, y, w * frac, h);
+  ctx.globalAlpha = alpha * 0.35;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x, y, w * frac, h * 0.4);
+  ctx.globalAlpha = 1;
+}
+
+const lost = new Map<string, { v: number; low: number; hold: number; clock: number }>();
+/** For the pale part of a bar: follows `now` up at once, but down only after a short wait. One `key` per bar. */
+export function trailing(key: string, now: number, clock: number): number {
+  let t = lost.get(key);
+  if (!t || now >= t.v || clock < t.clock) lost.set(key, (t = { v: now, low: now, hold: 0, clock }));
+  const dt = clock - t.clock;
+  t.clock = clock;
+  if (now < t.low - 0.002) t.hold = 0.35; // hit again: wait again
+  t.low = now;
+  if (t.hold > 0) t.hold -= dt;
+  else t.v = Math.max(now, t.v - dt * Math.max(0.35, (t.v - now) * 4));
+  return t.v;
 }
 
 let shade: HTMLCanvasElement | null = null;
@@ -91,42 +180,36 @@ export function topShade(ctx: Ctx, w: number) {
   ctx.drawImage(shade, 0, 0, w, 64);
 }
 
-/** A warning you must act on: a dark strip with the danger color on both ends, never over the soldier. */
+/** A warning you must act on: a dark strip with stripes in the danger color at both ends, never over the soldier. */
 export function warningStrip(ctx: Ctx, text: string, cx: number, y: number, color: string, maxW: number) {
-  const size = Math.min(19, ((maxW - 44) / width20(ctx, text, FONT)) * 20);
-  const w = (width20(ctx, text, FONT) * size) / 20 + 44;
-  ctx.fillStyle = 'rgba(8,8,10,0.82)';
-  ctx.fillRect(cx - w / 2, y - 15, w, 30);
+  const ends = 72;
+  const size = Math.min(19, ((maxW - ends) / width20(ctx, text, FONT)) * 20);
+  const w = (width20(ctx, text, FONT) * size) / 20 + ends;
+  const h = 30;
+  const [x0, x1, top, lean] = [cx - w / 2, cx + w / 2, y - h / 2, 9];
+  ctx.fillStyle = 'rgba(7,9,13,0.86)';
+  leaning(ctx, x0, top, w, h, lean);
+  ctx.fill();
   ctx.fillStyle = color;
-  ctx.fillRect(cx - w / 2, y - 15, 5, 30);
-  ctx.fillRect(cx + w / 2 - 5, y - 15, 5, 30);
+  for (let i = 0; i < 3; i++) {
+    ctx.globalAlpha *= i ? 0.55 : 1;
+    leaning(ctx, x0 + i * 8, top, lean + 4.5, h, lean);
+    ctx.fill();
+    leaning(ctx, x1 - lean - 4.5 - i * 8, top, lean + 4.5, h, lean);
+    ctx.fill();
+  }
+  ctx.globalAlpha /= 0.55 * 0.55;
+  ctx.fillRect(x0 + lean, top, w - lean, 1.5);
+  ctx.fillRect(x0, top + h - 1.5, w - lean, 1.5);
   ctx.textAlign = 'center';
   label(ctx, text, cx, y + 1, size, color, FONT);
 }
 
-/** Two chevrons for DASH, centered on 0,0. */
-export function dashIcon(ctx: Ctx, s: number) {
-  ctx.lineWidth = s * 0.28;
-  ctx.lineJoin = 'miter';
+function leaning(ctx: Ctx, x: number, y: number, w: number, h: number, lean: number) {
   ctx.beginPath();
-  for (const dx of [-0.55, 0.25]) {
-    ctx.moveTo(s * dx, -s * 0.62);
-    ctx.lineTo(s * (dx + 0.55), 0);
-    ctx.lineTo(s * dx, s * 0.62);
-  }
-  ctx.stroke();
-}
-
-/** A frag grenade, centered on 0,0. */
-export function grenadeIcon(ctx: Ctx, s: number) {
-  ctx.beginPath();
-  ctx.ellipse(0, s * 0.22, s * 0.55, s * 0.66, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillRect(-s * 0.24, -s * 0.72, s * 0.48, s * 0.3);
-  ctx.lineWidth = s * 0.16;
-  ctx.beginPath();
-  ctx.moveTo(-s * 0.1, -s * 0.74);
-  ctx.lineTo(s * 0.5, -s * 0.74);
-  ctx.lineTo(s * 0.72, -s * 0.1);
-  ctx.stroke();
+  ctx.moveTo(x + lean, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w - lean, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
 }

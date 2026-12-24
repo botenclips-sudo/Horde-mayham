@@ -306,18 +306,4 @@ export class World {
     c.globalAlpha = 1;
     return true;
   }
-
-  /** Something to pick up, `h` units off the floor. */
-  drawItem(c: CanvasRenderingContext2D, v: View, name: string, x: number, y: number, s = 1, h = 0) {
-    const e = entry(name);
-    if (!e?.l || Math.abs(x - v.x) > v.hw + 20 || Math.abs(y - v.y) > v.hh + 20) return;
-    const img = sheet(e.s);
-    const r = e.l[0].r;
-    if (e.h && !v.lite) {
-      c.globalAlpha = 0.8;
-      c.drawImage(img, e.h[0], e.h[1], e.h[2], e.h[3], x + h * 0.6 + (e.h[4] - e.h[6] / 2) * s, y + h * 0.7 + (e.h[5] - e.h[7] / 2) * s, e.h[6] * s, e.h[7] * s);
-      c.globalAlpha = 1;
-    }
-    c.drawImage(img, r[0], r[1], r[2], r[3], x + (r[4] - r[6] / 2) * s, y - h + (r[5] - r[7] / 2) * s, r[6] * s, r[7] * s);
-  }
 }

@@ -2,7 +2,7 @@
 // entrance runs while the game is held, and the rest is read off the boss (its health, its rig) every frame,
 // so co-op guests see the same thing without anything extra being sent.
 
-import { drawRig, rigLimbs, type RigState } from './bossRig';
+import { drawRig, drawRigGlow, rigLimbs, type RigState } from './bossRig';
 import type { ZombieKind } from './data';
 import { drawPiece, iceRing, iceWave } from './fx';
 import { FONT, label, MONO } from './hud';
@@ -298,44 +298,6 @@ export function crackFloor(d: Ctx, x: number, y: number, r: number) {
   }
 }
 
-// ------------------------------------------------------------------ light breaking out of the body
-
-/** Glowing cracks over a body, in light. `open` 0..1 is how badly it is coming apart. */
-export function drawFissures(ctx: Ctx, x: number, y: number, r: number, face: number, seed: number, open: number, color: string, alpha: number) {
-  if (open <= 0 || alpha <= 0) return;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(face);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  const n = 4 + Math.round(open * 4);
-  for (let i = 0; i < n; i++) {
-    let a = (i / n) * TAU + Math.sin(seed * 7 + i * 2.1) * 0.4;
-    // They start all over the shell, not in the middle: a star of cracks melts into one white blob.
-    const out = r * (0.18 + 0.3 * Math.abs(Math.sin(seed * 5 + i * 3.7)));
-    let px = Math.cos(a) * out;
-    let py = Math.sin(a) * out;
-    ctx.moveTo(px, py);
-    for (let k = 0; k < 4; k++) {
-      a += Math.sin(seed * 3 + i * 5.3 + k * 2.7) * 1.1;
-      const step = r * (0.1 + 0.1 * open);
-      px += Math.cos(a) * step;
-      py += Math.sin(a) * step;
-      ctx.lineTo(px, py);
-    }
-  }
-  ctx.globalAlpha = alpha * 0.55;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = r * (0.05 + 0.05 * open);
-  ctx.stroke();
-  ctx.globalAlpha = alpha;
-  ctx.strokeStyle = '#fff6e0';
-  ctx.lineWidth = r * (0.012 + 0.018 * open);
-  ctx.stroke();
-  ctx.restore();
-}
-
 // ------------------------------------------------------------------ the kill
 
 /** Real seconds from the last bullet to the blast. The game runs slow all the while. */
@@ -364,6 +326,9 @@ export class Finale {
   private pop = 0;
   private blown = false;
   private readonly seed = Math.random() * 100;
+  /** Where it is shaking to right now. */
+  private jx = 0;
+  private jy = 0;
 
   constructor(readonly kind: ZombieKind, private st: RigState, private S: number, readonly x: number, readonly y: number, readonly r: number, private angle: number, readonly color: string, private goo: string) {}
 
@@ -415,6 +380,11 @@ export class Finale {
     return null;
   }
 
+  /** Seconds until it blows. */
+  get fuse() {
+    return Math.max(0, BLAST - this.t);
+  }
+
   /** Still standing, so whatever it dropped stays hidden under it. */
   covers(x: number, y: number) {
     return !this.blown && Math.hypot(x - this.x, y - this.y) < this.r * 1.5;
@@ -451,23 +421,29 @@ export class Finale {
     if (this.blown) return;
     // What's left still stands, shaking harder and harder.
     const j = 1.5 + 6 * (this.t / BLAST) ** 2;
+    this.jx = rand(-j, j);
+    this.jy = rand(-j, j);
+    this.standing(ctx, (rest) => drawRig(ctx, this.st, this.S, Tint.None, 2, rest));
+  }
+
+  /** Draws on whatever has not come off yet, in its place. */
+  private standing(ctx: Ctx, draw: (rest: Set<number>) => void) {
     const rest = new Set<number>();
-    for (const l of this.limbs) if (!l.free) l.ids.forEach((i) => rest.add(i));
-    ctx.save();
-    ctx.translate(rand(-j, j), rand(-j, j));
+    for (const l of this.limbs!) if (!l.free) l.ids.forEach((i) => rest.add(i));
     const swell = 1 + 0.1 * (this.t / BLAST) ** 3;
-    ctx.translate(this.x, this.y);
+    ctx.save();
+    ctx.translate(this.x + this.jx, this.y + this.jy);
     ctx.scale(swell, swell);
     ctx.translate(-this.x, -this.y);
-    drawRig(ctx, this.st, this.S, Tint.None, 2, rest);
+    draw(rest);
     ctx.restore();
   }
 
-  /** Added over the darkness: cracks of light, and beams breaking out before it goes. */
+  /** Added over the darkness: it heats up from the inside, cracks open, and beams break out before it goes. */
   drawLight(ctx: Ctx, lite: boolean) {
-    if (this.blown) return;
+    if (this.blown || !this.limbs) return;
     const q = this.t / BLAST;
-    drawFissures(ctx, this.x, this.y, this.r * 1.25, this.st.face, this.seed, 0.4 + 0.6 * q, this.color, 0.5 + 0.5 * q);
+    this.standing(ctx, (rest) => drawRigGlow(ctx, this.st, this.S, q, { level: 2, alpha: 0.6 + 0.4 * q }, rest));
     const n = lite ? 4 : 7;
     const len = this.r * (1.2 + 4 * q * q);
     const g = ctx.createRadialGradient(this.x, this.y, this.r * 0.35, this.x, this.y, len);

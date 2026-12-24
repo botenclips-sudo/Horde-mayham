@@ -236,6 +236,11 @@ button.ghost {
   color: var(--pink);
 }
 
+/* A number and its icon stay on one line. */
+.nb {
+  white-space: nowrap;
+}
+
 .profile {
   display: flex;
   align-items: center;

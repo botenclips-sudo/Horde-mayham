@@ -1,5 +1,5 @@
 // Flow runs test: auto-fire on touch, XP gems and mid-wave level-ups, the short breather between
-// waves and the shop every 5th wave. Usage: npm run test:flow (starts its own Vite dev server).
+// waves and the shop after wave 2 and every 5th. Usage: npm run test:flow (starts its own Vite dev server).
 // SHOTS=dir also saves phone-sized screenshots.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -112,7 +112,13 @@ await page.click('#next-wave');
 r = await page.evaluate(() => ({ state: window.game.state, wave: window.game.wave }));
 check(r.state === 'playing' && r.wave === 2, 'next wave starts from the shop');
 
-// 4. Wave 5 (the mini-boss) ends in the full shop, not the breather.
+// 4. The first shop comes early, after wave 2: nobody should lose a run without having held a second gun.
+r = await play(120, { god: true, finish: 5 });
+for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+check(r.wave === 2 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 2 clear opens the first shop (${r.state}, wave ${r.wave})`);
+await page.click('#next-wave');
+
+// 5. Wave 5 (the mini-boss) ends in the full shop, not the breather.
 await page.evaluate(() => {
   const g = window.game;
   g.wave = 4;
@@ -125,7 +131,7 @@ r = await play(120, { god: true, finish: 5 });
 for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
 check(r.wave === 5 && (await page.isVisible('#extract')) && !(await page.isVisible('#breather')), `wave 5 clear brings the chopper (extract or stay, then shop) (${r.state}, wave ${r.wave})`);
 
-// 5. Saves keep the XP bar.
+// 6. Saves keep the XP bar.
 r = await page.evaluate(() => {
   const g = window.game;
   const s = g.runSave();
@@ -135,7 +141,7 @@ r = await page.evaluate(() => {
 });
 check(r.want.lv === r.got.lv && Math.abs(r.want.xp - r.got.xp) < 1e-6 && r.got.lv > 0, `save keeps XP and level (${JSON.stringify(r.got)})`);
 
-// 6. Auto-fire off: an idle aim thumb means no shooting.
+// 7. Auto-fire off: an idle aim thumb means no shooting.
 r = await page.evaluate(async () => {
   const { settings } = await import('/src/settings.ts');
   const g = window.game;
@@ -157,7 +163,7 @@ r = await page.evaluate(async () => {
 });
 check(r.shots === 0, `auto-fire off: no shots without the aim thumb (${r.shots})`);
 
-// 7. Every perk maxed: a level-up pays out cash instead of opening an empty perk screen.
+// 8. Every perk maxed: a level-up pays out cash instead of opening an empty perk screen.
 r = await page.evaluate(async () => {
   const { PERKS } = await import('/src/data.ts');
   const g = window.game;
@@ -172,6 +178,23 @@ r = await page.evaluate(async () => {
   return { state: g.state, paid: g.cash > cash, lq: g.levelsQueued };
 });
 check(r.state === 'playing' && r.paid && r.lq === 0, `all perks maxed: level-up pays cash, no stall (${JSON.stringify(r)})`);
+
+// 9. The first three runs go easier on you, and from the fourth on every hit counts in full.
+r = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const g = window.game;
+  const real = meta.data.totals.runs;
+  const hits = [0, 1, 2, 3, 40].map((runs) => {
+    meta.data.totals.runs = runs;
+    g.p.hp = g.stats.maxHp;
+    g.dashT = g.invT = 0;
+    g['hurtPlayer'](10, null);
+    return Math.round((g.stats.maxHp - g.p.hp) * 10) / 10;
+  });
+  meta.data.totals.runs = real;
+  return hits;
+});
+check(r[0] < r[1] && r[1] < r[2] && r[2] < r[3] && r[3] === r[4], `first three runs are gentler (a hit of 10 costs ${r.join(', ')} in run 1, 2, 3, 4 and 41)`);
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();

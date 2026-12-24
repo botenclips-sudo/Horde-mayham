@@ -171,7 +171,8 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       delete ctx.fillText;
       for (const el of document.querySelectorAll('#breather:not(.hidden) button, #breather:not(.hidden) .breather-title')) {
         const q = el.getBoundingClientRect();
-        seen.push({ s: `<${el.textContent.trim().replace(/\s+/g, ' ')}>`, hud: true, x0: q.left, y0: q.top, x1: q.right, y1: q.bottom });
+        const u = g.input.unit; // the game's pixels are larger than the page's on big screens
+        seen.push({ s: `<${el.textContent.trim().replace(/\s+/g, ' ')}>`, hud: true, x0: q.left / u, y0: q.top / u, x1: q.right / u, y1: q.bottom / u });
       }
       const out = [];
       for (const r of seen) if (r.hud && (r.x0 < 0 || r.y0 < 0 || r.x1 > g.w || r.y1 > g.h)) out.push(`off screen: "${r.s}"`);

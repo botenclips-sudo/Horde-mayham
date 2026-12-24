@@ -45,6 +45,23 @@ export function foePic(name: string): HTMLElement | null {
   return im;
 }
 
+/** Where a boss's face is on its portrait: middle and size, in parts of the picture's width. */
+// prettier-ignore
+const FACE: Record<string, [number, number, number]> = {
+  boss: [0.68, 0.43, 0.46], juggernaut: [0.68, 0.66, 0.44], brood: [0.62, 0.25, 0.36], reaper: [0.69, 0.53, 0.44],
+  sludge: [0.72, 0.52, 0.60], titan: [0.47, 0.30, 0.38], zero: [0.60, 0.36, 0.50],
+};
+
+/** The face for its health bar: a square of the portrait. Null with the classic zombies, or until it has loaded. */
+export function foeFace(kind: string): { img: HTMLImageElement; x: number; y: number; s: number } | null {
+  const at = FACE[kind];
+  if (!at || !swarmOn()) return null;
+  const img = picture(urlOf(kind), LATER);
+  if (!img.complete || !img.naturalWidth) return null;
+  const s = at[2] * img.naturalWidth;
+  return { img, x: at[0] * img.naturalWidth - s / 2, y: at[1] * img.naturalWidth - s / 2, s };
+}
+
 /** A classic zombie, seen from above, arms out toward you. */
 function painted(kind: ZombieKind): HTMLElement {
   const def = ZOMBIES[kind];
