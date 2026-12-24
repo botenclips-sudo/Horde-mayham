@@ -4,8 +4,9 @@
 //   per-sound out -> [panner] -> sfx bus ------------------\
 //   low thumps    -> punch bus (saturated, so phone speakers  -> master -> glue comp -> makeup -> limiter -> speakers
 //                    that can't play sub bass still hear it) /
+//   gun weight    -> grit bus (driven hard: the growl and shove of a shot, in the range a phone can play) /
 //   send          -> room reverb -----------------------------/
-//   music         -> music bus -> duck (dips under big moments) /
+//   music         -> music bus -> slow-motion filter -> duck (dips under big moments) /
 //
 // Every play gets a little random pitch and level so rapid fire never sounds like a stuck sample.
 
@@ -108,6 +109,14 @@ export type SfxKind =
   | 'prism'
   | 'pickup';
 
+/** What the music should react to besides the mood. */
+export interface MusicCues {
+  /** How far a killing streak has got: 0 none, then one more layer at each step up to 4. */
+  streak?: number;
+  /** A boss fight's gear, 0 to 2, or -1 while it is still walking in. */
+  phase?: number;
+}
+
 /** Sustained sounds the game keeps alive by calling loop() every frame (they fade out when it stops). */
 export type LoopKind = 'rotor' | 'spin' | 'flame' | 'frost';
 
@@ -120,6 +129,15 @@ const LEADS = [
   [64, 0, 67, 0, 71, 0, 69, 67, 64, 0, 62, 0, 64, 0, 0, 0],
   [71, 0, 69, 0, 67, 0, 64, 0, 67, 69, 71, 0, 74, 0, 71, 0],
   [64, 64, 0, 67, 0, 64, 0, 62, 0, 59, 0, 62, 64, 0, 0, 0],
+];
+// 16ths that run under a killing streak, and the chugging guitar rhythm on top of it.
+const ARP = [64, 71, 67, 76, 71, 64, 74, 67, 64, 71, 67, 79, 76, 74, 71, 67];
+const CHUG = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0];
+// A boss fight's three gears: tempo, and which 8ths the kick and the snare land on.
+const BOSS_GEARS = [
+  { bpm: 144, kick: [0, 3, 6, 10, 14], snare: [8] }, // a slow, heavy stomp
+  { bpm: 156, kick: [0, 2, 4, 6, 8, 10, 12, 14], snare: [4, 12] },
+  { bpm: 170, kick: [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15], snare: [4, 12] },
 ];
 // Bar-by-bar root movement (i, i, VI, VII) so the loop stops sounding like one bar on repeat.
 const PROGRESSION = [0, 0, -4, -2];
@@ -149,6 +167,9 @@ const MASTER = 0.9;
 const SFX_LEVEL = 0.62;
 const MUSIC_LEVEL = 0.3;
 const VOICE_CAP = 90;
+/** The music filter wide open, and shut down for slow motion (Hz). */
+const OPEN = 18000;
+const UNDERWATER = 300;
 
 export class Sfx {
   private ctx: BaseAudioContext | null = null;
@@ -167,6 +188,19 @@ export class Sfx {
   private step = 0;
   private bar = 0;
   private nextStepTime = 0;
+  /** Streak layers: how many are wanted, how many are playing, and how loud while they fade out. */
+  private streak = 0;
+  private heard = 0;
+  private fade = 1;
+  private phase = 0;
+  /** A crash on the next downbeat: something just got bigger. */
+  private crashNext = false;
+  private slow = false;
+  private slowFilter: BiquadFilterNode | null = null;
+  private grit: GainNode | null = null;
+  private musicGrit: GainNode | null = null;
+  /** Counts shots, so an automatic's shots alternate instead of repeating. */
+  private shots = 0;
   private drone: { osc: OscillatorNode[]; gain: GainNode } | null = null;
   private loops: Partial<Record<LoopKind, { gain: GainNode; seen: number; extra?: (lvl: number, t: number) => void }>> = {};
   private voices = 0;
@@ -234,6 +268,7 @@ export class Sfx {
       tame.frequency.value = 2200;
       this.punch = ctx.createGain();
       this.punch.connect(pre).connect(sat).connect(tame).connect(this.sfxBus);
+      this.grit = this.drive(5, 3800, 0.62, this.sfxBus);
       // A small room so shots and booms have a tail instead of stopping dead.
       const verb = ctx.createConvolver();
       verb.buffer = Sfx.room(ctx, 1.1);
@@ -247,7 +282,11 @@ export class Sfx {
       this.musicBus = ctx.createGain();
       this.musicBus.gain.value = MUSIC_LEVEL * this.musicVol;
       this.musicDuck = ctx.createGain();
-      this.musicBus.connect(this.musicDuck).connect(this.master);
+      this.slowFilter = ctx.createBiquadFilter();
+      this.slowFilter.type = 'lowpass';
+      this.slowFilter.frequency.value = OPEN;
+      this.musicBus.connect(this.slowFilter).connect(this.musicDuck).connect(this.master);
+      this.musicGrit = this.drive(7, 3200, 0.3, this.musicBus);
       const len = ctx.sampleRate * 3;
       this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
       const d = this.noiseBuf.getChannelData(0);
@@ -258,6 +297,22 @@ export class Sfx {
     } catch {
       this.ctx = null;
     }
+  }
+
+  /** An overdriven input: anything sent in comes out dense and loud, without the fizz on top. */
+  private drive(amount: number, top: number, level: number, to: AudioNode) {
+    const ctx = this.ctx!;
+    const input = ctx.createGain();
+    const sat = ctx.createWaveShaper();
+    sat.curve = Sfx.curve(amount);
+    sat.oversample = '2x';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = top;
+    const out = ctx.createGain();
+    out.gain.value = level;
+    input.connect(sat).connect(lp).connect(out).connect(to);
+    return input;
   }
 
   private static curve(k: number) {
@@ -343,7 +398,19 @@ export class Sfx {
     g.setTargetAtTime(1, t + hold, 0.35);
   }
 
-  setMusic(mood: MusicMood, intensity = 0) {
+  /** Slow motion: the music sinks under water and drags, then comes back up. */
+  slowMotion(on: boolean) {
+    if (on === this.slow) return;
+    this.slow = on;
+    if (this.ctx) this.slowFilter?.frequency.setTargetAtTime(on ? UNDERWATER : OPEN, this.ctx.currentTime, on ? 0.05 : 0.18);
+  }
+
+  setMusic(mood: MusicMood, intensity = 0, cues: MusicCues = {}) {
+    this.streak = cues.streak ?? 0;
+    const phase = mood === 'boss' ? cues.phase ?? 0 : 0;
+    // The beat drops when the boss has arrived, and again each time it changes.
+    if (mood === 'boss' && this.mood === 'boss' && phase > this.phase) this.drop(this.phase < 0 ? 0 : 0.5);
+    this.phase = phase;
     this.mood = mood;
     this.intensity = intensity;
     if (this.drone && this.ctx) {
@@ -354,6 +421,16 @@ export class Sfx {
       this.drone.osc[1].frequency.setTargetAtTime(base * 1.007, this.ctx.currentTime, 0.5);
       this.drone.osc[2].frequency.setTargetAtTime(base * 1.498, this.ctx.currentTime, 0.5);
     }
+  }
+
+  /** Holds its breath for a moment, then starts a fresh bar on a crash. */
+  private drop(wait: number) {
+    if (!this.ctx) return;
+    this.step = 0;
+    this.bar = 0;
+    this.crashNext = true;
+    this.nextStepTime = this.ctx.currentTime + 0.05 + wait;
+    if (wait) this.noiseBurst(this.ctx.currentTime, wait, 5000, 0.35, 'bandpass', this.musicBus!, wait * 0.95);
   }
 
   private startDrone() {
@@ -383,7 +460,7 @@ export class Sfx {
     });
     filt.connect(gain).connect(this.musicBus!);
     this.drone = { osc, gain };
-    this.setMusic(this.mood, this.intensity);
+    this.setMusic(this.mood, this.intensity, { streak: this.streak, phase: this.phase });
   }
 
   private schedule() {
@@ -397,37 +474,112 @@ export class Sfx {
     }
     if (now > this.nextStepTime + 1) this.nextStepTime = now + 0.05;
     while (this.nextStepTime < now + 0.12) {
-      this.playStep(this.step, this.nextStepTime);
-      const bpm = this.mood === 'boss' ? 150 : this.mood === 'fight' ? 128 + this.intensity * 14 : 110;
-      this.nextStepTime += 60 / bpm / 2;
+      const bpm = (this.mood === 'boss' ? BOSS_GEARS[Math.max(0, this.phase)].bpm : this.mood === 'fight' ? 128 + this.intensity * 14 + this.heard * 3 : 110) * (this.slow ? 0.5 : 1);
+      const len = 60 / bpm / 2;
+      this.playStep(this.step, this.nextStepTime, len);
+      this.nextStepTime += len;
       this.step = (this.step + 1) % 16;
       if (this.step === 0) this.bar++;
     }
   }
 
-  private playStep(s: number, t: number) {
+  /** One 8th note, `len` seconds long. */
+  private playStep(s: number, t: number, len: number) {
     const mood = this.mood;
     if (mood === 'off' || mood === 'menu') {
       if (mood === 'menu' && s % 8 === 0) this.kick(t, 0.32);
       return;
     }
-    const fight = mood === 'fight' || mood === 'boss';
-    const hot = this.intensity > 0.45 || mood === 'boss';
-    const root = PROGRESSION[this.bar % 4];
-    if (s % 4 === 0) this.kick(t, fight ? 0.8 : 0.5);
-    if (fight && hot && s % 4 === 2 && Math.random() < 0.5) this.kick(t, 0.45);
-    if (fight && (s === 4 || s === 12)) this.snare(t, 1);
-    // A little fill into every fourth bar.
-    if (fight && this.bar % 4 === 3 && s >= 13) this.snare(t, 0.35 + (s - 13) * 0.15);
-    if (fight && (s % 2 === 1 || hot)) this.hat(t, s % 2 ? 0.12 : 0.06);
     if (mood === 'calm') {
-      if (s % 2 === 0) this.bass(t, midi(BASS_FIGHT[s] - 12 + root), 0.18);
+      if (s % 4 === 0) this.kick(t, 0.5);
+      if (s % 2 === 0) this.bass(t, midi(BASS_FIGHT[s] - 12 + PROGRESSION[this.bar % 4]), 0.18);
       return;
     }
-    const line = mood === 'boss' ? BASS_BOSS : BASS_FIGHT;
-    this.bass(t, midi(line[s] - 12 + root), 0.28);
+    if (mood === 'boss') this.bossStep(s, t, len);
+    else this.fightStep(s, t);
+    if (this.phase >= 0) this.streakStep(s, t, len);
+  }
+
+  private fightStep(s: number, t: number) {
+    const hot = this.intensity > 0.45;
+    const root = PROGRESSION[this.bar % 4];
+    if (s % 4 === 0) this.kick(t, 0.8);
+    if (hot && s % 4 === 2 && Math.random() < 0.5) this.kick(t, 0.45);
+    if (s === 4 || s === 12) this.snare(t, 1);
+    // A little fill into every fourth bar.
+    if (this.bar % 4 === 3 && s >= 13) this.snare(t, 0.35 + (s - 13) * 0.15);
+    if (s % 2 === 1 || hot) this.hat(t, s % 2 ? 0.12 : 0.06);
+    this.bass(t, midi(BASS_FIGHT[s] - 12 + root), 0.28);
     const lead = LEADS[Math.floor(this.bar / 2) % LEADS.length];
-    if (hot && lead[s]) this.lead(t, midi(lead[s] + root - (mood === 'boss' ? 2 : 0)));
+    if (hot && lead[s]) this.lead(t, midi(lead[s] + root));
+  }
+
+  /** The boss theme: a stomp, then a charge, then a stampede. */
+  private bossStep(s: number, t: number, len: number) {
+    if (this.phase < 0) {
+      // Walking in: just a heartbeat in the dark.
+      if (s % 8 === 0 || s % 8 === 2) this.tom(t, 75, s % 8 ? 0.6 : 0.9);
+      return;
+    }
+    const gear = BOSS_GEARS[this.phase];
+    const root = PROGRESSION[this.bar % 4];
+    if (this.crashNext) {
+      this.crashNext = false;
+      this.crash(t, 0.5);
+      this.tom(t, 60, 1.1);
+    }
+    if (gear.kick.includes(s)) this.kick(t, s % 4 ? 0.6 : 0.9);
+    if (gear.snare.includes(s)) this.snare(t, 1.35);
+    if (this.phase === 0) {
+      if (s >= 12) this.tom(t, 150 - (s - 12) * 20, 0.45);
+      if (s % 4 === 2) this.hat(t, 0.1);
+    } else this.hat(t, s % 2 ? 0.13 : 0.07);
+    this.bass(t, midi(BASS_BOSS[s] - 12 + root), 0.3);
+    if (CHUG[s]) this.chug(t, 38 + root, len * (this.phase ? 0.8 : 1.5), 0.3 + this.phase * 0.06);
+    // From the second gear on, two notes that rub against each other, like an alarm.
+    if (this.phase >= 1 && this.bar % 2 === 1 && s % 4 < 2) this.lead(t, midi((s % 2 ? 75 : 74) + root), 2.2);
+    if (this.phase === 2) {
+      for (const k of [0, 0.5]) this.pluck(t + k * len, midi((k ? 63 : 62) + root + (s % 4 === 3 ? 12 : 0)), 0.12);
+      if (s === 0 && this.bar % 2 === 0) this.crash(t, 0.3);
+    } else {
+      const lead = LEADS[Math.floor(this.bar / 2) % LEADS.length];
+      if (lead[s] && !(this.phase && this.bar % 2)) this.lead(t, midi(lead[s] + root - 2));
+    }
+  }
+
+  /** What a killing streak stacks on top, one layer per step: shaker, running notes, guitar, then everything. */
+  private streakStep(s: number, t: number, len: number) {
+    if (this.streak > this.heard) {
+      // Up a step: comes in on the beat, with a crash that grows.
+      if (s % 4) return this.streakLayers(s, t, len);
+      this.heard = this.streak;
+      this.crash(t, 0.1 + this.heard * 0.045);
+      this.fade = 1;
+    } else if (this.streak === this.heard) this.fade = Math.min(1, this.fade + 0.25);
+    else if ((this.fade -= 0.1) <= 0) {
+      this.heard = this.streak;
+      this.fade = 1;
+    }
+    this.streakLayers(s, t, len);
+  }
+
+  private streakLayers(s: number, t: number, len: number) {
+    const n = this.heard;
+    const v = this.fade;
+    if (!n) return;
+    const boss = this.mood === 'boss';
+    const root = PROGRESSION[this.bar % 4] - (boss ? 2 : 0);
+    this.hat(t + len / 2, 0.08 * v);
+    if (s % 4 === 2) this.noiseBurst(t, 0.1, 6500, 0.08 * v, 'highpass', this.musicBus!);
+    if (n >= 2 && !(boss && this.phase === 2)) for (const k of [0, 1]) this.pluck(t + (k * len) / 2, midi(ARP[(s * 2 + k) % 16] + root), (0.1 + n * 0.012) * v);
+    // The boss theme has its own guitar.
+    if (n >= 3 && !boss && CHUG[s]) this.chug(t, 40 + root, len * 0.9, 0.36 * v);
+    if (n >= 3 && s % 4 === 2) this.kick(t, 0.5 * v);
+    if (n >= 4) {
+      const lead = LEADS[this.bar % LEADS.length];
+      if (lead[s]) this.lead(t, midi(lead[s] + 12 + root), 1.6 * v);
+      if (s === 0) this.crash(t, 0.13 * v);
+    }
   }
 
   private kick(t: number, v: number) {
@@ -465,9 +617,30 @@ export class Sfx {
     o.stop(t + 0.25);
   }
 
-  private lead(t: number, f: number) {
-    this.tone(t, 0.2, f, f, 0.05, 'square', this.musicBus!);
-    this.tone(t, 0.2, f * 1.006, f * 1.006, 0.03, 'sawtooth', this.musicBus!);
+  private lead(t: number, f: number, v = 1) {
+    this.tone(t, 0.2, f, f, 0.05 * v, 'square', this.musicBus!);
+    this.tone(t, 0.2, f * 1.006, f * 1.006, 0.03 * v, 'sawtooth', this.musicBus!);
+  }
+
+  /** A short synth note for fast runs. */
+  private pluck(t: number, f: number, v: number) {
+    this.tone(t, 0.11, f, f, v, 'sawtooth', this.musicBus!);
+    this.tone(t, 0.07, f * 2, f * 2, v * 0.3, 'square', this.musicBus!);
+  }
+
+  /** A palm-muted power chord: root, fifth and octave into the overdrive. */
+  private chug(t: number, note: number, dur: number, v: number) {
+    for (const [n, k] of [[0, 1], [7, 0.8], [12, 0.6]]) this.tone(t, dur, midi(note + n), midi(note + n), v * k, 'sawtooth', this.musicGrit!, 0.004);
+  }
+
+  private tom(t: number, f: number, v: number) {
+    this.tone(t, 0.3, f * 1.7, f, v, 'sine', this.musicBus!);
+    this.tone(t, 0.12, f * 3.4, f * 2, v * 0.4, 'triangle', this.musicBus!);
+  }
+
+  private crash(t: number, v: number) {
+    this.noiseBurst(t, 0.9, 5200, v, 'highpass', this.musicBus!);
+    this.noiseBurst(t, 0.5, 3000, v * 0.5, 'bandpass', this.musicBus!);
   }
 
   /**
@@ -655,13 +828,28 @@ export class Sfx {
 
   // ------------------------------------------------------------------ building blocks
 
-  /** A gunshot from four layers: crack (transient), body (the bang), punch (felt), tail (the room). */
-  private gun(t: number, v: number, bus: AudioNode, o: { crack: number; body: number; bodyDur: number; punch: number; punchDur: number; tail: number; tailDur: number; bite?: number }) {
+  /**
+   * A gunshot: crack (the edge of it), body (the bang), weight (a driven growl around `low` Hz, which is what
+   * makes one gun feel bigger than another), punch (felt), tail (the room) and echo (off the buildings).
+   */
+  private gun(t: number, v: number, bus: AudioNode, o: { crack: number; body: number; bodyDur: number; low: number; weight: number; lowDur: number; punch: number; punchDur: number; tail: number; tailDur: number; echo?: number }) {
+    // Every other shot sits a touch lower, so automatics hammer instead of buzzing.
+    const low = o.low * (this.shots++ % 2 ? 0.93 : 1);
     this.noise(t, 0.012, 5200, 0.55 * o.crack * v, 'highpass', bus);
-    this.noise(t, o.bodyDur, o.body, 0.9 * v, 'bandpass', bus, { q: 0.9, f1: o.body * 0.45 });
-    if (o.bite) this.tone(t, o.bodyDur * 0.6, o.bite, o.bite * 0.4, 0.12 * v, 'square', bus);
-    this.thump(t, o.punchDur, 150, 50, o.punch * v);
+    this.noise(t, o.bodyDur, o.body, 0.85 * v, 'bandpass', bus, { q: 0.9, f1: o.body * 0.4 });
+    this.weight(t, o.lowDur, low, o.weight * v);
+    this.thump(t, o.punchDur, 150, 45, o.punch * v);
     this.noise(t + 0.01, o.tailDur, 1100, o.tail * v, 'lowpass', bus, { f1: 300, atk: 0.01 });
+    if (o.echo) {
+      this.noise(t + 0.15, 0.22, 1300, 0.3 * o.echo * v, 'lowpass', bus, { f1: 350, atk: 0.02 });
+      this.noise(t + 0.33, 0.35, 800, 0.17 * o.echo * v, 'lowpass', bus, { f1: 220, atk: 0.04 });
+    }
+  }
+
+  /** The shove of a shot: a falling growl and a burst of low noise, driven until it is solid. */
+  private weight(t: number, dur: number, low: number, v: number) {
+    this.tone(t, dur, low * 2.6, low * 0.8, 0.5 * v, 'sawtooth', this.grit!);
+    this.noise(t, dur * 1.2, low * 7, 0.7 * v, 'lowpass', this.grit!, { f1: low * 1.5 });
   }
 
   /** A low hit that phone speakers can still play (routed through the saturated punch bus). */
@@ -720,37 +908,45 @@ export class Sfx {
     switch (kind) {
       // ---- guns
       case 'pistol':
-        this.gun(now, v, bus, { crack: 1, body: 1500, bodyDur: 0.07, punch: 0.55, punchDur: 0.08, tail: 0.14, tailDur: 0.22, bite: 210 });
+        this.gun(now, v, bus, { crack: 1, body: 1500, bodyDur: 0.07, low: 175, weight: 0.5, lowDur: 0.09, punch: 0.6, punchDur: 0.1, tail: 0.16, tailDur: 0.26, echo: 0.35 });
+        this.clack(now + 0.07, 2600, 0.3 * v, bus); // the slide
         break;
       case 'smg':
-        this.gun(now, v * 0.8, bus, { crack: 0.8, body: 1900, bodyDur: 0.05, punch: 0.35, punchDur: 0.05, tail: 0.07, tailDur: 0.1, bite: 240 });
+        this.gun(now, v * 0.8, bus, { crack: 0.9, body: 2100, bodyDur: 0.04, low: 235, weight: 0.32, lowDur: 0.045, punch: 0.35, punchDur: 0.05, tail: 0.06, tailDur: 0.09 });
+        this.clack(now + 0.03, 3400, 0.22 * v, bus);
         break;
       case 'minigun':
-        this.gun(now, v * 0.7, bus, { crack: 0.9, body: 2300, bodyDur: 0.04, punch: 0.3, punchDur: 0.045, tail: 0.05, tailDur: 0.07 });
+        this.gun(now, v * 0.7, bus, { crack: 0.9, body: 1700, bodyDur: 0.04, low: 125, weight: 0.5, lowDur: 0.05, punch: 0.42, punchDur: 0.05, tail: 0.06, tailDur: 0.08 });
         break;
       case 'rifle':
-        this.gun(now, v, bus, { crack: 1.2, body: 1250, bodyDur: 0.07, punch: 0.55, punchDur: 0.07, tail: 0.14, tailDur: 0.2, bite: 170 });
+        this.gun(now, v, bus, { crack: 1.3, body: 1250, bodyDur: 0.07, low: 140, weight: 0.62, lowDur: 0.085, punch: 0.65, punchDur: 0.08, tail: 0.15, tailDur: 0.22, echo: 0.3 });
         break;
       case 'shotgun':
-        this.gun(now, v * 1.1, bus, { crack: 1.2, body: 900, bodyDur: 0.16, punch: 1, punchDur: 0.2, tail: 0.35, tailDur: 0.5 });
+        this.gun(now, v * 1.1, bus, { crack: 1.2, body: 800, bodyDur: 0.17, low: 78, weight: 1.2, lowDur: 0.24, punch: 1.1, punchDur: 0.28, tail: 0.4, tailDur: 0.6, echo: 0.9 });
         this.noise(now, 0.12, 2400, 0.35 * v, 'bandpass', bus, { q: 0.6 }); // pellet spray
         // Rack the pump.
-        this.clack(now + 0.32, 1900, 0.8 * v, bus);
-        this.clack(now + 0.43, 1500, 0.9 * v, bus);
+        this.clack(now + 0.32, 1500, 1.1 * v, bus);
+        this.weight(now + 0.33, 0.03, 210, 0.16 * v);
+        this.clack(now + 0.44, 1200, 1.2 * v, bus);
+        this.weight(now + 0.45, 0.04, 160, 0.22 * v);
+        this.duckMusic(0.25, 0.12);
         break;
       case 'autoshotgun':
-        this.gun(now, v, bus, { crack: 1.1, body: 1000, bodyDur: 0.12, punch: 0.8, punchDur: 0.14, tail: 0.22, tailDur: 0.3 });
+        this.gun(now, v, bus, { crack: 1.1, body: 950, bodyDur: 0.12, low: 95, weight: 0.95, lowDur: 0.15, punch: 0.9, punchDur: 0.16, tail: 0.24, tailDur: 0.32, echo: 0.35 });
         this.noise(now, 0.08, 2600, 0.25 * v, 'bandpass', bus, { q: 0.6 });
+        this.clack(now + 0.09, 1700, 0.5 * v, bus);
         break;
       case 'sniper':
         this.noise(now, 0.02, 6000, 0.9 * v, 'highpass', bus);
-        this.gun(now, v * 1.2, bus, { crack: 1.4, body: 1100, bodyDur: 0.14, punch: 1, punchDur: 0.25, tail: 0.4, tailDur: 0.9 });
-        this.tone(now, 0.25, 300, 45, 0.3 * v, 'sawtooth', bus);
+        this.gun(now, v * 1.2, bus, { crack: 1.5, body: 1000, bodyDur: 0.14, low: 66, weight: 1.3, lowDur: 0.32, punch: 1.1, punchDur: 0.35, tail: 0.45, tailDur: 1, echo: 1.3 });
         // Bolt cycle.
-        this.clack(now + 0.45, 1700, 0.7 * v, bus);
-        this.clack(now + 0.6, 1300, 0.8 * v, bus);
+        this.clack(now + 0.45, 1500, 0.9 * v, bus);
+        this.weight(now + 0.61, 0.04, 170, 0.2 * v);
+        this.clack(now + 0.6, 1100, 1 * v, bus);
+        this.duckMusic(0.4, 0.2);
         break;
       case 'prism':
+        this.weight(now, 0.06, 210, 0.22 * v);
         // A clean bright zap with a glassy ring.
         this.tone(now, 0.12, 2600, 900, 0.16 * v, 'sawtooth', bus, 0.002);
         this.tone(now, 0.16, 1760, 1720, 0.1 * v, 'sine', bus);
@@ -765,23 +961,27 @@ export class Sfx {
         this.noise(now, 0.1, 5000, 0.12 * v, 'highpass', bus);
         break;
       case 'rocket':
+        this.weight(now, 0.3, 80, 0.8 * v);
         this.thump(now, 0.18, 120, 50, 0.7 * v);
         this.noise(now, 0.5, 700, 0.6 * v, 'bandpass', bus, { f1: 2400, q: 0.7, atk: 0.02 });
         this.tone(now, 0.35, 300, 90, 0.18 * v, 'sawtooth', bus);
         break;
       case 'launcher':
+        this.weight(now, 0.12, 105, 0.7 * v);
         // Thoonk.
         this.thump(now, 0.14, 170, 70, 0.8 * v);
         this.noise(now, 0.12, 600, 0.5 * v, 'lowpass', bus);
         this.tone(now, 0.08, 420, 260, 0.08 * v, 'square', bus);
         break;
       case 'crossbow':
+        this.weight(now, 0.05, 150, 0.35 * v);
         this.noise(now, 0.06, 1400, 0.4 * v, 'bandpass', bus, { q: 2 });
         this.tone(now, 0.18, 330, 300, 0.12 * v, 'triangle', bus); // string twang
         this.tone(now, 0.1, 520, 140, 0.12 * v, 'triangle', bus);
         this.thump(now, 0.06, 160, 80, 0.3 * v);
         break;
       case 'ripper':
+        this.weight(now, 0.09, 130, 0.45 * v);
         this.tone(now, 0.18, 900, 1500, 0.16 * v, 'sawtooth', bus);
         this.noise(now, 0.12, 3500, 0.35 * v, 'bandpass', bus, { q: 2 });
         this.thump(now, 0.06, 140, 80, 0.3 * v);
@@ -974,6 +1174,7 @@ export class Sfx {
 
       // ---- explosions & big events
       case 'explode':
+        this.weight(now, 0.5, 58, 0.9 * v);
         this.noise(now, 0.02, 4000, 0.7 * v, 'highpass', bus);
         this.noise(now, 0.8, 1400, 1.0 * v, 'lowpass', bus, { f1: 160 });
         this.thump(now, 0.55, 110, 28, 0.95 * v);
@@ -1042,12 +1243,15 @@ export class Sfx {
         this.noise(now, 0.04, 5000, 0.12 * v, 'highpass', bus);
         break;
       case 'tesla':
+        this.weight(now, 0.09, 115, 0.28 * v);
+      // falls through
       case 'zap':
         this.tone(now, 0.12, 1800, 300, 0.12 * v, 'sawtooth', bus);
         this.noise(now, 0.1, 4000, 0.2 * v, 'bandpass', bus);
         this.tone(now, 0.12, 120, 118, 0.06 * v, 'square', bus); // mains hum
         break;
       case 'slam':
+        this.weight(now, 0.4, 52, 0.9);
         this.noise(now, 0.6, 600, 1.0, 'lowpass', bus, { f1: 120 });
         this.thump(now, 0.5, 80, 25, 0.9);
         this.duckMusic(0.3, 0.3);
@@ -1073,15 +1277,18 @@ export class Sfx {
         this.tone(now, 0.25, 400, 90, 0.2 * v, 'sawtooth', bus);
         break;
       case 'acid':
+        this.weight(now, 0.1, 120, 0.35 * v);
         this.noise(now, 0.14, 700, 0.4 * v, 'lowpass', bus);
         this.tone(now, 0.12, 260, 120, 0.2 * v, 'sine', bus);
         for (let i = 0; i < 3; i++) this.tone(now + 0.05 + i * 0.04, 0.04, rnd(700, 1100), 400, 0.04 * v, 'sine', bus);
         break;
       case 'swarm':
+        this.weight(now, 0.16, 120, 0.45 * v);
         [0, 0.05, 0.1].forEach((d) => this.noise(now + d, 0.12, 1800, 0.28 * v, 'bandpass', bus));
         this.tone(now, 0.25, 300, 900, 0.08 * v, 'sawtooth', bus);
         break;
       case 'singularity':
+        this.weight(now, 0.35, 62, 0.7 * v);
         this.thump(now, 0.4, 180, 50, 0.5 * v);
         this.noise(now, 0.2, 900, 0.3 * v, 'lowpass', bus);
         break;
@@ -1113,16 +1320,19 @@ export class Sfx {
         this.tone(now, 0.16, 520, 300, 0.12 * v, 'triangle', bus);
         break;
       case 'glaive':
+        this.weight(now, 0.08, 150, 0.2 * v);
         this.tone(now, 0.22, 900, 1400, 0.1 * v, 'triangle', bus);
         this.noise(now, 0.18, 3200, 0.25 * v, 'bandpass', bus, { atk: 0.03 });
         break;
       case 'harpoon':
+        this.weight(now, 0.16, 100, 0.8 * v);
         this.noise(now, 0.12, 900, 0.55 * v, 'lowpass', bus);
         this.thump(now, 0.12, 160, 60, 0.5 * v);
         this.tone(now, 0.3, 220, 90, 0.18 * v, 'sawtooth', bus);
         this.tone(now + 0.04, 0.35, 1200, 600, 0.05 * v, 'triangle', bus);
         break;
       case 'cluster':
+        this.weight(now, 0.18, 90, 0.8 * v);
         this.thump(now, 0.15, 170, 70, 0.6 * v);
         this.noise(now, 0.15, 600, 0.45 * v, 'lowpass', bus);
         this.tone(now, 0.2, 320, 160, 0.14 * v, 'square', bus);
@@ -1160,6 +1370,7 @@ export class Sfx {
         this.tone(now, 0.12, 2400, 1600, 0.06 * v, 'triangle', bus);
         break;
       case 'railgun':
+        this.weight(now, 0.4, 70, 1.1 * v);
         // A sharp electric crack with a deep thump under it.
         this.tone(now, 0.5, 2400, 90, 0.3 * v, 'sawtooth', bus);
         this.noise(now, 0.35, 4200, 0.7 * v, 'bandpass', bus);
@@ -1171,6 +1382,7 @@ export class Sfx {
         this.tone(now, 0.6, 203, 1620, 0.05 * v, 'square', bus, 0.05);
         break;
       case 'plasma':
+        this.weight(now, 0.05, 180, 0.12 * v);
         this.tone(now, 0.1, 620 + Math.random() * 60, 540, 0.06 * v, 'sawtooth', bus);
         this.tone(now, 0.08, 1240, 900, 0.03 * v, 'sine', bus);
         this.noise(now, 0.07, 3000, 0.08 * v, 'bandpass', bus);
@@ -1295,7 +1507,7 @@ export class Sfx {
   }
 
   /** Music-side noise hit (no per-play jitter). */
-  private noiseBurst(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode) {
-    this.noise(t, dur, freq, vol, type, bus);
+  private noiseBurst(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode, atk?: number) {
+    this.noise(t, dur, freq, vol, type, bus, { atk });
   }
 }
