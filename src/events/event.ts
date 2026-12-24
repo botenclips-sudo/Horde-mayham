@@ -201,5 +201,4 @@ export function spotFor(f: Field, lo: number, hi: number, r: number): Point {
   return best ?? f.clearing(p.x + lo, p.y, r);
 }
 
-/** What a wave of this number pays, for prizes that keep up with the shop's prices. */
-export const purse = (wave: number) => 30 + 15 * wave;
+export { eventPurse as purse } from '../pacing';

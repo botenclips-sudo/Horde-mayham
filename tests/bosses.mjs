@@ -166,6 +166,9 @@ const show = await page.evaluate(async (kinds) => {
       marks.push(b.stage);
     }
     step(100);
+    // Only the boss: someone it called may have fallen somewhere else.
+    g.zombies = [b];
+    g.pickups = [];
     g.damageZombie(b, 1e9, 0, false, 0);
     if (!b.dead) g.killZombie(b, 0);
     const parts = g.finales.length;

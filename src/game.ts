@@ -4,7 +4,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { drawTorches, type Torch } from './world/light';
@@ -4290,7 +4290,7 @@ export class Game {
       hp,
       maxHp: hp,
       speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen],
-      dmg: def.damage * (1 + 0.05 * (wv - 1)) * (elite ? 1.25 : 1),
+      dmg: def.damage * dmgScale(wv) * (elite ? 1.25 : 1),
       r,
       flash: 0,
       slow: 0,
@@ -4541,7 +4541,7 @@ export class Game {
     const block = this.event?.solid();
     let shown = 0;
     for (const z of zs) if (!z.dead && !z.lurk && this.onScreen(z.x, z.y, -12)) shown++;
-    const lonely = shown < hardlyAnyone(this.wave);
+    const lonely = shown < hardlyAnyone(this.wave) * this.mercy();
     for (const z of zs) {
       if (z.dead) continue;
       if (z.flash > 0) z.flash -= dt;

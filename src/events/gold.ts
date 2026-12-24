@@ -134,7 +134,7 @@ export class GoldRush extends WaveEvent {
     const spills = Math.min(SPILLS - 1, Math.floor((1 - Math.max(0, z.hp) / z.maxHp) * SPILLS));
     if (spills <= this.spilled) return;
     // A third of the gold comes off on the way, the rest when it bursts.
-    f.coins(z.x, z.y, 2 * (spills - this.spilled), (purse(f.wave) * 0.8 * (spills - this.spilled)) / SPILLS);
+    f.coins(z.x, z.y, 2 * (spills - this.spilled), (purse(f.wave) * 0.6 * (spills - this.spilled)) / SPILLS);
     this.spilled = spills;
     f.sfx('goldhit', 1, z);
     f.light(z.x, z.y, 110, 0.18, GOLD);

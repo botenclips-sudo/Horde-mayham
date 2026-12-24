@@ -24,12 +24,16 @@ export const MINI_CROWD = 0.75;
 /** Walkers and runners are fodder: they toughen up slower than everything else, so a crowd melts. */
 export const hpScale = (wave: number) => 1 + 0.16 * (wave - 1) + 0.006 * (wave - 1) ** 2;
 export const fodderHp = (wave: number) => 1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2;
+/** How hard they hit. Steeper once your build has come together, or the waves past the first boss are a stroll. */
+export const dmgScale = (wave: number) => 1 + 0.05 * (wave - 1) + 0.035 * Math.max(0, wave - 8);
 
 /** Share of the old special-zombie odds: with far more bodies per wave, the same number of specials stand out in a crowd of fodder. */
 export const SPECIAL_SHARE = 0.48;
 
 /** Bigger crowds pay less per head, so a wave still earns about what it should. */
 export const KILL_CASH = 0.45;
+/** What a surprise in the middle of a wave pays around. Worth a detour, but the kills stay your income: a wave earns about 110 at first. */
+export const eventPurse = (wave: number) => 24 + 10 * wave;
 /** Account XP per kill. */
 export const KILL_XP = 0.5;
 /** Kills per brain dropped. */

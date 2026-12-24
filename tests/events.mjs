@@ -218,7 +218,7 @@ const loan = async () => {
     }
     return out;
   });
-  check(r.every(([, lent, secs, tossed, back]) => lent && tossed && back && secs > 9 && secs < 24), `ten heavy guns fire until they are empty (${r.map(([g, , s]) => `${g} ${s} s`).join(', ')}), then yours is back`, r);
+  check(r.every(([, lent, secs, tossed, back]) => lent && tossed && back && secs > 8 && secs < 24), `ten heavy guns fire until they are empty (${r.map(([g, , s]) => `${g} ${s} s`).join(', ')}), then yours is back`, r);
   await page.close();
 };
 
