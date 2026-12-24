@@ -134,7 +134,7 @@ def emblem(name, color):
 
 
 for e, (name, color) in ICONS.items():
-    if only and e not in only:
+    if (only and e not in only) or not color:
         continue
     obs = emblem(name, color)
     sc.render.filepath = f'{out}/{ord(e[0]):x}.png'

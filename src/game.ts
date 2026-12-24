@@ -25,7 +25,8 @@ import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, dashIcon, FONT, grenadeIcon, HUD_AMBER, HUD_PLATE, label, line, MONO, TEXT, topShade, warningStrip } from './hud';
+import { bar, FONT, HUD_AMBER, label, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
+import { badge, disc, faceBadge, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
@@ -394,11 +395,11 @@ interface Deployable {
   shots?: number;
 }
 
-export const DEPLOYS: Record<DeployKind, { icon: string; name: string; desc: string; price: (wave: number) => number }> = {
-  turret: { icon: '🤖', name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
-  mine: { icon: '💢', name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
-  barricade: { icon: '🧱', name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
-  medic: { icon: '⛑️', name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
+export const DEPLOYS: Record<DeployKind, { name: string; desc: string; price: (wave: number) => number }> = {
+  turret: { name: 'Auto-turret', desc: 'Shoots the nearest zombie for 60s', price: (w) => 200 + w * 8 },
+  mine: { name: 'Land mines (x3)', desc: 'Blow up whatever steps on them', price: (w) => 90 + w * 3 },
+  barricade: { name: 'Sandbag wall', desc: 'Blocks zombies until they chew through', price: (w) => 110 + w * 4 },
+  medic: { name: 'Healing station', desc: 'Heals you while you stand near it, 40s', price: (w) => 160 + w * 5 },
 };
 
 const KINDS = Object.keys(ZOMBIES) as ZombieKind[];
@@ -882,18 +883,6 @@ function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2:
   return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
 }
 
-/** Tactical corner brackets around a HUD box. */
-function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, len = 7, color = HUD_AMBER) {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x, y + len); ctx.lineTo(x, y); ctx.lineTo(x + len, y);
-  ctx.moveTo(x + w - len, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + len);
-  ctx.moveTo(x + w, y + h - len); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - len, y + h);
-  ctx.moveTo(x + len, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - len);
-  ctx.stroke();
-}
-
 const spriteCache = new Map<string, HTMLCanvasElement>();
 /** A soft radial blob in one color, cached so glows cost one drawImage instead of a gradient. */
 type GlowDot = (x: number, y: number, r: number, color: string, a: number) => void;
@@ -1080,6 +1069,10 @@ export class Game {
   /** The same, plus the message that is showing: damage numbers fade out under this line. */
   private textTop = 32;
   private cashPulse = 0;
+  /** How far the coin beside your money has turned, in rounds of its pictures. */
+  private coinTurn = 0;
+  /** The most enemies this wave ever had left, for its progress bar. */
+  private waveSeen = { wave: 0, most: 1 };
   private combo = 0;
   private comboT = 0;
   private comboPop = 0;
@@ -1221,6 +1214,7 @@ export class Game {
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
     this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
     swarmDetail(this.zoom * this.dpr);
+    hudPixels(this.dpr);
   }
 
   /** Bakes the map's ground into one big canvas (once per map). */
@@ -1486,6 +1480,11 @@ export class Game {
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
+  /** The run level you are on, the one your badge shows: level-ups you still have to pick a perk for don't count yet. */
+  get level() {
+    return this.xpLevel - this.levelsQueued + 1;
+  }
+
   /**
    * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
    * wave, and the shop only opens by itself every 5th wave. Co-op keeps the old between-wave picks
@@ -1581,7 +1580,7 @@ export class Game {
     const cash = 40 + 10 * this.wave;
     this.gainCash(cash);
     this.heal(this.stats.maxHp * 0.2);
-    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +$${cash}`, '#5ae6ff', 14);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, '#5ae6ff', 14);
     this.sfx.play('levelup');
   }
   private gainXp(v: number) {
@@ -2408,10 +2407,7 @@ export class Game {
       // Above the floating HELP! shouts, or under their feet when a banner is up there.
       const over = sp.y - 58 * this.zoom - 8;
       const y = over < this.textTop + 14 ? sp.y + 30 * this.zoom + 14 : over;
-      ctx.fillStyle = HUD_PLATE;
-      ctx.fillRect(sp.x - w / 2 - 2, y - 2, w + 4, 8);
-      ctx.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e';
-      ctx.fillRect(sp.x - w / 2, y, w * frac, 4);
+      bar(ctx, sp.x - w / 2, y, w, 5, frac, frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#e0483e', trailing('survivor', frac, this.clock));
       ctx.font = `600 11px ${MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
@@ -2427,15 +2423,8 @@ export class Game {
       const y = cy + Math.sin(a) * t;
       const pulse = 1 + 0.12 * Math.sin(this.clock * 8);
       ctx.translate(x, y);
-      ctx.fillStyle = HUD_PLATE;
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = frac > 0.25 ? '#ff8a2b' : '#e0483e';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
-      ctx.stroke();
+      disc(ctx, 0, 0, 22);
+      timeRing(ctx, 0, 0, 20.5, frac, frac > 0.25 ? '#ff8a2b' : '#e0483e');
       ctx.rotate(a);
       ctx.scale(pulse, pulse);
       ctx.fillStyle = '#ff8a2b';
@@ -2740,21 +2729,21 @@ export class Game {
     const items: ShopItem[] = [];
     const heal = 30 + this.wave * 6;
     const missing = this.stats.maxHp - this.p.hp;
-    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: '🩹 Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
+    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
     const armorLvl = Math.round((this.armor - 0.03 * meta.train('armor') - this.gear.dr) / 0.08);
     if (armorLvl < 5) {
       const price = 150 * (armorLvl + 1);
-      items.push({ id: 'armor', label: '🛡️ Armor plate', sub: `Take ${Math.round((this.armor + 0.08) * 100)}% less damage`, price, enabled: this.cash >= price });
+      items.push({ id: 'armor', label: 'Armor plate', sub: `Take ${Math.round((this.armor + 0.08) * 100)}% less damage`, price, enabled: this.cash >= price });
     }
     if (this.grenadesMax < 6 + meta.train('nades') + this.gear.nades) {
       const price = 120 * (this.grenadesMax - 1 - meta.train('nades') - this.gear.nades);
-      items.push({ id: 'nade', label: '💣 Grenade belt', sub: `Carry ${this.grenadesMax + 1} grenades per wave`, price, enabled: this.cash >= price });
+      items.push({ id: 'nade', label: 'Grenade belt', sub: `Carry ${this.grenadesMax + 1} grenades per wave`, price, enabled: this.cash >= price });
     }
     if (this.kit.length < 4)
       for (const [k, d] of Object.entries(DEPLOYS) as [DeployKind, (typeof DEPLOYS)[DeployKind]][]) {
         const price = d.price(this.wave);
         const have = this.kit.filter((x) => x === k).length;
-        items.push({ id: `kit:${k}`, label: `${d.icon} ${d.name}`, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
+        items.push({ id: `kit:${k}`, label: d.name, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
       }
     for (const def of WEAPONS) {
       const owned = this.weapons.find((w) => w.def.id === def.id);
@@ -2899,12 +2888,12 @@ export class Game {
       this.input.reset();
       this.sfx.play('xplevel');
       this.haptics.play('reward');
-      this.hooks.onLevelUp(this.xpLevel - this.levelsQueued);
+      this.hooks.onLevelUp(this.level);
       return;
     }
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
       this.clearT = 1.6;
-      this.showBanner('WAVE CLEARED', `+$${this.clearBonus()} ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
+      this.showBanner('WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
       for (const pk of this.pickups) if (pk.kind !== 'health') pk.pulled = true;
@@ -3027,7 +3016,7 @@ export class Game {
       add('dash', 58, 18, 36, 'DASH');
       add('nade', 142, 34, 31, 'NADE');
       // Deployables sit alone on the other edge, under the combo, so the thumb side only ever has two buttons.
-      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 17, r: 26, label: DEPLOYS[this.kit[0]].icon });
+      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 18, r: 26, label: '' });
       // Two thumb buttons only: reloads happen by themselves, and the weapon plate (top right) is the
       // swap button (or a manual reload when you carry one gun).
       const plateW = this.plateW || 120;
@@ -6208,9 +6197,7 @@ export class Game {
     // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
     const x = btn ? clamp(btn.x - w / 2, 8, this.w - 8 - w) : this.w / 2 - w / 2;
     const y = btn ? btn.y - btn.r - 44 : Math.max(this.hudTop, 54) + 8;
-    ctx.fillStyle = HUD_PLATE;
-    ctx.fillRect(x, y, w, h);
-    brackets(ctx, x, y, w, h, 6, HUD_AMBER);
+    plate(ctx, x, y, w, h, HUD_AMBER, 'rgba(8,13,19,0.86)');
     ctx.fillStyle = '#f2f2e8';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -11066,14 +11053,15 @@ export class Game {
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */
   private drawSquadHud(pad: number, y: number) {
     const ctx = this.ctx;
+    const top = y + this.allies.length * 18 + 40;
     ctx.textAlign = 'left';
     for (const a of this.allies) {
       const f = a.down ? a.revive : clamp(a.hp / a.maxHp, 0, 1);
-      bar(ctx, pad, y - 2, 40, 4, f, a.down ? '#5dff7a' : f > 0.3 ? '#4fbf4a' : '#e0483e');
-      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 47, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 96);
-      ctx.fillStyle = SUITS[a.slot][2];
-      ctx.fillRect(pad - 5, y - 6, 3, 12);
-      y += 17;
+      const suit = SUITS[a.slot][2];
+      mateBadge(ctx, pad + 6, y, 9, suit);
+      bar(ctx, pad + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
+      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 90);
+      y += 18;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
       const m = 28;
@@ -11082,17 +11070,9 @@ export class Game {
         const cy = this.h / 2;
         const ang = Math.atan2(sp.y - cy, sp.x - cx);
         const t = Math.min(Math.abs((cx - m) / (Math.cos(ang) || 1e-6)), Math.abs((cy - m) / (Math.sin(ang) || 1e-6)));
-        ctx.save();
-        ctx.translate(cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t));
-        ctx.rotate(ang);
-        ctx.fillStyle = a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : SUITS[a.slot][2];
-        ctx.beginPath();
-        ctx.moveTo(12, 0);
-        ctx.lineTo(-8, -9);
-        ctx.lineTo(-8, 9);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+        // Beside the readouts in the corner, not on them.
+        const [ax, ay] = [cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t)];
+        pointer(ctx, ay < top ? Math.max(192, ax) : ax, ay, ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
       }
     }
     ctx.textAlign = 'center';
@@ -11103,10 +11083,7 @@ export class Game {
       ctx.font = `600 12px ${TEXT}`;
       ctx.fillStyle = '#fff';
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(this.w / 2 - 70, this.h * 0.7 + 30, 140, 6);
-      ctx.fillStyle = '#5dff7a';
-      ctx.fillRect(this.w / 2 - 70, this.h * 0.7 + 30, 140 * this.reviveProg, 6);
+      bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
     }
     if (this.hostPaused) {
       ctx.font = `28px ${FONT}`;
@@ -11159,21 +11136,7 @@ export class Game {
       const ex = clamp(s.x, mg, this.w - mg);
       const ey = clamp(s.y, mg + 40, this.h - mg);
       const bob = Math.sin(this.clock * 6) * 4;
-      ctx.save();
-      ctx.translate(ex + Math.cos(a) * bob, ey + Math.sin(a) * bob);
-      ctx.rotate(a);
-      ctx.fillStyle = m.color;
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(16, 0);
-      ctx.lineTo(-8, -11);
-      ctx.lineTo(-3, 0);
-      ctx.lineTo(-8, 11);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
-      ctx.restore();
+      pointer(ctx, ex + Math.cos(a) * bob, ey + Math.sin(a) * bob, a, m.color);
     }
   }
 
@@ -11199,12 +11162,15 @@ export class Game {
     const bh = 22 + lines.length * 16;
     const x = this.w / 2 - maxW / 2;
     ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
-    ctx.fillStyle = 'rgba(8,12,10,0.6)';
-    ctx.fillRect(x, top + 2, maxW, bh);
-    ctx.fillStyle = color;
-    ctx.fillRect(x, top + 2, 3, bh);
+    plate(ctx, x, top + 2, maxW, bh, color);
     ctx.textAlign = 'left';
-    label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
+    const nameW = label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
+    // Somebody is talking: a voice that moves while the line is on.
+    ctx.fillStyle = color;
+    for (let i = 0; i < 9; i++) {
+      const loud = sb.t > 1 ? 1.5 + 4 * Math.abs(Math.sin(this.clock * (7 + (i % 4) * 2.3) + i * 1.9)) : 1;
+      ctx.fillRect(x + 20 + nameW + i * 4, top + 12 - loud, 2, loud * 2);
+    }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
     lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
@@ -11220,90 +11186,107 @@ export class Game {
     ctx.textBaseline = 'middle';
     topShade(ctx, this.w);
 
-    // Top left: health, XP under it, then what you are carrying.
-    const hw = Math.min(170, this.w * 0.22);
-    const frac = clamp(this.p.hp / this.stats.maxHp, 0, 1);
+    // Top left: the level badge, health with XP under it, then what you are carrying.
+    const left = pad + 36;
+    const hw = Math.min(150, this.w * 0.185);
+    const maxHp = this.stats.maxHp;
+    const frac = clamp(this.p.hp / maxHp, 0, 1);
     const low = frac <= 0.3;
-    bar(ctx, pad, pad, hw, 9, frac, low ? (Math.sin(this.clock * 9) > 0 ? '#ff5a4a' : '#b3261e') : '#a6e05a');
+    const blink = Math.sin(this.clock * 9) > 0;
+    badge(ctx, pad + 15, pad + 14, 18, low && blink ? 'red' : this.xpPulse > 0 ? 'cyan' : 'steel');
+    ctx.textAlign = 'center';
+    if (this.flowRun) label(ctx, String(this.level), pad + 15, pad + 15, 16, '#fff', FONT, 24);
+    else label(ctx, '❤', pad + 15, pad + 15, 14, '#fff');
     ctx.textAlign = 'left';
-    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), pad + hw + 7, pad + 5, 14, low ? '#ff6a5a' : '#fff');
+    bar(ctx, left, pad, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
+    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, pad + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.flowRun) bar(ctx, pad, pad + 12, hw, this.xpPulse > 0 ? 4 : 3, this.xp / this.xpNeed(), '#5ae6ff');
-    let lx = pad;
-    const ly = pad + 28;
-    lx += label(ctx, `$${Math.floor(this.cash)}`, lx, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
+    if (this.flowRun) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    let lx = left - 6;
+    const ly = pad + 31;
+    // The coin spins while money comes in, and stops with its face to you.
+    if (this.cashPulse > 0 || this.coinTurn % 1 > 0.05) this.coinTurn += 0.045;
+    drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
+    lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
     if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
 
     // Squad, then the combo, stacked down the left edge.
-    let leftY = pad + 50;
+    let leftY = pad + 53;
     if (this.allies.length) {
       this.drawSquadHud(pad, leftY);
-      leftY += this.allies.length * 17;
+      leftY += this.allies.length * 18;
     }
     if (this.combo >= 3) {
       const pop = 1 + Math.max(0, this.comboPop) * 1.6;
+      const hot = this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f';
       ctx.textAlign = 'left';
-      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f', FONT);
-      label(ctx, `+${Math.min(this.combo, 100)}% $`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
-      bar(ctx, pad, leftY + 20, 64, 2, this.comboT / COMBO_TIME, '#ffd23f');
+      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, hot, FONT);
+      label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
+      bar(ctx, pad, leftY + 21, 74, 4, this.comboT / COMBO_TIME, hot);
     }
 
     // Top middle: one line for the wave or the mission, the boss under it, then power-ups.
     ctx.textAlign = 'center';
     // Whatever is free between the health bar and the gun label (its size is from the last frame).
-    const room = 2 * Math.min(mid - pad - hw - 44, mid - 70 - this.plateW);
+    const room = 2 * Math.min(mid - left - hw - 40, mid - 70 - this.plateW);
     if (this.op) label(ctx, this.opHudLine(), mid, pad + 6, 15, '#ffd23f', FONT, room);
     else {
-      const left = `${this.toSpawn + this.zombies.length} LEFT`;
+      const still = this.toSpawn + this.zombies.length;
+      if (this.waveSeen.wave !== this.wave) this.waveSeen = { wave: this.wave, most: 1 };
+      this.waveSeen.most = Math.max(this.waveSeen.most, still);
+      const count = `${still} LEFT`;
       const goal = this.challenge ? (this.wave > this.challenge.wave ? '  ✓ BEATEN' : `  BEAT ${this.challenge.wave}`) : '';
       const wave = `WAVE ${this.wave}`;
       ctx.font = `17px ${FONT}`;
       const w1 = ctx.measureText(wave).width;
       ctx.font = `13px ${MONO}`;
-      const w2 = ctx.measureText(left).width;
+      const w2 = ctx.measureText(count).width;
       const w3 = goal ? ctx.measureText(goal).width : 0;
       ctx.textAlign = 'left';
-      const x = mid - (w1 + 10 + w2 + w3) / 2;
-      label(ctx, wave, x, pad + 6, 17, '#fff', FONT);
-      label(ctx, left, x + w1 + 10, pad + 7, 13, '#c9d1b8');
-      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 7, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
+      const all = w1 + 10 + w2 + w3;
+      const x = mid - all / 2;
+      label(ctx, wave, x, pad + 4, 17, '#fff', FONT);
+      label(ctx, count, x + w1 + 10, pad + 5, 13, '#c9d1b8');
+      // How far the wave is.
+      bar(ctx, x, pad + 16, all, 3, 1 - still / this.waveSeen.most, '#d9e2e6');
+      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 5, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
     }
-    let top = pad + 20;
+    let top = pad + 22;
     const boss = this.zombies.find(isBoss);
     if (boss) {
-      const bw = Math.min(300, room);
-      const bx = mid - bw / 2;
-      const color = BOSS_COLORS[boss.def.kind] ?? '#b05bd6';
+      const face = 40; // room for its face
+      const all = Math.min(320, room);
+      const bx = mid - all / 2 + face;
+      const bw = all - face;
+      const kind = boss.def.kind;
+      const color = BOSS_COLORS[kind] ?? '#b05bd6';
       const zero = boss.zero;
-      const state = boss.def.kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : '';
+      const state = kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : '';
+      const f = boss.hp / boss.maxHp;
       ctx.textAlign = 'left';
-      label(ctx, BOSS_NAMES[boss.def.kind]!, bx, top + 9, 12, color, FONT, state ? bw * 0.66 : bw);
+      label(ctx, BOSS_NAMES[kind]!, bx, top + 9, 13, '#fff', FONT, state ? bw * 0.64 : bw);
       ctx.textAlign = 'right';
-      if (state) label(ctx, state, bx + bw, top + 9, 12, '#fff', MONO, bw * 0.3);
-      bar(ctx, bx, top + 18, bw, 6, boss.hp / boss.maxHp, color);
-      if (zero) {
-        // Phase ticks at 2/3 and 1/3, and a white flicker while it transforms.
-        ctx.fillStyle = '#fff';
-        for (const f of [2 / 3, 1 / 3]) ctx.fillRect(bx + bw * f - 1, top + 16, 2, 10);
-        if (zero.trans > 0) {
-          ctx.fillStyle = `rgba(255,255,255,${0.3 + 0.3 * Math.sin(this.clock * 30)})`;
-          ctx.fillRect(bx, top + 18, bw, 6);
-        }
-      }
-      top += 30;
+      if (state) label(ctx, state, bx + bw, top + 9, 12, color, MONO, bw * 0.32);
+      // Patient Zero's three marks are its three forms.
+      bar(ctx, bx, top + 19, bw, 9, f, zero && zero.trans > 0 && Math.sin(this.clock * 30) > 0 ? '#fff' : color, trailing('boss', f, this.clock), zero ? 3 : 4);
+      faceBadge(ctx, kind, bx - 21, top + 16, 20, color);
+      top += 35;
     }
-    // Power-ups: the icon and its time left. The name was on the banner when you grabbed it.
+    // Power-ups: the icon in a ring that runs out. The name was on the banner when you grabbed it.
     const act = (Object.keys(this.active) as PowerKind[]).filter((k) => this.active[k] > 0);
     if (act.length) {
       ctx.textAlign = 'center';
       act.forEach((k, i) => {
         const def = POWERUPS[k];
-        const x = mid + (i - (act.length - 1) / 2) * 42;
-        label(ctx, def.icon, x, top + 11, 16, def.color, TEXT);
-        bar(ctx, x - 14, top + 22, 28, 3, this.active[k] / def.duration, def.color);
+        const x = mid + (i - (act.length - 1) / 2) * 40;
+        const t = this.active[k];
+        disc(ctx, x, top + 17, 16);
+        timeRing(ctx, x, top + 17, 14.5, t / def.duration, def.color);
+        // The last two seconds blink.
+        if (t > 2 || Math.sin(this.clock * 16) > -0.3) label(ctx, def.icon, x, top + 18, 14, def.color, TEXT);
       });
-      top += 30;
+      top += 37;
     }
 
     // Top right: the gun. On touch it is also the swap button, so it gets a faint outline there.
@@ -11316,14 +11299,8 @@ export class Game {
     const swap = touch && canSwap ? 20 : 0;
     const boxW = Math.max(118, nameW + swap) + 16;
     this.plateW = boxW;
+    gunPlate(ctx, this.w - 58 - boxW, 5, boxW, 49, touch && canSwap);
     if (touch && canSwap) {
-      ctx.fillStyle = 'rgba(8,10,7,0.3)';
-      ctx.strokeStyle = 'rgba(240,180,41,0.45)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(this.w - 58 - boxW, 6, boxW, 46, 6);
-      ctx.fill();
-      ctx.stroke();
       ctx.textAlign = 'left';
       label(ctx, '⇄', this.w - 51 - boxW, 16, 15, HUD_AMBER);
     }
@@ -11337,20 +11314,20 @@ export class Game {
       const ht = this.drop.heat;
       const danger = ht > 0.75;
       label(ctx, danger ? 'TOO HOT!' : `HEAT ${Math.round(ht * 100)}%`, right, 34, 14, danger ? (Math.floor(this.clock * 6) % 2 ? '#ff6a4a' : '#fff') : '#e8e4d0');
-      bar(ctx, right - barW, 45, barW, 3, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
+      bar(ctx, right - barW, 45, barW, 4, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
     } else if (w.reloadT > 0) {
       label(ctx, 'RELOAD', right, 34, 15, '#ffb347');
-      bar(ctx, right - barW, 45, barW, 3, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
+      bar(ctx, right - barW, 45, barW, 4, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
     } else if (this.active.ammo > 0) {
       label(ctx, '∞', right, 34, 20, '#ffd23f');
-      bar(ctx, right - barW, 45, barW, 3, 1, '#ffd23f');
+      bar(ctx, right - barW, 45, barW, 4, 1, '#ffd23f');
     } else {
       const few = w.ammo <= mag * 0.25;
       const rest = `/${mag}`;
       label(ctx, rest, right, 35, 12, '#aab29c');
       ctx.font = `12px ${MONO}`;
       label(ctx, String(w.ammo), right - ctx.measureText(rest).width - 1, 34, 18, few ? '#ff6a5a' : '#fff');
-      bar(ctx, right - barW, 45, barW, 3, w.ammo / mag, few ? '#ff5a4a' : '#d9dfc9');
+      bar(ctx, right - barW, 45, barW, 4, w.ammo / mag, few ? '#ff5a4a' : '#d9e2e6', 0, mag <= 30 ? mag : 0); // small magazines show every bullet
     }
 
     this.drawObjectiveArrows();
@@ -11370,7 +11347,7 @@ export class Game {
   buildSummary(): string[] {
     const out: string[] = [];
     if (this.modeLabel) out.push(this.modeLabel);
-    if (this.flowRun) out.push(`Level ${this.xpLevel + 1}`);
+    if (this.flowRun) out.push(`Level ${this.level}`);
     if (this.armor > 0) out.push(`🛡️ Armor ${Math.round(this.armor * 100)}%`);
     for (const p of PERKS) {
       const n = this.perkCounts.get(p.id);
@@ -11390,39 +11367,40 @@ export class Game {
       const empty = b.id === 'nade' && this.grenadeCount === 0;
       // Parasite on you: the way out flashes.
       const urge = b.id === 'dash' && latched && this.dashCd <= 0 && Math.sin(this.clock * 14) > 0;
-      const r = b.id === 'pause' ? 16 : b.r;
-      ctx.fillStyle = held ? 'rgba(240,180,41,0.35)' : urge ? 'rgba(255,74,106,0.6)' : 'rgba(8,10,7,0.38)';
-      ctx.strokeStyle = held ? HUD_AMBER : urge ? '#fff' : `rgba(235,238,225,${empty ? 0.15 : 0.38})`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      const ink = empty ? 'rgba(255,255,255,0.3)' : '#fff';
-      ctx.fillStyle = ink;
-      ctx.strokeStyle = ink;
+      const mood = held ? 'held' : urge ? 'urge' : empty ? 'empty' : 'idle';
       ctx.textAlign = 'center';
       if (b.id === 'pause') {
-        ctx.fillRect(b.x - 5, b.y - 6, 3.5, 12);
-        ctx.fillRect(b.x + 1.5, b.y - 6, 3.5, 12);
-      } else if (b.id === 'dash' || b.id === 'nade') {
-        const cooling = b.id === 'dash' && this.dashCd > 0;
-        ctx.save();
-        ctx.globalAlpha = cooling ? 0.4 : 1;
-        ctx.translate(b.x, b.y - b.r * 0.2);
-        (b.id === 'dash' ? dashIcon : grenadeIcon)(ctx, b.r * 0.36);
-        ctx.restore();
-        label(ctx, b.id === 'dash' ? 'DASH' : `NADE ${this.grenadeCount}`, b.x, b.y + b.r * 0.5, 11, ink);
-        if (cooling) {
-          ctx.strokeStyle = '#8fc0ff';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, b.r - 1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - this.dashCd / DASH_COOLDOWN));
-          ctx.stroke();
-        }
-      } else {
-        label(ctx, b.label, b.x, b.y - (this.kit.length > 1 ? 4 : 0), 18, '#fff', TEXT);
-        if (this.kit.length > 1) label(ctx, `x${this.kit.length}`, b.x, b.y + 14, 11, '#fff');
+        disc(ctx, b.x, b.y, 17, mood);
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(b.x - 5.5, b.y - 6, 3.5, 12);
+        ctx.fillRect(b.x + 2, b.y - 6, 3.5, 12);
+        continue;
+      }
+      disc(ctx, b.x, b.y, b.r, mood);
+      // Pressed in while your thumb is on it.
+      const size = b.r * (held ? 1.24 : 1.36);
+      if (b.id === 'deploy') {
+        hudPic(ctx, this.kit[0], b.x, b.y, size);
+        if (this.kit.length > 1) this.countBadge(b, String(this.kit.length), '#fff');
+        continue;
+      }
+      const cooling = b.id === 'dash' && this.dashCd > 0;
+      ctx.globalAlpha = cooling || empty ? 0.32 : 1;
+      hudPic(ctx, b.id as 'dash' | 'nade', b.x, b.y - b.r * 0.12, size);
+      ctx.globalAlpha = 1;
+      label(ctx, b.id === 'dash' ? 'DASH' : 'NADE', b.x, b.y + b.r * 0.62, 11, empty ? 'rgba(255,255,255,0.4)' : '#fff');
+      if (b.id === 'nade') this.countBadge(b, String(this.grenadeCount), empty ? '#ff6a5a' : '#fff');
+      if (cooling) timeRing(ctx, b.x, b.y, b.r - 1.5, 1 - this.dashCd / DASH_COOLDOWN, '#8fc0ff', 3.5);
+      else if (b.id === 'dash' && this.dashCd > -0.3) {
+        // Ready again: a ring runs off the button.
+        const k = -this.dashCd / 0.3;
+        ctx.globalAlpha = 1 - k;
+        ctx.strokeStyle = '#d7e9ff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + k * 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -11430,15 +11408,7 @@ export class Game {
       for (const s of [inp.move, inp.aim]) {
         if (!s) continue;
         const v = stickVec(s);
-        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(s.ox, s.oy, STICK_RADIUS, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = s === inp.aim ? 'rgba(255,214,90,0.35)' : 'rgba(255,255,255,0.28)';
-        ctx.beginPath();
-        ctx.arc(s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, 20, 0, Math.PI * 2);
-        ctx.fill();
+        stick(ctx, s.ox, s.oy, STICK_RADIUS, s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, s === inp.aim);
       }
       if (this.wave === 1 && this.runTime < 8 && !meta.data.tutorial) {
         ctx.textAlign = 'center';
@@ -11462,6 +11432,13 @@ export class Game {
       ctx.lineTo(m.x, m.y + 15);
       ctx.stroke();
     }
+  }
+
+  /** How many you have, on a small badge at the upper right of its button. */
+  private countBadge(b: TouchButton, n: string, color: string) {
+    const [x, y] = [b.x + b.r * 0.76, b.y - b.r * 0.72];
+    badge(this.ctx, x, y, 11);
+    label(this.ctx, n, x, y + 0.5, 13, color, FONT, 16);
   }
 
   /**

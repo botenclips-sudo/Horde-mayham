@@ -34,6 +34,7 @@ import { spare } from './bakery';
 import { deploy, openTitle, prepare } from './loading';
 import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
+import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
 import { dealPerks, perkKey, perkPic } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
@@ -236,7 +237,7 @@ function afterClear() {
   }
   if (game.levelsQueued > 0) {
     sfx.play('xplevel');
-    showPerks(`Level ${game.xpLevel - game.levelsQueued + 1}!`, () => {
+    showPerks(`Level ${game.level + 1}!`, () => {
       game.levelsQueued--;
       afterClear();
     });
@@ -281,8 +282,9 @@ function showBreather() {
   $('breather-title').textContent = `WAVE ${game.wave} CLEARED`;
   const next = 5 - (game.wave % 5);
   $('breather-shop-note').textContent = next === 1 ? 'Supply drop next wave' : `Supply drop in ${next} waves`;
-  $('breather-cash').textContent = `$${Math.floor(game.cash)}`;
+  $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   breatherT = BREATHER_S;
+  $('breather').style.setProperty('--breather', `${BREATHER_S + 1}s`);
   clearInterval(breatherTimer);
   tickBreather();
   breatherTimer = window.setInterval(tickBreather, 1000);
@@ -361,6 +363,9 @@ function evoHint(perk: PerkDef) {
 /** The whole gun list is unfolded in the shop. */
 let allGuns = false;
 
+/** The picture of a supply in the shop. */
+const supplyPic = (id: string) => hudPicEl(id === 'heal' ? 'medkit' : (id.replace('kit:', '') as HudPic));
+
 /** One shop column (upgrades, new guns, supplies) with its cards. */
 function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
   const col = document.createElement('div');
@@ -374,14 +379,12 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.dataset.id = item.id;
     b.disabled = !item.enabled;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    const price = '<div class="price"></div>';
-    b.innerHTML = gun
-      ? `<div class="shop-pic">${gunCase(gun)}${price}</div><div><div class="label"></div><div class="sub"></div></div>`
-      : `<div><div class="top"><div class="label"></div>${price}</div><div class="sub"></div></div>`;
-    b.classList.toggle('gun', !!gun);
+    const pic = gun ? gunCase(gun) : `<div class="gun-case">${supplyPic(item.id)}</div>`;
+    b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
+    b.classList.toggle('supply', !gun);
     b.querySelector('.label')!.textContent = item.label;
     b.querySelector('.sub')!.textContent = item.sub;
-    b.querySelector('.price')!.textContent = `$${item.price}`;
+    b.querySelector('.price')!.textContent = `🪙 ${item.price}`;
     // Bars help you choose a gun you don't have; for an upgrade the line of text says it all.
     if (gun && item.id.startsWith('buy:')) b.lastElementChild!.insertAdjacentHTML('beforeend', gunStats(gun, tuneWeapon(gun, meta.data.upgrades[gun.id])));
     b.addEventListener('click', () => {
@@ -403,7 +406,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
 }
 
 function showShop() {
-  $('shop-cash').textContent = `$${Math.floor(game.cash)}`;
+  $('shop-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   const wrap = $('shop-items');
   wrap.innerHTML = '';
   const items = game.shopItems();

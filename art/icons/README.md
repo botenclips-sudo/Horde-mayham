@@ -6,7 +6,8 @@ The game's text uses plain symbols (`'🧠 120'`); on screen each one becomes a 
 npm pack @iconify-json/game-icons && tar xzf iconify-json-game-icons-*.tgz
 python build_icons.py package/icons.json out/          # all of them, about 40 s
 python build_icons.py package/icons.json out/ 🧠 💎     # just these
-python pack.py out/ ../../src/assets/icons.webp ../../src/iconAtlas.ts
+python ../loot/loot.py loot/ coin                      # 🪙 is the coin you pick up
+python pack.py out/ ../../src/assets/icons.webp ../../src/iconAtlas.ts loot/
 ```
 
 - `icons.py`: which picture and paint each symbol gets. Add a line here for a new symbol.

@@ -20,23 +20,26 @@
   color: var(--accent);
 }
 
+/* It lies in its case with the price tag on the rim, so the longest name still has a line to itself. */
 .shop-item {
-  display: block;
+  --pic: clamp(70px, 11.3vw, 88px);
+  display: grid;
+  grid-template-columns: var(--pic) minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
   min-height: 56px;
-  padding: 8px 10px;
+  padding: 6px 8px 6px 6px;
 }
 
-.shop-item .top {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
+.shop-item.supply {
+  --pic: 70px;
+  --c: #7fa6bd;
 }
 
 .shop-item .label {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.15;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.2px;
 }
 
 .shop-item .sub {
@@ -45,6 +48,10 @@
 
 .shop-item:not(:disabled) {
   border-left-color: var(--accent);
+}
+
+.shop-item:disabled .kit-pic {
+  filter: grayscale(0.7) brightness(0.6);
 }
 
 /* Too expensive for now: the picture and the price step back, the words stay readable. */
@@ -83,21 +90,6 @@
   margin: 5px 0 1px;
 }
 
-/* A gun lies in its case with the price tag on the rim, so the longest name still has a line to itself. */
-.shop-item.gun {
-  --pic: clamp(70px, 11.3vw, 88px);
-  display: grid;
-  grid-template-columns: var(--pic) minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: center;
-  padding: 6px 8px 6px 6px;
-}
-
-.shop-item.gun .label {
-  font-size: 13px;
-  letter-spacing: 0.2px;
-}
-
 .shop-pic {
   display: flex;
   flex-direction: column;
@@ -113,6 +105,12 @@
 .shop-pic .gun-case .gunpic {
   width: var(--pic);
   height: auto;
+}
+
+.kit-pic {
+  position: relative;
+  width: 46px;
+  height: 46px;
 }
 
 .shop-more {
