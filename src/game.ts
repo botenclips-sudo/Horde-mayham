@@ -5,6 +5,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, COMBO_TIERS, MINI_BOSS_ORDER, EliteK
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
+import { type Cast, castById, Casting, faces, FIRST_WAVE, specials, voiceOf } from './casts';
 import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
@@ -199,7 +200,7 @@ interface Zombie {
   jug?: { slam: number; windup: number; spent: number; told?: boolean }; // spent: out of breath after a charge, its back wide open
   dig?: { state: 'walk' | 'under' | 'rise'; t: number }; // burrower
   ghostT: number; // wraith: seconds left passing through walls (can't be hit)
-  fuse: number; // bomber: seconds until the vest goes off (0 = not lit)
+  fuse: number; // bomber, or a bloater a blast got to: seconds until it goes off (0 = not lit)
   reap?: { sweep: number; windup: number; aim: number; blink: number; orbs: number; summoned: boolean };
   sludge?: { mortar: number; drip: number; splits: number }; // The Sludge King
   titan?: { boulder: number; nova: number; windup: number; enraged: boolean }; // The Frost Titan
@@ -709,6 +710,10 @@ const JUG_TURN = 0.9;
 const SPENT_T = 2;
 /** A boss that charges into a wall sees stars. */
 const CRASH_T = 1.5;
+/** A blast sets off the bombs around it this much later. */
+const RIPPLE: [number, number] = [0.08, 0.26];
+/** Blasts this close together count as one string. */
+const STRING_T = 0.6;
 /** A boss you have lost sight of comes after you this fast: a little slower than you can run. */
 const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
@@ -862,7 +867,6 @@ interface Ride {
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
-// Which wave each new zombie type starts showing up, announced on the wave banner.
 const WEAPON_BLURB: Record<string, string> = {
   prism: '💎 Exclusive: a laser that slices through 10 zombies in a line',
   flamer: 'Sets the horde on fire',
@@ -889,36 +893,6 @@ const WEAPON_BLURB: Record<string, string> = {
 const BOSS_COLORS: Partial<Record<ZombieKind, string>> = { boss: '#c065ff', brood: '#ffcf5a', juggernaut: '#ff6a3a', reaper: '#7affea', sludge: '#c8ff3a', titan: '#bfe8ff', zero: '#ff5adc' };
 
 const ELITE_KINDS = Object.keys(ELITES) as EliteKind[];
-
-const NEW_KIND_WAVES: Record<number, string> = {
-  // Keep these in step with the spawn table in updateSpawning() and hideMimics(): a banner for a zombie that
-  // doesn't show up for three more waves teaches the wrong thing.
-  2: 'RUNNERS: FAST, BUT THEY GO DOWN EASY',
-  3: 'BLOATERS BURST: DON\'T LET THEM CLOSE',
-  4: 'TANKS INCOMING · AND SOME CRATES BITE',
-  5: 'SHIELD BRUTES SPOTTED',
-  6: 'LEAPERS · WEBBERS SLOW YOU DOWN',
-  7: 'BOMBERS AND ROLLERS: KEEP MOVING',
-  8: 'SCREAMERS ARE HERE',
-  9: 'CRAWLERS IN THE DARK',
-  11: 'DOG PACKS INCOMING',
-  12: 'NECROMANCERS RAISE THE DEAD',
-  13: 'ARMORED SOLDIERS: BREAK THEIR PLATES',
-  14: 'ELECTRIC ZOMBIES',
-  16: 'BURROWERS: WATCH THE GROUND MOVE',
-  17: 'MEDICS HEAL THE HORDE: KILL THEM FIRST',
-  18: 'WRAITHS WALK THROUGH WALLS',
-  19: 'SLUDGERS LEAVE TOXIC TRAILS',
-  21: 'ICERS SHATTER: KILL THEM FROM RANGE',
-};
-
-/** The lab's own zombies: when they turn up outside the lab, and what the banner says. */
-const LAB_KINDS: [ZombieKind, number, string][] = [
-  ['parasite', 21, 'PARASITES: DASH TO SHAKE THEM OFF'],
-  ['mutant', 22, 'MUTANTS REGENERATE: BURN OR FREEZE THEM'],
-  ['blob', 23, 'MITOSIS BLOBS SPLIT WHEN THEY POP'],
-  ['psyker', 24, 'PSYKERS PULL YOU IN: DASH SIDEWAYS'],
-];
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -1430,6 +1404,8 @@ export class Game {
   newRun() {
     this.callOffEvent();
     this.planner = new Planner();
+    this.casting = new Casting();
+    this.casts.clear();
     this.lastHitBy = '';
     this.coach = null;
     this.drop = Game.emptyDrop();
@@ -1640,11 +1616,20 @@ export class Game {
     const no = this.wave / 10;
     return this.rush && no <= ROUND ? `BOSS ${no} OF ${ROUND}` : waveName(this.mode, this.wave).toUpperCase();
   }
-  /** The wave after the break, and the boss in it. */
+  /** The wave after the break: the boss in it, or who leads it and what they look like. */
   ahead() {
     const wave = this.nextWave();
     const boss = this.bossOf(wave);
-    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5 };
+    const cast = this.castOf(wave);
+    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5, cast, faces: boss ? [boss] : cast ? faces(cast, wave, this.map.natives) : [] };
+  }
+  /** Who leads a wave, or null when everyone comes. Settled the first time anybody asks. */
+  castOf(wave: number): Cast | null {
+    if (this.op || this.rush) return null;
+    let cast = this.casts.get(wave);
+    // In co-op the host decides.
+    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, meta.data.best, this.map.natives)));
+    return cast;
   }
   /** How many more waves until it does. */
   wavesToShop() {
@@ -1857,6 +1842,8 @@ export class Game {
     if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
     if (this.has('d-crowd')) this.toSpawn = Math.round(this.toSpawn * 1.3);
+    const cast = this.castOf(this.wave);
+    this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1));
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
     this.beginWave();
@@ -1871,7 +1858,7 @@ export class Game {
     // Solo survival runs open with the Hot Drop; its banner shows on touchdown.
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
     else this.waveIntro(kind, miniBoss);
-    if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0 });
+    if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0, c: cast?.id ?? '' });
     this.hooks.onWaveStart?.(this.wave);
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.rush ? 10 : 1) <= ch.wave) {
@@ -1965,8 +1952,12 @@ export class Game {
       if (!this.bossEnters(mini ? 'MINI-BOSS' : 'BOSS')) this.showBanner(`WAVE ${this.wave}`, mini ? `MINI-BOSS: ${BOSS_NAMES[boss]}` : `${BOSS_NAMES[boss]} IS COMING`, BOSS_COLORS[boss]!);
       this.sfx.play('boss');
     } else {
-      const sub = this.wave === 1 ? (this.net ? 'STICK TOGETHER' : 'SURVIVE THE NIGHT') : this.wave === 15 ? 'ELITE ZOMBIES INCOMING' : this.kindIntro(this.wave);
-      this.showBanner(`WAVE ${this.wave}`, sub, '#ffffff');
+      const cast = this.castOf(this.wave);
+      const voice = cast && voiceOf(cast);
+      // Behind the horn, somewhere out there: three times, closer and closer.
+      if (voice) for (const [i, vol] of (voice === 'howl' ? [1] : [0.45, 0.7, 1]).entries()) this.sfx.play(voice, vol, i % 2 ? 0.5 : -0.5, 0.95 + i * 0.3);
+      if (cast) this.showBanner(cast.name, cast.tip, '#ffffff');
+      else this.showBanner(`WAVE ${this.wave}`, this.wave === 1 ? (this.net ? 'STICK TOGETHER' : 'SURVIVE THE NIGHT') : '', '#ffffff');
       this.sfx.play('wave');
     }
   }
@@ -2016,6 +2007,8 @@ export class Game {
   // ---------------------------------------------------------------- surprises in the middle of a wave (src/events)
 
   private planner = new Planner();
+  private casting = new Casting();
+  private casts = new Map<number, Cast | null>();
   private event: WaveEvent | null = null;
   /** What this wave still has up its sleeve, how many it began with, and how long it has been going. */
   private nextUp: EventKind | '' = '';
@@ -2437,18 +2430,6 @@ export class Game {
         ctx.lineDashOffset = 0;
       }
     }
-  }
-
-  /** Wave banner hint for a zombie kind showing up for the first time (the lab's kinds come early in the lab). */
-  private kindIntro(wave: number) {
-    for (const [k, start, text] of LAB_KINDS) if ((this.map.natives?.[k] ?? start) === wave) return text;
-    // A lab kind arriving early can bump the usual hint; otherwise show it.
-    return NEW_KIND_WAVES[wave] ?? '';
-  }
-
-  /** First wave a kind spawns on this map. */
-  private kindStart(k: ZombieKind, normal: number) {
-    return this.map.natives?.[k] ?? normal;
   }
 
   // ---------------------------------------------------------------- hot drop
@@ -3658,7 +3639,7 @@ export class Game {
         // Everyone gets the full clear bonus on top of their share of the floor cash.
         const share = left / (1 + this.allies.length) + this.clearBonus();
         this.gainCash(share);
-        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share) });
+        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.castOf(this.nextWave())?.id ?? '' });
         // A medkit you didn't need yet stays for one more wave.
         this.pickups = this.pickups.filter((pk) => pk.kind === 'health' && !pk.old);
         for (const pk of this.pickups) pk.old = true;
@@ -4288,7 +4269,8 @@ export class Game {
     if (this.spawnT > 0) return;
     const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
     // How many should be after you right now.
-    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : 1)) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
+    const cast = this.castOf(this.wave);
+    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : (cast?.crowd ?? 1))) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
     const cap = Math.min(want, 95);
@@ -4301,10 +4283,11 @@ export class Game {
     const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
     const gate = this.op?.goal.type === 'defend' && far.length ? far[Math.floor(Math.random() * far.length)] : this.spawnPoint();
     const w = this.grade;
-    const chances = this.chances(w);
+    const chances = this.chances(w, this.op, cast);
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
     if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
     if (this.has('elites')) eliteChance = Math.max(eliteChance, 0.12);
+    eliteChance = Math.max(eliteChance, cast?.elites ?? 0);
     // Out in the open a group comes on a wide front. Through a door it comes one by one.
     const door = this.map.gates.includes(gate);
     const facing = Math.atan2(this.p.y - gate.y, this.p.x - gate.x);
@@ -4324,18 +4307,24 @@ export class Game {
       const d = Math.hypot(inward.x, inward.y);
       const slot = rand(-front, front);
       const elite = Math.random() < eliteChance ? ELITE_KINDS[Math.floor(Math.random() * ELITE_KINDS.length)] : undefined;
-      // Dogs always arrive as a pack, parasites as a swarm.
-      const pack = kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1;
+      // Dogs always arrive as a pack, parasites as a swarm. Some casts have their kinds walk side by side.
+      const row = cast?.rows?.[kind] ?? 0;
+      const pack = row || (kind === 'dog' ? 4 + Math.floor(Math.random() * 3) : kind === 'parasite' ? 3 + Math.floor(Math.random() * 2) : 1);
+      let first: Zombie | null = null;
       for (let k = 0; k < pack; k++) {
         // Spread the group out, but never into a wall.
         let x = gate.x + (door ? (inward.x / d) * 30 : 0);
         let y = gate.y + (door ? (inward.y / d) * 30 : 0);
-        const jx = x + rand(-50, 50) - Math.sin(facing) * slot;
-        const jy = y + rand(-50, 50) + Math.cos(facing) * slot;
+        const at = row ? slot + (k - (row - 1) / 2) * (ZOMBIES[kind].radius * 2 + 9) : slot;
+        const loose = row ? 6 : 50;
+        const jx = x + rand(-loose, loose) - Math.sin(facing) * at;
+        const jy = y + rand(-loose, loose) + Math.cos(facing) * at;
         if (!this.pointInWall(jx, jy) && (door || !this.onScreen(jx, jy, 20))) (x = clamp(jx, BORDER + 24, WORLD_W - BORDER - 24)), (y = clamp(jy, BORDER + 24, WORLD_H - BORDER - 24));
         const z = this.spawnZombie(kind, x, y, { elite: k === 0 ? elite : undefined });
-        // A pack goes round the same side together.
+        // A pack goes round the same side together. A row keeps in line.
         if (pack > 1) z.gait.flank = side * Math.abs(z.gait.flank);
+        first ??= z;
+        if (row) (z.gait = first.gait), (z.speed = first.speed);
       }
       this.toSpawn = Math.max(0, this.toSpawn - pack);
     }
@@ -4368,40 +4357,19 @@ export class Game {
   }
 
   /** How likely each kind is to be the next one in, in this wave. The rest are walkers. */
-  private chances(w: number, op = this.op): [ZombieKind, number][] {
-    const out: [ZombieKind, number][] = [
-      ['tank', w >= 4 ? Math.min(0.1, 0.04 + (w - 4) * 0.012) : 0],
-      ['bloater', w >= 3 ? Math.min(0.1, 0.05 + (w - 3) * 0.01) : 0],
-      ['spitter', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.01) : 0],
-      ['shield', w >= 5 ? Math.min(0.07, 0.035 + (w - 5) * 0.006) : 0],
-      ['leaper', w >= 6 ? Math.min(0.09, 0.05 + (w - 6) * 0.008) : 0],
-      ['screamer', w >= 8 && this.countKind('screamer') < 3 ? Math.min(0.05, 0.03 + (w - 8) * 0.004) : 0],
-      ['necro', w >= 12 && this.countKind('necro') < 2 ? Math.min(0.035, 0.02 + (w - 12) * 0.003) : 0],
-      ['crawler', w >= 9 ? Math.min(0.08, 0.045 + (w - 9) * 0.004) : 0],
-      ['dog', w >= 11 ? Math.min(0.045, 0.025 + (w - 11) * 0.003) : 0],
-      ['soldier', w >= 13 ? Math.min(0.06, 0.035 + (w - 13) * 0.004) : 0],
-      ['electric', w >= 14 && this.countKind('electric') < 3 ? Math.min(0.05, 0.03 + (w - 14) * 0.003) : 0],
-      ['bomber', w >= 7 ? Math.min(0.06, 0.035 + (w - 7) * 0.004) : 0],
-      ['burrower', w >= 16 && this.countKind('burrower') < 3 ? Math.min(0.04, 0.025 + (w - 16) * 0.003) : 0],
-      ['wraith', w >= 18 && this.countKind('wraith') < 4 ? Math.min(0.05, 0.03 + (w - 18) * 0.003) : 0],
-      ['webber', w >= 6 && this.countKind('webber') < 4 ? Math.min(0.06, 0.04 + (w - 6) * 0.003) : 0],
-      ['medic', w >= 17 && this.countKind('medic') < 2 ? Math.min(0.035, 0.02 + (w - 17) * 0.003) : 0],
-      ['sludger', w >= 19 && this.countKind('sludger') < 4 ? Math.min(0.045, 0.03 + (w - 19) * 0.003) : 0],
-      ['roller', w >= 7 && this.countKind('roller') < 4 ? Math.min(0.05, 0.03 + (w - 7) * 0.002) : 0],
-      // Icers are locals on the Frozen Outpost; elsewhere they turn up late.
-      ['icer', this.map.id === 'outpost' ? Math.min(0.12, 0.06 + w * 0.003) : w >= 21 ? Math.min(0.05, 0.03 + (w - 21) * 0.003) : 0],
-      ...this.labChances(w),
+  private chances(w: number, op = this.op, cast: Cast | null = null): [ZombieKind, number][] {
+    return [
+      ...specials(w, SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1), cast, this.map.natives)
+        .filter((o) => !o.cap || this.countKind(o.kind) < o.cap)
+        .map((o): [ZombieKind, number] => [o.kind, o.p]),
       ...(op?.mix ?? []),
-      ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
+      ['runner', w >= FIRST_WAVE.runner! ? Math.min(0.36, 0.12 + (w - 2) * 0.04) * (cast?.runners ?? 1) : 0],
     ];
-    const share = SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
-    for (const c of out) if (c[0] !== 'runner' && !op?.mix?.includes(c)) c[1] *= share;
-    return out;
   }
 
   /** Makes the pictures of everyone who can show up in a wave, in quiet moments before it starts (see bakery.ts). */
   getReady(wave: number, op = this.op) {
-    const kinds = this.chances(op ? wave : this.gradeOf(wave), op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
+    const kinds = this.chances(op ? wave : this.gradeOf(wave), op, op ? null : this.castOf(wave)).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
     for (const kind of ['walker' as const, ...kinds]) this.getKind(kind);
     // Two of them are on the survivor's heels.
     if (wave === 1 && !op && this.hotDropOn()) this.getKind('runner');
@@ -4441,21 +4409,6 @@ export class Game {
     wantBlood(goreOf(kind));
     wantGibs(kind, ZOMBIES[kind].body);
     if (swarmOn(kind)) wantSwarm(kind);
-  }
-
-  /** Spawn chances for the lab's zombies (early on the lab map, late everywhere else). */
-  private labChances(w: number): [ZombieKind, number][] {
-    const at = (k: ZombieKind, normal: number) => w - this.kindStart(k, normal);
-    const out: [ZombieKind, number][] = [];
-    const p = at('parasite', 21);
-    if (p >= 0) out.push(['parasite', Math.min(0.06, 0.035 + p * 0.004)]);
-    const m = at('mutant', 22);
-    if (m >= 0 && this.countKind('mutant') < 4) out.push(['mutant', Math.min(0.05, 0.03 + m * 0.003)]);
-    const b = at('blob', 23);
-    if (b >= 0) out.push(['blob', Math.min(0.05, 0.03 + b * 0.003)]);
-    const y = at('psyker', 24);
-    if (y >= 0 && this.countKind('psyker') < 2) out.push(['psyker', Math.min(0.035, 0.02 + y * 0.003)]);
-    return out;
   }
 
   private countKind(kind: ZombieKind) {
@@ -4815,6 +4768,16 @@ export class Game {
         } else if (z.abilityCd <= 0 && d < 250) {
           z.zapT = 0.6;
           z.abilityCd = rand(2.6, 3.4);
+        }
+      }
+
+      if (kind === 'bloater' && z.fuse > 0) {
+        // A blast got to it: it swells up and bursts.
+        vx = vy = 0;
+        z.fuse -= dt;
+        if (z.fuse <= 0) {
+          this.killZombie(z, z.face);
+          continue;
         }
       }
 
@@ -7691,6 +7654,8 @@ export class Game {
     }
   }
 
+  private blastAt = new WeakMap<object, number>();
+
   private explode(x: number, y: number, dmg: number, radius: number, playerDmg: number, barrel = false, style: 'fire' | 'toxic' = 'fire') {
     const toxic = style === 'toxic';
     this.explodeFx(x, y, radius, toxic);
@@ -7701,7 +7666,11 @@ export class Game {
       // Your own grenades only hurt you; barrels and bursting zombies hurt the whole squad.
       for (const t of this.nadeBlast || client ? [this.p] : this.targets()) {
         const d = Math.hypot(t.x - x, t.y - y);
-        if (d < radius) this.hurtPlayer(playerDmg * (1 - d / radius / 2), { x, y }, t, undefined, toxic ? 'toxic' : this.nadeBlast ? 'nade' : 'blast');
+        if (d >= radius) continue;
+        // Of a whole string of blasts only the first hits you in full.
+        const rattled = this.clock - (this.blastAt.get(t) ?? -9) < STRING_T;
+        this.blastAt.set(t, this.clock);
+        this.hurtPlayer(playerDmg * (1 - d / radius / 2) * (rattled ? 0.2 : 1), { x, y }, t, undefined, toxic ? 'toxic' : this.nadeBlast ? 'nade' : 'blast');
       }
     }
     if (client) {
@@ -7717,6 +7686,11 @@ export class Game {
       if (z.dead) continue;
       const d = Math.hypot(z.x - x, z.y - y);
       if (d < radius + z.r) {
+        if (z.def.kind === 'bomber' || z.def.kind === 'bloater') {
+          // One goes off, they all go off: a moment apart, so you see it run through the crowd.
+          if (!(z.fuse > 0 && z.fuse < RIPPLE[1])) z.fuse = rand(...RIPPLE);
+          continue;
+        }
         if (!toxic) z.burn = Math.max(z.burn, 1.2);
         this.how = toxic ? 'acid' : 'blast';
         this.damageZombie(z, dmg * (1 - (d / (radius + z.r)) * 0.4), Math.atan2(z.y - y, z.x - x), false, 420);
@@ -8888,12 +8862,14 @@ export class Game {
         break;
       case 'wave':
         this.wave = num('w');
+        this.casts.set(this.wave, castById(String(m.c ?? ''), this.wave));
         this.beginWave();
         this.waveIntro((m.b as ZombieKind) || '', !!m.m);
         break;
       case 'clear':
         if (this.state === 'playing' || this.state === 'paused') {
           this.gainCash(num('c'));
+          this.casts.set(this.nextWave(), castById(String(m.n ?? ''), this.nextWave()));
           this.waveCleared();
         }
         break;
@@ -11157,7 +11133,7 @@ export class Game {
   /** How wide its swarm sprite is right now, in world units: some pulse, bob or crouch. */
   private bugSize(z: Zombie) {
     const kind = z.def.kind;
-    const pulse = kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.05 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
+    const pulse = kind === 'bloater' ? (z.fuse > 0 ? 1.16 : 1 + Math.sin(this.clock * 6 + z.id) * 0.05) : kind === 'screamer' && z.abilityCd < 0.6 ? 1.08 : kind === 'blob' ? 1 + Math.sin(this.clock * 7 + z.id) * 0.04 : 1;
     const bob = kind === 'psyker' || kind === 'wraith' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;
     const lunge = z.leap?.state === 'crouch' ? 0.9 : 1;
     return swarmSpan(kind) * z.r * pulse * bob * lunge;
@@ -11432,7 +11408,7 @@ export class Game {
 
     // 3. The detailed body, swaying a little, plus gore as it gets hurt.
     const crouch = z.leap?.state === 'crouch' ? 0.85 : 1;
-    const pulse = (kind === 'bloater' ? 1 + Math.sin(this.clock * 6 + z.id) * 0.06 : kind === 'screamer' && z.abilityCd < 0.6 ? 1.1 : kind === 'zero' && z.zero && z.zero.trans > 0 ? 1 + Math.sin(this.clock * 30) * 0.05 : 1) * crouch;
+    const pulse = (kind === 'bloater' ? (z.fuse > 0 ? 1.16 : 1 + Math.sin(this.clock * 6 + z.id) * 0.06) : kind === 'screamer' && z.abilityCd < 0.6 ? 1.1 : kind === 'zero' && z.zero && z.zero.trans > 0 ? 1 + Math.sin(this.clock * 30) * 0.05 : 1) * crouch;
     // Blobs jiggle; psykers bob as they float.
     const wob = kind === 'blob' ? Math.sin(this.clock * 7 + z.id) * 0.07 : 0;
     const bob = kind === 'psyker' ? 1 + Math.sin(this.clock * 3 + z.id) * 0.04 : 1;

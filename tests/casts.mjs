@@ -1,0 +1,249 @@
+// Who leads which wave (src/casts.ts): that newcomers are introduced, that the waves of a run differ, that a led
+// wave really is about its leaders, and that you are told who is coming. Also the blasts that set each other off.
+// Usage: npm run test:casts. SHOTS=dir saves a picture of the break and the shop.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const SHOTS = process.env.SHOTS;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const browser = await chromium.launch();
+const errors = [];
+let bad = 0;
+const check = (ok, what, more) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok || more === undefined ? '' : `: ${JSON.stringify(more)}`}`);
+  if (!ok) bad++;
+};
+const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
+page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+await page.goto(server.resolvedUrls.local[0]);
+await page.waitForFunction(() => window.ui);
+await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  window.casts = await import('/src/casts.ts');
+  // The same dice every time.
+  let s = 7;
+  Math.random = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  meta.data.totals.runs = 9;
+  meta.data.tutorial = 99;
+  /** Starts this wave with that cast in the lead. Nobody gets hurt, and nothing else happens in it. */
+  window.lead = (id, wave, map = 'lot') => {
+    const g = window.game;
+    g.configure('endless');
+    g.setMap(map);
+    g.newRun();
+    window.ui.show(null);
+    g.planner.next = () => '';
+    g.wave = wave - 1;
+    g.state = 'between';
+    if (id !== undefined) g.casts.set(wave, id && window.casts.castById(id, wave));
+    g.startWave();
+    g.input.touchMode = true;
+  };
+});
+
+// 1. The plan: who leads when.
+const plan = await page.evaluate(() => {
+  const { Casting, FIRST_WAVE, specials } = window.casts;
+  const first = new Casting();
+  const intro = {};
+  for (let w = 1; w <= 24; w++) for (const [k] of first.next(w, 0)?.who ?? []) intro[k] = w;
+  const late = Object.entries(FIRST_WAVE).filter(([k, w]) => w % 5 && intro[k] !== w);
+  const alike = (a, b) => {
+    const v = (l) => Object.fromEntries(l.map((o) => [o.kind, o.p]));
+    const [x, y] = [v(a), v(b)];
+    const dot = (p, q) => Object.keys(p).reduce((n, k) => n + p[k] * (q[k] ?? 0), 0);
+    return dot(x, y) / Math.sqrt(dot(x, x) * dot(y, y));
+  };
+  let [led, all, onBoss, dull, back, sum, pairs] = [0, 0, 0, 0, 0, 0, 0];
+  const seen = new Set();
+  for (let run = 0; run < 300; run++) {
+    const c = new Casting();
+    let [last, before] = [undefined, null];
+    for (let w = 4; w <= 31; w++) {
+      const cast = c.next(w, 99);
+      if (w % 5 === 0) {
+        if (cast) onBoss++;
+        continue;
+      }
+      all++;
+      if (cast) led++, seen.add(cast.id);
+      if (!cast && last === null) dull++;
+      if (cast && cast === last) back++;
+      last = cast;
+      const mix = specials(w, 0.48, cast);
+      if (before) (sum += alike(before, mix)), pairs++;
+      before = mix;
+    }
+  }
+  // Somebody's first time in the lab meets its locals there, however far they have been elsewhere.
+  const lab = new Casting().next(2, 12, { parasite: 2, mutant: 5, blob: 7, psyker: 9 });
+  const known = new Casting().next(2, 30, { parasite: 2, mutant: 5, blob: 7, psyker: 9 });
+  return { late, led: led / all, onBoss, dull, back, alike: sum / pairs, seen: seen.size, lab: lab?.id, known: known?.id ?? null };
+});
+check(!plan.late.length, 'a newcomer is introduced to every kind in its first wave', plan.late);
+check(plan.lab === 'new:parasite' && plan.known === null, 'the locals of a map are introduced to whoever has not met them', plan);
+check(!plan.onBoss, 'boss waves belong to the boss', plan.onBoss);
+check(plan.led > 0.65 && plan.led < 0.9 && !plan.dull && !plan.back, 'most waves are led, never two in a row are not, nobody leads twice in a row', plan);
+check(plan.seen === 12, 'every cast gets its turn', plan.seen);
+check(plan.alike < 0.5, 'two waves in a row are nothing alike', plan.alike);
+
+// 2. In the game: the leaders are most of the specials, and a led wave is worth what a mixed one is.
+const LED = [['heavies', 7], ['fuse', 9], ['swarm', 9], ['jump', 12], ['spit', 12], ['choir', 13], ['wall', 13], ['under', 17], ['pack', 13], ['lab', 23], ['champions', 18], ['ice', 23]];
+const waves = await page.evaluate((LED) => {
+  const { castById } = window.casts;
+  const g = window.game;
+  const count = (id, wave) => {
+    window.lead(id, wave);
+    const by = {};
+    let elites = 0;
+    const real = g.spawnZombie;
+    g.spawnZombie = function (kind, ...a) {
+      by[kind] = (by[kind] ?? 0) + 1;
+      const z = real.call(this, kind, ...a);
+      if (z.elite) elites++;
+      return z;
+    };
+    // They never get to you: whoever comes in goes right out again, so the caps don't matter much.
+    for (let i = 0; i < 9000 && g.toSpawn > 0; i++) {
+      g.spawnT = 0;
+      g.updateSpawning(1 / 60);
+      if (i % 12 === 0) g.zombies = g.zombies.slice(-6);
+    }
+    g.spawnZombie = real;
+    const n = Object.values(by).reduce((a, b) => a + b, 0);
+    return { by, n, elites: elites / n };
+  };
+  return LED.map(([id, wave]) => {
+    const { by, n, elites } = count(id, wave);
+    const who = castById(id, wave).who.map(([k]) => k);
+    const special = Object.entries(by).filter(([k]) => !['walker', 'runner', 'mimic'].includes(k));
+    const of = (l) => l.reduce((a, [, v]) => a + v, 0);
+    return { id, n, plain: 1 - of(special) / n, lead: of(special.filter(([k]) => who.includes(k))) / of(special), elites, left: g.toSpawn };
+  });
+}, LED);
+for (const w of waves) {
+  if (w.id === 'swarm') check(w.plain > 0.9, 'THE SWARM is nothing but walkers and runners', w);
+  else if (w.id === 'champions') check(w.elites > 0.35, 'half of CHAMPIONS are elites', w);
+  else check(w.lead > (w.id === 'choir' ? 0.35 : 0.6), `${w.id}: most of the specials are its own`, w);
+}
+check(waves.every((w) => w.left === 0), 'every one of them comes to an end', waves.filter((w) => w.left));
+
+// 3. Nobody walks in side by side through a wall, and a row stays a row.
+const rows = await page.evaluate(() => {
+  const g = window.game;
+  let [inWall, n, wide, sets] = [0, 0, 0, 0];
+  for (const map of ['lot', 'subway', 'lab']) {
+    window.lead('wall', 13, map);
+    for (let i = 0; i < 900; i++) {
+      const had = g.zombies.length;
+      g.spawnT = 0;
+      g.updateSpawning(1 / 60);
+      const row = g.zombies.slice(had).filter((z) => z.def.kind === 'shield');
+      for (const z of row) n++, (inWall += g.pointInWall(z.x, z.y) ? 1 : 0);
+      for (let k = 0; k + 2 < row.length; k += 3) {
+        sets++;
+        if (row[k].speed === row[k + 2].speed) wide++;
+      }
+      if (i % 5 === 0) g.zombies = [];
+    }
+  }
+  return { inWall, n, wide, sets };
+});
+check(rows.n > 30 && !rows.inWall && rows.wide === rows.sets, 'shields come in threes, in step, and never inside a wall', rows);
+
+// 4. One bomb sets off the next, and a whole string of them doesn't kill you by itself.
+const string = await page.evaluate(() => {
+  const g = window.game;
+  window.lead('fuse', 13);
+  g.toSpawn = 0;
+  g.zombies = [];
+  g.p.x = 1100;
+  g.p.y = 700;
+  g.p.hp = g.stats.maxHp;
+  g.weapons[0].ammo = 0;
+  g.weapons[0].reloadT = 99;
+  for (let i = 0; i < 14; i++) g.spawnZombie(i % 2 ? 'bomber' : 'bloater', 1160 + i * 70, 700 + (i % 3) * 20).speed = 0;
+  const hp = g.p.hp;
+  g.killZombie(g.zombies[13], 0);
+  const at = [];
+  let alive = 13;
+  for (let i = 0; i < 300 && alive; i++) {
+    g.autoTarget = null;
+    g.weapons[0].reloadT = 99;
+    g.update(1 / 60);
+    const now = g.zombies.filter((z) => !z.dead).length;
+    if (now < alive) at.push(i);
+    alive = now;
+  }
+  return { alive, frames: at.length, secs: at.at(-1) / 60, hp: g.p.hp / hp, max: g.stats.maxHp };
+});
+check(!string.alive && string.frames >= 6 && string.secs > 0.8, 'one bomb sets off the next, one after the other', string);
+const close = await page.evaluate(() => {
+  const g = window.game;
+  window.lead('fuse', 13);
+  g.toSpawn = 0;
+  g.zombies = [];
+  g.p.hp = g.stats.maxHp;
+  for (let i = 0; i < 10; i++) g.spawnZombie('bomber', g.p.x + Math.cos(i) * 60, g.p.y + Math.sin(i) * 60).speed = 0;
+  g.killZombie(g.zombies[0], 0);
+  for (let i = 0; i < 60; i++) g.update(1 / 60);
+  return { left: g.zombies.filter((z) => !z.dead).length, hp: g.p.hp / g.stats.maxHp };
+});
+check(!close.left && close.hp > 0.2, 'ten of them around you hurt, but the first blast is the worst of it', close);
+
+// 5. You see who is coming: in the break, in the shop, and by name when the wave starts.
+const told = await page.evaluate(async () => {
+  const g = window.game;
+  window.lead('', 11);
+  g.casts.set(12, window.casts.castById('pack', 12));
+  g.zombies = [];
+  g.toSpawn = 0;
+  g.levelsQueued = 0;
+  g.waveCleared();
+  g.levelsQueued = 0;
+  window.ui.showBreather();
+  const el = document.getElementById('breather');
+  const box = document.querySelector('.breather-next').getBoundingClientRect();
+  return { title: document.getElementById('breather-title').textContent, wave: document.getElementById('breather-wave').textContent, faces: el.querySelectorAll('.foe-tile .foe').length, high: el.getBoundingClientRect().height, wide: box.width };
+});
+check(told.title === 'THE PACK' && /12/.test(told.wave) && told.faces === 2, 'the break shows who leads the next wave', told);
+check(told.high < 160 && told.wide < 360, 'and stays out of the way of both thumbs', told);
+if (SHOTS) await page.waitForTimeout(500), await page.screenshot({ path: `${SHOTS}/break.png` });
+const shop = await page.evaluate(() => {
+  window.ui.showShop();
+  const t = document.getElementById('shop-title');
+  const next = document.getElementById('next-wave').getBoundingClientRect();
+  return { text: t.textContent, faces: t.querySelectorAll('.foe').length, fits: t.getBoundingClientRect().right < next.left && document.documentElement.scrollWidth <= innerWidth };
+});
+check(/THE PACK/.test(shop.text) && shop.faces === 2 && shop.fits, 'so does the shop', shop);
+if (SHOTS) await page.waitForTimeout(500), await page.screenshot({ path: `${SHOTS}/shop.png` });
+const banner = await page.evaluate(() => {
+  window.ui.show(null);
+  window.game.startWave();
+  return window.game.banner.text;
+});
+check(banner === 'THE PACK', 'the wave starts with their name', banner);
+const plain = await page.evaluate(() => {
+  const g = window.game;
+  window.lead('', 12);
+  g.casts.set(13, null);
+  g.waveCleared();
+  g.levelsQueued = 0;
+  window.ui.showBreather();
+  return { title: document.getElementById('breather-title').textContent, led: document.getElementById('breather').classList.contains('led') };
+});
+check(plain.title === 'NEXT: WAVE 13' && !plain.led, 'a wave nobody leads just has its number', plain);
+
+if (errors.length) console.log('page errors', errors.slice(0, 5));
+await browser.close();
+await server.close();
+console.log(bad || errors.length ? 'CASTS FAILED' : 'CASTS PASSED');
+process.exit(bad || errors.length ? 1 : 0);

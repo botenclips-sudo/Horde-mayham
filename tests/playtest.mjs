@@ -12,6 +12,7 @@
 //   MAXWAVE=40    stop a run that gets this far
 //   MODE / MAP    play something other than what a fresh save starts with
 //   BRAINS=300    spent before the first run, to play as somebody who has been here a while
+//   BEST=15       and who has been this far: they get led waves (src/casts.ts) instead of introductions
 //   STORY=1       the story missions in order, RUNS tries in all: the next one opens when you win. STORY=4 starts at mission 4
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -56,7 +57,7 @@ async function career(seed) {
   await shot('title');
   const out = [];
   for (let r = 1; r <= RUNS; r++) {
-    await page.evaluate((o) => window.bot.begin(o), { mode: STORY ? 'campaign' : env.MODE, map: env.MAP, story: STORY, brains: Number(env.BRAINS || 0) });
+    await page.evaluate((o) => window.bot.begin(o), { mode: STORY ? 'campaign' : env.MODE, map: env.MAP, story: STORY, brains: Number(env.BRAINS || 0), best: Number(env.BEST || 0) });
     let last = null;
     for (;;) {
       // A slice of play; screenshots land between slices.
@@ -117,7 +118,7 @@ function botScript({ seed, skill }) {
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
   const DT = 1 / 60;
   const B = (window.bot = {
-    async begin({ mode, map, story, brains }) {
+    async begin({ mode, map, story, brains, best }) {
       const g = window.game;
       // Sounds draw random numbers on a real-time throttle, which would break the seed.
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
@@ -131,6 +132,7 @@ function botScript({ seed, skill }) {
         const { MODES } = await import('/src/meta.ts');
         m.data.level = Math.max(m.data.level, MODES.find((x) => x.id === mode).unlock);
       }
+      m.data.best = Math.max(m.data.best, best);
       if ((story || brains) && !B.settled) {
         // Nobody starts here: the first run of a save is always Endless.
         B.settled = true;

@@ -49,6 +49,7 @@ export type SfxKind =
   | 'heart'
   | 'pounce'
   | 'scream'
+  | 'howl'
   | 'raise'
   | 'clank'
   | 'levelup'
@@ -170,7 +171,7 @@ const JITTER: Partial<Record<SfxKind, number>> = {
 /** Reverb send per kind: big things get room, rapid fire stays dry so it doesn't wash out. */
 const VERB: Partial<Record<SfxKind, number>> = {
   pistol: 0.18, rifle: 0.14, shotgun: 0.3, autoshotgun: 0.2, sniper: 0.45, rocket: 0.3, launcher: 0.25, explode: 0.45, nuke: 0.7, boss: 0.6, roar: 0.5, railgun: 0.45, cluster: 0.25,
-  harpoon: 0.2, crossbow: 0.15, wave: 0.5, xplevel: 0.4, evolve: 0.6, clear: 0.4, perk: 0.3, pick: 0.25, levelup: 0.35, power: 0.3, slam: 0.4, scream: 0.4, horn: 0.5, train: 0.3,
+  harpoon: 0.2, crossbow: 0.15, wave: 0.5, xplevel: 0.4, evolve: 0.6, clear: 0.4, perk: 0.3, pick: 0.25, levelup: 0.35, power: 0.3, slam: 0.4, scream: 0.4, howl: 0.7, horn: 0.5, train: 0.3,
   death: 0.08, crit: 0.15, gem: 0.12, scythe: 0.3, nova: 0.4, singularity: 0.3, vortex: 0.4, prism: 0.2, mortar: 0.3, boulder: 0.25, powerdown: 0.4, powerup: 0.4, alarm: 0.3,
   gold: 0.5, goldhit: 0.2, jackpot: 0.5, chute: 0.3, podland: 0.4, podopen: 0.4, relay: 0.6, quake: 0.4, stampede: 0.5,
 };
@@ -861,10 +862,11 @@ export class Sfx {
    * Plays a one-shot sound. `pan` is -1 (left) .. 1 (right); the game passes it for things happening
    * off to one side of the screen.
    */
-  play(kind: SfxKind, volume = 1, pan = 0) {
+  /** `wait`: seconds until it sounds. */
+  play(kind: SfxKind, volume = 1, pan = 0, wait = 0) {
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.muted || volume <= 0) return;
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + wait;
     // Rate-limit so 40 zombies dying at once doesn't turn to mush.
     if (now - (this.last[kind] ?? -1) < (GAP[kind] ?? 0.015)) return;
     if (this.voices > VOICE_CAP && !PRIORITY.has(kind)) return;
@@ -1305,6 +1307,14 @@ export class Sfx {
         this.tone(now, 0.7, 900, 1400, 0.13, 'sawtooth', bus, 0.03);
         this.tone(now, 0.7, 940, 1300, 0.1, 'square', bus, 0.03);
         this.noise(now, 0.6, 3000, 0.18, 'bandpass', bus);
+        break;
+      case 'howl':
+        // Two of them, the second a little higher and further away.
+        for (const [at, f, k] of [[0, 1, 1], [0.32, 1.19, 0.6]]) {
+          this.growl(now + at, 0.34, 250 * f, 470 * f, 0.2 * k * v, bus, [420, 850]);
+          this.growl(now + at + 0.26, 1.15, 480 * f, 390 * f, 0.26 * k * v, bus, [460, 900]);
+          this.tone(now + at + 0.2, 1.1, 484 * f, 392 * f, 0.09 * k * v, 'triangle', bus, 0.12);
+        }
         break;
       case 'raise':
         this.tone(now, 0.9, 110, 220, 0.25, 'triangle', bus, 0.1);

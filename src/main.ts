@@ -314,12 +314,18 @@ const BREATHER_S = 3;
 let breatherT = 0;
 function showBreather(left = BREATHER_S) {
   show(null);
-  const { wave, boss, mini } = game.ahead();
+  const { wave, boss, mini, cast, faces } = game.ahead();
   const shop = game.wavesToShop();
-  $('breather').classList.remove('hidden');
-  $('breather').classList.toggle('boss', !!boss);
-  $('breather-title').textContent = `NEXT: WAVE ${wave}`;
-  $('breather-note').textContent = boss ? `${mini ? 'MINI-BOSS' : 'BOSS'}: ${boss}` : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
+  const el = $('breather');
+  el.classList.remove('hidden');
+  el.classList.toggle('boss', !!boss);
+  el.classList.toggle('led', !!faces.length);
+  // Who is coming, when there is something to say about them.
+  const isNew = cast?.id.startsWith('new:');
+  $('breather-wave').textContent = !faces.length ? '' : boss ? `${mini ? 'Mini-boss' : 'Boss'} in wave ${wave}` : `${isNew ? 'New in' : 'Next:'} wave ${wave}`;
+  $('breather-title').textContent = boss || cast?.name || `NEXT: WAVE ${wave}`;
+  $('breather-note').textContent = boss ? '' : cast ? cast.tip : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
+  $('breather-faces').replaceChildren(...faces.map((k) => foeTile(k)));
   $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
   breatherT = left;
   $('breather-count').textContent = String(Math.ceil(left));
@@ -449,13 +455,14 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
 
 function showShop() {
   $('shop-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
-  // Who you are shopping for, when it is a boss.
-  const { wave, kind, boss, mini } = game.ahead();
+  // Who you are shopping for.
+  const { wave, kind, boss, mini, cast, faces } = game.ahead();
   const title = $('shop-title');
-  title.classList.toggle('vs', !!kind);
-  if (kind) {
-    title.innerHTML = `<b>${esc(boss)}</b><i>${esc(mini ? 'Mini-boss' : game.mode === 'bossrush' && wave <= ROUND * 10 ? `Boss ${wave / 10} of ${ROUND}` : 'Boss')} is next</i>`;
-    title.prepend(foeTile(kind));
+  title.classList.toggle('vs', !!faces.length);
+  if (faces.length) {
+    const what = mini ? 'Mini-boss' : !kind ? `Wave ${wave}` : game.mode === 'bossrush' && wave <= ROUND * 10 ? `Boss ${wave / 10} of ${ROUND}` : 'Boss';
+    title.innerHTML = `<span class="foe-row"></span><b>${esc(boss || cast!.name)}</b><i>${esc(what)} is next</i>`;
+    title.firstElementChild!.append(...faces.map((k) => foeTile(k)));
   } else title.innerHTML = '<b>SUPPLY</b> // Field armory';
   if (!game.net) $('next-wave').textContent = kind ? 'FIGHT' : 'NEXT WAVE';
   const wrap = $('shop-items');

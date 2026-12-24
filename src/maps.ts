@@ -5,6 +5,7 @@ export const WORLD_W = 2200;
 export const WORLD_H = 1600;
 export const BORDER = 40;
 
+import type { Natives } from './casts';
 import type { ZombieKind } from './data';
 
 export type WallKind = 'border' | 'concrete' | 'car' | 'crate' | 'brick' | 'pillar' | 'grave' | 'crypt' | 'tank' | 'pipe' | 'hut' | 'snowbank' | 'glass' | 'tube' | 'bench';
@@ -36,7 +37,7 @@ export interface MapDef {
   /** Lab: the power fails every so often (lamps out, consoles offline). */
   powercut?: boolean;
   /** Zombie kinds that show up earlier than usual here (kind -> first wave). */
-  natives?: Partial<Record<ZombieKind, number>>;
+  natives?: Natives;
   /** This map's own boss comes first in the boss rotation. */
   boss?: ZombieKind;
   ground: (c: CanvasRenderingContext2D) => void;
@@ -823,6 +824,7 @@ export const MAPS: MapDef[] = [
     ],
     ice: ICE,
     blizzard: true,
+    natives: { icer: 2 },
     ground: groundOutpost,
   },
   {

@@ -967,9 +967,38 @@ button:not(:disabled):active {
 .breather.hidden {
   display: none;
 }
-.breather-title {
+.breather-next {
   grid-column: 1 / -1;
   justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  pointer-events: none;
+}
+/* Somebody worth a warning leads the next wave: their faces on a plate. */
+.breather.led .breather-next {
+  --cut: 9px;
+  position: relative;
+  isolation: isolate;
+  justify-self: stretch;
+  padding: 7px 16px 7px 8px;
+  background: linear-gradient(100deg, #ff7a5a, rgba(255, 122, 90, 0.25) 45%, rgba(150, 200, 225, 0.25));
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+.breather.led .breather-next::before {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background: linear-gradient(90deg, rgba(43, 17, 15, 0.94), rgba(12, 19, 26, 0.9) 60%);
+  clip-path: inherit;
+}
+.breather .foe-tile {
+  --rim: rgba(255, 122, 90, 0.8);
+  flex: none;
+  width: 52px;
+}
+.breather-title {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -984,10 +1013,24 @@ button:not(:disabled):active {
   font: 400 17px var(--display);
   letter-spacing: 0.04em;
 }
-.breather.boss .breather-title span {
-  color: #ff8a5a;
-  font-weight: 700;
+.breather.led .breather-title {
+  align-items: flex-start;
+}
+.breather.led .breather-title i {
+  font: 700 12px var(--body);
   letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ff9a7a;
+}
+.breather.led .breather-title b {
+  font-size: 19px;
+  line-height: 1.1;
+}
+.breather.led .breather-title span {
+  text-transform: lowercase;
+}
+.breather.led .breather-title span::first-letter {
+  text-transform: uppercase;
 }
 .breather-btn {
   --cut: 9px;

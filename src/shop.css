@@ -238,7 +238,7 @@
   }
 }
 
-/* The next one is a boss: its face and its name instead of the shop's. */
+/* Who comes next, instead of the shop's own name. */
 .topbar-title.vs {
   display: grid;
   grid-template: auto auto / auto 1fr;
@@ -247,8 +247,11 @@
   column-gap: 10px;
 }
 
-.topbar-title.vs .foe-tile {
+.topbar-title.vs .foe-row {
   grid-row: span 2;
+}
+
+.topbar-title.vs .foe-tile {
   --rim: #ff7a5a;
   width: 48px;
 }

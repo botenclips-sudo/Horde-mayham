@@ -40,6 +40,20 @@ for (let i = 0; i < 6; i++) {
   if (!ok) failed = true;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${relay ? 'relay ' : 'direct'} host`, JSON.stringify(h), 'guest', JSON.stringify(g));
 }
+// The host decides who leads the next wave, and the guest is told in time for the shop.
+await host.evaluate(async () => {
+  const { castById } = await import('/src/casts.ts');
+  const g = window.game;
+  g.casts.set(g.wave + 1, castById('new:dog,leaper', g.wave + 1));
+  g.toSpawn = g.addsLeft = 0;
+  g.event = null;
+  for (const z of g.zombies) z.dead = true;
+});
+const next = (pg) => pg.waitForFunction(() => window.game.state === 'between' && (window.game.ahead().cast?.name ?? 'nobody'), null, { timeout: 15000 }).then((h) => h.jsonValue()).catch(() => 'never got there');
+const [mine, theirs] = await Promise.all([next(host), next(guest)]);
+const agreed = mine === theirs && /DOG PACKS/.test(mine);
+if (!agreed) failed = true;
+console.log(`${agreed ? 'ok  ' : 'FAIL'} ${relay ? 'relay ' : 'direct'} both are told who comes next: ${mine} / ${theirs}`);
 if (errs.length) {
   failed = true;
   console.log('errors', errs);

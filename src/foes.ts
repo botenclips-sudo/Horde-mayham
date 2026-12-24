@@ -45,14 +45,21 @@ export function foePic(name: string): HTMLElement | null {
   return im;
 }
 
-/** Where a boss's face is on its portrait: middle and size, in parts of the picture's width. */
+/** Where the face is on a portrait: middle and size, in parts of the picture's width. */
 // prettier-ignore
 const FACE: Record<string, [number, number, number]> = {
   boss: [0.68, 0.43, 0.46], juggernaut: [0.68, 0.66, 0.44], brood: [0.62, 0.25, 0.36], reaper: [0.69, 0.53, 0.44],
   sludge: [0.72, 0.52, 0.60], titan: [0.47, 0.30, 0.38], zero: [0.60, 0.36, 0.50],
+  walker: [0.58, 0.55, 0.46], runner: [0.67, 0.48, 0.46], bloater: [0.71, 0.40, 0.46], tank: [0.62, 0.39, 0.46],
+  shield: [0.52, 0.50, 0.38], leaper: [0.58, 0.23, 0.42], webber: [0.62, 0.25, 0.46], spitter: [0.69, 0.23, 0.44],
+  bomber: [0.64, 0.27, 0.48], roller: [0.61, 0.24, 0.38], screamer: [0.64, 0.37, 0.42], crawler: [0.56, 0.20, 0.40],
+  dog: [0.49, 0.19, 0.38], necro: [0.42, 0.49, 0.34], soldier: [0.51, 0.69, 0.46], electric: [0.62, 0.35, 0.44],
+  burrower: [0.47, 0.16, 0.34], medic: [0.60, 0.37, 0.42], wraith: [0.48, 0.34, 0.42], sludger: [0.70, 0.32, 0.58],
+  icer: [0.60, 0.29, 0.46], parasite: [0.64, 0.18, 0.36], mutant: [0.41, 0.60, 0.38], blob: [0.60, 0.30, 0.58],
+  psyker: [0.73, 0.26, 0.52], mimic: [0.58, 0.56, 0.60],
 };
 
-/** The face for its health bar: a square of the portrait. Null with the classic zombies, or until it has loaded. */
+/** The face for a boss's health bar: a square of the portrait. Null with the classic zombies, or until it has loaded. */
 export function foeFace(kind: string): { img: HTMLImageElement; x: number; y: number; s: number } | null {
   const at = FACE[kind];
   if (!at || !swarmOn()) return null;
@@ -62,7 +69,7 @@ export function foeFace(kind: string): { img: HTMLImageElement; x: number; y: nu
   return { img, x: at[0] * img.naturalWidth - s / 2, y: at[1] * img.naturalWidth - s / 2, s };
 }
 
-/** A boss's face in a frame. */
+/** A face in a frame. */
 export function foeTile(kind: ZombieKind): HTMLElement {
   const el = document.createElement('span');
   el.className = 'foe-tile';

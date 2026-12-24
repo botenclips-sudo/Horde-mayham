@@ -296,7 +296,12 @@
   gap: 7px;
 }
 
-/* A boss's face in a frame: Boss Rush shows all of them in the order they come, the shop the next one. */
+/* Faces in frames: the bosses of a Boss Rush in the order they come, or whoever leads the next wave. */
+.foe-row {
+  display: flex;
+  gap: 4px;
+}
+
 .foe-tile {
   position: relative;
   flex: 0 1 64px;

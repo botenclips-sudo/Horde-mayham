@@ -7,7 +7,8 @@
 //   SKIP=0       play this many seconds first without taking pictures
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest; MAP and MODE film a player of level 12
 //   OP=3         a story mission, as somebody who has won the ones before it
-//   WAVE=8       start there instead of wave 1, with GUNS=smg,shotgun and PERKS=hollow:3,trigger:2
+//   WAVE=8       start there instead of wave 1, with GUNS=smg:3,shotgun (gun:level) and PERKS=hollow:3,trigger:2
+//   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
 import { createServer } from 'vite';
@@ -144,15 +145,20 @@ await page.evaluate(async () => {
 });
 if (env.WAVE)
   await page.evaluate(
-    async ({ wave, map, mode, guns, perks, event }) => {
+    async ({ wave, map, mode, guns, perks, event, cast }) => {
       const { PERKS } = await import('/src/data.ts');
+      const { castById } = await import('/src/casts.ts');
       const g = window.game;
       window.metaMod.data.totals.runs = 9;
       window.metaMod.data.tutorial = 99;
       g.configure(mode || 'endless');
       g.setMap(map || 'lot');
       g.newRun();
-      if (guns) g.weapons = guns.split(',').map((id) => g.makeWeapon(window.weaponsMod.find((w) => w.id === id)));
+      if (guns)
+        g.weapons = guns.split(',').map((x) => {
+          const [id, level] = x.split(':');
+          return Object.assign(g.makeWeapon(window.weaponsMod.find((w) => w.id === id)), { level: Number(level || 1) });
+        });
       for (const p of (perks || '').split(',').filter(Boolean)) {
         const [id, n] = p.split(':');
         for (let i = 0; i < Number(n || 1); i++) g.pickPerk(PERKS.find((x) => x.id === id));
@@ -160,10 +166,11 @@ if (env.WAVE)
       window.ui.show(null);
       g.wave = wave - 1;
       g.state = 'between';
+      if (cast) g.casts.set(wave, castById(cast, wave));
       g.startWave();
       if (event) g.nextUp = event;
     },
-    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT },
+    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST },
   );
 await page.evaluate(() => {
   window.__film();

@@ -1,6 +1,7 @@
 // Everything that survives between runs: brains (the meta currency), XP and levels,
 // unlocked guns and their mastery, permanent training, and daily missions.
 
+import { FIRST_WAVE } from './casts';
 import { DANGER_PAY } from './danger';
 import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
@@ -299,12 +300,6 @@ export const today = () => {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 };
 
-/** First wave each zombie kind turns up in a normal run (matches the spawn table in game.ts). */
-const KIND_WAVE: Partial<Record<ZombieKind, number>> = {
-  runner: 2, bloater: 3, tank: 4, mimic: 4, shield: 5, leaper: 6, webber: 6, bomber: 7, roller: 7, screamer: 8, crawler: 9,
-  dog: 11, necro: 12, soldier: 13, electric: 14, burrower: 16, medic: 17, wraith: 18, sludger: 19,
-  icer: 21, parasite: 21, mutant: 22, blob: 23, psyker: 24,
-};
 /** Kinds that are locals on a map you unlock early: reaching that map's level is enough. */
 const KIND_MAP: Partial<Record<ZombieKind, string>> = { icer: 'outpost', parasite: 'lab', mutant: 'lab', blob: 'lab', psyker: 'lab' };
 const mapLevel = (id: string) => MAPS.find((m) => m.id === id)?.unlock ?? 99;
@@ -316,9 +311,9 @@ export function missionFits(m: MissionDef, d: Pick<SaveData, 'best' | 'level' | 
   // A cheap gun you can grab in the mid-run shop counts; a 2,000-cash one you'd never afford early doesn't.
   if (gun) return d.unlocked.includes(gun) || (WEAPONS.find((w) => w.id === gun)?.price ?? 1e9) <= 500;
   if (m.id === 'mindray') return d.unlocked.includes('mindray');
-  if (kind && KIND_WAVE[kind]) {
+  if (kind && FIRST_WAVE[kind]) {
     const map = KIND_MAP[kind];
-    return d.best >= KIND_WAVE[kind]! + 1 || (!!map && d.level >= mapLevel(map));
+    return d.best >= FIRST_WAVE[kind]! + 1 || (!!map && d.level >= mapLevel(map));
   }
   const need: Record<string, number> = { elites: 16, boss: 8, wave12: 6, wave20: 12, combo100: 8, kill1500: 6 };
   if (m.id in need) return d.best >= need[m.id];
