@@ -47,7 +47,7 @@ export const LIFESTEAL_BANK = 6;
 export const FIRST_SHOP = 2;
 
 /** Your first three Endless runs go easier on you: this share of the damage gets through. */
-export const ROOKIE = [0.6, 0.75, 0.9];
+export const ROOKIE = [0.5, 0.7, 0.9];
 
 /** Different perks one build can hold. Once full, level-ups deepen what you have, so no two builds end up the same. */
 export const PERK_SLOTS = 8;
@@ -58,5 +58,5 @@ export const FIRST_BOSS = { wave: 10, hp: 0.65, damage: 0.7 };
 /** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
 export const bossAdds = (wave: number) => Math.min(30, 7 + 0.65 * wave);
 
-/** Seconds in a poison pool before it starts to burn: walking through one is free, standing in it is not. */
+/** Seconds in a poison pool before it starts to burn: walking through one is free, standing in it is not. It never kills by itself. */
 export const POOL_GRACE = 0.4;

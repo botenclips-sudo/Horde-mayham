@@ -30,12 +30,13 @@ const INSIDE: Record<string, string> = {
   roller: '#62ccff',
   psyker: '#c05aff',
   blob: '#4ac8a0',
+  goldback: '#ffc02a',
 };
 
 export const insideOf = (kind: string) => INSIDE[kind] ?? RED;
 
 /** What is inside these is hot enough to shine through the hole. */
-const HOT = new Set(['juggernaut', 'brood', 'titan', 'zero', 'electric', 'psyker']);
+const HOT = new Set(['juggernaut', 'brood', 'titan', 'zero', 'electric', 'psyker', 'goldback']);
 
 const dyed = new Map<string, HTMLCanvasElement>();
 

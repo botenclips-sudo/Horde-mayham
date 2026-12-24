@@ -133,7 +133,8 @@ function botScript({ seed, skill }) {
       B.waveStart = null;
       B.brains0 = m.data.brains;
       B.R.events = [];
-      const told = (g.__told ??= g.hooks.onWaveEvent);
+      if (!('__told' in g)) g.__told = g.hooks.onWaveEvent;
+      const told = g.__told;
       g.hooks.onWaveEvent = (kind, how) => {
         told?.(kind, how);
         if (how === 'start') B.R.events.push({ kind, wave: g.wave, at: B.t, hp: g.p.hp, how: 'died' });

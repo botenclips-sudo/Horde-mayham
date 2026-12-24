@@ -6,6 +6,8 @@ export type TipId = 'fire' | 'dash' | 'nade' | 'gems';
 
 export interface CoachSight {
   touch: boolean;
+  /** Playing with a controller: what is printed on the button for something. */
+  key?: (what: string) => string;
   autoFire: boolean;
   /** Zombies close enough to grab you. */
   close: number;
@@ -23,9 +25,9 @@ const GAP_T = 6;
 const MAX_SHOWS = 2;
 
 const TEXT: Record<TipId, (s: CoachSight) => string> = {
-  fire: (s) => (!s.touch ? 'WASD TO MOVE · MOUSE TO SHOOT' : s.autoFire ? 'YOUR GUN FIRES BY ITSELF: JUST MOVE' : 'DRAG ON THE OTHER SIDE TO SHOOT'),
-  dash: (s) => (s.touch ? 'SWARMED? TAP DASH' : 'SWARMED? PRESS SPACE TO DASH'),
-  nade: (s) => (s.touch ? 'BIG CROWD: TAP NADE' : 'BIG CROWD: PRESS G FOR A GRENADE'),
+  fire: (s) => (!s.touch && !s.key ? 'WASD TO MOVE · MOUSE TO SHOOT' : s.autoFire ? 'YOUR GUN FIRES BY ITSELF: JUST MOVE' : s.key ? 'RIGHT STICK TO AIM AND SHOOT' : 'DRAG ON THE OTHER SIDE TO SHOOT'),
+  dash: (s) => (s.touch ? 'SWARMED? TAP DASH' : `SWARMED? PRESS ${s.key?.('dash') ?? 'SPACE'} TO DASH`),
+  nade: (s) => (s.touch ? 'BIG CROWD: TAP NADE' : `BIG CROWD: PRESS ${s.key?.('nade') ?? 'G'} FOR A GRENADE`),
   gems: () => 'BLUE GEMS FILL YOUR NEXT PERK',
 };
 

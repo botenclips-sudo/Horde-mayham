@@ -14,7 +14,7 @@ const errors = [];
 let problems = 0;
 
 const SIZES = [[740, 360], [640, 320], [667, 375], [915, 412], [1280, 720]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between'];
+const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -49,7 +49,9 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       for (const o of document.querySelectorAll('.overlay')) o.classList.add('hidden');
       document.getElementById('breather').classList.add('hidden');
       g.state = 'playing';
-      g.input.touchMode = true;
+      // A computer and a controller have no thumb buttons, but small ones that name the key.
+      g.input.touchMode = scene !== 'mouse' && scene !== 'pad';
+      g.input.pad = scene === 'pad' ? { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, fire: false, key: (what) => ({ dash: 'A', nade: 'RB', deploy: 'START' })[what] ?? 'BACK' } : null;
       g.drop.phase = 'off';
       g.banner.t = g.shout.t = g.subtitle.t = 0;
       g.coach = null;
@@ -101,7 +103,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.toast('🎬 Clip saved');
       }
       if (scene === 'hotdrop') {
-        g.weapons[g.wi].loaner = true;
+        g.weapons[g.wi].loaner = 'heat';
         g.drop.borrowed = { weapons: g.weapons, wi: g.wi };
         g.drop.heat = 0.9;
         g.toast('🔥 Minigun overheated: sidearm out!');
@@ -120,6 +122,21 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         const tip = scene.split('-')[1] ?? 'fire';
         const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
         g.coach = Object.assign(new Coach(), { tip, text, t: 1, update() {} });
+      }
+      if (scene.startsWith('event')) {
+        // What is going on at the top, who says so on the radio, and the shout or banner of the moment.
+        g.nextUp = '';
+        const e = g.startEvent(scene.split('-')[1]);
+        g.stripIs = e.strip().title;
+        g.stripAt = -1;
+        g.toast('🎬 Clip saved');
+        if (scene === 'event-bounty') g.showShout('GENOCIDE!!!', '#ff3bd0');
+        if (scene === 'event-supply') g.showBanner('AUTO SHOTGUN', 'HEAVY GUN · FIRE IT UNTIL IT RUNS DRY', '#ffc84a');
+      }
+      if (scene === 'mouse' || scene === 'pad') {
+        const tip = 'dash';
+        g.coach = Object.assign(new Coach(), { tip, text: scene === 'pad' ? 'SWARMED? PRESS A TO DASH' : 'SWARMED? PRESS SPACE TO DASH', t: 1, update() {} });
+        g.toast('🎬 Clip saved');
       }
       if (scene === 'guide') {
         // Both thumbs shown, as with auto-fire off.

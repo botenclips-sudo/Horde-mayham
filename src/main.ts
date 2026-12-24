@@ -9,6 +9,7 @@ import './missions.css';
 import './hq.css';
 import './loading.css';
 import './exfil.css';
+import './pad.css';
 import { esc } from './html';
 import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
 import { TitleArt } from './title';
@@ -21,6 +22,7 @@ import { foePic, killerOf } from './foes';
 import { PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { clickWithAnyFinger, Input } from './input';
+import { Pad } from './pad';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
@@ -89,6 +91,7 @@ const game = new Game(canvas, input, sfx, {
     progress('start', game.mode, game.op ? game.op.id : game.map.id, w);
     if (w === 1) ftue('03 wave 1 start');
   },
+  onWaveEvent: (kind, how) => track('event', kind, how),
   onWaveCleared: () => {
     progress('complete', game.mode, game.op ? game.op.id : game.map.id, game.wave);
     if (game.wave === 1) ftue('05 wave 1 cleared');
@@ -2198,10 +2201,17 @@ window.addEventListener('keydown', (e) => {
     perkKey(e.key);
     input.clearPressed(); // it picked a card, not a gun
   }
-  if (e.key !== 'Escape') return;
-  const open = screens.find((s) => !$(s).classList.contains('hidden'));
+  const open = openScreen();
   if (!open) return;
-  $(open).querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
+  // The arrow keys walk from button to button, and Enter presses the one in the frame.
+  const way = /^Arrow(Up|Down|Left|Right)$/.exec(e.key)?.[1].toLowerCase() as 'up' | undefined;
+  if (e.key === 'Tab') pad.frame.show();
+  if (way && !(e.target as HTMLElement).matches('input:not([type=range])')) {
+    e.preventDefault();
+    if (pad.frame.show()) pad.frame.go(way);
+  }
+  if (e.key !== 'Escape') return;
+  open.querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
   input.clearPressed(); // so the game does not also read this Escape as "pause" right after resuming
 });
 $('continue').addEventListener('click', continueRun);
@@ -2434,10 +2444,28 @@ clickWithAnyFinger();
 // Any first touch anywhere unlocks audio on mobile browsers.
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 
+const openScreen = () => {
+  const id = screens.find((s) => !$(s).classList.contains('hidden'));
+  return id ? $(id) : null;
+};
+const pad = new Pad({
+  input,
+  menu: openScreen,
+  bar: () => (game.calm ? $('breather') : null),
+  changed(on) {
+    document.body.classList.toggle('pad', on);
+    game.haptics.rumble = on ? (ms, power) => pad.rumble(ms, power) : null;
+    if (!on) input.touchMode = window.matchMedia('(pointer: coarse)').matches;
+  },
+});
+// Its battery died, or it was pulled out: nobody is holding the soldier any more.
+window.addEventListener('gamepaddisconnected', () => pad.on && game.pause());
+
 let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  pad.poll(dt);
   const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers();
   game.update(dt);
   tickBreather(dt);
@@ -2456,7 +2484,7 @@ requestAnimationFrame(frame);
 
 void openTitle().then(() => {
   // For the tests: here once the loading screen is out of the way.
-  if (import.meta.env.DEV) Object.assign(window, { game, clips, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
   if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;

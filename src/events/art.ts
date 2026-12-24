@@ -1,7 +1,7 @@
 /** The pictures the wave events bring along (art/events), drawn around the canvas origin. */
 import eventsUrl from '../assets/events.webp?url';
 import { EVENT_ART } from '../eventAtlas';
-import { LATER, picture } from '../load';
+import { LATER, picture, RUN } from '../load';
 import type { Ctx } from './event';
 
 export type Piece = keyof typeof EVENT_ART;
@@ -9,6 +9,9 @@ export type Piece = keyof typeof EVENT_ART;
 let ready = false;
 // The first event is in wave 3: the start of a run doesn't have to wait for this.
 const img = picture(eventsUrl, LATER, () => (ready = true));
+
+/** One is on its way: this can't wait any longer. */
+export const loadPieces = () => void picture(eventsUrl, RUN);
 
 /** `size`: 1 for the pod and its chute, the radius in world units for the nest. */
 export function drawPiece(c: Ctx, name: Piece, size = 1) {

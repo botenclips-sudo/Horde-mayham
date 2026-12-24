@@ -27,7 +27,7 @@ import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
 import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip } from './hud';
-import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
+import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
@@ -41,6 +41,7 @@ import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantSoldier } from './soldier';
 import { type EventKind, type Field, makeEvent, Planner, type WaveEvent } from './events';
+import { loadPieces } from './events/art';
 import { drawStrip } from './events/strip';
 import { drawGunSide, drawGunRim, drawGunTop } from './gunArt';
 import { type Award, News } from './news';
@@ -670,9 +671,13 @@ interface TossedGun {
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
-/** How fast someone out of sight runs in at least, and the beat after the last kill of a wave. */
+/** With hardly anyone on your screen, whoever is still out of sight runs in at least this fast. */
 const RUN_IN = 200;
+const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
+/** The beat after the last kill of a wave. */
 const CLEAR_T = 1.2;
+/** What to press on a keyboard. */
+const KEYS: Record<string, string> = { dash: 'SPACE', nade: 'G', deploy: 'F' };
 /** This close, an enemy is more urgent than anything you are after. */
 const CLAWS = 62;
 
@@ -965,7 +970,7 @@ const BACK_T = 0.7;
 const WASH = 0.35;
 
 /** Who doesn't bleed red. The floor gets a dull shade of it: bright colors down there mean danger. */
-const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', psyker: 'violet', zero: 'violet' };
+const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', goldback: 'amber', psyker: 'violet', zero: 'violet' };
 /** What color of blood a zombie leaves on the floor. */
 const goreOf = (kind: ZombieKind) => GORE[BLEEDS[kind] ?? 'red'];
 
@@ -1180,7 +1185,7 @@ export class Game {
   private burst = 0;
   private burstT = 0;
   private hitThisWave = false;
-  private haptics = new Haptics();
+  readonly haptics = new Haptics();
   private news = new News();
   private killCam = { x: 0, y: 0, t: 0 };
   /** A boss walking in while the game is held (solo only), and the bosses you've met since the page opened. */
@@ -1386,6 +1391,8 @@ export class Game {
   }
 
   newRun() {
+    this.callOffEvent();
+    this.planner = new Planner();
     this.lastHitBy = '';
     this.coach = null;
     this.drop = Game.emptyDrop();
@@ -1652,7 +1659,7 @@ export class Game {
     if (R.t < CALL) R.t = Math.min(CALL, R.t + dt * 2);
     else R.up += dt;
     const inp = this.input;
-    if (R.up >= HOME || (R.up > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size))) this.goHome();
+    if (R.up >= HOME || (R.up > 0.25 && inp.anything())) this.goHome();
   }
 
   /** The haul, multiplied, is yours. */
@@ -1833,6 +1840,7 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
+    this.callOffEvent();
     this.spawnT = this.op ? 1.2 : 0;
     this.addsLeft = this.wave % 5 === 0 ? waveSize(this.wave) : 0;
     this.quietT = 0;
@@ -1944,16 +1952,25 @@ export class Game {
   private stripAt = 0;
 
   private planEvent() {
-    this.event = null;
     this.nextUp = this.flowRun && this.mode !== 'bossrush' ? this.planner.next(this.wave, meta.data.totals.runs) : '';
     this.waveN = Math.max(1, this.toSpawn + this.zombies.length);
     this.waveT = 0;
+    if (this.nextUp) loadPieces();
+    if (this.nextUp === 'gold') this.getKind('goldback');
+    if (this.nextUp === 'nest') this.getKind('egg');
+  }
+
+  /** No event, and none on the way. */
+  private callOffEvent() {
+    this.event = null;
+    this.nextUp = '';
+    this.stripIs = '';
   }
 
   /** Starts it now (tests and films use this too). */
   startEvent(kind: EventKind): WaveEvent {
     this.nextUp = '';
-    this.extras = Math.round(6 + waveSize(this.wave) * 0.35);
+    this.extras = Math.round((6 + waveSize(this.wave) * 0.35) * this.mercy());
     this.hooks.onWaveEvent?.(kind, 'start');
     return (this.event = makeEvent(kind, this.field));
   }
@@ -2064,7 +2081,8 @@ export class Game {
         g.toSpawn -= k;
         return k;
       },
-      rush: (n) => {
+      rush: (many) => {
+        const n = Math.round(many * g.mercy());
         for (let i = 0; i < n; i += 6) {
           const at = g.spawnPoint();
           for (let k = i; k < Math.min(n, i + 6) && g.zombies.length < 95; k++) g.spawnZombie(Math.random() < 0.35 && g.wave > 2 ? 'runner' : 'walker', at.x + rand(-34, 34), at.y + rand(-34, 34));
@@ -2433,7 +2451,7 @@ export class Game {
     // You come down with your eyes on the survivor.
     const s = D.survivor;
     if (s) this.p.angle = Math.atan2(s.y - this.p.y, s.x - this.p.x);
-    if (D.t > 0.25 && (inp.move || inp.aim || inp.mouse.down || inp.keys.size)) D.t = D.dur;
+    if (D.t > 0.25 && inp.anything()) D.t = D.dur;
     this.updateZombies(dt);
     this.updateSurvivor(dt);
     this.updateEffects(dt, dt);
@@ -3638,6 +3656,13 @@ export class Game {
       const plateW = this.plateW || 120;
       btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: this.w - 58 - plateW / 2, y: 30, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
     }
+    else if (this.live) {
+      // Nothing to tap here, but you want to see when the dash is back.
+      const at = (i: number) => ({ x: this.w - 38 - 62 * i, y: this.h - 42, r: 25, label: '' });
+      const key = inp.pad?.key ?? ((what: string) => KEYS[what]);
+      btns.push({ id: 'dash', key: key('dash'), ...at(0) }, { id: 'nade', key: key('nade'), ...at(1) });
+      if (this.kit.length) btns.push({ id: 'deploy', key: key('deploy'), ...at(2) });
+    }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
   }
@@ -3697,16 +3722,18 @@ export class Game {
 
     // Aim
     let firing = false;
-    if (inp.aim) {
-      const a = stickVec(inp.aim);
-      const m = Math.hypot(a.x, a.y);
+    const { pad } = inp;
+    const aim = inp.aim ? stickVec(inp.aim) : pad && (pad.aim.x || pad.aim.y) ? pad.aim : null;
+    if (aim) {
+      const m = Math.hypot(aim.x, aim.y);
       if (m > 0.2) {
-        p.angle = this.assistAim(Math.atan2(a.y, a.x));
-        firing = m > 0.35;
+        p.angle = this.assistAim(Math.atan2(aim.y, aim.x));
+        firing = m > 0.35 || !!pad?.fire;
       }
-    } else if (inp.touchMode) {
+    } else if (inp.touchMode || pad) {
       // Auto-fire: with the aim thumb free, the gun turns to the nearest zombie in sight and shoots.
-      const t = settings.autoFire ? this.pickAutoTarget() : null;
+      firing = !!pad?.fire;
+      const t = settings.autoFire || firing ? this.pickAutoTarget() : null;
       if (t) {
         const want = Math.atan2(t.y - p.y, t.x - p.x);
         let diff = want - p.angle;
@@ -3717,7 +3744,7 @@ export class Game {
     } else {
       const s = this.toScreen(p.x, p.y);
       p.angle = Math.atan2(inp.mouse.y - s.y, inp.mouse.x - s.x);
-      firing = inp.mouse.down || inp.keys.has('f');
+      firing = inp.mouse.down;
     }
 
     const w = this.weapons[this.wi];
@@ -3812,7 +3839,7 @@ export class Game {
     }
     // Touch: top up a part-empty magazine once you've stopped shooting for a moment (no R button).
     this.idleFire = firing ? 0 : this.idleFire + dt;
-    if (this.input.touchMode && this.idleFire > 0.7 && w.reloadT <= 0 && !w.loaner && w.ammo < this.weaponMag(w) && this.active.ammo <= 0) this.startReload();
+    if ((inp.touchMode || pad) && this.idleFire > 0.7 && w.reloadT <= 0 && !w.loaner && w.ammo < this.weaponMag(w) && this.active.ammo <= 0) this.startReload();
 
     this.novaCd -= dt;
     if (this.hurtFlash > 0) this.hurtFlash -= dt;
@@ -4203,15 +4230,17 @@ export class Game {
   /** Makes the pictures of everyone who can show up in a wave, in quiet moments before it starts (see bakery.ts). */
   getReady(wave: number, op = this.op) {
     const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
-    for (const kind of ['walker' as const, ...kinds]) {
-      wantBlood(goreOf(kind));
-      wantGibs(kind, ZOMBIES[kind].body);
-      if (swarmOn()) wantSwarm(kind);
-    }
+    for (const kind of ['walker' as const, ...kinds]) this.getKind(kind);
     if (!swarmOn()) return;
     const goal = op?.goal;
     const boss = goal ? (goal.type === 'boss' ? goal.kind : '') : this.bossOf(wave);
     if (boss) wantRig(boss, this.zombies.map((z) => z.def.kind));
+  }
+
+  private getKind(kind: ZombieKind) {
+    wantBlood(goreOf(kind));
+    wantGibs(kind, ZOMBIES[kind].body);
+    if (swarmOn(kind)) wantSwarm(kind);
   }
 
   /** Spawn chances for the lab's zombies (early on the lab map, late everywhere else). */
@@ -4510,6 +4539,9 @@ export class Game {
     const onlyMimics = this.toSpawn <= 0 && zs.every((z) => z.dead || z.lurk);
     const blow = this.blizzard.phase === 'blow';
     const block = this.event?.solid();
+    let shown = 0;
+    for (const z of zs) if (!z.dead && !z.lurk && this.onScreen(z.x, z.y, -12)) shown++;
+    const lonely = shown < hardlyAnyone(this.wave);
     for (const z of zs) {
       if (z.dead) continue;
       if (z.flash > 0) z.flash -= dt;
@@ -4551,10 +4583,10 @@ export class Game {
       const dx = p.x - z.x;
       const dy = p.y - z.y;
       const d = Math.hypot(dx, dy) || 1;
-      // Whoever you haven't seen yet runs, so you never stand and look at an empty floor. Bosses keep
-      // their own pace for their entrance.
+      // Whoever you haven't seen yet runs when the screen is almost empty, so you never stand and look at
+      // the floor. So does the one an event is about. Bosses keep their own pace for their entrance.
       if (z.hid !== undefined) z.hid = this.onScreen(z.x, z.y, -12) ? undefined : z.hid + dt;
-      const catchUp = isBoss(z) ? 1 : z.hid !== undefined && z.speed && z.speed < RUN_IN ? RUN_IN / z.speed : d > 650 ? 1.7 : 1;
+      const catchUp = isBoss(z) ? 1 : (lonely || z.role) && z.hid !== undefined && z.speed && z.speed < RUN_IN ? RUN_IN / z.speed : d > 650 ? 1.7 : 1;
       const sp = z.speed * (z.slow > 0 ? 0.5 : 1) * catchUp;
       const dir = d > 90 && !intangible(z) ? this.heading(z, p, d) : null;
       let vx = (dir ? dir.x : dx / d) * sp;
@@ -6504,11 +6536,10 @@ export class Game {
     this.poolGrace = inPool ? Math.min(POOL_GRACE, this.poolGrace + dt) : Math.max(0, this.poolGrace - dt);
     if (inPool && this.poolGrace >= POOL_GRACE) {
       const burn = dps * dt * (1 - this.armor);
-      p.hp -= burn * this.mercy();
+      // It wears you down to a sliver, but the last hit is always somebody's: nobody wants to lose to the floor.
+      p.hp = Math.max(Math.min(p.hp, 1), p.hp - burn * this.mercy());
       this.hurtFlash = Math.max(this.hurtFlash, 0.12);
-      this.lastHitBy = 'pool';
       this.poolHurt(burn, dt);
-      if (p.hp <= 0) this.gameOver();
     } else this.poolT = 0;
     this.updateGoo(dt);
     this.updateVortexes(dt);
@@ -6830,6 +6861,7 @@ export class Game {
     const near = this.zombies.filter((z) => !z.dead && !z.lurk && this.inView(z));
     const see: CoachSight = {
       touch: this.input.touchMode,
+      key: this.input.pad?.key,
       autoFire: settings.autoFire,
       close: near.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 150).length,
       crowd: near.length,
@@ -7361,7 +7393,7 @@ export class Game {
     const tint = how === 'freeze' ? Tint.Icy : Tint.None;
     let img: HTMLCanvasElement | null = null;
     let bounds: [number, number, number, number];
-    if (swarmOn() && hasSwarm(kind)) {
+    if (swarmOn(kind) && hasSwarm(kind)) {
       img = swarmFrame(kind, z.bugF ?? 0, z.id % VARIANTS, tint, kind === 'blob' ? 0 : 2);
       const span = swarmSpan(kind) * z.r;
       bounds = [-span / 2, -span / 2, span, span];
@@ -9421,7 +9453,7 @@ export class Game {
       if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6 || (hidden && isBoss(z))) continue;
       const icy = this.active.freeze > 0;
       const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
-      const bugEyes = rigE || (swarmOn() && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
+      const bugEyes = rigE || (swarmOn(z.def.kind) && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
       // Swarm bio-lights: what glows on it and its eyes, in one picture, added over the darkness.
       const lit = !rigE && bugEyes && z.bugF !== undefined ? (this.liteZombies ? swarmEyes(z.def.kind, icy) : swarmGlow(z.def.kind, z.bugF, icy, this.guardBit(z))) : null;
       const rolling = bugEyes && !rigE && bitsReady() && z.def.kind === 'roller' && z.leap?.state === 'leap';
@@ -10869,7 +10901,7 @@ export class Game {
   /** The short way to draw most of the horde: one picture, nothing moving on top. False if it takes more than that. */
   private drawPlain(z: Zombie): boolean {
     const kind = z.def.kind;
-    if (!swarmOn() || !hasSwarm(kind) || hasRig(kind) || LIVE_PARTS.has(kind) || z.lurk || z.jolt || (z.dig && z.dig.state !== 'walk') || (kind === 'roller' && z.leap?.state === 'leap')) return false;
+    if (!swarmOn(kind) || !hasSwarm(kind) || hasRig(kind) || LIVE_PARTS.has(kind) || z.lurk || z.jolt || (z.dig && z.dig.state !== 'walk') || (kind === 'roller' && z.leap?.state === 'leap')) return false;
     const { tint, windup, hurt, alpha } = this.lookOf(z);
     const bug = this.swarmSprite(z, tint, windup, hurt);
     if (!bug) return false;
@@ -10985,7 +11017,7 @@ export class Game {
     // Blender "swarm" bugs: one pre-rendered frame replaces feet, arms and body.
     const rigged = swarmOn() && hasRig(kind) && this.drawBossRig(z, tint, windup, hurtLvl, alpha);
     z.rigOn = rigged;
-    const bug = !rigged && swarmOn() && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
+    const bug = !rigged && swarmOn(kind) && hasSwarm(kind) ? this.swarmSprite(z, tint, windup, hurtLvl) : null;
     if (bug) {
       const s = this.bugSize(z);
       ctx.drawImage(bug, -s / 2, -s / 2, s, s);
@@ -11946,7 +11978,6 @@ export class Game {
     drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
     lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
-    if (!touch) label(ctx, `💣 ${this.grenadeCount}`, lx, ly, 13, '#fff'); // on touch the count is on the button
 
     // Squad, then the combo, stacked down the left edge.
     let leftY = pad + 53;
@@ -12124,13 +12155,15 @@ export class Game {
       if (b.id === 'deploy') {
         hudPic(ctx, this.kit[0], b.x, b.y, size);
         if (this.kit.length > 1) this.countBadge(b, String(this.kit.length), '#fff');
+        if (b.key) keyCap(ctx, b.key, b.x, b.y + b.r + 1);
         continue;
       }
       const cooling = b.id === 'dash' && this.dashCd > 0;
       ctx.globalAlpha = cooling || empty ? 0.32 : 1;
-      hudPic(ctx, b.id as 'dash' | 'nade', b.x, b.y - b.r * 0.12, size);
+      hudPic(ctx, b.id as 'dash' | 'nade', b.x, b.y - (b.key ? 0 : b.r * 0.12), size);
       ctx.globalAlpha = 1;
-      label(ctx, b.id === 'dash' ? 'DASH' : 'NADE', b.x, b.y + b.r * 0.62, 11, empty ? 'rgba(255,255,255,0.4)' : '#fff');
+      if (b.key) keyCap(ctx, b.key, b.x, b.y + b.r + 1);
+      else label(ctx, b.id === 'dash' ? 'DASH' : 'NADE', b.x, b.y + b.r * 0.62, 11, empty ? 'rgba(255,255,255,0.4)' : '#fff');
       if (b.id === 'nade') this.countBadge(b, String(this.grenadeCount), empty ? '#ff6a5a' : '#fff');
       if (cooling) timeRing(ctx, b.x, b.y, b.r - 1.5, 1 - this.dashCd / DASH_COOLDOWN, '#8fc0ff', 3.5);
       else if (b.id === 'dash' && this.dashCd > -0.3) {
@@ -12153,7 +12186,7 @@ export class Game {
         stick(ctx, s.ox, s.oy, STICK_RADIUS, s.ox + v.x * STICK_RADIUS, s.oy + v.y * STICK_RADIUS, s === inp.aim);
       }
       if (this.coach?.guiding) this.drawGuide(this.coach);
-    } else if (this.live) {
+    } else if (this.live && !inp.pad) {
       const m = inp.mouse;
       ctx.strokeStyle = this.active.rage > 0 ? '#ff5a4a' : '#ffffff';
       ctx.lineWidth = 2;

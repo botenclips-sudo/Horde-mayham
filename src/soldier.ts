@@ -115,7 +115,7 @@ function part(name: string, look: Look, hit = false): HTMLCanvasElement {
   }
   if (hit) {
     g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = 'rgba(255,218,206,0.7)';
+    g.fillStyle = 'rgba(255,112,92,0.42)';
     g.fillRect(0, 0, c.width, c.height);
   }
   cache.set(key, c);

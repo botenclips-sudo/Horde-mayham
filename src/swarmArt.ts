@@ -40,9 +40,12 @@ try {
   /* storage blocked: default to the swarm */
 }
 
-/** True when enemies should be drawn as the Blender bug swarm. */
-export function swarmOn() {
-  return on;
+/** These are beetles in the classic look too. */
+const ALWAYS = new Set(['goldback']);
+
+/** True when enemies (or just this kind) should be drawn as the Blender bug swarm. */
+export function swarmOn(kind = '') {
+  return on || ALWAYS.has(kind);
 }
 
 export function setSwarm(v: boolean) {

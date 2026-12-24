@@ -21,7 +21,7 @@ const SHELL: Record<string, string> = {
   walker: '#7446bc', runner: '#c4731f', tank: '#4a6a98', bloater: '#8ab440', spitter: '#aa4090', screamer: '#b8384e', shield: '#a8703a',
   leaper: '#bc5632', necro: '#4660ac', crawler: '#b84e2a', dog: '#8e5634', soldier: '#778c3a', electric: '#3268bc', bomber: '#b0462e',
   burrower: '#a87442', wraith: '#a0acd4', webber: '#40649a', medic: '#ccb8bc', sludger: '#7cb02e', icer: '#88b8e2', roller: '#4484b6',
-  mimic: '#66733e', parasite: '#b83030', mutant: '#aa3e38', blob: '#42b498', psyker: '#9060cc', egg: '#8a5a2c',
+  mimic: '#66733e', parasite: '#b83030', mutant: '#aa3e38', blob: '#42b498', psyker: '#9060cc', egg: '#8a5a2c', goldback: '#e0a020',
   boss: '#7c46a8', juggernaut: '#9a5038', brood: '#a86430', reaper: '#8e4478', sludge: '#74a02e', titan: '#4c86b4', zero: '#a84478',
 };
 
@@ -98,8 +98,8 @@ function plain(name: Bit): Looks {
   return out;
 }
 
-const partsOf = (kind: string) => (swarmOn() ? LEFT[kind] ?? HARD : FLESH);
-const looksOf = (part: Bit, kind: string, classic: string) => (swarmOn() ? dye(part, SHELL[kind] ?? '#808080', insideOf(kind)) : dye(part, classic, '#b01418'));
+const partsOf = (kind: string) => (swarmOn(kind) ? LEFT[kind] ?? HARD : FLESH);
+const looksOf = (part: Bit, kind: string, classic: string) => (swarmOn(kind) ? dye(part, SHELL[kind] ?? '#808080', insideOf(kind)) : dye(part, classic, '#b01418'));
 
 /** Someone of this kind is on the way: paints its parts in quiet moments. `classic` = its color in the old look. */
 export function wantGibs(kind: string, classic: string) {
@@ -246,7 +246,7 @@ function shade(): HTMLCanvasElement {
 
 /** The color of the blood a kind loses, darker than its wounds: only danger is bright. */
 export function bloodOf(kind: string): string {
-  if (!swarmOn()) return kind === 'bloater' ? '#6a8f10' : kind === 'blob' ? '#3a9a82' : '#8a1414';
+  if (!swarmOn(kind)) return kind === 'bloater' ? '#6a8f10' : kind === 'blob' ? '#3a9a82' : '#8a1414';
   const [r, g, b] = rgb(insideOf(kind));
   return `#${[r, g, b].map((v) => Math.round(v * 168).toString(16).padStart(2, '0')).join('')}`;
 }

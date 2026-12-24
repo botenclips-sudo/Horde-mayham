@@ -93,7 +93,7 @@ export class Nest extends WaveEvent {
     this.over = 1.2;
     f.gems(at.x, at.y, 10, 12 + f.wave * 0.8);
     f.coins(at.x, at.y, 8, purse(f.wave) * 0.6);
-    f.banner('NEST DESTROYED', '+XP', SLIME, '#5ae6ff');
+    f.banner('NEST DESTROYED', `ALL ${this.laid} EGGS BURNED`, SLIME);
     f.sfx('splat', 1, at);
     f.sfx('clear');
     f.buzz('reward');
