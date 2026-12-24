@@ -54,7 +54,7 @@ import { boneRow, drawBubble, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrac
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
 import { Paths } from './paths';
-import { bend, gaitOf, smooth, type Gait } from './steer';
+import { bend, freeWay, gaitOf, smooth, type Gait } from './steer';
 import { crowdShare, shareLight } from './crowd';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
@@ -79,6 +79,8 @@ interface Bullet {
   kind: 'bullet' | 'flame' | 'rocket' | 'frost';
   x: number;
   y: number;
+  /** A fresh shot: the body it was fired from. Whoever is between that and the muzzle gets hit too. */
+  from?: { x: number; y: number };
   vx: number;
   vy: number;
   dmg: number;
@@ -524,6 +526,8 @@ interface Light {
 interface Grenade {
   x: number;
   y: number;
+  /** A fresh one from a launcher: the body it was fired from, like Bullet.from. */
+  from?: { x: number; y: number };
   vx: number;
   vy: number;
   z: number;
@@ -911,6 +915,22 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 /** Turns an angle toward another the short way round, at most `step`. */
 const swing = (from: number, to: number, step: number) => from + clamp(Math.atan2(Math.sin(to - from), Math.cos(to - from)), -step, step);
 /** Distance from a point to a line segment. */
+/** Where on its way from (x0, y0) to (x1, y1) something first touches a circle, 0 to 1. Infinity if it doesn't, or only flies out of it. */
+function touches(c: { x: number; y: number }, r: number, x0: number, y0: number, x1: number, y1: number) {
+  const ox = x0 - c.x;
+  const oy = y0 - c.y;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const near = ox * dx + oy * dy;
+  if (near >= 0) return Infinity;
+  const out = ox * ox + oy * oy - r * r;
+  if (out <= 0) return 0;
+  const len = dx * dx + dy * dy;
+  const root = near * near - len * out;
+  const t = root < 0 ? Infinity : (-near - Math.sqrt(root)) / len;
+  return t <= 1 ? t : Infinity;
+}
+
 function segDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -4047,6 +4067,15 @@ export class Game {
     this.sfx.play('power');
   }
 
+  /** The tip of a gun held at this angle. With your nose to a wall it stays on your side of it. */
+  private muzzle(p: { x: number; y: number }, a: number, length: number) {
+    const x = Math.cos(a) * length;
+    const y = Math.sin(a) * length;
+    const free = freeWay(this.map.walls, p.x, p.y, p.x + x, p.y + y);
+    const k = free < 1 ? Math.max(0, free - 1 / length) : 1;
+    return { x: p.x + x * k, y: p.y + y * k };
+  }
+
   private fire(w: OwnedWeapon) {
     const p = this.p;
     const rate = this.weaponRate(w) * (w.def.spinup ? 0.25 + 0.75 * this.spin : 1);
@@ -4056,8 +4085,7 @@ export class Game {
     const dmg = this.weaponDamage(w);
     const kind = w.def.kind;
     const n = kind === 'bullet' ? w.def.pellets + this.stats.extraShots : (w.def.homing ? w.def.pellets : 1) + (kind === 'rocket' || kind === 'grenade' || kind === 'tesla' ? Math.floor(this.stats.extraShots / 2) : 0);
-    const mx = p.x + Math.cos(p.angle) * (w.def.length + 4);
-    const my = p.y + Math.sin(p.angle) * (w.def.length + 4);
+    const { x: mx, y: my } = this.muzzle(p, p.angle, w.def.length + 4);
     const rage = this.active.rage > 0;
     this.kickGun(w.def);
     if (w.def.charge) {
@@ -4082,7 +4110,8 @@ export class Game {
     if (kind === 'grenade') {
       for (let i = 0; i < n; i++) {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
-        this.grenades.push({ x: mx, y: my, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
+        // A black hole goes over the heads of whoever is on top of you, and pulls them off.
+        this.grenades.push({ x: mx, y: my, from: w.def.vortex ? undefined : { x: p.x, y: p.y }, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
       this.muzzleFx(mx, my, p.angle, w.def, rage, p);
       this.sfx.play(w.def.vortex ? 'singularity' : w.def.cluster ? 'cluster' : 'launcher');
@@ -4100,6 +4129,7 @@ export class Game {
         payload,
         x: mx,
         y: my,
+        from: { x: p.x, y: p.y },
         vx: Math.cos(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vx * 0.5 : 0),
         vy: Math.sin(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vy * 0.5 : 0),
         dmg,
@@ -5750,8 +5780,7 @@ export class Game {
     if (ghost) return;
     this.sfx.play('plasma', 0.6);
     if (barrel) {
-      barrel.hp -= dmg;
-      if (barrel.hp <= 0) barrel.fuse = 0.05;
+      this.hurtBarrel(barrel, dmg, x2, y2);
       return;
     }
     if (!hit) {
@@ -5889,13 +5918,15 @@ export class Game {
 
   /** Tesla gun: an arc to the nearest zombie in front, chaining onward. */
   private teslaArc(x: number, y: number, angle: number, dmg: number, extra = 0) {
+    const { p } = this;
     let best: Zombie | null = null;
-    let bd = 360;
+    let bd = 390;
     for (const z of this.zombies) {
       if (z.dead || offLimits(z)) continue;
-      const d = Math.hypot(z.x - x, z.y - y);
+      // Seen from your body: whoever is on top of you stands behind the muzzle.
+      const d = Math.hypot(z.x - p.x, z.y - p.y);
       if (d > bd) continue;
-      let da = Math.atan2(z.y - y, z.x - x) - angle;
+      let da = Math.atan2(z.y - p.y, z.x - p.x) - angle;
       while (da > Math.PI) da -= Math.PI * 2;
       while (da < -Math.PI) da += Math.PI * 2;
       if (Math.abs(da) > 0.55) continue;
@@ -6342,6 +6373,8 @@ export class Game {
         if (Math.random() < 0.7) this.spark(b.x, b.y, Math.atan2(b.vy, b.vx) + Math.PI + rand(-0.4, 0.4), rand(120, 260), rand(0.08, 0.16), 2, Math.random() < 0.5 ? '#ffe08a' : '#ff8a3a', 6, 0.03);
       }
       this.trailFx(b);
+      const { x, y } = b.from ?? b;
+      b.from = undefined;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
@@ -6353,148 +6386,168 @@ export class Game {
         if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost, b.blast);
         continue;
       }
-      if (b.boomerang && this.pointInWall(b.x, b.y)) {
-        // Glaives bounce straight back off walls, and fly home through them.
-        if (!b.back) {
-          b.x -= b.vx * dt;
-          b.y -= b.vy * dt;
-          this.turnBack(b);
-          if (!b.ghost) this.sfx.play('clank', 0.4);
-        }
-        out.push(b);
-        continue;
+      // Glaives fly home through walls, everything else gets as far as the first one.
+      const free = b.back ? 1 : freeWay(this.map.walls, x, y, b.x, b.y);
+      if (free < 1) {
+        const k = Math.max(0, free - 2 / Math.hypot(b.x - x, b.y - y));
+        b.x = x + (b.x - x) * k;
+        b.y = y + (b.y - y) * k;
       }
-      if (this.pointInWall(b.x, b.y) && b.bounce && b.bounce > 0) {
-        // Saw disc: bounce off the wall instead of breaking.
-        b.bounce--;
-        if (this.pointInWall(b.x - b.vx * dt, b.y)) b.vy = -b.vy;
-        else b.vx = -b.vx;
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        b.hits = [];
-        for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(200, 420), rand(0.1, 0.2), 1.8, '#fff2b0', 6);
-        this.addFlash(b.x, b.y, 0, 'glint', '#fff2b0', 0.7, 0.07);
-        if (!b.ghost) this.sfx.play('clank', 0.5);
-      }
-      if (this.pointInWall(b.x, b.y)) {
-        if (b.kind === 'rocket' && !b.ghost) this.explode(b.x - b.vx * dt, b.y - b.vy * dt, b.dmg, b.blast ?? 115, 0);
-        if (b.goo) this.addGoo(b.x - b.vx * dt * 2, b.y - b.vy * dt * 2, b.dmg, b.ghost, b.blast);
-        else if (b.kind === 'bullet' && !b.charm) this.wallFx(b.x - b.vx * dt, b.y - b.vy * dt, b.vx, b.vy, b.fx);
-        else if (b.charm) this.addFlash(b.x - b.vx * dt, b.y - b.vy * dt, 0, 'energy', '#c77dff', 0.5, 0.08);
-        continue;
-      }
-      if (b.ghost) {
-        // A teammate's shot: stops on the first zombie, their game does the damage.
-        const hit = b.kind === 'flame' || b.kind === 'frost' || b.boomerang ? undefined : this.zombies.find((z) => !z.dead && !offLimits(z) && (z.x - b.x) ** 2 + (z.y - b.y) ** 2 < (z.r + 4) ** 2);
-        if (!hit) out.push(b);
-        else if (b.goo) this.addGoo(b.x, b.y, 0, true);
-        else if (b.kind === 'bullet') this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, false, bloodOf(hit.def.kind));
-        continue;
-      }
-      // Barrels
-      let alive = true;
-      for (const br of this.barrels) {
-        if (br.dead || br.fuse > 0) continue;
-        if (Math.hypot(br.x - b.x, br.y - b.y) < (br.big ? 22 : 16)) {
-          if (b.kind === 'rocket') {
-            this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
-            alive = false;
-            break;
-          }
-          const bd = b.kind === 'flame' ? 3 : b.kind === 'frost' ? 0 : b.dmg;
-          br.hp -= bd;
-          if (this.net === 'client' && bd > 0) this.netSend?.(null, { t: 'bar', i: this.barrels.indexOf(br), d: Math.round(bd) });
-          this.spawnParticle(b.x, b.y, rand(-80, 80), rand(-80, 80), 0.15, 2, '#ffd27a', 6, false, true);
-          if (br.hp <= 0) br.fuse = 0.05;
-          if (b.kind === 'bullet') {
-            alive = false;
-            break;
-          }
-        }
-      }
-      if (!alive) continue;
-      for (const z of this.zombies) {
-        if (z.dead || b.hits.includes(z.id) || offLimits(z) || z.latch) continue;
-        const dx = z.x - b.x;
-        const dy = z.y - b.y;
-        const rr = z.r + (b.kind === 'flame' || b.kind === 'frost' ? 10 : 4);
-        if (dx * dx + dy * dy > rr * rr) continue;
-        if (b.kind === 'rocket') {
-          this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
-          alive = false;
-          break;
-        }
-        b.hits.push(z.id);
-        if (b.charm) {
-          if (this.net !== 'client') this.addPsi(z);
-          this.damageZombie(z, b.dmg, Math.atan2(b.vy, b.vx), false, 30, false, 16);
-          for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(120, 260), rand(0.18, 0.3), 2, '#e0b0ff', 5, 0.02);
-          this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.8, 0.12);
-          this.rings.push({ x: b.x, y: b.y, r: 6, max: 34, life: 0.25, color: 'rgba(200,130,255,' });
-          alive = false;
-          break;
-        }
-        if (b.goo) {
-          this.how = 'acid';
-          this.damageZombie(z, b.dmg, Math.atan2(b.vy, b.vx), false, 60);
-          this.how = undefined;
-          this.addGoo(b.x, b.y, b.dmg, false, b.blast);
-          alive = false;
-          break;
-        }
-        if (z.def.kind === 'shield' && (z.guard ?? 1) > 0 && b.kind === 'bullet' && Math.cos(Math.atan2(b.vy, b.vx) - z.face) < -0.35) {
-          // Bullet hit the riot shield: sparks, a clank, and it stops dead. Enough of them and the shield breaks,
-          // so a thumb player who can't flank isn't stuck in a 4-minute stalemate.
-          this.hitGuard(z, b.dmg);
-          this.wallFx(b.x, b.y, b.vx, b.vy, b.fx);
-          z.kx -= Math.cos(z.face) * 10;
-          z.ky -= Math.sin(z.face) * 10;
-          this.sfx.play('clank');
-          if (Math.random() < 0.08) this.addText(z.x, z.y - z.r - 6, 'BLOCKED', '#c9d1d8', 11);
-          alive = false;
-          break;
-        }
-        let dmg = b.dmg;
-        const crit = b.kind === 'bullet' && Math.random() < this.stats.crit;
-        if (crit) dmg *= this.stats.critMult;
-        if (b.kind === 'frost') {
-          if (this.net !== 'client') this.chill(z);
-          this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), false, 10, true, 8);
-          continue;
-        }
-        if (b.kind === 'flame') {
-          if (this.net !== 'client') z.burn = 2.5;
-          this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), false, 20, true, 4);
-          continue;
-        }
-        this.how = fxFor(b.fx).death;
-        this.damageZombie(z, dmg, Math.atan2(b.vy, b.vx), crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
-        this.how = undefined;
-        this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, crit, bloodOf(z.def.kind));
-        if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
-        if (b.payload) {
-          b.payload = false;
-          this.explode(b.x, b.y, b.dmg * 2.2 + 20 * this.stats.damage, 95, 0);
-        }
-        if (b.pierce > 0) {
-          b.pierce--;
-        } else if (b.ricochet > 0) {
-          b.ricochet--;
-          if (this.stats.ricoBoom) this.explode(b.x, b.y, b.dmg * 0.9 + 10 * this.stats.damage, 70, 0);
-          const t = this.nearestZombie(b.x, b.y, 380, b.hits);
-          if (t) {
-            const a = Math.atan2(t.y - b.y, t.x - b.x);
-            const sp = Math.hypot(b.vx, b.vy);
-            b.vx = Math.cos(a) * sp;
-            b.vy = Math.sin(a) * sp;
-            b.life = Math.max(b.life, 0.4);
-          } else alive = false;
-        } else alive = false;
-        break;
-      }
-      if (alive) out.push(b);
+      const met = b.ghost ? this.ghostHits(b, x, y) : this.shotHits(b, x, y);
+      if (met === 'gone' || (met === 'on' && free < 1 && !this.meetsWall(b))) continue;
+      out.push(b);
     }
     this.bullets = out;
+  }
+
+  /** A shot has come to a wall. True if it flies on from there. */
+  private meetsWall(b: Bullet) {
+    if (b.boomerang) {
+      // Glaives bounce straight back.
+      this.turnBack(b);
+      if (!b.ghost) this.sfx.play('clank', 0.4);
+      return true;
+    }
+    if (b.bounce) {
+      // Saw disc: bounce off the wall instead of breaking.
+      b.bounce--;
+      if (this.pointInWall(b.x, b.y + Math.sign(b.vy) * 4)) b.vy = -b.vy;
+      else b.vx = -b.vx;
+      b.hits = [];
+      for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(200, 420), rand(0.1, 0.2), 1.8, '#fff2b0', 6);
+      this.addFlash(b.x, b.y, 0, 'glint', '#fff2b0', 0.7, 0.07);
+      if (!b.ghost) this.sfx.play('clank', 0.5);
+      return true;
+    }
+    if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+    const v = Math.hypot(b.vx, b.vy) || 1;
+    if (b.goo) this.addGoo(b.x - (b.vx / v) * 14, b.y - (b.vy / v) * 14, b.dmg, b.ghost, b.blast);
+    else if (b.charm) this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.5, 0.08);
+    else if (b.kind === 'bullet') this.wallFx(b.x, b.y, b.vx, b.vy, b.fx);
+    return false;
+  }
+
+  /** A teammate's shot: stops on the first zombie, their game does the damage. */
+  private ghostHits(b: Bullet, x: number, y: number): 'gone' | 'on' {
+    if (b.kind === 'flame' || b.kind === 'frost' || b.boomerang) return 'on';
+    const hit = this.zombies.find((z) => !z.dead && !offLimits(z) && touches(z, z.r + 4, x, y, b.x, b.y) <= 1);
+    if (!hit) return 'on';
+    if (b.goo) this.addGoo(b.x, b.y, 0, true);
+    else if (b.kind === 'bullet') this.hitFx(b.x, b.y, Math.atan2(b.vy, b.vx), b.fx, false, bloodOf(hit.def.kind));
+    return 'gone';
+  }
+
+  /**
+   * Everything a shot meets on its way from (x, y) to where it is now, nearest first. The whole way counts: a fast one
+   * used to jump over small zombies, and nobody could hit the one who stood right on top of you, behind the muzzle.
+   */
+  private shotHits(b: Bullet, x: number, y: number): 'gone' | 'on' | 'turned' {
+    const ex = b.x;
+    const ey = b.y;
+    const spray = b.kind === 'flame' || b.kind === 'frost';
+    const a = Math.atan2(b.vy, b.vx);
+    // Bullets and rockets stop at the first barrel, flames wash over all of them.
+    let barrel: Barrel | null = null;
+    let end = Infinity;
+    for (const br of this.barrels) {
+      if (br.dead || br.fuse > 0 || b.kind === 'frost') continue;
+      const t = touches(br, br.big ? 22 : 16, x, y, ex, ey);
+      if (t >= end) continue;
+      if (b.kind === 'flame') this.hurtBarrel(br, 3, b.x, b.y);
+      else [barrel, end] = [br, t];
+    }
+    for (;;) {
+      let z: Zombie | null = null;
+      let at = end;
+      for (const o of this.zombies) {
+        if (o.dead || o.latch || b.hits.includes(o.id) || offLimits(o)) continue;
+        const t = touches(o, o.r + (spray ? 10 : 4), x, y, ex, ey);
+        if (t < at) [z, at] = [o, t];
+      }
+      if (!z) break;
+      b.x = at ? x + (ex - x) * at : z.x;
+      b.y = at ? y + (ey - y) * at : z.y;
+      if (b.kind === 'rocket') {
+        this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+        return 'gone';
+      }
+      b.hits.push(z.id);
+      if (b.charm) {
+        if (this.net !== 'client') this.addPsi(z);
+        this.damageZombie(z, b.dmg, a, false, 30, false, 16);
+        for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(120, 260), rand(0.18, 0.3), 2, '#e0b0ff', 5, 0.02);
+        this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.8, 0.12);
+        this.rings.push({ x: b.x, y: b.y, r: 6, max: 34, life: 0.25, color: 'rgba(200,130,255,' });
+        return 'gone';
+      }
+      if (b.goo) {
+        this.how = 'acid';
+        this.damageZombie(z, b.dmg, a, false, 60);
+        this.how = undefined;
+        this.addGoo(b.x, b.y, b.dmg, false, b.blast);
+        return 'gone';
+      }
+      if (z.def.kind === 'shield' && (z.guard ?? 1) > 0 && b.kind === 'bullet' && Math.cos(a - z.face) < -0.35) {
+        // Bullet hit the riot shield: sparks, a clank, and it stops dead. Enough of them and the shield breaks,
+        // so a thumb player who can't flank isn't stuck in a 4-minute stalemate.
+        this.hitGuard(z, b.dmg);
+        this.wallFx(b.x, b.y, b.vx, b.vy, b.fx);
+        z.kx -= Math.cos(z.face) * 10;
+        z.ky -= Math.sin(z.face) * 10;
+        this.sfx.play('clank');
+        if (Math.random() < 0.08) this.addText(z.x, z.y - z.r - 6, 'BLOCKED', '#c9d1d8', 11);
+        return 'gone';
+      }
+      if (b.kind === 'frost') {
+        if (this.net !== 'client') this.chill(z);
+        this.damageZombie(z, b.dmg, a, false, 10, true, 8);
+        continue;
+      }
+      if (b.kind === 'flame') {
+        if (this.net !== 'client') z.burn = 2.5;
+        this.damageZombie(z, b.dmg, a, false, 20, true, 4);
+        continue;
+      }
+      const crit = Math.random() < this.stats.crit;
+      this.how = fxFor(b.fx).death;
+      this.damageZombie(z, b.dmg * (crit ? this.stats.critMult : 1), a, crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
+      this.how = undefined;
+      this.hitFx(b.x, b.y, a, b.fx, crit, bloodOf(z.def.kind));
+      if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
+      if (b.payload) {
+        b.payload = false;
+        this.explode(b.x, b.y, b.dmg * 2.2 + 20 * this.stats.damage, 95, 0);
+      }
+      if (b.pierce > 0) {
+        b.pierce--;
+        continue;
+      }
+      if (b.ricochet <= 0) return 'gone';
+      b.ricochet--;
+      if (this.stats.ricoBoom) this.explode(b.x, b.y, b.dmg * 0.9 + 10 * this.stats.damage, 70, 0);
+      const t = this.nearestZombie(b.x, b.y, 380, b.hits);
+      if (!t) return 'gone';
+      const to = Math.atan2(t.y - b.y, t.x - b.x);
+      const sp = Math.hypot(b.vx, b.vy);
+      b.vx = Math.cos(to) * sp;
+      b.vy = Math.sin(to) * sp;
+      b.life = Math.max(b.life, 0.4);
+      return 'turned';
+    }
+    const k = barrel ? end : 1;
+    b.x = x + (ex - x) * k;
+    b.y = y + (ey - y) * k;
+    if (!barrel) return 'on';
+    if (b.kind === 'rocket') this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+    else this.hurtBarrel(barrel, b.dmg, b.x, b.y);
+    return 'gone';
+  }
+
+  private hurtBarrel(b: Barrel, dmg: number, x: number, y: number) {
+    b.hp -= dmg;
+    if (this.net === 'client') this.netSend?.(null, { t: 'bar', i: this.barrels.indexOf(b), d: Math.round(dmg) });
+    this.spawnParticle(x, y, rand(-80, 80), rand(-80, 80), 0.15, 2, '#ffd27a', 6, false, true);
+    if (b.hp <= 0) b.fuse = 0.05;
   }
 
   /** What a shot leaves behind as it flies: embers, frost glints, acid drips, saw sparks, psychic swirls. */
@@ -6548,8 +6601,10 @@ export class Game {
         g.vx *= 0.6;
         g.vy *= 0.6;
       }
+      const { x, y } = g.from ?? g;
       const ox = g.x;
       const oy = g.y;
+      g.from = undefined;
       g.x += g.vx * dt;
       g.y += g.vy * dt;
       let boom = g.fuse <= 0;
@@ -6560,7 +6615,15 @@ export class Game {
         g.vy *= -0.5;
         if (g.impact) boom = true;
       }
-      if (g.impact && !boom) for (const z of this.zombies) if (!z.dead && !offLimits(z) && Math.hypot(z.x - g.x, z.y - g.y) < z.r + 6) boom = true;
+      if (g.impact && !boom) {
+        let at = Infinity;
+        for (const z of this.zombies) if (!z.dead && !offLimits(z)) at = Math.min(at, Math.hypot(z.x - g.x, z.y - g.y) < z.r + 6 ? 1 : at, touches(z, z.r + 6, x, y, g.x, g.y));
+        if (at <= 1) {
+          boom = true;
+          g.x = x + (g.x - x) * at;
+          g.y = y + (g.y - y) * at;
+        }
+      }
       if (boom) {
         if (g.remote) continue;
         if (g.vortex) {
@@ -7906,7 +7969,7 @@ export class Game {
           const a = want + rand(-0.05, 0.05);
           const mx = d.x + Math.cos(a) * 22;
           const my = d.y + Math.sin(a) * 22;
-          this.bullets.push({ kind: 'bullet', x: mx, y: my, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.stats.damage * (1 + 0.05 * this.grade), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false });
+          this.bullets.push({ kind: 'bullet', x: mx, y: my, from: { x: d.x, y: d.y }, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.stats.damage * (1 + 0.05 * this.grade), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false });
           this.addLight(mx, my, 90, 0.05, '#ffd080');
           this.sfx.play('smg', 0.35);
         }

@@ -25,7 +25,7 @@ export const MINI_CROWD = 0.75;
 export const hpScale = (wave: number) => 1 + 0.16 * (wave - 1) + 0.006 * (wave - 1) ** 2;
 export const fodderHp = (wave: number) => 1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2;
 /** How hard they hit. Steeper once your build has come together, or the waves past the first boss are a stroll. */
-export const dmgScale = (wave: number) => 1 + 0.05 * (wave - 1) + 0.035 * Math.max(0, wave - 8);
+export const dmgScale = (wave: number) => 1 + 0.05 * (wave - 1) + 0.055 * Math.max(0, wave - 8);
 
 /** Share of the old special-zombie odds: with far more bodies per wave, the same number of specials stand out in a crowd of fodder. */
 export const SPECIAL_SHARE = 0.48;
