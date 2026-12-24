@@ -1,41 +1,7 @@
 /* HQ > Save (savePage.ts): numbers on top, one card to take your progress along and one to load it. */
 
-.sv-tiles {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: calc(7 * var(--u));
-  margin-bottom: calc(9 * var(--u));
-}
-
-.sv-tiles > span {
-  position: relative;
-  padding: calc(6 * var(--u)) calc(8 * var(--u)) calc(6 * var(--u)) calc(44 * var(--u));
-  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
-  border: 1px solid var(--edge);
-  border-bottom: 3px solid var(--accent);
-}
-
-.sv-tiles x-icon {
-  position: absolute;
-  left: calc(7 * var(--u));
-  top: 50%;
-  width: calc(32 * var(--u));
-  height: calc(32 * var(--u));
-  margin: calc(-16 * var(--u)) 0 0;
-}
-
-.sv-tiles b {
-  display: block;
-  font: 400 calc(20 * var(--u)) / 1.05 var(--display);
-}
-
-.sv-tiles i {
-  display: block;
-  font: 600 calc(12 * var(--u)) / 1.15 var(--body);
-  color: #a9bcc7;
-}
-
 .sv {
+  margin-top: calc(9 * var(--u));
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: calc(10 * var(--u));

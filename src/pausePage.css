@@ -1,0 +1,261 @@
+/* The pause screen (pausePage.ts): the ways back and out on the left, this run on the right. */
+
+#pause.overlay {
+  align-items: stretch;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+.ps {
+  display: grid;
+  grid-template: minmax(0, 1fr) / clamp(196px, 27vw, 270px) minmax(0, 1fr);
+  gap: calc(14 * var(--u));
+  width: 100%;
+  max-width: 1080px;
+  max-height: 600px;
+  margin: auto;
+  height: 100%;
+}
+
+/* ---------------------------------------------------------------- the ways back and out */
+
+.ps-acts {
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--u));
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ps-acts > button {
+  flex: none;
+  width: 100%;
+  margin: 0;
+}
+
+.ps-acts > .hidden {
+  display: none;
+}
+
+.ps-acts > .big {
+  height: calc(56 * var(--u));
+  font-size: calc(25 * var(--u));
+}
+
+.ps-acts > .ghost {
+  min-height: max(44px, 43 * var(--u));
+  font-size: calc(14 * var(--u));
+}
+
+/* The first tap on Quit asks; the second one means it. */
+.ps-acts > .ghost.sure {
+  background: #9c2218;
+  border-color: #ff7a5a;
+  color: #fff;
+}
+
+.ps-note {
+  margin: 0;
+  font: 500 calc(12.5 * var(--u)) / 1.3 var(--body);
+  color: #b9cad4;
+}
+
+.ps-help {
+  margin-top: auto;
+  padding: 6px 0;
+  font: 500 calc(11 * var(--u)) / 1.2 var(--body);
+  color: #9db1bd;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- this run */
+
+.ps-run {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ps-run.more {
+  mask-image: linear-gradient(#000 calc(100% - 40 * var(--u)), rgba(0, 0, 0, 0.12));
+}
+
+.ps-run h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: calc(9 * var(--u)) 0 calc(4 * var(--u));
+  font: 400 calc(15 * var(--u)) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+  text-align: left;
+  color: var(--accent);
+}
+
+.ps-run h3 span {
+  font: 600 calc(12 * var(--u)) / 1 var(--body);
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.ps-none {
+  margin: 0;
+  font: 500 calc(13 * var(--u)) / 1.3 var(--body);
+  color: var(--muted);
+}
+
+.ps-perks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(228 * var(--u)), 1fr));
+  gap: calc(5 * var(--u));
+}
+
+.ps-perk {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: calc(2 * var(--u)) 8px;
+  min-height: calc(46 * var(--u));
+  padding: calc(4 * var(--u)) calc(8 * var(--u)) calc(4 * var(--u)) calc(66 * var(--u));
+  box-sizing: border-box;
+  text-align: left;
+  background:
+    radial-gradient(circle at calc(32 * var(--u)) 50%, color-mix(in srgb, var(--c) 40%, transparent), transparent calc(52 * var(--u))),
+    linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid color-mix(in srgb, var(--c) 45%, #20303c);
+  border-left: 3px solid var(--c);
+}
+
+.ps-perk.evo {
+  border-color: var(--accent);
+}
+
+.ps-perk :is(.pk-pic, .pk-icon, .gr-pic) {
+  position: absolute;
+  left: calc(4 * var(--u));
+  top: 50%;
+  width: calc(56 * var(--u));
+  height: auto;
+  transform: translateY(-50%);
+}
+
+.ps-perk .gr-pic {
+  left: calc(8 * var(--u));
+  width: calc(48 * var(--u));
+}
+
+.ps-perk b {
+  font: 700 calc(13.5 * var(--u)) / 1.1 var(--body);
+}
+
+.ps-perk p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font: 500 calc(12 * var(--u)) / 1.2 var(--body);
+  color: #b9cad4;
+}
+
+.ps-perk em {
+  font: 700 calc(11 * var(--u)) / 1.2 var(--body);
+  color: var(--accent);
+}
+
+.ps-pips {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ps-pips i {
+  width: calc(7 * var(--u));
+  height: calc(5 * var(--u));
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.ps-pips i.on {
+  background: var(--c);
+}
+
+.ps-guns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(160 * var(--u)), 1fr));
+  gap: calc(5 * var(--u));
+}
+
+.ps-gun {
+  display: grid;
+  grid-template: auto auto / calc(68 * var(--u)) minmax(0, 1fr);
+  align-content: center;
+  gap: 1px calc(6 * var(--u));
+  min-height: calc(42 * var(--u));
+  padding: calc(3 * var(--u)) calc(6 * var(--u));
+  box-sizing: border-box;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid var(--edge);
+}
+
+.ps-gun.held {
+  border-color: var(--accent);
+}
+
+.ps-gun .gunpic {
+  grid-row: 1 / -1;
+  width: 100%;
+  height: auto;
+  align-self: center;
+}
+
+.ps-gun b {
+  align-self: end;
+  font: 700 calc(12.5 * var(--u)) / 1.1 var(--body);
+}
+
+.ps-gun span {
+  font: 500 calc(12 * var(--u)) / 1.15 var(--body);
+  color: #a9bcc7;
+}
+
+/* ---------------------------------------------------------------- a mission, a row of bosses */
+
+.ps-goal {
+  display: grid;
+  gap: calc(5 * var(--u));
+  margin-top: calc(7 * var(--u));
+  padding: calc(8 * var(--u)) calc(10 * var(--u));
+  text-align: left;
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--accent);
+}
+
+.ps-goal b {
+  font: 700 calc(15 * var(--u)) / 1.2 var(--body);
+}
+
+.ps-goal > i {
+  height: calc(7 * var(--u));
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.ps-goal > i > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.ps-goal span {
+  font: 500 calc(12.5 * var(--u)) / 1.2 var(--body);
+  color: #b9cad4;
+}
+
+.ps-bosses {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: calc(5 * var(--u));
+  margin-top: calc(7 * var(--u));
+}
+
+.ps-bosses .foe-tile {
+  aspect-ratio: 4 / 3;
+}

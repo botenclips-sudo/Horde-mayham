@@ -245,20 +245,19 @@
     <div id="pause" class="overlay hidden">
       <header class="topbar">
         <button id="pause-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
-        <div class="topbar-title"><b>HOLD</b> // Paused</div>
+        <div class="topbar-title"><b>PAUSED</b> // <span id="pause-where"></span></div>
         <div class="topbar-right"></div>
       </header>
-      <div class="panel" data-code="HLD-06 // OPS ON HOLD">
-        <h2>Paused</h2>
-        <button id="resume" class="big">RESUME</button>
-        <div class="exit-row">
+      <div class="ps">
+        <div class="ps-acts">
+          <button id="resume" class="big">RESUME</button>
+          <button id="settings2" class="ghost">⚙ Settings</button>
           <button id="save-exit" class="ghost save-exit hidden">💾 Save &amp; exit</button>
           <button id="quit" class="ghost">Quit run</button>
+          <p id="save-note" class="ps-note"></p>
+          <a class="ps-help" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener" aria-label="Email support">✉ lowtorchgames.support@gmail.com</a>
         </div>
-        <p id="save-note" class="tiny hidden"></p>
-        <div id="pause-build" class="pause-build"></div>
-        <button id="settings2" class="ghost">⚙ Settings</button>
-        <p class="tiny">Need help? <a class="link" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">lowtorchgames.support@gmail.com</a></p>
+        <div id="pause-run" class="ps-run"></div>
       </div>
     </div>
 

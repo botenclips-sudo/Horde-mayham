@@ -1193,20 +1193,6 @@ button:not(:disabled):active {
   filter: brightness(1.2);
 }
 
-/* Pause screen: the perks you picked this run, moved here from the fight screen. */
-.pause-build {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  margin: 10px 0;
-  font-size: 13px;
-}
-.pause-build span {
-  padding: 3px 8px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
 @keyframes breather-in {
   from {
     opacity: 0;
@@ -1331,6 +1317,45 @@ button:not(:disabled):active {
 .ng-line b {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------- numbers in a row (numTiles in html.ts) */
+
+.num-tiles {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 5), 1fr);
+  gap: calc(6 * var(--u));
+}
+
+.num-tiles > span {
+  position: relative;
+  min-width: 0;
+  padding: calc(5 * var(--u)) calc(4 * var(--u)) calc(5 * var(--u)) calc(38 * var(--u));
+  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid var(--edge);
+  border-bottom: 3px solid var(--accent);
+}
+
+.num-tiles x-icon {
+  position: absolute;
+  left: calc(5 * var(--u));
+  top: 50%;
+  width: calc(28 * var(--u));
+  height: calc(28 * var(--u));
+  margin: calc(-14 * var(--u)) 0 0;
+}
+
+.num-tiles b {
+  display: block;
+  font: 400 calc(18 * var(--u)) / 1.05 var(--display);
+  white-space: nowrap;
+}
+
+.num-tiles i {
+  display: block;
+  font: 600 calc(11.5 * var(--u)) / 1.15 var(--body);
+  color: #a9bcc7;
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------- tablets and computers */

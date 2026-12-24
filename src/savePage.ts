@@ -1,5 +1,6 @@
 /** HQ > Save: how far you have come, and how to take it to another phone. */
 import './savePage.css';
+import { numTiles } from './html';
 import { meta, type SaveData } from './meta';
 
 const n = (v: number) => v.toLocaleString('en-US');
@@ -19,7 +20,7 @@ export function renderSave(body: HTMLElement, changed: () => void) {
     ['🎖', n(d.totals.runs), 'Runs'],
   ];
   body.innerHTML =
-    `<div class="sv-tiles">${tiles.map(([icon, v, label]) => `<span>${icon}<b>${v}</b><i>${label}</i></span>`).join('')}</div>` +
+    numTiles(tiles) +
     `<div class="sv">
       <section>
         <h3>Take it to another phone</h3>

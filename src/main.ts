@@ -39,6 +39,7 @@ import { gunPic } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
 import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
+import { renderPause } from './pausePage';
 import { dealPerks, perkKey, perkPic } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, type GearItem, RARITY_COLOR } from './gear';
@@ -67,16 +68,21 @@ const titleArt = new TitleArt($('menu'));
 
 const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
-  if (id === 'pause') {
-    syncSaveButton();
-    renderBuild();
-  }
   if (id) track('screen', id);
   hideBreather();
   // One dark screen after another: only what is on it moves (see tactical.css).
   document.body.classList.toggle('swap', screens.some((s) => s !== 'menu' && s !== id && !$(s).classList.contains('hidden')));
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
+  if (id === 'pause') fillPause();
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
+}
+
+/** Where you are, what you have, and a Quit button that has not been tapped yet. */
+function fillPause() {
+  const where = game.op ? [`Mission ${OPS.indexOf(game.op) + 1}`, game.op.name] : [WaveName(game.mode, Math.max(1, game.wave)), game.mode === 'bossrush' ? '' : game.modeLabel, game.map.name];
+  $('pause-where').textContent = where.filter(Boolean).join(' · ');
+  askQuit(false);
+  renderPause($('pause-run'), game);
 }
 
 /** Screen the pause menu was opened from between waves (perks, shop, the break itself), so Resume goes back there. */
@@ -198,12 +204,30 @@ function abandonSave() {
   clearSave();
   meta.finishRun(s.report, s.mode, s.map, s.challenge, danger.of(s.muts));
 }
+/** What Save & exit does, under its button. */
 function syncSaveButton() {
   const s = currentSave();
   $('save-exit').classList.toggle('hidden', !s);
-  const note = $('save-note');
-  note.classList.toggle('hidden', !s);
-  if (s) note.textContent = game.state === 'between' ? 'Save & exit keeps this run for later. Quit ends it.' : `Save & exit keeps this run. ${WaveName(s.mode, waveAfter(s.mode, s.wave))} restarts from the top when you continue.`;
+  $('save-note').textContent = !s ? '' : game.state === 'between' ? 'Save & exit keeps this run for later.' : `Save & exit keeps this run. ${WaveName(s.mode, waveAfter(s.mode, s.wave))} starts over when you continue.`;
+}
+/** Quit ends the run for good, so it takes two taps: the first one says what it costs. */
+let quitAsked = 0;
+function askQuit(on: boolean) {
+  clearTimeout(quitAsked);
+  const b = $('quit');
+  b.classList.toggle('sure', on);
+  b.textContent = on ? 'Tap again to quit' : game.op ? 'Leave mission' : 'Quit run';
+  syncSaveButton();
+  if (!on) return;
+  const haul = game.haul();
+  $('save-note').textContent = game.op
+    ? 'The mission ends here, without a reward.'
+    : game.net
+      ? 'You leave the squad. Your XP and brains are safe.'
+      : game.extractable() && haul > 1
+        ? `The run ends here, and you only keep ${Math.floor(haul / 2)} of your ${haul} brains.`
+        : 'The run ends here. Your XP and brains are safe.';
+  quitAsked = window.setTimeout(() => askQuit(false), 5000);
 }
 function syncContinue() {
   const s = readSave();
@@ -280,16 +304,6 @@ function showExtract() {
   show('extract');
   sfx.play('radio');
   game.callChopper();
-}
-
-/** Pause screen: this run's level, armor and perks. */
-function renderBuild() {
-  const chips = game.buildSummary().map((text) => {
-    const el = document.createElement('span');
-    el.textContent = text;
-    return el;
-  });
-  $('pause-build').replaceChildren(...chips);
 }
 
 /** Seconds between two waves. You walk around in it, so it runs on the game's clock. */
@@ -2284,6 +2298,7 @@ $('save-exit').addEventListener('click', () => {
   show('menu');
 });
 $('quit').addEventListener('click', () => {
+  if (!$('quit').classList.contains('sure')) return askQuit(true);
   if (game.wave > 0) trackValue(game.wave, 'run', 'quit', game.mode);
   clearSave();
   pausedFrom = null;

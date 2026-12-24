@@ -270,33 +270,35 @@ export interface PerkDef {
   rarity: Rarity;
   max: number;
   apply: (s: Stats) => void;
+  /** What `n` levels of it add up to (the card's text is for one). */
+  now?: (n: number) => string;
   /** Evolutions: [maxed perk, other perk]. The first must be at its max, the second owned at least once. */
   recipe?: [string, string];
 }
 
 export const PERKS: PerkDef[] = [
-  { id: 'hollow', name: 'Hollow Points', icon: '💥', desc: '+25% damage', rarity: 'common', max: 6, apply: (s) => (s.damage += 0.25) },
-  { id: 'trigger', name: 'Trigger Happy', icon: '🔫', desc: '+20% fire rate', rarity: 'common', max: 5, apply: (s) => (s.fireRate += 0.2) },
-  { id: 'hands', name: 'Fast Hands', icon: '✋', desc: '30% faster reloads', rarity: 'common', max: 3, apply: (s) => (s.reload *= 0.7) },
-  { id: 'mags', name: 'Big Mags', icon: '🗃', desc: '+50% magazine size', rarity: 'common', max: 4, apply: (s) => (s.mag += 0.5) },
-  { id: 'sprint', name: 'Sprinter', icon: '👟', desc: '+15% move speed', rarity: 'common', max: 3, apply: (s) => (s.speed += 0.15) },
-  { id: 'tough', name: 'Tough Skin', icon: '❤️', desc: '+25 max HP', rarity: 'common', max: 6, apply: (s) => (s.maxHp += 25) },
-  { id: 'greed', name: 'Greed', icon: '💰', desc: '+35% cash from kills', rarity: 'common', max: 4, apply: (s) => (s.cash += 0.35) },
+  { id: 'hollow', name: 'Hollow Points', icon: '💥', desc: '+25% damage', rarity: 'common', max: 6, now: (n) => `+${25 * n}% damage`, apply: (s) => (s.damage += 0.25) },
+  { id: 'trigger', name: 'Trigger Happy', icon: '🔫', desc: '+20% fire rate', rarity: 'common', max: 5, now: (n) => `+${20 * n}% fire rate`, apply: (s) => (s.fireRate += 0.2) },
+  { id: 'hands', name: 'Fast Hands', icon: '✋', desc: '30% faster reloads', rarity: 'common', max: 3, now: (n) => `${Math.round(100 * (1 - 0.7 ** n))}% faster reloads`, apply: (s) => (s.reload *= 0.7) },
+  { id: 'mags', name: 'Big Mags', icon: '🗃', desc: '+50% magazine size', rarity: 'common', max: 4, now: (n) => `+${50 * n}% magazine size`, apply: (s) => (s.mag += 0.5) },
+  { id: 'sprint', name: 'Sprinter', icon: '👟', desc: '+15% move speed', rarity: 'common', max: 3, now: (n) => `+${15 * n}% move speed`, apply: (s) => (s.speed += 0.15) },
+  { id: 'tough', name: 'Tough Skin', icon: '❤️', desc: '+25 max HP', rarity: 'common', max: 6, now: (n) => `+${25 * n} max HP`, apply: (s) => (s.maxHp += 25) },
+  { id: 'greed', name: 'Greed', icon: '💰', desc: '+35% cash from kills', rarity: 'common', max: 4, now: (n) => `+${35 * n}% cash from kills`, apply: (s) => (s.cash += 0.35) },
   { id: 'magnet', name: 'Magnet', icon: '🧲', desc: 'Coins and XP fly to you from further away', rarity: 'common', max: 3, apply: (s) => (s.magnet += 0.8) },
-  { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, apply: (s) => (s.pierce += 1) },
-  { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, apply: (s) => (s.ricochet += 1) },
-  { id: 'vampire', name: 'Vampire', icon: '🧛', desc: 'Kills heal you, up to 1 HP a second', rarity: 'rare', max: 3, apply: (s) => (s.lifesteal += 1) },
-  { id: 'crit', name: 'Lucky Shot', icon: '🍀', desc: '+12% chance to crit for 2.5x', rarity: 'rare', max: 4, apply: (s) => (s.crit += 0.12) },
+  { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, now: (n) => `Bullets pass through ${n} zombie${n > 1 ? 's' : ''}`, apply: (s) => (s.pierce += 1) },
+  { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, now: (n) => `Bullets bounce ${n > 1 ? `${n} times` : 'to another zombie'}`, apply: (s) => (s.ricochet += 1) },
+  { id: 'vampire', name: 'Vampire', icon: '🧛', desc: 'Kills heal you, up to 1 HP a second', rarity: 'rare', max: 3, now: (n) => `Kills heal you, up to ${n} HP a second`, apply: (s) => (s.lifesteal += 1) },
+  { id: 'crit', name: 'Lucky Shot', icon: '🍀', desc: '+12% chance to crit for 2.5x', rarity: 'rare', max: 4, now: (n) => `${12 * n}% chance to crit for 2.5x`, apply: (s) => (s.crit += 0.12) },
   { id: 'frost', name: 'Frost Rounds', icon: '❄️', desc: 'Hits slow zombies down', rarity: 'rare', max: 1, apply: (s) => (s.frost = 1) },
   { id: 'nova', name: 'Shockwave', icon: '🌀', desc: 'Getting hit blasts zombies away', rarity: 'rare', max: 3, apply: (s) => (s.nova += 1) },
-  { id: 'explode', name: 'Explosive Rounds', icon: '🧨', desc: '15% chance for bullets to explode', rarity: 'epic', max: 3, apply: (s) => (s.explode += 0.15) },
-  { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, apply: (s) => (s.extraShots += 1) },
-  { id: 'blades', name: 'Saw Blades', icon: '🪚', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, apply: (s) => (s.blades += 1) },
-  { id: 'drone', name: 'Gun Drone', icon: '🛸', desc: 'A drone shoots nearby zombies', rarity: 'epic', max: 3, apply: (s) => (s.drones += 1) },
+  { id: 'explode', name: 'Explosive Rounds', icon: '🧨', desc: '15% chance for bullets to explode', rarity: 'epic', max: 3, now: (n) => `${15 * n}% chance for bullets to explode`, apply: (s) => (s.explode += 0.15) },
+  { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, now: (n) => `+${n} bullet${n > 1 ? 's' : ''} per shot`, apply: (s) => (s.extraShots += 1) },
+  { id: 'blades', name: 'Saw Blades', icon: '🪚', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, now: (n) => (n > 1 ? `${n} saw blades orbit you` : 'A saw blade orbits you'), apply: (s) => (s.blades += 1) },
+  { id: 'drone', name: 'Gun Drone', icon: '🛸', desc: 'A drone shoots nearby zombies', rarity: 'epic', max: 3, now: (n) => (n > 1 ? `${n} drones shoot nearby zombies` : 'A drone shoots nearby zombies'), apply: (s) => (s.drones += 1) },
   // Perks that change how you play, not just a number.
-  { id: 'scavenger', name: 'Scavenger', icon: '🔋', desc: 'Kills have a 10% chance to refill your magazine', rarity: 'rare', max: 3, apply: (s) => (s.scavenge += 0.1) },
+  { id: 'scavenger', name: 'Scavenger', icon: '🔋', desc: 'Kills have a 10% chance to refill your magazine', rarity: 'rare', max: 3, now: (n) => `Kills have a ${10 * n}% chance to refill your magazine`, apply: (s) => (s.scavenge += 0.1) },
   { id: 'blastdash', name: 'Blast Dash', icon: '💨', desc: 'Dashing sets off a shockwave', rarity: 'rare', max: 1, apply: (s) => (s.dashNova = Math.max(s.dashNova, 1)) },
-  { id: 'payload', name: 'Payload', icon: '🚀', desc: 'Every 10th bullet explodes (every 6th at 2)', rarity: 'epic', max: 2, apply: (s) => (s.payload = s.payload ? 6 : 10) },
+  { id: 'payload', name: 'Payload', icon: '🚀', desc: 'Every 10th bullet explodes (every 6th at 2)', rarity: 'epic', max: 2, now: (n) => `Every ${n > 1 ? '6th' : '10th'} bullet explodes`, apply: (s) => (s.payload = s.payload ? 6 : 10) },
   { id: 'pyre', name: 'Pyre', icon: '🔥', desc: 'Kills set nearby zombies on fire', rarity: 'epic', max: 2, apply: (s) => (s.pyre += 70) },
   // Evolutions: max the first perk, own the second, and this card shows up.
   { id: 'chainbombs', name: 'Chain Bombs', icon: '☄️', desc: 'Every ricochet bounce explodes', rarity: 'evolution', max: 1, recipe: ['ricochet', 'explode'], apply: (s) => ((s.ricoBoom = 1), (s.ricochet += 1)) },

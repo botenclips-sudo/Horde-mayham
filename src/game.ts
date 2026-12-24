@@ -1746,7 +1746,7 @@ export class Game {
   }
 
   /** Kills give XP and XP gives perks: every run but co-op, where nobody can stop to pick a card. */
-  private get levels() {
+  get levels() {
     return !this.net;
   }
 
@@ -4337,11 +4337,11 @@ export class Game {
 
   /** A mission starts with a few, fills up over the first quarter minute, and is at its worst just before the end. */
   private opCrowd(op: OpDef) {
-    return op.crowd * (0.45 + 0.55 * clamp(this.opS.t / 15, 0, 1)) * (1 + 0.3 * clamp((this.opShare(op.goal) - 0.78) / 0.1, 0, 1));
+    return op.crowd * (0.45 + 0.55 * clamp(this.opS.t / 15, 0, 1)) * (1 + 0.3 * clamp((this.goalShare(op.goal) - 0.78) / 0.1, 0, 1));
   }
 
   /** How much of the mission is done, 0 to 1. */
-  private opShare(g: Goal): number {
+  goalShare(g: Goal = this.op!.goal): number {
     const S = this.opS;
     switch (g.type) {
       case 'survive':
@@ -6190,6 +6190,8 @@ export class Game {
     const a = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4].map((turn) => away + turn).find(open) ?? away;
     this.flung = { x: Math.cos(a), y: Math.sin(a), t: FLING_T };
     this.invT = Math.max(this.invT, FLING_T + 0.2);
+    // Patient Zero gives you a moment before it reels you back in.
+    if (z.zero) z.zero.yank = Math.max(z.zero.yank, 3);
     this.sfx.play('slam');
   }
 
@@ -12228,7 +12230,7 @@ export class Game {
       // A boss has a bar of its own.
       if (this.op.goal.type !== 'boss') {
         ctx.textAlign = 'left';
-        bar(ctx, mid - wide / 2, pad + 16, wide, 3, this.opS.done ? 1 : this.opShare(this.op.goal), '#ffd23f');
+        bar(ctx, mid - wide / 2, pad + 16, wide, 3, this.opS.done ? 1 : this.goalShare(this.op.goal), '#ffd23f');
         ctx.textAlign = 'center';
       }
     } else {
@@ -12346,19 +12348,6 @@ export class Game {
     this.drawTouchControls();
     this.drawMessages(Math.max(top, 54));
     ctx.textBaseline = 'alphabetic';
-  }
-
-  /** This run's build in short lines, for the pause screen. */
-  buildSummary(): string[] {
-    const out: string[] = [];
-    if (this.modeLabel) out.push(this.modeLabel);
-    if (this.levels) out.push(`Level ${this.level}`);
-    if (this.armor > 0) out.push(`🛡️ Armor ${Math.round(this.armor * 100)}%`);
-    for (const p of PERKS) {
-      const n = this.perkCounts.get(p.id);
-      if (n) out.push(`${p.icon} ${p.name}${n > 1 ? ` ×${n}` : ''}`);
-    }
-    return out;
   }
 
   /** Thumb buttons, sticks, or the crosshair with a mouse. */

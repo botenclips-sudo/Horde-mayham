@@ -218,7 +218,7 @@ export const OPS: OpDef[] = [
     goal: { type: 'boss', kind: 'zero', hp: 0.4 },
     level: 14,
     crowd: 9,
-    hurt: 0.27,
+    hurt: 0.23,
     guns: ['railgun', 'plasma', 'mindray'],
     gunLevel: 4,
     perks: ['hollow', 'hollow', 'tough', 'tough', 'hands'],

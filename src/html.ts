@@ -1,2 +1,6 @@
 /** Text made safe to put into HTML: names and other things players typed. */
 export const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+
+/** Number tiles in a row (.num-tiles in tactical.css): symbol, number, what it is. */
+export const numTiles = (list: [string, string | number, string][]) =>
+  `<div class="num-tiles" style="--n:${list.length}">${list.map(([icon, v, label]) => `<span>${icon}<b>${v}</b><i>${label}</i></span>`).join('')}</div>`;
