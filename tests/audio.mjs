@@ -103,7 +103,28 @@ const res = await page.evaluate(async (kinds) => {
     const { buf } = await render(1, (s) => s.loop(l, 1));
     loops[l] = measure(buf).loud;
   }
-  return { out, fire: { ...fireM, maxVoices }, loops };
+  // Music: each cue has to change what you hear. Loudness above 350 Hz over a few bars, and in the first moments.
+  const music = async (mood, cues, slow) => {
+    let voices = 0;
+    const { buf } = await render(4, (s, ctx) => {
+      s.setMusic(mood, 0.5, cues);
+      if (slow) s.slowMotion(true);
+      for (let t = 0.08; t < 3.9; t += 0.08)
+        ctx.suspend(WARM + t).then(() => {
+          s.schedule();
+          voices = Math.max(voices, s.voices);
+          ctx.resume();
+        });
+    });
+    const x = hp(buf.getChannelData(0).subarray((WARM + 1) * SR));
+    return { ...measure(buf), body: Math.sqrt(x.reduce((a, v) => a + v * v, 0) / x.length), voices };
+  };
+  const streaks = [];
+  for (const streak of [0, 1, 2, 3, 4]) streaks.push(await music('fight', { streak }));
+  const gears = [];
+  for (const phase of [-1, 0, 1, 2]) gears.push(await music('boss', { phase }));
+  const slowed = await music('boss', { phase: 2 }, true);
+  return { out, fire: { ...fireM, maxVoices }, loops, streaks, gears, slowed };
 }, KINDS);
 
 await browser.close();
@@ -124,6 +145,16 @@ console.log(`ok   ${res.out.length} sounds rendered`);
 check(!res.fire.bad && res.fire.peak <= 1.0, `rapid fire: no clipping (peak ${db(res.fire.peak)} dB)`);
 check(res.fire.maxVoices < 140, `rapid fire: voices stay bounded (${res.fire.maxVoices})`);
 console.log(`ok   rapid fire peak ${db(res.fire.peak)} dB, loudest ${db(res.fire.loud)} dB, max voices ${res.fire.maxVoices}`);
+for (const [what, m] of [...res.streaks.map((m, i) => [`streak ${i}`, m]), ...res.gears.map((m, i) => [`boss gear ${i}`, m])]) {
+  check(!m.bad && m.peak <= 1.0, `music, ${what}: clean (peak ${db(m.peak)} dB)`);
+  check(m.voices < 60, `music, ${what}: leaves voices for the fight (${m.voices})`);
+  if (process.env.TABLE) console.log(`     ${what}: ${db(m.body)} dB on a phone, ${m.voices} voices`);
+}
+check(res.streaks[4].body > res.streaks[0].body * 1.4, 'music grows with a killing streak');
+check(res.gears[1].body > res.gears[0].body * 1.25, 'the beat waits until the boss has arrived');
+check(res.slowed.body < res.gears[3].body * 0.7, `music sinks in slow motion (${db(res.slowed.body)} dB)`);
+const loud = (k) => res.out.find((r) => r.k === k).loud;
+check(loud('shotgun') > loud('smg') * 1.5 && loud('sniper') > loud('pistol'), 'big guns land harder than small ones');
 for (const [l, v] of Object.entries(res.loops)) check(v > 0.01, `loop ${l} audible (${db(v)} dB)`);
 check(errors.length === 0, `no page errors ${errors.join(' | ')}`);
 if (fails.length) {
