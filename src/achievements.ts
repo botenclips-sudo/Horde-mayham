@@ -25,6 +25,9 @@ const count = (goal: number, of: (c: BadgeCtx) => number) => ({ goal, of, check:
 
 const onlyGun = (r: RunReport, id: string) => Object.keys(r.killsByWeapon).every((k) => k === id);
 
+/** Boss Rush numbers its bosses in tens: its third boss is no "wave 30" for a badge or a mission. */
+export const inWaves = (r: RunReport, mode: string): RunReport => (mode === 'bossrush' ? { ...r, wave: 0 } : r);
+
 export const BADGES: BadgeDef[] = [
   { id: 'first', icon: '🩸', name: 'First Blood', desc: 'Kill your first zombie', reward: 10, ...count(1, (c) => c.r.kills) },
   { id: 'w5', icon: '🐣', name: 'Warm-Up Lap', desc: 'Reach wave 5', reward: 15, ...count(5, (c) => c.r.wave) },
@@ -60,6 +63,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'pin', icon: '📌', name: 'Pinned', desc: 'Kill 10 zombies by slamming them into walls', reward: 40, ...count(10, (c) => c.r.pinKills ?? 0) },
   { id: 'vent', icon: '♨️', name: 'Steam Cleaned', desc: 'Let steam vents kill 15 zombies in one run', reward: 40, ...count(15, (c) => c.r.ventKills ?? 0) },
   { id: 'hard15', icon: '🦾', name: 'Iron Stomach', desc: 'Reach wave 15 in Hardcore', reward: 100, check: (c) => c.mode === 'hardcore' && c.r.wave >= 15 },
+  { id: 'rush7', icon: '👑', name: 'Seven Down', desc: 'Beat all seven bosses in one Boss Rush', reward: 150, check: (c) => c.mode === 'bossrush' && c.r.bosses >= 7 },
   { id: 'rush5', icon: '🚨', name: 'Boss Rush Hour', desc: 'Kill 5 bosses in one Boss Rush', reward: 80, check: (c) => c.mode === 'bossrush' && c.r.bosses >= 5 },
   { id: 'daily', icon: '📅', name: 'Daily Grind', desc: 'Play a Daily Run', reward: 15, check: (c) => c.mode === 'daily' && c.r.wave >= 1 },
   { id: 'challenge', icon: '⚔️', name: 'Called Out', desc: "Beat a friend's challenge", reward: 50, check: (c) => c.challengeBeaten },

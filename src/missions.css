@@ -287,6 +287,99 @@
   text-shadow: 0 1px 4px #000;
 }
 
+.ms-extra {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 10px;
+  display: flex;
+  gap: 7px;
+}
+
+/* A boss's face in a frame: Boss Rush shows all of them in the order they come, the shop the next one. */
+.foe-tile {
+  position: relative;
+  flex: 0 1 64px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, #34424d, #0b1219);
+  border: 2px solid var(--rim, rgba(150, 200, 225, 0.35));
+}
+
+.foe-tile .foe {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+}
+
+.foe-tile b {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 17px;
+  padding: 1px 3px 0;
+  text-align: center;
+  background: rgba(8, 14, 21, 0.85);
+  font: 400 13px/1.2 var(--display);
+  color: #d5e0e6;
+}
+
+.foe-tile.done {
+  --rim: #5dd67a;
+}
+
+.foe-tile.done .foe {
+  filter: grayscale(0.7) brightness(0.55);
+}
+
+.foe-tile.done b {
+  background: #2f8f4a;
+  color: #fff;
+}
+
+.foe-tile.next {
+  --rim: var(--accent);
+  box-shadow: 0 0 12px rgba(240, 180, 41, 0.6);
+}
+
+.ms-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px 0 6px;
+  background: rgba(9, 15, 23, 0.86);
+  border: 1px solid rgba(150, 200, 225, 0.28);
+  font: 600 clamp(12px, 1.6vw, 15px) / 1.1 var(--body);
+  color: #e4edf2;
+}
+
+.ms-rule i {
+  position: relative;
+  flex: none;
+  width: 30px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-style: normal;
+}
+
+.ms-rule .kit-pic {
+  width: 30px;
+}
+
+/* Crossed out: you go without. */
+.ms-rule.no i::after {
+  content: '';
+  position: absolute;
+  inset: 50% -2px auto;
+  height: 3px;
+  background: #ff5340;
+  rotate: -40deg;
+  box-shadow: 0 0 0 1px rgba(5, 10, 16, 0.8);
+}
+
 @media (max-width: 720px) {
   .ms-text {
     width: 62%;

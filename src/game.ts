@@ -1,11 +1,11 @@
 import { place, under } from './affine';
 import { MusicMood, Sfx, SfxKind } from './audio';
 import { crackFloor, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
-import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
+import { baseStats, BOSS_KINDS, BOSS_NAMES, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { DRAFT, PURSE, ROUND, rushGrade, rushStep, RUSH_HURT, SPOILS } from './rush';
+import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
@@ -1635,11 +1635,16 @@ export class Game {
   shopWave(wave = this.wave) {
     return wave === FIRST_SHOP || wave % 5 === 0;
   }
+  /** What the wave is called on screen. */
+  private waveTitle() {
+    const no = this.wave / 10;
+    return this.rush && no <= ROUND ? `BOSS ${no} OF ${ROUND}` : waveName(this.mode, this.wave).toUpperCase();
+  }
   /** The wave after the break, and the boss in it. */
   ahead() {
     const wave = this.nextWave();
     const boss = this.bossOf(wave);
-    return { wave, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5 };
+    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5 };
   }
   /** How many more waves until it does. */
   wavesToShop() {
@@ -1650,10 +1655,11 @@ export class Game {
   /**
    * Extraction runs (solo Endless / Hardcore): every 5th wave the chopper comes back. Get on and
    * bank the haul (brains) with a bonus, or wave it off for a bigger bonus next time; die first
-   * and half the haul is lost.
+   * and half the haul is lost. In Boss Rush it comes once every boss is down, and after each one from then on.
    */
   extractable() {
-    return this.flowRun && (this.mode === 'endless' || this.mode === 'hardcore') && !this.challenge;
+    const champion = this.rush && (this.wave > ROUND * 10 || (this.wave === ROUND * 10 && this.state === 'between'));
+    return this.flowRun && (this.mode === 'endless' || this.mode === 'hardcore' || champion) && !this.challenge;
   }
   /** Haul multiplier if you extract now. */
   haulMult() {
@@ -1723,7 +1729,7 @@ export class Game {
 
   /** A level-up with nothing left to pick: cash and a heal instead. */
   maxedLevel() {
-    const cash = 40 + 10 * this.wave;
+    const cash = 40 + 10 * this.grade;
     this.gainCash(cash);
     this.heal(this.stats.maxHp * 0.2);
     this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, '#5ae6ff', 14);
@@ -1812,13 +1818,13 @@ export class Game {
   private bossOf(wave: number): ZombieKind | '' {
     if (wave % 10 === 5) return MINI_BOSS_ORDER[((wave - 5) / 10) % MINI_BOSS_ORDER.length];
     if (wave % 10) return '';
-    const order = this.map.boss ? [this.map.boss, ...BOSS_ORDER.filter((k) => k !== this.map.boss)] : BOSS_ORDER;
+    const order = bossesOn(this.map.boss);
     return order[(wave / 10 - 1) % order.length];
   }
 
   /** Boss Rush jumps straight from boss wave to boss wave. */
   private nextWave() {
-    return this.rush ? (Math.floor(this.wave / 10) + 1) * 10 : this.wave + 1;
+    return waveAfter(this.mode, this.wave);
   }
 
   private get rush() {
@@ -1971,7 +1977,7 @@ export class Game {
     if (!z || this.net) return false;
     const { kind } = z.def;
     this.banner.t = 0;
-    this.entrance = new Entrance({ kind, x: z.x, y: z.y, r: z.r }, { x: this.cam.x, y: this.cam.y }, !!z.mini, this.op ? title : `WAVE ${this.wave}  ·  ${title}`, BOSS_NAMES[kind]!, BOSS_COLORS[kind]!, this.met.has(kind));
+    this.entrance = new Entrance({ kind, x: z.x, y: z.y, r: z.r }, { x: this.cam.x, y: this.cam.y }, !!z.mini, this.op ? title : this.rush ? this.waveTitle() : `WAVE ${this.wave}  ·  ${title}`, BOSS_NAMES[kind]!, BOSS_COLORS[kind]!, this.met.has(kind));
     this.met.add(kind);
     return true;
   }
@@ -3638,7 +3644,7 @@ export class Game {
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy() && !this.event) {
       // The last one was a boss: give it the time to blow first.
       this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
-      this.showBanner('WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
+      this.showBanner(this.rush ? 'BOSS DOWN' : 'WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
       for (const pk of this.pickups) if (pk.kind !== 'health') pk.pulled = true;
@@ -3676,7 +3682,7 @@ export class Game {
   /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
   private waveCleared() {
     if (!this.hitThisWave) this.report.flawlessWaves++;
-    this.gainBrains(1 + Math.floor(this.wave / 3));
+    this.gainBrains(1 + Math.floor(this.grade / 3));
     if (this.down) this.getUp(0.3);
     this.bullets = [];
     this.spits = [];
@@ -7436,7 +7442,7 @@ export class Game {
     this.countBurst(x, y, bloodOf(kind));
     if (boss) {
       rep.bosses++;
-      this.gainBrains(25 + this.wave, x, y - r - 20);
+      this.gainBrains(25 + this.grade, x, y - r - 20);
     } else if (elite) {
       rep.elites++;
       this.gainBrains(3, x, y - r - 10);
@@ -12230,8 +12236,8 @@ export class Game {
       if (this.waveSeen.wave !== this.wave) this.waveSeen = { wave: this.wave, most: 1 };
       this.waveSeen.most = Math.max(this.waveSeen.most, still);
       const count = `${still} LEFT`;
-      const goal = this.challenge ? (this.wave > this.challenge.wave ? '  ✓ BEATEN' : `  BEAT ${this.challenge.wave}`) : '';
-      const wave = `WAVE ${this.wave}`;
+      const goal = this.challenge ? (this.wave > this.challenge.wave ? '  ✓ BEATEN' : `  BEAT ${this.challenge.wave / (this.rush ? 10 : 1)}`) : '';
+      const wave = this.waveTitle();
       ctx.font = `17px ${FONT}`;
       const w1 = widthOf(ctx, wave);
       ctx.font = `13px ${MONO}`;

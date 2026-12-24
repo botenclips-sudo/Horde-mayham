@@ -238,3 +238,29 @@
     grid-column: 1 / -1;
   }
 }
+
+/* The next one is a boss: its face and its name instead of the shop's. */
+.topbar-title.vs {
+  display: grid;
+  grid-template: auto auto / auto 1fr;
+  justify-items: start;
+  align-content: center;
+  column-gap: 10px;
+}
+
+.topbar-title.vs .foe-tile {
+  grid-row: span 2;
+  --rim: #ff7a5a;
+  width: 48px;
+}
+
+.topbar-title.vs b {
+  align-self: end;
+  line-height: 1.1;
+}
+
+.topbar-title.vs i {
+  font-style: normal;
+  font-size: 13px;
+  line-height: 1.2;
+}

@@ -108,8 +108,8 @@ export const clock = (s: number) => `<span class="cnt" data-n="${Math.floor(s)}"
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** The one big number: how far you got. `best` = your best so far, `isNew` when this run is it. */
-export function markWave(wave: number, best: number, isNew: boolean) {
-  mark.innerHTML = `<i>Wave</i><b class="rs-num">${count(wave)}</b>${isNew ? '<em class="rs-stamp">New best</em>' : best > wave ? `<span class="rs-best">Best ${best}</span>` : ''}`;
+export function markWave(wave: number, best: number, isNew: boolean, what = 'Wave') {
+  mark.innerHTML = `<i>${what}</i><b class="rs-num">${count(wave)}</b>${isNew ? '<em class="rs-stamp">New best</em>' : best > wave ? `<span class="rs-best">Best ${best}</span>` : ''}`;
 }
 
 /** Up to three stars, big. `best` = the most this mission ever paid. */

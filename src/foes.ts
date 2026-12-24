@@ -62,6 +62,23 @@ export function foeFace(kind: string): { img: HTMLImageElement; x: number; y: nu
   return { img, x: at[0] * img.naturalWidth - s / 2, y: at[1] * img.naturalWidth - s / 2, s };
 }
 
+/** A boss's face in a frame. */
+export function foeTile(kind: ZombieKind): HTMLElement {
+  const el = document.createElement('span');
+  el.className = 'foe-tile';
+  const pic = foePic(kind);
+  if (!pic) return el;
+  const at = FACE[kind];
+  if (at && pic instanceof HTMLImageElement) {
+    // Percentages of the frame's width, for the margins too.
+    const [x, y, s] = at;
+    pic.style.width = `${100 / s}%`;
+    pic.style.margin = `${((s / 2 - y) / s) * 100}% 0 0 ${((s / 2 - x) / s) * 100}%`;
+  }
+  el.appendChild(pic);
+  return el;
+}
+
 /** A classic zombie, seen from above, arms out toward you. */
 function painted(kind: ZombieKind): HTMLElement {
   const def = ZOMBIES[kind];

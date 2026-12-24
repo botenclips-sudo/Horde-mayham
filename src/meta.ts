@@ -6,7 +6,8 @@ import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
-import { BADGES, BadgeDef, badgesInReach } from './achievements';
+import { BADGES, BadgeDef, badgesInReach, inWaves } from './achievements';
+import { waveName } from './rush';
 import { OPS } from './campaign';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
@@ -132,7 +133,7 @@ export const MODES: ModeDef[] = [
   { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
   { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
   { id: 'daily', name: 'Daily Run', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
-  { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Every wave is a boss. Brains x1.5.', unlock: 3, brains: 1.5 },
+  { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Seven bosses, back to back. Brains x1.5.', unlock: 3, brains: 1.5 },
   { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },
 ];
@@ -849,7 +850,7 @@ class Meta {
   /** Unlocks any badges this run has earned so far; pays their brains right away. */
   unlockBadges(r: RunReport, mode: string, challengeBeaten = false): BadgeDef[] {
     const d = this.data;
-    const ctx = { r, mode, totals: d.totals, challengeBeaten };
+    const ctx = { r: inWaves(r, mode), mode, totals: d.totals, challengeBeaten };
     const got = BADGES.filter((b) => !d.badges.includes(b.id) && b.check(ctx));
     if (!got.length) return got;
     for (const b of got) {
@@ -872,7 +873,8 @@ class Meta {
       res.brainsGained += 40;
       res.rewards.push(`Challenge beaten: +40 🧠`);
     }
-    if (r.wave > 0 && mode !== 'campaign') {
+    // Boss Rush counts its bosses in tens, so it keeps its best to itself.
+    if (r.wave > 0 && mode !== 'campaign' && mode !== 'bossrush') {
       d.records.push({ wave: r.wave, kills: r.kills, mode, map, day: today() });
       d.records.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
       d.records = d.records.slice(0, 10);
@@ -899,7 +901,7 @@ class Meta {
     for (const m of d.missions) {
       if (m.done) continue;
       const def = MISSIONS.find((x) => x.id === m.id)!;
-      const v = def.measure(r);
+      const v = def.measure(inWaves(r, mode));
       m.progress = def.max ? Math.max(m.progress, v) : m.progress + v;
       if (m.progress >= def.goal) {
         m.progress = def.goal;
@@ -910,7 +912,7 @@ class Meta {
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
     }
-    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * 15 + r.bosses * 120 + r.elites * 10);
+    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * (mode === 'bossrush' ? 5 : 15) + r.bosses * 120 + r.elites * 10);
     if (d.xpBoost > 0 && r.wave > 0) {
       d.xpBoost--;
       res.xpGained *= 2;
@@ -958,9 +960,11 @@ class Meta {
     if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
     const best = d.bests[mode] ?? 0;
-    if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
+    if (mode === 'bossrush') {
+      if (best - wave === 10) out.push({ icon: '🏆', text: `Beat your best: ${waveName(mode, best)}`, sub: 'One boss short', frac: wave / best });
+    } else if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
     // One badge at most, and only a near miss: it starts from zero again next run.
-    const badge = r && badgesInReach(d.badges, { r, mode, totals: d.totals, challengeBeaten: false })[0];
+    const badge = r && badgesInReach(d.badges, { r: inWaves(r, mode), mode, totals: d.totals, challengeBeaten: false })[0];
     if (badge && badge.frac >= 0.6) out.push({ icon: badge.def.icon, text: badge.def.desc, sub: `Badge: ${badge.n.toLocaleString()} of ${badge.def.goal!.toLocaleString()} · +${badge.def.reward} 🧠`, tab: 'badges', frac: badge.frac });
     out.sort((a, b) => b.frac - a.frac);
     // Something you can buy right now goes first.
