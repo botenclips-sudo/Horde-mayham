@@ -31,6 +31,7 @@ import { type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
+import { Sharpness } from './sharpness';
 import { drawShot, type Shot } from './shots';
 import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
@@ -925,9 +926,6 @@ const goreOf = (kind: ZombieKind) => GORE[BLEEDS[kind] ?? 'red'];
 /** Swarm bugs with something on top of their sprite that moves or breaks off: shields, plates, rubble, bubbles. */
 const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'psyker', 'sludger']);
 
-/** Pixels per screen unit that Auto graphics steps down through on a phone that can't keep up. */
-const AUTO_RES = [1.5, 1.2, 1];
-
 export class Game {
   state: State = 'menu';
   private ctx: CanvasRenderingContext2D;
@@ -938,10 +936,7 @@ export class Game {
   private zoomKick = 0;
   /** Set when the device can't hold ~45 fps in a big fight: zombies drop their animated arms and feet. */
   liteZombies = false;
-  private frameAvg = 1 / 60;
-  private lagT = 0;
-  /** Auto graphics: the sharpest this device has kept up with since the game was opened (see render). */
-  private autoRes = AUTO_RES[0];
+  private sharp = new Sharpness();
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
   /** The HD map: floor, props, walls and lamps. */
@@ -1213,8 +1208,7 @@ export class Game {
   // ---------------------------------------------------------------- setup
 
   resize() {
-    // Low quality draws at 1x on high-density phone screens: far fewer pixels to fill.
-    this.dpr = Math.min(window.devicePixelRatio || 1, settings.quality === 'low' ? 1 : settings.quality === 'auto' ? this.autoRes : 1.5);
+    this.dpr = this.sharp.ratio;
     this.vignette = null;
     this.w = window.innerWidth;
     this.h = window.innerHeight;
@@ -1290,9 +1284,16 @@ export class Game {
     return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, drives: [], gen: null, zone: null };
   }
 
-  /** Is this map the current one, with its floor painted? */
+  /** Can a run on this map start at once: is it the current one, with its floor painted? */
   ready(id: string) {
-    return this.map.id === id && this.world.hd;
+    return this.map.id === id && this.world.hd && !this.sharp.waiting;
+  }
+
+  /** Behind the loading card: if the last fights ran smoothly, draw the next one a step sharper. */
+  sharpen() {
+    if (!this.sharp.waiting) return;
+    this.sharp.step();
+    this.resize();
   }
 
   /** Switches the arena; takes effect for the next run and the title screen. */
@@ -1311,7 +1312,7 @@ export class Game {
   applyQuality() {
     this.liteZombies = settings.quality === 'low';
     this.sfx.bugs = swarmOn();
-    this.lagT = 0;
+    this.sharp.rest();
     this.resize();
     // The floor is baked sharper on High than on Low.
     if (this.world.hd) this.ground = this.buildGround(this.map);
@@ -1327,7 +1328,7 @@ export class Game {
     this.swapT = 0;
     this.liteZombies = settings.quality === 'low';
     this.sfx.bugs = swarmOn();
-    this.lagT = 0;
+    this.sharp.rest();
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
     this.stats = baseStats();
@@ -8084,21 +8085,10 @@ export class Game {
   render(dt: number) {
     const ctx = this.ctx;
     if (this.state === 'playing' && dt > 0) {
-      // Watch the frame rate; if the horde is dragging it down for a couple of seconds, switch to lighter
-      // zombies for the rest of the run and draw fewer pixels. Filling the screen is most of a frame's cost.
-      this.frameAvg += (dt - this.frameAvg) * 0.05;
-      this.lagT = this.frameAvg > 1 / 45 && this.zombies.length > 25 ? this.lagT + dt : 0;
-      if (this.lagT > 2 && settings.quality === 'auto') {
-        this.liteZombies = true;
-        const lower = AUTO_RES.find((v) => v < this.dpr);
-        if (lower) {
-          this.autoRes = lower;
-          this.resize();
-        }
-        // Give the new setting a fair try before stepping down again.
-        this.frameAvg = 1 / 60;
-        this.lagT = 0;
-      }
+      // Too much for this phone: draw fewer pixels, and if that is not enough, lighter zombies for the rest of the run.
+      const less = this.sharp.watch(dt, this.zombies.length);
+      if (less === 'lite') this.liteZombies = true;
+      if (less) this.resize();
     }
     const p = this.p;
     const playing = this.state !== 'menu';

@@ -581,6 +581,7 @@ function startOp(i: number) {
 const mapWork = (map: string, wave: number, op: OpDef | null = null) => ({
   built: game.ready(map),
   build: () => {
+    game.sharpen();
     game.setMap(map);
     game.getReady(wave, op);
   },
@@ -2352,7 +2353,7 @@ function renderSettings() {
   const q = (v: Quality, label: string): Choice => ({ label, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
   body.appendChild(
     section('Graphics', [
-      segRow('Quality', settings.quality === 'auto' ? 'Drops detail if your phone lags' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
+      segRow('Quality', settings.quality === 'auto' ? 'As sharp as your phone can keep up with' : settings.quality === 'high' ? 'Full detail, always' : 'Smoothest on older phones', [q('auto', 'Auto'), q('high', 'High'), q('low', 'Low')]),
       segRow('Enemies', 'Alien bugs or classic zombies', [
         { label: '🪲 Swarm', on: swarmOn(), pick: () => setSwarm(true) },
         { label: '🧟 Classic', on: !swarmOn(), pick: () => setSwarm(false) },
@@ -2435,7 +2436,10 @@ function frame(now: number) {
   game.update(dt);
   game.netTick(dt);
   // The title picture and the results screen hide the game: don't draw what nobody sees.
-  if (!covered) game.render(dt);
+  if (!covered) {
+    game.render(dt);
+    clips.shoot(now);
+  }
   // No fight going on: a good moment to make the pictures for the next one.
   if (game.state !== 'playing') spare(6);
   requestAnimationFrame(frame);
