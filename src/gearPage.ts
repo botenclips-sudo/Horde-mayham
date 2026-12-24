@@ -157,7 +157,7 @@ export function playCrate(el: HTMLElement, it: GearItem, o: CrateShow) {
     act('Wear it', 'big', () => (meta.equipGear(it.uid), o.done()));
     act('Keep it', 'buy', o.done);
     act(`Scrap +${SCRAP_VALUE[it.rarity]} 🧠`, 'buy', () => (meta.scrapGear(it.uid), o.done()));
-  } else act('Good', 'big', o.done);
+  } else act('Got it', 'big', o.done);
   if (o.again) act(o.again.label, 'buy pay cr-again', o.again.open);
 
   // The rarer it is, the longer it holds you off.

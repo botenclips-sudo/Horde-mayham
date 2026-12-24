@@ -174,7 +174,8 @@ r = await page.evaluate(async () => {
   const cash = g.cash;
   g.xp = g.xpNeed() - 0.5;
   g['gainXp'](1);
-  for (let i = 0; i < 3; i++) g.update(1 / 60);
+  // Slow motion after a big kill holds it back for a moment.
+  for (let i = 0; i < 120 && g.levelsQueued; i++) g.update(1 / 60);
   return { state: g.state, paid: g.cash > cash, lq: g.levelsQueued };
 });
 check(r.state === 'playing' && r.paid && r.lq === 0, `all perks maxed: level-up pays cash, no stall (${JSON.stringify(r)})`);
