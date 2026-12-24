@@ -8,6 +8,7 @@
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest
 //   WAVE=8       start there instead of wave 1, with GUNS=smg,shotgun and PERKS=hollow:3,trigger:2
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
+//   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -179,6 +180,9 @@ const every = Math.round(60 / FPS);
 let n = 0;
 const wait = Number(env.MENU || 1.4);
 let overFor = 0;
+let begun = -1;
+let ended = 0;
+if (env.AFTER) await page.evaluate(() => (window.game.hooks.onWaveEvent = (kind, how) => (window.__how = `${kind} ${how}`)));
 if (!env.WAVE) {
   // The title screen for a second, then the buttons a player would press.
   for (let i = 0; i < 60; i++) {
@@ -201,10 +205,18 @@ for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
     },
     { every, wait },
   );
+  if (env.AFTER) {
+    const on = await page.evaluate(() => !!window.game.event);
+    if (on && begun < 0) begun = i;
+    if (on) ended = i;
+    else if (begun >= 0 && i - ended > Number(env.AFTER) * 60) break;
+    if (begun < 0) continue;
+  }
   if (i >= SKIP * 60) await page.screenshot({ path: `${OUT}/f${String(n++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 82 });
   // A few seconds of the end screen are enough.
   if (over && (overFor += every / 60) > 6) break;
 }
+if (env.AFTER) console.log(await page.evaluate(() => window.__how));
 console.log(`${n} pictures in ${OUT}, wave ${await page.evaluate(() => window.game.wave)}`);
 console.log(JSON.stringify(await page.evaluate(() => window.__log)));
 console.log(errors.length ? 'ERRORS ' + errors.slice(0, 3).join(' | ') : 'no page errors');
