@@ -127,6 +127,90 @@ for (const kind of kinds) {
     void pos;
   }
 }
+// The show around the fight: the entrance holds the game, health marks change the boss, and it comes apart.
+const show = await page.evaluate(async (kinds) => {
+  const g = window.game;
+  const out = {};
+  const step = (n) => {
+    for (let i = 0; i < n; i++) {
+      g.p.hp = 9999;
+      g.update(1 / 60);
+      g.render(1 / 60);
+    }
+  };
+  g.killCam.t = 0;
+  for (const kind of kinds) {
+    const bossOf = g.bossOf;
+    g.bossOf = () => kind;
+    g.configure('classic');
+    g.setMap('lot');
+    g.newRun();
+    g.wave = 9;
+    g.startWave();
+    const b = g.zombies.find((z) => z.def.kind === kind);
+    const at = [b.x, b.y, g.p.x, g.p.y, g.toSpawn, g.runTime].join();
+    const began = !!g.entrance;
+    step(60);
+    const held = !!g.entrance && at === [b.x, b.y, g.p.x, g.p.y, g.toSpawn, g.runTime].join();
+    let n = 0;
+    while (g.entrance && n++ < 400) step(1);
+    const over = !g.entrance;
+    g.toSpawn = 0;
+    g.zombies = [b];
+    if (b.boss) b.boss.t = 99;
+    step(10); // the last boss's hit-stop
+    const marks = [];
+    for (const f of [0.6, 0.45, 0.2]) {
+      b.hp = b.maxHp * f;
+      step(2);
+      marks.push(b.stage);
+    }
+    step(100);
+    g.damageZombie(b, 1e9, 0, false, 0);
+    if (!b.dead) g.killZombie(b, 0);
+    const parts = g.finales.length;
+    step(1);
+    const slow = g.slowT > 0;
+    // What it carried stays under it until it blows, then flies out.
+    const far = () => Math.max(0, ...g.pickups.map((k) => Math.hypot(k.x - b.x, k.y - b.y)));
+    step(20);
+    const loot = [g.pickups.length, far()];
+    step(50);
+    loot.push(far());
+    for (let i = 0; i < 130; i++) g.render(1 / 60);
+    out[kind] = { began, held, over, marks, parts, slow, loot, left: g.finales.length };
+    g.bossOf = bossOf;
+  }
+  // A button press cuts the entrance short, and co-op never stops for one.
+  g.bossOf = () => 'boss';
+  g.newRun();
+  g.wave = 9;
+  g.startWave();
+  step(40);
+  g.input.pressed.add('dash');
+  step(1);
+  let left = 0;
+  while (g.entrance && left < 400) {
+    step(1);
+    left++;
+  }
+  g.net = 'host';
+  g.wave = 9;
+  g.startWave();
+  const coop = !g.entrance && g.banner.t > 0;
+  g.net = null;
+  delete g.bossOf;
+  return { out, left, coop };
+}, kinds);
+for (const kind of kinds) {
+  const s = show.out[kind];
+  check(s.began && s.held && s.over, `${kind}: the entrance holds the game, then lets go`);
+  check(s.marks[2] === (['sludge', 'zero'].includes(kind) ? 2 : 1), `${kind}: changes at its health marks (${s.marks})`);
+  check(s.parts === 1 && s.slow && s.left === 0, `${kind}: comes apart in slow motion and is cleaned up`);
+  check(s.loot[0] > 20 && s.loot[1] < 1 && s.loot[2] > 60, `${kind}: its loot bursts out when it blows (${s.loot.map(Math.round)})`);
+}
+check(show.left < 40, `a button skips the entrance (${show.left} frames left)`);
+check(show.coop, 'co-op keeps running and shows the banner');
 check(errors.length === 0, `no JS errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();

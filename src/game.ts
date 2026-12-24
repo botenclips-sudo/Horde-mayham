@@ -1,4 +1,5 @@
 import { MusicMood, Sfx, SfxKind } from './audio';
+import { crackFloor, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_ORDER, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, Stats, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
@@ -155,6 +156,11 @@ interface Zombie {
   /** Swarm bosses: the animated Blender part rig (drawn this tick if rigOn). */
   rig?: RigState;
   rigOn?: boolean;
+  /** Bosses: how many of its health marks it has passed (looks only), and that its end has been staged. */
+  stage?: number;
+  gone?: boolean;
+  /** Co-op guests: when the warning they see now began. */
+  cue?: { name: string; at: number; seen: number };
   face: number;
   dead: boolean;
   spitCd: number;
@@ -221,6 +227,8 @@ interface Bolt {
   color: string;
 }
 
+/** '#rrggbb' as the open 'rgba(r,g,b,' that rings take. */
+const rgbOf = (hex: string) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},`;
 const isBoss = (z: Zombie) => BOSS_KINDS.has(z.def.kind);
 /** Burrowed or ghostly: bullets, blasts and blades pass right through. */
 const intangible = (z: Zombie) => z.ghostT > 0 || z.dig?.state === 'under';
@@ -299,6 +307,13 @@ export interface OpResult {
 }
 const SWEEP_R = 215;
 const SWEEP_ARC = 1.05;
+/** The Juggernaut's ground slam, and how far a charging boss gets (540 a second for 0.8 s). */
+const SLAM_R = 240;
+const CHARGE_REACH = 432;
+/** Seconds of notice before the brood spits, the Reaper lets go of his souls and the Abomination calls runners. */
+const SPIT_CUE = 0.5;
+const ORB_CUE = 0.6;
+const CALL_CUE = 0.8;
 
 interface Particle {
   x: number;
@@ -373,6 +388,9 @@ interface Pickup {
   kind: 'cash' | 'health' | 'crate' | 'xp';
   value: number; // for crates: loot luck; for xp gems: run XP
   pulled: boolean;
+  /** Still under a boss that is coming apart, and how long it flies free once that has blown. */
+  held?: boolean;
+  fly?: number;
   /** Only for show: when it dropped, and where its spin started (0 to 1). */
   born?: number;
   seed?: number;
@@ -1121,6 +1139,11 @@ export class Game {
   private haptics = new Haptics();
   private toasts: { text: string; t: number }[] = [];
   private killCam = { x: 0, y: 0, t: 0 };
+  /** A boss walking in while the game is held (solo only), and the bosses you've met since the page opened. */
+  private entrance: Entrance | null = null;
+  private met = new Set<ZombieKind>();
+  /** Bosses coming apart. */
+  private finales: { f: Finale; z: Zombie; angle: number }[] = [];
   challenge: Challenge | null = null;
   private gear: GearBonus = emptyBonus();
   /** Gear found this run (already added to the stash). */
@@ -1470,6 +1493,8 @@ export class Game {
     this.toasts = [];
     this.hitMarks = [];
     this.killCam.t = 0;
+    this.entrance = null;
+    this.finales = [];
     this.spin = 0;
     this.resetBarrels();
     this.dctx.clearRect(0, 0, this.decals.width, this.decals.height);
@@ -1785,12 +1810,273 @@ export class Game {
 
   private waveIntro(boss: ZombieKind | '', mini = false) {
     if (boss) {
-      this.showBanner(`WAVE ${this.wave}`, mini ? `MINI-BOSS: ${BOSS_NAMES[boss]}` : `${BOSS_NAMES[boss]} IS COMING`, BOSS_COLORS[boss]!);
+      if (!this.bossEnters(mini ? 'MINI-BOSS' : 'BOSS')) this.showBanner(`WAVE ${this.wave}`, mini ? `MINI-BOSS: ${BOSS_NAMES[boss]}` : `${BOSS_NAMES[boss]} IS COMING`, BOSS_COLORS[boss]!);
       this.sfx.play('boss');
     } else {
       const sub = this.wave === 1 ? (this.net ? 'STICK TOGETHER' : 'SURVIVE THE NIGHT') : this.wave === 15 ? 'ELITE ZOMBIES INCOMING' : this.kindIntro(this.wave);
       this.showBanner(`WAVE ${this.wave}`, sub, '#ffffff');
       this.sfx.play('wave');
+    }
+  }
+
+  /** Holds the game while the boss on the field makes its entrance. Co-op can't stop, so it keeps the banner. */
+  private bossEnters(title: string): boolean {
+    const z = this.zombies.find(isBoss);
+    if (!z || this.net) return false;
+    const { kind } = z.def;
+    this.banner.t = 0;
+    this.entrance = new Entrance({ kind, x: z.x, y: z.y, r: z.r }, { x: this.cam.x, y: this.cam.y }, !!z.mini, this.op ? title : `WAVE ${this.wave}  ·  ${title}`, BOSS_NAMES[kind]!, BOSS_COLORS[kind]!, this.met.has(kind));
+    this.met.add(kind);
+    return true;
+  }
+
+  private updateEntrance(dt: number) {
+    const E = this.entrance!;
+    const z = this.zombies.find(isBoss);
+    if (!z) {
+      this.entrance = null;
+      return;
+    }
+    // Any button skips it, but not the one you were already mashing.
+    if (E.t > 0.5 && this.input.anyPressed()) E.skip();
+    this.input.clearPressed();
+    z.face = Math.atan2(this.p.y - z.y, this.p.x - z.x);
+    if (E.tick(dt, this.bossKit, this.liteZombies)) {
+      this.sfx.play('roar');
+      this.sfx.play('slam');
+      this.haptics.play('boss');
+      if (settings.shake) this.rig.push(Math.PI / 2, 9);
+      if (z.def.kind !== 'reaper' && z.def.kind !== 'sludge') this.crack(z.x, z.y, z.r * 3);
+    }
+    this.updateEffects(dt, dt);
+    if (E.done) this.entrance = null;
+  }
+
+  /** What boss moments throw around. Local only: every player's game makes its own. */
+  private readonly bossKit: Kit = {
+    puff: (x, y, vx, vy, life, size, color, grow) => this.spawnParticle(x, y, vx, vy, life, size, color, 3, false, false, grow),
+    chunk: (x, y, a, speed, size, color) => this.spawnParticle(x, y, Math.cos(a) * speed, Math.sin(a) * speed, rand(0.4, 0.8), size, color, 4, false, false),
+    spark: (x, y, a, speed, life, size, color) => this.spark(x, y, a, speed, life, size, color),
+    light: (x, y, r, life, color) => this.addLight(x, y, r, life, color),
+    ring: (x, y, max, life, color) => this.rings.push({ x, y, r: 0, max, life, color: rgbOf(color) }),
+  };
+
+  /** Breaks the floor open around a spot. */
+  private crack(x: number, y: number, r: number) {
+    this.dctx.save();
+    this.dctx.scale(0.5, 0.5);
+    crackFloor(this.dctx, x, y, r);
+    this.dctx.restore();
+  }
+
+  /** Bosses change where you can see it as their health passes each mark: shell bursts off and light leaks out. */
+  private updateStages(dt: number) {
+    for (const z of this.zombies) {
+      if (!isBoss(z)) continue;
+      const kind = z.def.kind;
+      const color = BOSS_COLORS[kind]!;
+      const now = stageOf(kind, z.hp / z.maxHp);
+      if (z.stage === undefined) z.stage = now;
+      if (now > z.stage) {
+        z.stage = now;
+        this.bossBreaks(z, color);
+      }
+      if (z.stage && this.sees(z.x, z.y, z.r * 2) && Math.random() < dt * (this.liteZombies ? 4 : 11) * z.stage) {
+        const a = rand(0, Math.PI * 2);
+        this.spark(z.x + Math.cos(a) * z.r * 0.7, z.y + Math.sin(a) * z.r * 0.7, -Math.PI / 2 + rand(-0.5, 0.5), rand(40, 120), rand(0.5, 1), rand(1.6, 2.8), color, 1.2, 0.06);
+        if (Math.random() < 0.35) this.spawnParticle(z.x + Math.cos(a) * z.r * 0.5, z.y + Math.sin(a) * z.r * 0.5, rand(-20, 20), rand(-70, -30), rand(0.6, 1), 9, 'rgba(26,24,28,0.45)', 1.5, false, false, 24);
+      }
+    }
+  }
+
+  private bossBreaks(z: Zombie, color: string) {
+    const lite = this.liteZombies;
+    for (let i = 0; i < (lite ? 12 : 28); i++) {
+      const a = rand(0, Math.PI * 2);
+      const x = z.x + Math.cos(a) * z.r * 0.6;
+      const y = z.y + Math.sin(a) * z.r * 0.6;
+      if (i % 3) this.bossKit.chunk(x, y, a, rand(180, 560), rand(6, 15), i % 2 ? z.def.dark : z.def.body);
+      else this.bossKit.spark(x, y, a, rand(300, 700), rand(0.3, 0.6), 3, color);
+    }
+    this.bossKit.ring(z.x, z.y, z.r * 5, 0.5, color);
+    this.bossKit.light(z.x, z.y, z.r * 9, 0.5, color);
+    this.zoomKick = Math.max(this.zoomKick, 0.08);
+    this.haptics.play('bigKill');
+    // Patient Zero roars on its own when it evolves.
+    if (z.zero) return;
+    this.sfxAt('roar', z.x, z.y, 0.8);
+    // A held breath. In co-op the host's clock is everybody's, so there it stays as it was.
+    if (!this.net) this.slowT = Math.max(this.slowT, 0.4);
+  }
+
+  /** The last seconds of a boss, in real time while the game runs slow. */
+  private updateFinales(dt: number) {
+    this.finales = this.finales.filter(({ f, z, angle }) => {
+      const cue = f.tick(dt, this.bossKit, this.liteZombies);
+      if (cue === 'pop') {
+        this.sfxAt('splat', f.x, f.y);
+        this.sfxAt('crack', f.x, f.y, 0.7);
+        this.haptics.play('hit');
+      } else if (cue === 'blast') {
+        this.finalBlast(f, z.r);
+        this.deathFx(z, angle);
+        this.bossKit.ring(f.x, f.y, z.r * 8, 0.6, f.color);
+        this.flare(f.color, 0.45, z);
+        this.zoomKick = Math.max(this.zoomKick, 0.14);
+        if (this.net !== 'client' && !this.opS.done) this.bossDown(z);
+      } else if (cue === 'rest') {
+        this.dctx.save();
+        this.dctx.scale(0.5, 0.5);
+        this.dctx.filter = 'brightness(0.55)';
+        f.stamp(this.dctx);
+        this.dctx.restore();
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /** Every boss goes its own way: slime, frost and souls, and fire for the rest. */
+  private finalBlast(f: Finale, r: number) {
+    const { x, y, kind } = f;
+    if (kind !== 'titan' && kind !== 'reaper') return this.explodeFx(x, y, 170, kind === 'sludge');
+    const souls = kind === 'reaper';
+    for (let i = 0; i < (this.liteZombies ? 24 : 60); i++) {
+      const a = rand(0, Math.PI * 2);
+      this.spark(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, a, rand(200, 900), rand(0.4, 0.9), rand(2, 4), i % 3 ? f.color : '#ffffff', 2.6, 0.05);
+      if (i % 3 === 0) this.spawnParticle(x, y, Math.cos(a) * rand(60, 300), Math.sin(a) * rand(60, 300), rand(0.8, 1.5), rand(18, 30), souls ? 'rgba(18,26,34,0.6)' : 'rgba(215,240,255,0.35)', 2, false, false, 34);
+    }
+    this.addLight(x, y, 460, 0.6, f.color);
+    this.sfxAt('explode', x, y);
+    this.sfxAt(souls ? 'raise' : 'nova', x, y);
+    this.bigBlast(x, y, 0.7);
+  }
+
+  /** Under a boss that is about to blow: what it dropped shows once it has. */
+  private covered(o: { x: number; y: number }) {
+    return this.finales.some(({ f }) => f.covers(o.x, o.y));
+  }
+
+  private bossDown(z: Zombie) {
+    const kind = z.def.kind;
+    // It was the last one: keep the wave's bonus on the same banner.
+    const sub = this.clearT >= 0 && this.banner.t > 0 ? this.banner.sub : `${BOSS_NAMES[kind]} SLAIN`;
+    this.showBanner('BOSS DOWN', sub, BOSS_COLORS[kind] ?? '#c065ff', true);
+  }
+
+  /** How close a boss's hit is, 0 to 1. Guests aren't told the timers, so they count from when they saw it start. */
+  private warnQ(z: Zombie, name: string, left: number, total: number): number {
+    if (this.net !== 'client') return clamp(1 - left / total, 0, 1);
+    if (!z.cue || z.cue.name !== name || this.clock - z.cue.seen > 0.25) z.cue = { name, at: this.clock, seen: 0 };
+    z.cue.seen = this.clock;
+    return clamp((this.clock - z.cue.at) / total, 0, 1);
+  }
+
+  /** A boss stands on its own warning: what it is about to do must not hide what it is. */
+  private bossOver(z: Zombie) {
+    if (!z.rigOn || !z.rig) return;
+    const { ctx } = this;
+    const { tint, hurt } = this.lookOf(z);
+    ctx.globalAlpha = 0.85;
+    drawRig(ctx, z.rig, z.r * swarmVis(z.def.kind), tint === Tint.Hit ? Tint.None : tint, hurt);
+    ctx.globalCompositeOperation = 'lighter';
+    if (!this.liteZombies) this.glowRig(z);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
+  /** Warnings on the floor for everything a boss is about to do. */
+  private drawBossWarnings() {
+    const ctx = this.ctx;
+    const p = this.p;
+    if (this.entrance) return;
+    for (const z of this.zombies) {
+      if (!isBoss(z)) continue;
+      const d = Math.hypot(p.x - z.x, p.y - z.y);
+      const to = Math.atan2(p.y - z.y, p.x - z.x);
+      const off = (a: number) => Math.abs(Math.atan2(Math.sin(to - a), Math.cos(to - a)));
+      const w = (rgb: string, q: number, inside: boolean): Warn => ({ rgb, q, inside: inside && !this.down });
+      if (z.boss?.state === 'windup') {
+        // It covers 430 and its own body.
+        const len = CHARGE_REACH + z.r;
+        const side = Math.abs(Math.sin(to - z.face)) * d;
+        warnLane(ctx, z.x, z.y, z.face, len, z.r, w(DANGER.impact, this.warnQ(z, 'charge', z.boss.t, 0.8), side < z.r + PLAYER_R && d < len && off(z.face) < 1.5));
+        this.bossOver(z);
+      }
+      if (z.jug && z.jug.windup > 0) {
+        warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, 0.9), d < SLAM_R));
+        this.bossOver(z);
+      }
+      const R = z.reap;
+      if (R && R.windup > 0) {
+        warnCone(ctx, z.x, z.y, SWEEP_R, R.aim - SWEEP_ARC, R.aim + SWEEP_ARC, w(DANGER.impact, this.warnQ(z, 'sweep', R.windup, 0.7), d < SWEEP_R && off(R.aim) < SWEEP_ARC));
+        this.bossOver(z);
+      }
+      const T = z.titan;
+      if (T && T.windup > 0) {
+        const reach = T.enraged ? 560 : 460;
+        warnCircle(ctx, z.x, z.y, reach, { ...w(DANGER.ice, this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
+        this.bossOver(z);
+      }
+      const Z = z.zero;
+      if (Z && Z.laserW > 0) {
+        const end = Z.laserA + Z.laserDir * 1.95;
+        const [a, b] = [Math.min(Z.laserA, end), Math.max(Z.laserA, end)];
+        warnCone(ctx, z.x, z.y, 700, a, b, w(DANGER.impact, this.warnQ(z, 'laser', Z.laserW, 0.9), d < 700 && off((a + b) / 2) < 0.98));
+        this.bossOver(z);
+      }
+      // From here on: attacks that used to come out of nowhere. Only the host knows these timers.
+      if (this.net === 'client') continue;
+      const B = z.brood;
+      if (B && B.spit < SPIT_CUE && d < 580) {
+        // Five shots, aimed where you are now.
+        const q = 1 - Math.max(0, B.spit) / SPIT_CUE;
+        ctx.lineCap = 'round';
+        for (let i = -2; i <= 2; i++) {
+          const a = to + i * 0.22;
+          const [c, s] = [Math.cos(a), Math.sin(a)];
+          ctx.beginPath();
+          ctx.moveTo(z.x + c * z.r, z.y + s * z.r);
+          ctx.lineTo(z.x + c * (z.r + 330 * q), z.y + s * (z.r + 330 * q));
+          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+          ctx.lineWidth = 9;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(${DANGER.poison},${0.35 + 0.5 * q})`;
+          ctx.lineWidth = 5;
+          ctx.stroke();
+        }
+        ctx.lineCap = 'butt';
+      }
+      if (R && R.windup <= 0 && R.orbs < ORB_CUE && d < 770) {
+        // Souls gather around him before they fly out.
+        const q = 1 - Math.max(0, R.orbs) / ORB_CUE;
+        for (let i = 0; i < 12; i++) {
+          const a = this.clock * 4 + (i / 12) * Math.PI * 2;
+          const far = z.r * (2.6 - 1.3 * q);
+          ctx.fillStyle = `rgba(${DANGER.mind},${0.3 + 0.7 * q})`;
+          ctx.beginPath();
+          ctx.arc(z.x + Math.cos(a) * far, z.y + Math.sin(a) * far, 4 + 5 * q, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = `rgba(${DANGER.mind},${0.8 * q})`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r * 1.3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (z.def.kind === 'boss' && z.boss && z.boss.summon < CALL_CUE) {
+        // The floor under it opens before the runners climb out.
+        const q = 1 - Math.max(0, z.boss.summon) / CALL_CUE;
+        ctx.strokeStyle = `rgba(${DANGER.mind},${0.85 * q})`;
+        ctx.lineWidth = 5;
+        ctx.setLineDash([22, 14]);
+        ctx.lineDashOffset = -this.clock * 160;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.r * (1.9 - 0.5 * q), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineDashOffset = 0;
+      }
     }
   }
 
@@ -2471,7 +2757,7 @@ export class Game {
       this.sfx.play('boss');
     }
     if (this.map.powercut) this.power.t = 46;
-    this.showBanner(op.name.toUpperCase(), this.opGoalLine(), '#ffd23f');
+    if (g.type !== 'boss' || !this.bossEnters('FINAL BOSS')) this.showBanner(op.name.toUpperCase(), this.opGoalLine(), '#ffd23f');
     this.sfx.play('wave');
   }
 
@@ -2817,6 +3103,10 @@ export class Game {
       this.input.clearPressed();
       return;
     }
+    if (this.entrance) {
+      this.updateEntrance(rawDt);
+      return;
+    }
     if (this.hitstop > 0) {
       this.hitstop -= rawDt;
       return;
@@ -2889,7 +3179,8 @@ export class Game {
       return;
     }
 
-    if (this.levelsQueued > 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
+    // A perk pick never cuts into slow motion: it waits until the boss has come apart.
+    if (this.levelsQueued > 0 && this.slowT <= 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
       this.levelsQueued--;
       // Every perk maxed out: no screen to show, so the level pays out on the spot instead.
       if (!this.rollPerks(1).length) {
@@ -2904,7 +3195,8 @@ export class Game {
       return;
     }
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy()) {
-      this.clearT = 1.6;
+      // The last one was a boss: give it the time to blow first.
+      this.clearT = 1.6 + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
       this.showBanner('WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
       this.sfx.play('clear');
       // Vacuum up any cash left on the floor.
@@ -4560,7 +4852,9 @@ export class Game {
 
   /** Juggernaut: a shockwave around it after a telegraphed wind-up. */
   private groundSlam(z: Zombie) {
-    const R = 240;
+    const R = SLAM_R;
+    this.crack(z.x, z.y, R * 0.9);
+    if (settings.shake) this.rig.push(Math.atan2(this.p.y - z.y, this.p.x - z.x), 9);
     this.ring({ x: z.x, y: z.y, r: 20, max: R, life: 0.5, color: 'rgba(255,140,80,' });
     this.ring({ x: z.x, y: z.y, r: 10, max: R * 0.7, life: 0.4, color: 'rgba(255,220,180,' });
     for (let i = 0; i < 30; i++) {
@@ -6516,9 +6810,10 @@ export class Game {
       this.killCam = { x: z.x, y: z.y, t: 1.6 };
       this.haptics.play('boss');
       this.hooks.onHighlight?.(`${BOSS_NAMES[kind]} kill`);
-      this.explode(z.x, z.y, 0, 160, 0);
-      this.showBanner('BOSS DOWN', `${BOSS_NAMES[kind]} SLAIN`, BOSS_COLORS[kind] ?? '#c065ff', true);
-      this.flare('#ffffff', 0.5, z);
+      this.lightBarrels(z.x, z.y, 160);
+      // The ones that come apart get their banner when they blow.
+      if (!z.gone) this.bossDown(z);
+      this.flare('#ffffff', 0.3, z, 0.45);
       // Her unhatched eggs die with her.
       if (kind === 'brood') for (const e of this.zombies) if (e.def.kind === 'egg') this.killZombie(e, rand(0, Math.PI * 2));
       if (kind === 'zero') this.spikes = [];
@@ -6587,6 +6882,16 @@ export class Game {
   private deathFx(z: Zombie, angle: number) {
     const kind = z.def.kind;
     const boss = isBoss(z);
+    if (boss && !z.gone) {
+      if (z.rigOn && z.rig) {
+        // Too big to just drop: it comes apart first, and this runs again when it blows.
+        z.gone = true;
+        this.finales.push({ f: new Finale(kind, z.rig, z.r * swarmVis(kind), z.x, z.y, z.r, angle, BOSS_COLORS[kind]!, RIG_GOO[kind] ?? '#c8ff5a'), z, angle });
+        this.sfxAt('roar', z.x, z.y);
+        return;
+      }
+      this.explodeFx(z.x, z.y, 160, false);
+    }
     const big = boss || kind === 'tank' || kind === 'shield';
     const icy = kind === 'icer' || kind === 'titan';
     const lite = this.liteZombies;
@@ -6686,7 +6991,7 @@ export class Game {
         gibs(big ? 7 : 3, 120, 360, angle, 1.2);
         gore([angle]);
     }
-    if (boss) {
+    if (boss && !icy) {
       blood(50, Math.PI, 3);
       gibs(16, 160, 620);
       gore([], 3);
@@ -6771,10 +7076,7 @@ export class Game {
       if (dmg > 0) this.netSend?.(null, { t: 'boom', x: Math.round(x), y: Math.round(y), d: Math.round(dmg), r: Math.round(radius), s: toxic ? 1 : 0, n: this.nadeBlast ? 1 : 0 });
       return;
     }
-    for (const b of this.barrels) {
-      if (b.dead || b.fuse > 0) continue;
-      if (Math.hypot(b.x - x, b.y - y) < radius + 10) b.fuse = rand(0.08, 0.2);
-    }
+    this.lightBarrels(x, y, radius);
     if (dmg <= 0) return;
     const prev = this.cause;
     if (barrel) this.cause = 'barrel';
@@ -6789,6 +7091,14 @@ export class Game {
       }
     }
     this.cause = prev;
+  }
+
+  /** Sets off the barrels a blast reaches. */
+  private lightBarrels(x: number, y: number, radius: number) {
+    for (const b of this.barrels) {
+      if (b.dead || b.fuse > 0) continue;
+      if (Math.hypot(b.x - x, b.y - y) < radius + 10) b.fuse = rand(0.08, 0.2);
+    }
   }
 
   private explodeFx(x: number, y: number, radius: number, toxic: boolean) {
@@ -6941,6 +7251,21 @@ export class Game {
     const range = 110 * this.stats.magnet;
     const keep: Pickup[] = [];
     for (const pk of this.pickups) {
+      if (this.covered(pk)) {
+        pk.held = true;
+        keep.push(pk);
+        continue;
+      }
+      if (pk.held) {
+        // The boss just blew: everything it carried bursts out before it comes to you.
+        const a = rand(0, Math.PI * 2);
+        const s = pk.kind === 'crate' ? 200 : rand(800, 1700);
+        pk.vx = Math.cos(a) * s;
+        pk.vy = Math.sin(a) * s;
+        pk.held = pk.pulled = false;
+        pk.fly = 0.26;
+      }
+      if (pk.fly && (pk.fly = Math.max(0, pk.fly - dt)) === 0 && this.clearT >= 0 && pk.kind !== 'health') pk.pulled = true;
       // Floats to whoever is closest; your own magnet perk reaches further for you.
       const p = ts.length > 1 ? this.nearest(ts, pk.x, pk.y) : ts[0];
       const dx = p.x - pk.x;
@@ -6948,7 +7273,7 @@ export class Game {
       const d = Math.hypot(dx, dy) || 1;
       // XP gems reach a little further than cash: walking near the fight should be enough.
       const reach = pk.kind === 'xp' ? 1.4 : 1;
-      if (pk.pulled || d < (p === this.p ? range : 110) * reach) {
+      if (!pk.fly && (pk.pulled || d < (p === this.p ? range : 110) * reach)) {
         pk.pulled = true;
         const s = 700;
         pk.vx += (dx / d) * s * dt * 6;
@@ -6986,7 +7311,7 @@ export class Game {
     this.pickups = keep;
     this.powers = this.powers.filter((pw) => {
       pw.life -= dt;
-      if (ts.some((p) => Math.hypot(pw.x - p.x, pw.y - p.y) < PLAYER_R + 18)) {
+      if (!this.covered(pw) && ts.some((p) => Math.hypot(pw.x - p.x, pw.y - p.y) < PLAYER_R + 18)) {
         this.activatePower(pw.kind);
         return false;
       }
@@ -7276,6 +7601,7 @@ export class Game {
     for (const z of this.zombies) if (z.jolt) z.jolt = z.jolt > 0.3 ? z.jolt * Math.exp(-dt * 16) : 0;
     if (this.subtitle.t > 0) this.subtitle.t -= rawDt;
     this.rig.settle(rawDt);
+    this.updateStages(dt);
     this.kick = Math.max(0, this.kick - rawDt * fxFor(this.weapons[this.wi]?.def.id).recoil.rec);
     if (this.eject && (this.eject.t -= dt) <= 0) {
       if (this.weapons[this.wi]?.def === this.eject.def) this.dropCasing(this.p, this.p.angle, this.eject.def);
@@ -8110,7 +8436,11 @@ export class Game {
     if (playing) {
       const halfW = this.w / 2 / this.zoom;
       const halfH = this.h / 2 / this.zoom;
-      if (this.killCam.t > 0) {
+      if (this.state !== 'paused') this.updateFinales(dt);
+      if (this.entrance) {
+        const f = this.entrance.camera(p);
+        this.rig.place(this.cam, f.x, f.y);
+      } else if (this.killCam.t > 0) {
         // Kill cam: drift toward a dying boss while time is slowed.
         this.killCam.t -= dt;
         this.rig.glide(this.cam, (p.x + this.killCam.x * 2) / 3, (p.y + this.killCam.y * 2) / 3, dt);
@@ -8124,7 +8454,7 @@ export class Game {
         this.rig.track(this.cam, { x: p.x, y: p.y, angle: p.angle, power, halfW, halfH }, dt);
       }
     }
-    const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85) * this.dropZoom();
+    const zoom = this.zoom * (1 + this.zoomKick) * (playing ? 1 : 0.85) * this.dropZoom() * (this.entrance?.camera(p).zoom ?? 1);
     const { x: sx, y: sy } = this.rig.offset();
     const world = (c: CanvasRenderingContext2D, scale: number) => {
       c.setTransform(scale, 0, 0, scale, 0, 0);
@@ -8173,8 +8503,16 @@ export class Game {
     this.drawSurvivor();
     for (const w of this.wrecks) drawWreck(ctx, w);
     ctx.globalAlpha = 1;
+    this.entrance?.drawUnder(ctx);
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
     this.unturn();
+    this.entrance?.drawOver(this.putPiece);
+    this.unturn();
+    ctx.globalAlpha = 1;
+    for (const { f } of this.finales) f.draw(ctx);
+    for (const { f } of this.finales) f.drawFrost(this.putPiece);
+    this.unturn();
+    ctx.globalAlpha = 1;
     if (this.state !== 'over' && playing) {
       this.drawAllies();
       this.drawRopeFoot();
@@ -8231,6 +8569,8 @@ export class Game {
     ctx.globalCompositeOperation = 'lighter';
     if (hd) this.world.drawLights(ctx, v, this.clock, this.lampLevel);
     this.drawGlow();
+    this.unturn();
+    for (const { f } of this.finales) f.drawLight(ctx, this.liteZombies);
     ctx.globalCompositeOperation = 'source-over';
     this.drawTelegraphs();
     this.drawSpits();
@@ -8277,6 +8617,7 @@ export class Game {
     this.drawScreenFx();
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
     else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
+    else if (this.entrance && this.state === 'playing') this.entrance.drawCard(ctx, this.w, this.h);
     else if (playing && this.state !== 'paused') {
       this.drawHud();
       this.drawSurvivorMarker();
@@ -8695,11 +9036,12 @@ export class Game {
     ctx.globalAlpha = 1;
 
     // Zombie eyes glow in the dark
+    const hidden = !!this.entrance?.pose()?.dark;
     const share = crowdShare(this.zombies);
     for (const [i, z] of this.zombies.entries()) {
       const r = z.r;
       if (z.lurk && this.sees(z.x, z.y, 130)) this.lightCrate(z.x, z.y, lootHeight(9 + this.clock, 0.5), glowDot);
-      if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6) continue;
+      if (z.lurk || (!isBoss(z) && !this.sees(z.x, z.y, r * 3.4)) || this.crawlerAlpha(z) < 0.6 || (hidden && isBoss(z))) continue;
       const icy = this.active.freeze > 0;
       const rigE = z.rigOn && z.rig ? rigEyes(z.rig, r * swarmVis(z.def.kind)) : null;
       const bugEyes = rigE || (swarmOn() && hasSwarm(z.def.kind)) ? swarmEyeSpot(z.def.kind) : null;
@@ -8720,9 +9062,7 @@ export class Game {
         this.unturn();
         const [fwd, side] = bugEyes ?? eyeSpot(z.def.kind);
         if (rigE && !this.liteZombies) {
-          ctx.globalAlpha = 0.85;
-          // Patient Zero burns brighter with every form.
-          drawRigGlow(ctx, z.rig!, r * swarmVis(z.def.kind), z.zero && z.zero.phase > 1 ? 0.2 * z.zero.phase + 0.12 * Math.sin(this.clock * 5) : 0);
+          this.glowRig(z);
         }
         // Rigged bosses: the eyes follow the animated head.
         const hc = Math.cos(rigE ? rigE[2] : z.face);
@@ -9016,7 +9356,7 @@ export class Game {
 
     // The plate under a power-up is lit in the color of what it holds.
     for (const pw of this.powers) {
-      if (this.powerBlinks(pw)) continue;
+      if (this.powerBlinks(pw) || this.covered(pw)) continue;
       const col = POWERUPS[pw.kind].color;
       glowDot(pw.x, pw.y, 84, col, 0.2 + 0.06 * Math.sin(this.clock * 5));
       ctx.globalAlpha = 1;
@@ -9093,37 +9433,12 @@ export class Game {
 
   private drawTelegraphs() {
     const ctx = this.ctx;
-    for (const z of this.zombies) {
-      if (z.boss?.state !== 'windup') continue;
-      this.drawLane(z.x, z.y, z.face, 430, z.r * 0.8);
-    }
+    this.drawBossWarnings();
     for (const z of this.zombies) {
       if (z.leap?.state !== 'crouch') continue;
       this.drawLane(z.x, z.y, Math.atan2(z.leap.dy, z.leap.dx), z.def.kind === 'roller' ? 560 : 300, z.r * 0.7);
     }
     for (const z of this.zombies) {
-      if (!z.jug || z.jug.windup <= 0) continue;
-      ctx.strokeStyle = `rgba(${DANGER.impact},${0.6 + 0.3 * Math.sin(this.clock * 30)})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(z.x, z.y, 240 * (1 - z.jug.windup / 0.9 * 0.3), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = `rgba(${DANGER.impact},0.12)`;
-      ctx.fill();
-    }
-    for (const z of this.zombies) {
-      if (z.reap && z.reap.windup > 0) {
-        const a = z.reap.aim;
-        ctx.fillStyle = `rgba(${DANGER.impact},${0.2 + 0.1 * Math.sin(this.clock * 30)})`;
-        ctx.strokeStyle = `rgba(${DANGER.impact},0.85)`;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(z.x, z.y);
-        ctx.arc(z.x, z.y, SWEEP_R, a - SWEEP_ARC, a + SWEEP_ARC);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
       if (z.dig?.state === 'rise' || z.fuse > 0) {
         const R = z.fuse > 0 ? 125 : 80;
         ctx.strokeStyle = `rgba(${z.fuse > 0 ? DANGER.blast : DANGER.impact},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
@@ -9153,15 +9468,9 @@ export class Game {
     for (const z of this.zombies) {
       if (!z.titan || z.titan.windup <= 0) continue;
       // Frost gathering before a nova: the ring that's about to roll out, and crystals pushing up inside it.
-      const r = z.r * 1.5 + 10 * Math.sin(this.clock * 20);
       iceRing(this.putPiece, z.x, z.y, z.r * 1.15, 13, 0.55 + 0.35 * Math.abs(Math.sin(this.clock * 9)), 1);
       this.unturn();
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = `rgba(${DANGER.ice},${0.65 + 0.3 * Math.sin(this.clock * 30)})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(z.x, z.y, r, 0, Math.PI * 2);
-      ctx.stroke();
     }
     const held = this.state === 'playing' && !this.down;
     // Frozen to the floor, or stuck in a web.
@@ -9226,13 +9535,6 @@ export class Game {
       ctx.moveTo(z.x, z.y);
       ctx.lineTo(z.x + Math.cos(Z.laserA) * 760, z.y + Math.sin(Z.laserA) * 760);
       ctx.stroke();
-      // Show which way it will sweep.
-      ctx.fillStyle = `rgba(${DANGER.impact},0.14)`;
-      ctx.beginPath();
-      ctx.moveTo(z.x, z.y);
-      ctx.arc(z.x, z.y, 700, Math.min(Z.laserA, Z.laserA + Z.laserDir * 1.95), Math.max(Z.laserA, Z.laserA + Z.laserDir * 1.95));
-      ctx.closePath();
-      ctx.fill();
     }
     // Laser grid warming up: a flashing line where the beam will start.
     for (const c of this.consoles) {
@@ -9563,8 +9865,11 @@ export class Game {
       ctx.arc(pd.x, pd.y, pd.r, 0, Math.PI * 2);
       ctx.fill();
     }
+    // The Sludge King rises out of a pool of his own.
+    const r = this.entrance?.pool() ?? 0;
+    const slime = r > 0 ? [{ ...this.entrance!.z, r, life: 1, max: 2, kind: 'sludge' as const }] : [];
     drawPools(ctx, this.goos.filter(near), OWN_ACID, this.clock, lite);
-    this.poison = drawPools(ctx, this.puddles.filter((pd) => pd.kind !== 'ice' && near(pd)), POISON, this.clock, lite);
+    this.poison = drawPools(ctx, [...this.puddles.filter((pd) => pd.kind !== 'ice' && near(pd)), ...slime], POISON, this.clock, lite);
   }
 
   private drawWalls() {
@@ -10003,7 +10308,7 @@ export class Game {
   private drawPowers() {
     const ctx = this.ctx;
     for (const pw of this.powers) {
-      if (this.powerBlinks(pw)) continue;
+      if (this.powerBlinks(pw) || this.covered(pw)) continue;
       const up = 7 + Math.sin(this.clock * 4 + pw.x) * 3;
       ctx.globalAlpha = 0.6 - up * 0.02;
       ctx.drawImage(glowSprite('#000000'), pw.x - 13 + up * 0.4, pw.y - 12 + up * 0.5, 30, 30);
@@ -10044,7 +10349,7 @@ export class Game {
     // A heap of crystals shines like one: added up, they would burn to white.
     const heaps = new Set<number>();
     this.pickups.forEach((pk, i) => {
-      if (!this.sees(pk.x, pk.y, 130)) return;
+      if (!this.sees(pk.x, pk.y, 130) || this.covered(pk)) return;
       const { name, h, seed } = this.lootLook(pk, i);
       const y = pk.y - h;
       if (pk.kind === 'crate') return this.lightCrate(pk.x, pk.y, h, glowDot);
@@ -10104,6 +10409,16 @@ export class Game {
    * Swarm bosses: the Blender part rig (see bossRig.ts). Called inside drawZombie's
    * boss-local transform. Returns false while the parts are still loading.
    */
+  /** What shines on a boss. Its wounds let light out, breathing faster the closer it is to the end. */
+  private glowRig(z: Zombie) {
+    const open = (z.stage ?? 0) / (STAGES[z.def.kind]?.length ?? 1);
+    const cracks = open > 0 ? { level: open < 1 ? 1 : 2, alpha: 0.6 + 0.3 * Math.sin(this.clock * (3 + 4 * open)) } : undefined;
+    // Patient Zero burns brighter with every form.
+    const heat = z.zero && z.zero.phase > 1 ? 0.2 * z.zero.phase + 0.12 * Math.sin(this.clock * 5) : 0;
+    this.ctx.globalAlpha = 0.85;
+    drawRigGlow(this.ctx, z.rig!, z.r * swarmVis(z.def.kind), heat, cracks);
+  }
+
   private drawBossRig(z: Zombie, tint: Tint, windup: boolean, hurt: number, alpha: number) {
     const kind = z.def.kind;
     if (!rigReady(kind)) return false;
@@ -10161,7 +10476,7 @@ export class Game {
     const icy = this.active.freeze > 0 || z.frozenT > 0;
     const blink = windup && Math.floor(this.clock * 20) % 2 === 1;
     const tint = hit ? Tint.Hit : z.charm > 0 ? Tint.Charm : blink ? (z.zapT > 0 ? Tint.Zap : (z.yank?.windup ?? 0) > 0 ? Tint.Charm : Tint.Windup) : icy || z.slow > 0 ? Tint.Icy : z.burn > 0 ? Tint.Burn : Tint.None;
-    const hurt = z.hp < z.maxHp * 0.4 ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
+    const hurt = z.hp < z.maxHp * 0.4 || (z.stage && z.stage === STAGES[z.def.kind]?.length) ? 2 : z.hp < z.maxHp * 0.8 ? 1 : 0;
     return { hit, windup, icy, tint, hurt, alpha: this.crawlerAlpha(z) };
   }
 
@@ -10265,8 +10580,14 @@ export class Game {
       }
       if (!rise) return;
     }
+    const pose = this.entrance && isBoss(z) ? this.entrance.pose() : null;
+    if (pose && pose.alpha <= 0) return;
     ctx.save();
     ctx.translate(z.x, z.y);
+    if (pose) {
+      ctx.translate(pose.dx, pose.dy);
+      ctx.scale(pose.sx, pose.sy);
+    }
     if (z.jolt) {
       // Knocked back and squashed along the shot.
       const k = z.jolt / 11;
@@ -10277,7 +10598,8 @@ export class Game {
       ctx.rotate(-a);
     }
     ctx.rotate(z.face);
-    const { hit, windup, icy, tint, hurt: hurtLvl, alpha } = this.lookOf(z);
+    const { hit, windup, icy, tint, hurt: hurtLvl, alpha: solid } = this.lookOf(z);
+    const alpha = solid * (pose?.alpha ?? 1);
     ctx.globalAlpha = alpha;
     const flat = (c: string) => (hit ? '#ffffff' : c);
     const swing = Math.sin(z.phase);
@@ -11147,7 +11469,13 @@ export class Game {
   private drawObjectiveArrows() {
     const ctx = this.ctx;
     // Off-screen arrows to objectives
-    const marks: { x: number; y: number; color: string }[] = [];
+    const marks: { x: number; y: number; color: string; hot?: boolean }[] = [];
+    // A boss you can't see is the one that gets you: the arrow swells and turns red when it winds up.
+    for (const z of this.zombies) {
+      if (!isBoss(z)) continue;
+      const hot = this.lookOf(z).windup || z.boss?.state === 'charge';
+      marks.push({ x: z.x, y: z.y, color: hot ? '#ff3b30' : BOSS_COLORS[z.def.kind]!, hot });
+    }
     if (this.op) {
       const S = this.opS;
       if (S.drives.length) {
@@ -11166,7 +11494,7 @@ export class Game {
       const ex = clamp(s.x, mg, this.w - mg);
       const ey = clamp(s.y, mg + 40, this.h - mg);
       const bob = Math.sin(this.clock * 6) * 4;
-      pointer(ctx, ex + Math.cos(a) * bob, ey + Math.sin(a) * bob, a, m.color);
+      pointer(ctx, ex + Math.cos(a) * bob, ey + Math.sin(a) * bob, a, m.color, m.hot ? 1.6 + 0.2 * Math.sin(this.clock * 24) : 1);
     }
   }
 
@@ -11290,14 +11618,14 @@ export class Game {
       const kind = boss.def.kind;
       const color = BOSS_COLORS[kind] ?? '#b05bd6';
       const zero = boss.zero;
-      const state = kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : '';
+      const state = kind === 'brood' && this.countKind('egg') > 0 ? 'SHIELDED' : zero ? (zero.trans > 0 ? 'MUTATING!' : `FORM ${zero.phase}/3`) : boss.titan?.enraged ? 'ENRAGED' : boss.stage ? 'WOUNDED' : '';
       const f = boss.hp / boss.maxHp;
       ctx.textAlign = 'left';
       label(ctx, BOSS_NAMES[kind]!, bx, top + 9, 13, '#fff', FONT, state ? bw * 0.64 : bw);
       ctx.textAlign = 'right';
       if (state) label(ctx, state, bx + bw, top + 9, 12, color, MONO, bw * 0.32);
-      // Patient Zero's three marks are its three forms.
-      bar(ctx, bx, top + 19, bw, 9, f, zero && zero.trans > 0 && Math.sin(this.clock * 30) > 0 ? '#fff' : color, trailing('boss', f, this.clock), zero ? 3 : 4);
+      // The marks are where it will change.
+      bar(ctx, bx, top + 19, bw, 9, f, zero && zero.trans > 0 && Math.sin(this.clock * 30) > 0 ? '#fff' : color, trailing('boss', f, this.clock), STAGES[kind]!.length + 1);
       faceBadge(ctx, kind, bx - 21, top + 16, 20, color);
       top += 35;
     }

@@ -16,7 +16,7 @@ import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
 import { rimmed } from './swarmArt';
-import { paintWounds, woundsReady } from './wounds';
+import { insideOf, paintWounds, woundsReady } from './wounds';
 
 const urls = import.meta.glob('./assets/rig/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
@@ -102,6 +102,60 @@ function* everyPart(kind: string, a: Atlas): Recipe {
   for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.None, 0);
   for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.Hit, 0);
   for (const hurt of [1, 2]) for (const [name, p] of parts) yield partCanvas(kind, a, name, p, Tint.None, hurt);
+  for (const level of [1, 2]) for (const [name, p] of parts) if (p.w) yield crackCanvas(kind, a, name, p, level);
+}
+
+/**
+ * Light breaking out of the shell: jagged cracks that run from the wounds of a part and stop at its edge. Half
+ * the size of the part, like the glow. Level 2 has more and longer ones.
+ */
+function crackCanvas(kind: string, a: Atlas, name: string, p: RigPart, level: number): HTMLCanvasElement {
+  const key = `${name}|cracks|${level}`;
+  const known = a.cache.get(key);
+  if (known) return known;
+  const [ax, ay, aw, ah] = p.a;
+  const c = canvas(aw / 2, ah / 2);
+  const g = c.getContext('2d')!;
+  let seed = name.length * 7919 + name.charCodeAt(0) * 104729;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const cracks = new Path2D();
+  const spots = p.w!.slice(0, level === 1 ? Math.max(1, Math.round(p.w!.length * 0.4)) : undefined);
+  for (const [wx, wy, size] of spots) {
+    const turn = rnd() * Math.PI * 2;
+    const n = 2 + level;
+    for (let i = 0; i < n; i++) {
+      // One run from the rim of the wound outward: wide at its start, a hair at its tip.
+      let dir = turn + ((i + rnd() * 0.5) / n) * Math.PI * 2;
+      const at = [[wx / 2 + Math.cos(dir) * size * 0.15, wy / 2 + Math.sin(dir) * size * 0.15]];
+      const steps = 4 + level;
+      for (let k = 0; k < steps; k++) {
+        dir += (rnd() - 0.5) * 1.5;
+        const step = size * (0.05 + 0.07 * rnd());
+        at.push([at[k][0] + Math.cos(dir) * step, at[k][1] + Math.sin(dir) * step]);
+      }
+      const half = (k: number) => size * 0.017 * (1 - k / steps);
+      const side = (k: number, w: number) => {
+        const [x0, y0] = at[Math.max(0, k - 1)];
+        const [x1, y1] = at[Math.min(steps, k + 1)];
+        const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+        return [at[k][0] - ((y1 - y0) / l) * w, at[k][1] + ((x1 - x0) / l) * w] as const;
+      };
+      cracks.moveTo(...side(0, half(0)));
+      for (let k = 1; k <= steps; k++) cracks.lineTo(...side(k, half(k)));
+      for (let k = steps; k >= 0; k--) cracks.lineTo(...side(k, -half(k)));
+      cracks.closePath();
+    }
+  }
+  g.fillStyle = '#fff2dc';
+  g.shadowColor = insideOf(kind);
+  for (const blur of [14, 5]) {
+    g.shadowBlur = blur;
+    g.fill(cracks);
+  }
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(a.img, ax, ay, aw, ah, 0, 0, c.width, c.height);
+  a.cache.set(key, c);
+  return c;
 }
 
 /** True once the boss's parts are loaded (until then the game draws the fallback art). */
@@ -610,7 +664,7 @@ const BURST = 0.7;
 const gone = (st: RigState, ins: Inst, i: number) => (ins.seg !== undefined && st.sc[i].v < -0.5) || (ins.part === 'strap' && st.loose > BURST) || (ins.part === 'bigeye' && st.sc[i].v < -0.95);
 
 /** Draws the rig at the boss's position. Returns false if the parts aren't loaded yet. */
-export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, tint: Tint, hurt: number): boolean {
+export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, tint: Tint, hurt: number, only?: Set<number>): boolean {
   const a = loadRig(st.kind);
   if (!a || !a.ready) return false;
   const sk = skeleton(st.kind);
@@ -620,7 +674,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   ctx.scale(S, S);
   for (const i of sk.draw) {
     const ins = sk.insts[i];
-    if (gone(st, ins, i)) continue;
+    if ((only && !only.has(i)) || gone(st, ins, i)) continue;
     const p = ins.p;
     const tn = st.flash[i] > 0 ? Tint.Hit : tint;
     const img = partCanvas(st.kind, a, ins.part, p, tn, hurt);
@@ -637,7 +691,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
 
 /** The glow of one boss is put together on this first, so a part can hide what glows underneath it. */
 const PAD = 360;
-let pad: CanvasRenderingContext2D | null = null;
+const pads = new Map<number, CanvasRenderingContext2D>();
 /** How far the parts of each boss reach from its middle (R units), limbs stretched out. */
 const reaches = new Map<string, number>();
 
@@ -651,27 +705,39 @@ function reachOf(kind: string) {
   return far;
 }
 
-/** What shines by itself (eggs, eyes, cracks, ice, weak spots), drawn after the darkness. heat = how much brighter than normal (0 to 1). */
-export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: number, heat = 0) {
+/**
+ * What shines by itself (eggs, eyes, ice, weak spots), drawn after the darkness. heat = how much brighter than
+ * normal (0 to 1). cracks = light that breaks out of a wounded shell: how bad (1 or 2), and how bright now.
+ */
+export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: number, heat = 0, cracks?: { level: number; alpha: number }, only?: Set<number>) {
   const a = loadRig(st.kind);
   if (!a || !a.ready || !a.glow || !a.glowReady) return;
   const sk = skeleton(st.kind);
   const far = reachOf(st.kind);
-  const k = PAD / 2 / far;
-  const g = (pad ??= canvas(PAD, PAD).getContext('2d')!);
+  // Glow may be soft, thin cracks may not.
+  const size = cracks ? PAD * 2 : PAD;
+  const k = size / 2 / far;
+  let g = pads.get(size);
+  if (!g) pads.set(size, (g = canvas(size, size).getContext('2d')!));
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, PAD, PAD);
+  g.clearRect(0, 0, size, size);
   for (const i of sk.draw) {
     const ins = sk.insts[i];
-    if (gone(st, ins, i)) continue;
+    if ((only && !only.has(i)) || gone(st, ins, i)) continue;
     const p = ins.p;
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
-    g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + PAD / 2, m[5] * k + PAD / 2);
+    g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + size / 2, m[5] * k + size / 2);
     // The big eye has a pupil to look at you with: its own light would wash it out.
     const eye = ins.part === 'bigeye' && 'filter' in g;
     if (eye) g.filter = 'brightness(0.35)';
     g.drawImage(a.glow, p.a[0] / 2, p.a[1] / 2, p.a[2] / 2, p.a[3] / 2, p.r[0], p.r[1], p.r[2], p.r[3]);
     if (eye) g.filter = 'none';
+    if (!cracks || !p.w) continue;
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = cracks.alpha;
+    g.drawImage(crackCanvas(st.kind, a, ins.part, p, cracks.level), p.r[0], p.r[1], p.r[2], p.r[3]);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
   }
   ctx.save();
   ctx.translate(st.x, st.y);
@@ -682,6 +748,42 @@ export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: numb
     ctx.drawImage(g.canvas, -far * S, -far * S, far * 2 * S, far * 2 * S);
   }
   ctx.restore();
+}
+
+/**
+ * The boss taken apart: every limb with whatever hangs off it, the body last. `at` is the limb's middle in
+ * the world.
+ */
+export function rigLimbs(st: RigState, S: number): { ids: Set<number>; at: [number, number]; body: boolean }[] {
+  const sk = skeleton(st.kind);
+  const core = sk.insts.findIndex((n) => n.part === 'body');
+  const top = (i: number): number => {
+    const up = sk.insts[i].parent;
+    return i === core || up < 0 || up === core ? i : top(up);
+  };
+  const limbs = new Map<number, Set<number>>();
+  sk.insts.forEach((ins, i) => {
+    if (gone(st, ins, i)) return;
+    const t = top(i);
+    if (!limbs.has(t)) limbs.set(t, new Set());
+    limbs.get(t)!.add(i);
+  });
+  const c = Math.cos(st.face);
+  const s = Math.sin(st.face);
+  return [...limbs]
+    .map(([t, ids]) => {
+      let x = 0;
+      let y = 0;
+      for (const i of ids) {
+        const { r } = sk.insts[i].p;
+        const my = r[1] + r[3] / 2;
+        const [bx, by] = apply(st.world[i], r[0] + r[2] / 2, sk.insts[i].side < 0 ? -my : my);
+        x += bx / ids.size;
+        y += by / ids.size;
+      }
+      return { ids, at: [st.x + (x * c - y * s) * S, st.y + (x * s + y * c) * S] as [number, number], body: t === core };
+    })
+    .sort((a, b) => +a.body - +b.body);
 }
 
 /** Where the eyes are now (world), following the head. */

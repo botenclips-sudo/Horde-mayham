@@ -216,10 +216,11 @@ export function mateBadge(ctx: Ctx, x: number, y: number, r: number, color: stri
 }
 
 /** Points to something off the screen: a steel-edged arrowhead, its tip toward `angle`. */
-export function pointer(ctx: Ctx, x: number, y: number, angle: number, color: string) {
+export function pointer(ctx: Ctx, x: number, y: number, angle: number, color: string, size = 1) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
+  ctx.scale(size, size);
   const c = once(`pointer ${color}`, 48, (c) => {
     const head = (k: number) => {
       c.beginPath();
