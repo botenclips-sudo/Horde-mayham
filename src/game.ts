@@ -20,7 +20,6 @@ import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, roll
 export { WORLD_H, WORLD_W };
 
 const groundCache = new Map<string, HTMLCanvasElement>();
-const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, type Stick, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
@@ -54,7 +53,8 @@ import { drawFire, drawPuff, fireReady, wantFire, wantPuffs } from './fire';
 import { boneRow, drawBubble, fxDetail, drawBeamOf, drawBolt, drawCore, drawCrack, drawPiece, drawPieceShadow, drawRime, drawShock, drawSwirl, drawThrown, drawZap, iceRing, iceWave, type Piece, wantShocks } from './fx';
 import { drawIcon } from './icons';
 import { PERK_LIGHT } from './perkAtlas';
-import { bend, clearWalk, gaitOf, smooth, type Gait } from './steer';
+import { Paths } from './paths';
+import { bend, gaitOf, smooth, type Gait } from './steer';
 import { crowdShare, shareLight } from './crowd';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
@@ -693,6 +693,8 @@ const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
 /** With hardly anyone on your screen, whoever is still out of sight runs in at least this fast. */
 const RUN_IN = 200;
+/** How much room a boss needs between walls. Its legs reach over them, or half the gaps on the maps would stop it. */
+const BOSS_BODY = 44;
 /** A boss you have lost sight of comes after you this fast: a little slower than you can run. */
 const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
@@ -846,43 +848,6 @@ interface Ride {
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
-// Flow field for zombie pathing: a BFS distance map from the player over a coarse grid.
-const CELL = 40;
-const FLOW_W = Math.ceil(WORLD_W / CELL);
-const FLOW_H = Math.ceil(WORLD_H / CELL);
-/** Which flow-field cells are inside (or hugging) a wall, per map. */
-function blockedFor(map: MapDef): Uint8Array {
-  let b = blockedCache.get(map.id);
-  if (b) return b;
-  b = new Uint8Array(FLOW_W * FLOW_H);
-  const pad = 14;
-  for (let cy = 0; cy < FLOW_H; cy++)
-    for (let cx = 0; cx < FLOW_W; cx++) {
-      const x0 = cx * CELL;
-      const y0 = cy * CELL;
-      for (const w of map.walls) {
-        if (x0 + CELL > w.x - pad && x0 < w.x + w.w + pad && y0 + CELL > w.y - pad && y0 < w.y + w.h + pad) {
-          b[cy * FLOW_W + cx] = 1;
-          break;
-        }
-      }
-    }
-  blockedCache.set(map.id, b);
-  return b;
-}
-
-const FLOW_QUEUE = new Int32Array(FLOW_W * FLOW_H);
-const NEIGHBORS = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [1, -1],
-  [-1, 1],
-  [-1, -1],
-];
-
 // Which wave each new zombie type starts showing up, announced on the wave banner.
 const WEAPON_BLURB: Record<string, string> = {
   prism: '💎 Exclusive: a laser that slices through 10 zombies in a line',
@@ -1035,7 +1000,6 @@ export class Game {
   private beam: HTMLCanvasElement;
   private bctx: CanvasRenderingContext2D;
   map: MapDef = mapById('lot');
-  private blocked: Uint8Array = new Uint8Array(0);
   private decals: HTMLCanvasElement;
   private dctx: CanvasRenderingContext2D;
   private light: HTMLCanvasElement;
@@ -1186,11 +1150,12 @@ export class Game {
   /** Recoil kick on the player's arms, set on each shot and eased back. */
   private kick = 0;
   private kickTwist = 0;
-  /** Where recoil has knocked the view, in world units. Springs back to 0. */
   /** A pump or bolt gun's casing, waiting for the action to cycle. */
   private eject: { t: number; def: WeaponDef } | null = null;
-  private flow = new Int32Array(FLOW_W * FLOW_H);
-  private flowT = 0;
+  /** The way to you, for walkers and for bosses, and seconds until it is worked out again. */
+  private paths!: Paths;
+  private bossPaths!: Paths;
+  private pathT = 0;
   /** Seconds since the last kill; drives the straggler rescue. */
   private quietT = 0;
   private moodKey = '';
@@ -1412,7 +1377,8 @@ export class Game {
   /** Switches the arena; takes effect for the next run and the title screen. */
   setMap(id: string) {
     this.map = mapById(id);
-    this.blocked = blockedFor(this.map);
+    this.paths = new Paths(this.map);
+    this.bossPaths = new Paths(this.map, BOSS_BODY);
     this.ground = this.buildGround(this.map);
     this.resetBarrels();
   }
@@ -2155,10 +2121,7 @@ export class Game {
       },
       wall: (x, y) => g.pointInWall(x, y),
       clearing: (x, y, r) => g.openCircle(x, y, r),
-      walk: (x, y) => {
-        const f = g.flow[clamp(Math.floor(y / CELL), 0, FLOW_H - 1) * FLOW_W + clamp(Math.floor(x / CELL), 0, FLOW_W - 1)];
-        return f < 0 ? -1 : f * CELL;
-      },
+      walk: (x, y) => g.paths.far(x, y),
       wayIn: () => g.spawnPoint(),
       spawn: (kind, x, y, role, elite) => {
         const z = g.spawnZombie(kind, x, y, { elite });
@@ -2499,7 +2462,7 @@ export class Game {
   /** Puts a survivor 500ish units out with a pack of the horde on their heels, on a clear path to you. */
   private placeSurvivor() {
     const p = this.p;
-    this.buildFlow();
+    this.findPaths();
     const m = BORDER + 70;
     const open = (x: number, y: number) =>
       x > m && y > m && x < WORLD_W - m && y < WORLD_H - m && !this.pointInWall(x, y) && !this.pointInWall(x + 18, y) && !this.pointInWall(x - 18, y) && !this.pointInWall(x, y + 18) && !this.pointInWall(x, y - 18);
@@ -2510,9 +2473,9 @@ export class Game {
       const x = p.x + Math.cos(a) * d;
       const y = p.y + Math.sin(a) * d;
       if (!open(x, y) || !open(x + Math.cos(a) * 150, y + Math.sin(a) * 150)) continue;
-      const f = this.flow[Math.floor(y / CELL) * FLOW_W + Math.floor(x / CELL)];
       // A clear run to you, not a maze around cover.
-      if (f < 0 || f * CELL > d * 1.4) continue;
+      const walk = this.paths.far(x, y);
+      if (walk < 0 || walk > d * 1.4) continue;
       spot = { x, y, a };
     }
     if (!spot) return;
@@ -2621,7 +2584,7 @@ export class Game {
       return;
     }
     // Run for you around cover.
-    const dir = d > 60 ? this.flowDir(s.x, s.y) : null;
+    const dir = d > 60 ? this.paths.way(s.x, s.y) : null;
     const ux = dir ? dir.x : dx / d;
     const uy = dir ? dir.y : dy / d;
     s.vx = ux * SURVIVOR_SPEED;
@@ -4252,8 +4215,8 @@ export class Game {
       const y = t.y + dy * d;
       if (x < m || y < m || x > WORLD_W - m || y > WORLD_H - m || this.onScreen(x, y, 34) || this.pointInWall(x, y)) continue;
       // Has to have a short walk to you, not a trek around half the map.
-      const f = this.flow[Math.floor(y / CELL) * FLOW_W + Math.floor(x / CELL)];
-      if (f < 0 || f * CELL > d * 1.9) continue;
+      const walk = this.paths.far(x, y);
+      if (walk < 0 || walk > d * 1.9) continue;
       return { x, y };
     }
     const far = this.map.gates.filter((g) => !this.onScreen(g.x, g.y, 30) && Math.hypot(g.x - t.x, g.y - t.y) > 300);
@@ -4543,40 +4506,11 @@ export class Game {
     return z;
   }
 
-  private buildFlow() {
-    const f = this.flow;
-    f.fill(-1);
-    const queue = FLOW_QUEUE;
-    let head = 0;
-    let tail = 0;
-    // Every player is a source, so each zombie heads for whoever is closest around the walls.
-    for (const t of this.targets()) {
-      const i = clamp(Math.floor(t.y / CELL), 0, FLOW_H - 1) * FLOW_W + clamp(Math.floor(t.x / CELL), 0, FLOW_W - 1);
-      if (f[i] === 0) continue;
-      f[i] = 0;
-      queue[tail++] = i;
-    }
-    while (head < tail) {
-      const i = queue[head++];
-      const cx = i % FLOW_W;
-      const cy = (i / FLOW_W) | 0;
-      for (let k = 0; k < 4; k++) {
-        const nx = cx + NEIGHBORS[k][0];
-        const ny = cy + NEIGHBORS[k][1];
-        if (nx < 0 || ny < 0 || nx >= FLOW_W || ny >= FLOW_H) continue;
-        const j = ny * FLOW_W + nx;
-        if (f[j] >= 0 || this.blocked[j]) continue;
-        f[j] = f[i] + 1;
-        queue[tail++] = j;
-      }
-    }
-  }
-
-  /** Is this spot free floor for a zombie to walk on? */
-  private walkable(x: number, y: number) {
-    const cx = Math.floor(x / CELL);
-    const cy = Math.floor(y / CELL);
-    return cx >= 0 && cy >= 0 && cx < FLOW_W && cy < FLOW_H && !this.blocked[cy * FLOW_W + cx];
+  /** Every player is a goal, so each zombie heads for whoever is closest around the walls. */
+  private findPaths() {
+    const to = this.targets();
+    this.paths.spread(to);
+    if (this.zombies.some(isBoss)) this.bossPaths.spread(to, this.paths);
   }
 
   /** Which way a zombie walks: straight at its target if nothing is in between, else around cover, bent to its own side. */
@@ -4586,90 +4520,26 @@ export class Game {
     const ahead = lead * Math.min(0.9, d / 360);
     let tx = p.x + p.vx * ahead;
     let ty = p.y + p.vy * ahead;
-    let seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+    const paths = isBoss(z) ? this.bossPaths : this.paths;
+    let seen = paths.clear(z.x, z.y, tx, ty);
     if (!seen && ahead) {
       tx = p.x;
       ty = p.y;
-      seen = clearWalk(this.blocked, CELL, FLOW_W, FLOW_H, z.x, z.y, tx, ty);
+      seen = paths.clear(z.x, z.y, tx, ty);
     }
     let dir: { x: number; y: number } | null;
     if (seen) {
       const l = Math.hypot(tx - z.x, ty - z.y) || 1;
       dir = { x: (tx - z.x) / l, y: (ty - z.y) / l };
-    } else dir = this.flowDir(z.x, z.y);
+    } else dir = paths.way(z.x, z.y);
     if (!dir || !flank) return dir;
     const turn = flank * bend(d) * (seen ? 1 : 0.4);
     const c = Math.cos(turn);
     const s = Math.sin(turn);
     const x = dir.x * c - dir.y * s;
     const y = dir.x * s + dir.y * c;
-    if (!this.walkable(z.x + x * 52, z.y + y * 52)) return dir;
+    if (!paths.open(z.x + x * 52, z.y + y * 52)) return dir;
     return { x, y };
-  }
-
-  /** Direction a zombie at (x, y) should walk to reach the player around cover. */
-  private flowDir(x: number, y: number): { x: number; y: number } | null {
-    const cx = Math.floor(x / CELL);
-    const cy = Math.floor(y / CELL);
-    const inside = cx >= 0 && cy >= 0 && cx < FLOW_W && cy < FLOW_H;
-    const here = inside ? this.flow[cy * FLOW_W + cx] : -1;
-    // Shoved into a wall's padding (or off the map) there is no path from here, and
-    // walking straight at the player can pin a zombie against cover forever, so the
-    // wave never ends. Step back to the closest open cell instead.
-    if (here < 0) return this.escapeDir(x, y, cx, cy);
-    if (here <= 1) return null;
-    // Every cell that is closer pulls a little, the closest ones most: smoother than hopping from cell to cell.
-    let gx = 0;
-    let gy = 0;
-    for (const [ox, oy] of NEIGHBORS) {
-      const nx = cx + ox;
-      const ny = cy + oy;
-      if (nx < 0 || ny < 0 || nx >= FLOW_W || ny >= FLOW_H) continue;
-      const v = this.flow[ny * FLOW_W + nx];
-      // Diagonals only when both side cells are open, so we don't cut corners into walls.
-      if (v < 0 || v >= here) continue;
-      if (ox && oy && (this.flow[cy * FLOW_W + nx] < 0 || this.flow[ny * FLOW_W + cx] < 0)) continue;
-      const w = (here - v) ** 2;
-      const tx = (nx + 0.5) * CELL - x;
-      const ty = (ny + 0.5) * CELL - y;
-      const l = Math.hypot(tx, ty) || 1;
-      gx += (tx / l) * w;
-      gy += (ty / l) * w;
-    }
-    const d = Math.hypot(gx, gy);
-    return d < 0.01 ? null : { x: gx / d, y: gy / d };
-  }
-
-  /** From a cell with no path, the way to the nearest cell that has one (null if none close by). */
-  private escapeDir(x: number, y: number, cx: number, cy: number): { x: number; y: number } | null {
-    for (let r = 1; r <= 3; r++) {
-      let best = Infinity;
-      let bx = 0;
-      let by = 0;
-      for (let oy = -r; oy <= r; oy++)
-        for (let ox = -r; ox <= r; ox++) {
-          if (Math.max(Math.abs(ox), Math.abs(oy)) !== r) continue;
-          const nx = cx + ox;
-          const ny = cy + oy;
-          if (nx < 0 || ny < 0 || nx >= FLOW_W || ny >= FLOW_H) continue;
-          const v = this.flow[ny * FLOW_W + nx];
-          if (v < 0) continue;
-          // Prefer close cells, then cells nearer the player.
-          const score = v + Math.hypot(ox, oy) * 2;
-          if (score < best) {
-            best = score;
-            bx = nx;
-            by = ny;
-          }
-        }
-      if (best < Infinity) {
-        const tx = (bx + 0.5) * CELL - x;
-        const ty = (by + 0.5) * CELL - y;
-        const d = Math.hypot(tx, ty) || 1;
-        return { x: tx / d, y: ty / d };
-      }
-    }
-    return null;
   }
 
   /** Everyone the horde can go for: the host and any co-op guests still on their feet. */
@@ -4744,10 +4614,10 @@ export class Game {
     const ts = this.huntTargets();
     const zs = this.zombies;
     const frozen = this.active.freeze > 0;
-    this.flowT -= dt;
-    if (this.flowT <= 0) {
-      this.flowT = 0.2;
-      this.buildFlow();
+    this.pathT -= dt;
+    if (this.pathT <= 0) {
+      this.pathT = 0.2;
+      this.findPaths();
     }
     const onlyMimics = this.toSpawn <= 0 && zs.every((z) => z.dead || z.lurk);
     const blow = this.blizzard.phase === 'blow';
@@ -5303,7 +5173,7 @@ export class Game {
       if (phasing) {
         z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
         z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
-      } else if (this.collideWalls(z, z.r)) {
+      } else if (this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
         if (kind === 'roller' && z.leap?.state === 'leap') {
           // Rolled into a wall: dizzy for a moment and easy to hurt.
           z.stun = 1.6;

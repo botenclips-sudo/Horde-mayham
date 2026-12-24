@@ -122,7 +122,10 @@ function botScript({ seed, skill }) {
       // Sounds draw random numbers on a real-time throttle, which would break the seed.
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
       const m = window.metaMod;
-      if (map) m.data.map = map;
+      if (map) {
+        m.data.map = map;
+        m.data.level = Math.max(m.data.level, (await import('/src/maps.ts')).mapById(map).unlock);
+      }
       if (mode) {
         m.data.mode = mode;
         const { MODES } = await import('/src/meta.ts');
