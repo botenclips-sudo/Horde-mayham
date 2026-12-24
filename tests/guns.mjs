@@ -75,6 +75,37 @@ for (const r of rows) {
   console.log(`${bad.length ? 'FAIL' : 'ok  '} ${r.gun.padEnd(19)}${names.map((n) => String(r.got[n] ?? '-').padStart(10)).join('')}`);
   if (bad.length) fails.push(r.gun);
 }
+// With your back in a corner and a dozen of them on you: nobody gets inside you, where the aim spins, and you shoot your way out.
+const last = await page.evaluate(async () => {
+  const { WEAPONS } = await import('/src/data.ts');
+  const g = window.game;
+  g.configure('endless');
+  g.setMap('lab');
+  g.newRun();
+  g.wave = 3;
+  g.startWave();
+  g.zombies.length = 0;
+  const def = WEAPONS.find((w) => w.id === 'autoshotgun');
+  g.weapons = [{ def, level: 1, ammo: def.mag, reloadT: 0 }];
+  g.wi = 0;
+  Object.assign(g.p, { x: 1324, y: 954, vx: 0, vy: 0 });
+  for (let i = 0; i < 12; i++) g.spawnZombie('walker', 1290 - (i % 4) * 30, 940 - Math.floor(i / 4) * 30);
+  let inside = 0;
+  for (let i = 0; i < 60 * 6; i++) {
+    Object.assign(g.cam, { x: g.p.x, y: g.p.y });
+    g.toSpawn = 1;
+    g.spawnT = 9;
+    g.xp = 0;
+    g.input.touchMode = true;
+    g.input.move = g.input.aim = null;
+    if (g.state === 'playing') g.update(1 / 60);
+    if (g.zombies.some((z) => !z.dead && Math.hypot(z.x - g.p.x, z.y - g.p.y) < 10)) inside++;
+  }
+  return { hp: Math.round(g.p.hp), left: g.zombies.filter((z) => !z.dead).length, inside };
+});
+const out = last.hp > 0 && !last.left && last.inside < 6;
+console.log(`${out ? 'ok  ' : 'FAIL'} cornered by twelve: ${last.left} left, ${last.hp} health, someone inside you for ${last.inside} frames`);
+if (!out) fails.push('corner');
 console.log(errors.length ? `FAIL page errors ${errors.slice(0, 2).join(' | ')}` : 'ok   no page errors');
 await browser.close();
 await server.close();

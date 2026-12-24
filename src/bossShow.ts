@@ -30,7 +30,7 @@ const smooth = (q: number) => q * q * (3 - 2 * q);
 const TIPS: Partial<Record<ZombieKind, string>> = {
   boss: 'STEP ASIDE WHEN IT CHARGES',
   brood: 'SHOOT HER EGGS TO BREAK HER SHIELD',
-  juggernaut: 'GET AWAY WHEN IT REARS UP',
+  juggernaut: 'DODGE ITS CHARGE, THEN SHOOT ITS BACK',
   reaper: 'STAY OUT OF THE SCYTHE',
   sludge: 'KEEP OFF THE SLIME',
   titan: 'RUN WHEN THE FROST GATHERS',

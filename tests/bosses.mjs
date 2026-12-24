@@ -139,6 +139,55 @@ for (const kind of kinds) {
     return { top: Math.round(top), first: speeds.findIndex((s) => s[0]) / 60, walk: Math.round(seen.at(-1) ?? 999), was: Math.round(b.speed) };
   });
   check(back.top > 150 && back.first > 0 && back.first < 6 && back.walk <= back.was * 1.5, `${kind}: comes after you (${back.top}/s, there after ${back.first.toFixed(1)} s, then ${back.walk}/s)`);
+  if (kind === 'juggernaut') {
+    // Armor in front, a furnace in its back. Step aside when it charges: it stands there gasping, with its back to you.
+    const open = await page.evaluate(() => {
+      const g = window.game;
+      const b = window.__boss;
+      const hit = (from) => {
+        b.hp = b.maxHp;
+        g.damageZombie(b, 10, Math.atan2(b.y - from.y, b.x - from.x), false, 0, true);
+        return b.maxHp - b.hp;
+      };
+      const step = () => {
+        g.p.hp = 9999;
+        for (const z of g.zombies) if (z !== b) z.dead = true;
+        g.update(1 / 60);
+        g.render(1 / 60);
+      };
+      const charge = () => {
+        Object.assign(b, { kx: 0, ky: 0, stun: 0 });
+        Object.assign(b.boss, { state: 'windup', t: 0.8 });
+        Object.assign(b.jug, { slam: 9, windup: 0, spent: 0 });
+        while (b.boss.state === 'windup') step();
+      };
+      Object.assign(b, { x: 1000, y: 700 });
+      Object.assign(g.p, { x: 800, y: 700, vx: 0, vy: 0 });
+      charge();
+      const front = hit(g.p);
+      g.p.y -= 110;
+      while (b.boss.state === 'charge') step();
+      const past = Math.hypot(b.x - g.p.x, b.y - g.p.y);
+      let still = 0;
+      const back = [];
+      while (b.jug.spent > 0 && still < 600) {
+        const [x, y] = [b.x, b.y];
+        step();
+        if (Math.hypot(b.x - x, b.y - y) < 0.5) still++;
+        if (still % 30 === 15) back.push(hit(g.p));
+      }
+      // Into the outer wall, head first.
+      Object.assign(b, { x: 230, y: 700 });
+      Object.assign(g.p, { x: 70, y: 700 });
+      charge();
+      g.p.y -= 110;
+      while (b.boss.state === 'charge') step();
+      return { front, back, still: still / 60, past, stun: b.stun ?? 0 };
+    });
+    check(open.still > 1.5 && open.past < 260, `${kind}: stands there gasping after a charge (${open.still.toFixed(1)} s, ${Math.round(open.past)} away)`);
+    check(open.front < 5 && open.back.every((v) => v > 14), `${kind}: armor in front (${open.front.toFixed(1)} of 10), and you are looking at its weak spot (${open.back.map((v) => v.toFixed(0)).join(' ')})`);
+    check(open.stun > 1, `${kind}: sees stars when it charges into a wall (${open.stun.toFixed(1)} s)`);
+  }
   if (FRAMES) {
     // An animation strip: walk, wind up, strike, while being shot.
     const pos = await page.evaluate(() => ({ x: window.__boss.x, y: window.__boss.y }));

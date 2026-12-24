@@ -298,6 +298,8 @@ export interface RigInput {
   windup: boolean;
   /** Charging / dashing. */
   charge: boolean;
+  /** Out of breath: it stands there with its wing cases wide open. */
+  spent?: boolean;
   /** Timers that reset when the boss strikes (melee, sweeps, spits, throws, tendrils). */
   strikes: number[];
   /** Timers that reset when the boss "pumps" (lays eggs, summons, fires a mortar). */
@@ -483,7 +485,7 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
     let k = 160;
     let damp = 0.55;
     if (part === 'body') {
-      ts = 0.015 * Math.sin(t * 1.7) + (st.kind === 'juggernaut' ? -0.06 * SE : 0);
+      ts = 0.015 * Math.sin(t * 1.7) + (st.kind === 'juggernaut' ? -0.06 * SE : 0) + (inp.spent ? 0.035 * Math.sin(t * 9) : 0);
       tx = -0.07 * W + 0.14 * SE + (inp.charge ? 0.05 : 0);
       ta = 0.04 * Math.sin(t * 5.2) * gaitW * 0.5;
       if (st.kind === 'sludge') {
@@ -511,9 +513,9 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
       ta = clamp(inp.look, -0.6, 0.6);
       k = 40;
     } else if (part.startsWith('elytra')) {
-      // Wing cases flare open while it winds up and charges, buzzing.
-      const open = Math.max(W, inp.charge ? 0.75 : 0);
-      ta = (part === 'elytraL' ? 1 : -1) * (open * 0.42 + (open > 0.1 ? 0.04 * Math.sin(t * 60) : 0));
+      // Wing cases flare open while it winds up and charges, buzzing, and hang wide open when it is out of breath.
+      const open = inp.spent ? 1.7 + 0.12 * Math.sin(t * 9) : Math.max(W, inp.charge ? 0.75 : 0);
+      ta = (part === 'elytraL' ? 1 : -1) * (open * 0.42 + (open > 0.1 && !inp.spent ? 0.04 * Math.sin(t * 60) : 0));
       k = 200;
     } else if (part.startsWith('wing')) {
       const sgn = part === 'wingL' ? 1 : -1;
@@ -525,6 +527,10 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
       if (st.kind === 'juggernaut') {
         ta = W > 0.2 ? 0.22 * Math.sin(t * 16) : ta * 0.4;
         tx = 0.12 * SE + (inp.charge ? 0.06 : 0);
+        if (inp.spent) {
+          ta = 0.1 * Math.sin(t * 3);
+          tx = -0.05 + 0.03 * Math.sin(t * 9);
+        }
       }
       k = 120;
     } else if (part === 'mand') {

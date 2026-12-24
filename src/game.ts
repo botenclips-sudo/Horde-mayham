@@ -196,7 +196,7 @@ interface Zombie {
   plates: number; // armored soldier plates left
   plateHp: number;
   zapT: number; // electric zombie charging a zap
-  jug?: { slam: number; windup: number };
+  jug?: { slam: number; windup: number; spent: number; told?: boolean }; // spent: out of breath after a charge, its back wide open
   dig?: { state: 'walk' | 'under' | 'rise'; t: number }; // burrower
   ghostT: number; // wraith: seconds left passing through walls (can't be hit)
   fuse: number; // bomber: seconds until the vest goes off (0 = not lit)
@@ -338,11 +338,13 @@ export interface OpResult {
 }
 const SWEEP_R = 215;
 const SWEEP_ARC = 1.05;
-/** The Juggernaut's ground slam, and how far a charging boss gets (540 a second for 0.8 s). */
+/** The Juggernaut's ground slam. */
 const SLAM_R = 240;
 /** Its warning: just long enough to run out of the circle. */
 const SLAM_T = 1.15;
-const CHARGE_REACH = 432;
+/** How fast a boss charges, and how far. The Juggernaut stops a little behind you, so its back stays in view. */
+const CHARGE_V = 540;
+const chargeReach = (z: Zombie, d: number) => (z.jug ? Math.min(432, d + 150) : 432);
 /** Seconds of notice before the brood spits, the Reaper lets go of his souls and the Abomination calls runners. */
 const SPIT_CUE = 0.5;
 const ORB_CUE = 0.6;
@@ -701,8 +703,12 @@ const ARM = 10;
 const RUN_IN = 200;
 /** How much room a boss needs between walls. Its legs reach over them, or half the gaps on the maps would stop it. */
 const BOSS_BODY = 44;
-/** How fast the Juggernaut turns, radians a second. You run round it faster than that from up to 250 away. */
+/** How fast the Juggernaut turns, radians a second: it is heavy, and slower at it than you are at running round it. */
 const JUG_TURN = 0.9;
+/** After a charge it stands there gasping this long, with its back to whoever stepped aside. */
+const SPENT_T = 2;
+/** A boss that charges into a wall sees stars. */
+const CRASH_T = 1.5;
 /** A boss you have lost sight of comes after you this fast: a little slower than you can run. */
 const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
@@ -2351,8 +2357,7 @@ export class Game {
       const off = (a: number) => Math.abs(Math.atan2(Math.sin(to - a), Math.cos(to - a)));
       const w = (rgb: string, q: number, inside: boolean): Warn => ({ rgb, q, inside: inside && !this.down });
       if (z.boss?.state === 'windup') {
-        // It covers 430 and its own body.
-        const len = CHARGE_REACH + z.r;
+        const len = chargeReach(z, d) + z.r;
         const side = Math.abs(Math.sin(to - z.face)) * d;
         warnLane(ctx, z.x, z.y, z.face, len, z.r, w(DANGER.impact, this.warnQ(z, 'charge', z.boss.t, 0.8), side < z.r + PLAYER_R && d < len && off(z.face) < 1.5));
         this.bossOver(z);
@@ -4529,7 +4534,7 @@ export class Game {
     if (kind === 'brood') z.brood = { lay: 4, spit: 2.5 };
     if (kind === 'juggernaut') {
       z.boss = { state: 'walk', t: 4, dx: 0, dy: 0, summon: 0 };
-      z.jug = { slam: 3, windup: 0 };
+      z.jug = { slam: 3, windup: 0, spent: 0 };
     }
     if (kind === 'leaper') z.leap = { state: 'walk', t: rand(1, 2), dx: 0, dy: 0 };
     if (kind === 'shield') {
@@ -5087,11 +5092,16 @@ export class Game {
       if (z.jug) {
         const J = z.jug;
         J.slam -= dt;
-        if (J.windup > 0) {
+        if (J.spent > 0) {
+          vx = vy = 0;
+          J.spent -= dt;
+          J.slam = Math.max(J.slam, 0.8);
+          this.steam(z, dt);
+        } else if (J.windup > 0) {
           vx = vy = 0;
           J.windup -= dt;
           if (J.windup <= 0) this.groundSlam(z);
-        } else if (J.slam <= 0 && d < 280 && z.boss?.state === 'walk') {
+        } else if (J.slam <= 0 && d < 280 && z.boss?.state === 'walk' && !((z.stun ?? 0) > 0)) {
           J.windup = SLAM_T;
           J.slam = rand(4.5, 6.5);
         }
@@ -5132,7 +5142,7 @@ export class Game {
           for (let i = 0; i < 3 + Math.floor(this.grade / 10); i++) this.spawnZombie(Math.random() < 0.3 ? 'bloater' : 'runner', z.x + rand(-60, 60), z.y + rand(-60, 60));
           this.ring({ x: z.x, y: z.y, r: 0, max: 130, life: 0.5, color: 'rgba(190,90,255,' });
         }
-        if (z.jug && z.jug.windup > 0) b.t = Math.max(b.t, 0.5);
+        if ((z.stun ?? 0) > 0 || (z.jug && (z.jug.windup > 0 || z.jug.spent > 0))) b.t = Math.max(b.t, 0.5);
         if (z.zero && (z.zero.laserW > 0 || z.zero.laserT > 0 || z.zero.yankT > 0 || z.zero.trans > 0)) b.t = Math.max(b.t, 0.5);
         if (b.state === 'walk' && b.t <= 0) {
           b.state = 'windup';
@@ -5143,17 +5153,14 @@ export class Game {
           b.dy = z.jug ? Math.sin(z.face) : dy / d;
           if (b.t <= 0) {
             b.state = 'charge';
-            b.t = 0.8;
+            b.t = chargeReach(z, d) / CHARGE_V;
             this.wsfx('dash');
           }
         } else if (b.state === 'charge') {
-          vx = b.dx * 540;
-          vy = b.dy * 540;
+          vx = b.dx * CHARGE_V;
+          vy = b.dy * CHARGE_V;
           if (Math.random() < 0.5) this.spawnParticle(z.x, z.y, rand(-40, 40), rand(-40, 40), 0.5, 10, 'rgba(120,100,90,0.3)', 3, false, false, 20);
-          if (b.t <= 0) {
-            b.state = 'walk';
-            b.t = rand(3, 4.5);
-          }
+          if (b.t <= 0) this.endCharge(z);
         }
       }
 
@@ -5190,8 +5197,8 @@ export class Game {
         // Brutes turn slowly behind their shield, so you can flank them.
         z.face = swing(z.face, face, 1.25 * dt);
       } else if (z.jug && z.boss?.state !== 'charge') {
-        // So does the Juggernaut behind its armor: run round it, or let it charge past, and shoot the furnace in its back.
-        z.face = swing(z.face, face, dt * (z.boss?.state === 'windup' ? 7 : this.onScreen(z.x, z.y, 0) ? JUG_TURN : 5));
+        // So does the Juggernaut behind its armor. Out of breath it does not turn at all: shoot the furnace in its back.
+        z.face = swing(z.face, face, dt * (z.jug.spent > 0 ? 0 : z.boss?.state === 'windup' ? 7 : this.onScreen(z.x, z.y, 0) ? JUG_TURN : 5));
         const ahead = Math.max(0.2, Math.cos(face - z.face));
         vx *= ahead;
         vy *= ahead;
@@ -5236,18 +5243,18 @@ export class Game {
           this.cause = '';
           if (z.dead) continue;
         }
-        if (z.boss && z.boss.state === 'charge') {
-          z.boss.state = 'walk';
-          z.boss.t = rand(3, 4.5);
-          this.wsfx('explode', 0.6);
-          this.ring({ x: z.x, y: z.y, r: 0, max: 90, life: 0.4, color: 'rgba(200,180,160,' });
-        }
       }
       // A big shove can tunnel a zombie through the outer wall, where it could never be
       // reached again; keep everyone inside the arena.
       if (!phasing) {
         z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
         z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
+      }
+      if (z.boss?.state === 'charge') {
+        // Head first into a wall. What it only grazes it slides along.
+        const { dx: cx, dy: cy } = z.boss;
+        const want = (vx * cx + vy * cy) * dt;
+        if (want > 0 && (z.x - ox) * cx + (z.y - oy) * cy < want * 0.4) this.crash(z);
       }
       if (block && !phasing) this.pushOut(z, z.r, block);
       if (!phasing && !isBoss(z) && kind !== 'egg' && z.leap?.state !== 'leap') this.offYourBack(z, p);
@@ -5367,6 +5374,48 @@ export class Game {
       o.buff = Math.max(o.buff, 3);
       n++;
     }
+  }
+
+  /** A charge is over. It took the Juggernaut's breath away: that is when you get to its back. */
+  private endCharge(z: Zombie) {
+    z.boss!.state = 'walk';
+    z.boss!.t = rand(3, 4.5);
+    if (!z.jug) return;
+    z.jug.spent = SPENT_T;
+    z.attackCd = Math.max(z.attackCd, SPENT_T);
+    this.addLight(z.x - Math.cos(z.face) * z.r * 0.6, z.y - Math.sin(z.face) * z.r * 0.6, 200, SPENT_T, '#ff8a3a');
+    this.wsfx('vent', 0.9);
+    if (z.jug.told) return;
+    z.jug.told = true;
+    this.showShout('OUT OF BREATH! SHOOT ITS BACK', '#ffb050', true);
+  }
+
+  /** A charge that ends in a wall: lure a boss there, and it sees stars. */
+  private crash(z: Zombie) {
+    const { dx, dy } = z.boss!;
+    this.endCharge(z);
+    z.stun = CRASH_T;
+    const [x, y] = [z.x + dx * z.r, z.y + dy * z.r];
+    this.addText(z.x, z.y - z.r - 10, 'DIZZY', '#ffd23f', 16);
+    this.wsfx('slam', 0.7);
+    if (settings.shake && this.sees(z.x, z.y, 0)) this.rig.push(Math.atan2(dy, dx), 7);
+    this.ring({ x, y, r: 0, max: 110, life: 0.4, color: 'rgba(230,205,170,' });
+    for (let i = 0; i < 14; i++) {
+      const a = Math.atan2(-dy, -dx) + rand(-1.4, 1.4);
+      const v = rand(90, 320);
+      this.spawnParticle(x, y, Math.cos(a) * v, Math.sin(a) * v, rand(0.4, 0.8), rand(4, 9), i % 3 ? '#8a8074' : '#5c5750', 4, true, false);
+    }
+    for (let i = 0; i < 6; i++) this.spawnParticle(x, y, rand(-90, 90), rand(-90, 90), rand(0.5, 0.9), 14, 'rgba(150,138,122,0.4)', 3, false, false, 26);
+  }
+
+  /** Steam from the furnace in the Juggernaut's back while its wing cases stand open. */
+  private steam(z: Zombie, dt: number) {
+    if (Math.random() > dt * 34) return;
+    const back = z.face + Math.PI + rand(-0.5, 0.5);
+    const [x, y] = [z.x + Math.cos(back) * z.r * rand(0.35, 0.8), z.y + Math.sin(back) * z.r * rand(0.35, 0.8)];
+    const v = rand(40, 130);
+    this.spawnParticle(x, y, Math.cos(back) * v, Math.sin(back) * v, rand(0.5, 0.9), rand(7, 12), 'rgba(236,226,212,0.34)', 2.4, false, false, 26);
+    if (Math.random() < 0.6) this.spark(x, y, back, rand(60, 220), rand(0.3, 0.6), rand(1.4, 2.4), '#ffb050', 3);
   }
 
   /** Juggernaut: a shockwave around it after a telegraphed wind-up. */
@@ -8552,7 +8601,7 @@ export class Game {
         r(z.hp),
         r(z.maxHp),
         r(z.r),
-        (z.elite ? ELITE_KINDS.indexOf(z.elite) + 1 : 0) | (z.mini ? 8 : 0) | (z.frozenT > 0 ? 16 : 0) | (z.burn > 0 ? 32 : 0) | (z.buff > 0 ? 64 : 0) | (z.zapT > 0 ? 128 : 0) | (z.slow > 0 ? 256 : 0) | (z.dig?.state === 'under' ? 512 : 0) | (z.dig?.state === 'rise' ? 1024 : 0) | (z.ghostT > 0 ? 2048 : 0) | (z.fuse > 0 ? 4096 : 0) | ((z.reap?.windup ?? 0) > 0 ? 8192 : 0) | (z.lurk ? 16384 : 0) | ((z.titan?.windup ?? 0) > 0 ? 32768 : 0) | ((z.stun ?? 0) > 0 ? 65536 : 0) | (z.charm > 0 ? 131072 : 0) | (z.healing ? 262144 : 0) | ((z.yank?.windup ?? 0) > 0 ? 524288 : 0) | (z.latch ? 1048576 : 0) | (z.guard === 0 ? 2097152 : 0),
+        (z.elite ? ELITE_KINDS.indexOf(z.elite) + 1 : 0) | (z.mini ? 8 : 0) | (z.frozenT > 0 ? 16 : 0) | (z.burn > 0 ? 32 : 0) | (z.buff > 0 ? 64 : 0) | (z.zapT > 0 ? 128 : 0) | (z.slow > 0 ? 256 : 0) | (z.dig?.state === 'under' ? 512 : 0) | (z.dig?.state === 'rise' ? 1024 : 0) | (z.ghostT > 0 ? 2048 : 0) | (z.fuse > 0 ? 4096 : 0) | ((z.reap?.windup ?? 0) > 0 ? 8192 : 0) | (z.lurk ? 16384 : 0) | ((z.titan?.windup ?? 0) > 0 ? 32768 : 0) | ((z.stun ?? 0) > 0 ? 65536 : 0) | (z.charm > 0 ? 131072 : 0) | (z.healing ? 262144 : 0) | ((z.yank?.windup ?? 0) > 0 ? 524288 : 0) | (z.latch ? 1048576 : 0) | (z.guard === 0 ? 2097152 : 0) | ((z.jug?.spent ?? 0) > 0 ? 4194304 : 0),
         z.boss ? ['walk', 'windup', 'charge'].indexOf(z.boss.state) : 0,
         z.leap ? ['walk', 'crouch', 'leap'].indexOf(z.leap.state) : 0,
         z.jug ? r(z.jug.windup * 100) : 0,
@@ -8603,7 +8652,7 @@ export class Game {
     if (kind === 'sludge') z.sludge = { mortar: 0, drip: 0, splits: 2 };
     if (kind === 'titan') z.titan = { boulder: 0, nova: 0, windup: 0, enraged: true };
     if (kind === 'boss' || kind === 'juggernaut') z.boss = { state: 'walk', t: 0, dx: 0, dy: 0, summon: 0 };
-    if (kind === 'juggernaut') z.jug = { slam: 0, windup: 0 };
+    if (kind === 'juggernaut') z.jug = { slam: 0, windup: 0, spent: 0 };
     if (kind === 'brood') z.brood = { lay: 0, spit: 0 };
     if (kind === 'leaper' || kind === 'roller') z.leap = { state: 'walk', t: 0, dx: 0, dy: 0 };
     return z;
@@ -8652,7 +8701,10 @@ export class Game {
         z.leap.dx = Math.cos(z.face);
         z.leap.dy = Math.sin(z.face);
       }
-      if (z.jug) z.jug.windup = jw / 100;
+      if (z.jug) {
+        z.jug.windup = jw / 100;
+        z.jug.spent = fl & 4194304 ? 0.3 : 0;
+      }
       if (plates < z.plates) {
         z.plates = plates;
         this.dropScute(z);
@@ -11034,8 +11086,8 @@ export class Game {
   private glowRig(z: Zombie) {
     const open = (z.stage ?? 0) / (STAGES[z.def.kind]?.length ?? 1);
     const cracks = open > 0 ? { level: open < 1 ? 1 : 2, alpha: 0.6 + 0.3 * Math.sin(this.clock * (3 + 4 * open)) } : undefined;
-    // Patient Zero burns brighter with every form.
-    const heat = z.zero && z.zero.phase > 1 ? 0.2 * z.zero.phase + 0.12 * Math.sin(this.clock * 5) : 0;
+    // Patient Zero burns brighter with every form, the Juggernaut when it is out of breath.
+    const heat = z.zero && z.zero.phase > 1 ? 0.2 * z.zero.phase + 0.12 * Math.sin(this.clock * 5) : (z.jug?.spent ?? 0) > 0 ? 0.7 + 0.3 * Math.sin(this.clock * 9) : 0;
     this.ctx.globalAlpha = 0.85;
     drawRigGlow(this.ctx, z.rig!, z.r * swarmVis(z.def.kind), heat, cracks);
   }
@@ -11049,6 +11101,7 @@ export class Game {
     updateRig(st, z.x, z.y, z.face, S, this.clock, {
       windup,
       charge: z.boss?.state === 'charge',
+      spent: (z.jug?.spent ?? 0) > 0,
       strikes: [z.attackCd, z.brood?.spit ?? 0, z.titan?.boulder ?? 0, z.zero?.tendril ?? 0],
       pumps: [kind === 'boss' ? (z.boss?.summon ?? 0) : 0, z.brood?.lay ?? 0, z.sludge?.mortar ?? 0, z.reap?.orbs ?? 0],
       look: Math.atan2(tgt.y - z.y, tgt.x - z.x) - st.face,
