@@ -249,31 +249,55 @@ export function flashSprite(style: FlashStyle, color: string, variant = 0): HTML
   return c;
 }
 
-/** Tapered tracer streak, tail on the left, hot white head on the right. */
+/** Tracer sprites: the round flies to the right, its head at TRACER_HEAD of the width. */
+const TRACER_W = 192;
+const TRACER_H = 48;
+export const TRACER_HEAD = 0.9;
+
+/**
+ * A round in flight: a white-hot bead in a glow of its own color, and a tail that gets thinner, deeper in
+ * color and fainter until it is gone. Painted pixel by pixel, so nothing on it has an edge.
+ */
 export function tracerSprite(color: string): HTMLCanvasElement {
   const key = `t|${color}`;
   let c = cache.get(key);
   if (c) return c;
-  c = canvas(128, 24);
+  c = canvas(TRACER_W, TRACER_H);
   const x = c.getContext('2d')!;
-  x.globalCompositeOperation = 'lighter';
-  const streak = (half: number, a: number, white: boolean) => {
-    const g = x.createLinearGradient(0, 0, 128, 0);
-    g.addColorStop(0, withAlpha(color, 0));
-    g.addColorStop(0.55, withAlpha(color, 0.45 * a));
-    g.addColorStop(0.9, withAlpha(color, a));
-    g.addColorStop(1, white ? '#ffffff' : withAlpha(color, a));
-    x.fillStyle = g;
-    x.beginPath();
-    x.moveTo(0, 12);
-    x.lineTo(120, 12 - half);
-    x.quadraticCurveTo(128, 12, 120, 12 + half);
-    x.closePath();
-    x.fill();
-  };
-  streak(11, 0.28, false);
-  streak(5, 0.8, false);
-  streak(2, 1, true);
+  const d = x.createImageData(TRACER_W, TRACER_H);
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
+  // The tail cools down: what is weak in the color goes first.
+  const cool = rgb.map((v) => v ** 2.4);
+  const head = TRACER_W * TRACER_HEAD;
+  for (let j = 0; j < TRACER_H; j++) {
+    const v = (j + 0.5 - TRACER_H / 2) / (TRACER_H / 2);
+    for (let i = 0; i < TRACER_W; i++) {
+      const u = (i + 0.5) / head;
+      const t = Math.min(1, u);
+      // The tail, ending round in the bead.
+      const end = u > 1 ? Math.max(0, 1 - ((u - 1) * head) / 7) : 1;
+      const core = Math.exp(-((v / (0.035 + 0.085 * t)) ** 2)) * t ** 2.2 * end;
+      const wrap = Math.exp(-((v / (0.10 + 0.24 * t * t)) ** 2)) * t ** 2.6 * end * 0.75;
+      const dx = (i + 0.5 - head + 5) / (TRACER_H / 2);
+      const r = Math.hypot(dx * 0.72, v);
+      const bead = Math.exp(-((r / 0.17) ** 2)) * 1.2;
+      const halo = Math.exp(-((r / 0.40) ** 2)) * 0.5;
+      // The outermost pixels are always empty.
+      const edge = Math.min(1, (1 - Math.abs(v)) * 6, (TRACER_W - i) / 6);
+      const white = Math.min(1, bead + core * (0.35 + 0.5 * t));
+      const o = (j * TRACER_W + i) * 4;
+      let top = 0;
+      const px = [0, 1, 2].map((n) => {
+        const own = cool[n] + (rgb[n] - cool[n]) * t;
+        const l = Math.min(1, (white + (wrap + core * 0.5) * own + halo * rgb[n]) * edge);
+        top = Math.max(top, l);
+        return l;
+      });
+      for (let n = 0; n < 3; n++) d.data[o + n] = top ? (px[n] / top) * 255 : 0;
+      d.data[o + 3] = top * 255;
+    }
+  }
+  x.putImageData(d, 0, 0);
   cache.set(key, c);
   return c;
 }

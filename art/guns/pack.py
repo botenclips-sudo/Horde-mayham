@@ -2,7 +2,7 @@
 
 Side views are cropped to what shows, halo included, and centred in equal cells, so plain CSS can
 show one. Top views are placed in game units: the muzzle where the game fires from, the grip in
-the player's hand.
+the player's hand. Without side views in the renders dir, the menu pictures stay as they are.
 """
 import json
 import os
@@ -20,7 +20,7 @@ LEN = {m[0]: int(m[1]) for m in re.findall(r"\{ id: '(\w+)', name: '[^']*', kind
 CELL = (520, 240)  # one side view
 GAP = 4  # empty edge inside each cell, so a neighbour never bleeds in when scaled
 COLS = 4
-PX = 3.2  # top view pixels per game unit
+PX = 6.4  # top view pixels per game unit
 
 
 def load(p):
@@ -53,15 +53,6 @@ def resize(im, size):
     return im.convert('RGBa').resize(size, Image.LANCZOS).convert('RGBA')
 
 
-def rimmed(im):
-    """The soldier's pale outline, so a dark gun reads on a dark floor."""
-    a = im.getchannel('A').filter(ImageFilter.GaussianBlur(1.5)).point(lambda v: min(255, int(v * 1.7)))
-    rim = Image.new('RGBA', im.size, (225, 242, 255, 0))
-    rim.putalpha(a.point(lambda v: int(v * 0.62)))
-    rim.alpha_composite(im)
-    return rim
-
-
 def shelf(items, width):
     """Rows of pictures, tallest first."""
     x = y = row = 0
@@ -79,12 +70,14 @@ def shelf(items, width):
 
 
 side, top, place = {}, {}, {}
+SIDES = os.path.exists(f'{src}/{next(iter(LEN))}_side.png')
 for n, gl in LEN.items():
-    pm, _ = compose(n, 'side', 5, 16, 1)
-    ys, xs = np.where(pm[..., 3] > 0.03)
-    im = picture(pm[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
-    k = min((CELL[0] - GAP * 2) / im.width, (CELL[1] - GAP * 2) / im.height)
-    side[n] = resize(im, (round(im.width * k), round(im.height * k)))
+    if SIDES:
+        pm, _ = compose(n, 'side', 5, 16, 1)
+        ys, xs = np.where(pm[..., 3] > 0.03)
+        im = picture(pm[ys.min():ys.max() + 1, xs.min():xs.max() + 1])
+        k = min((CELL[0] - GAP * 2) / im.width, (CELL[1] - GAP * 2) / im.height)
+        side[n] = resize(im, (round(im.width * k), round(im.height * k)))
 
     pm, pad = compose(n, 'top', 2, 6, 0.8)
     x0, x1, y0, y1, hand = json.load(open(f'{src}/{n}_top.json'))
@@ -96,16 +89,17 @@ for n, gl in LEN.items():
     # Long guns come out thin at this scale; the game wants chunky.
     sy = min(max(sx, 0.92), 27 / (y1 - y0 - pad * cm * 2))
     w, h = (x1 - x0) * sx, (y1 - y0) * sy
-    top[n] = rimmed(resize(im, (max(1, round(w * PX)), max(1, round(h * PX)))))
+    top[n] = resize(im, (max(1, round(w * PX)), max(1, round(h * PX))))
     place[n] = (6 + gl - (muzzle - x0) * sx, -h / 2 - (y0 + y1) / 2 * sy, w, h)
 
 a = Image.new('RGBA', (CELL[0] * COLS, CELL[1] * -(-len(LEN) // COLS)))
 for i, im in enumerate(side.values()):
     a.paste(im, (i % COLS * CELL[0] + (CELL[0] - im.width) // 2, i // COLS * CELL[1] + (CELL[1] - im.height) // 2))
-b, bp = shelf(top, 512)
+b, bp = shelf(top, 1024)
 os.makedirs(out, exist_ok=True)
-a.save(f'{out}/guns.webp', quality=78, alpha_quality=85, method=6)
-b.save(f'{out}/guns_top.webp', quality=84, alpha_quality=70, method=6)
+if SIDES:
+    a.save(f'{out}/guns.webp', quality=78, alpha_quality=85, method=6)
+b.save(f'{out}/guns_top.webp', quality=86, alpha_quality=80, method=6)
 with open(ts, 'w') as f:
     f.write('/** Written by art/guns/pack.py. */\n')
     f.write('type R4 = [x: number, y: number, w: number, h: number];\n\n')

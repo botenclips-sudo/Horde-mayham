@@ -20,7 +20,7 @@ const groundCache = new Map<string, HTMLCanvasElement>();
 const blockedCache = new Map<string, Uint8Array>();
 import { Input, STICK_RADIUS, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
-import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, tracerSprite, wantFlash } from './vfx';
+import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
@@ -39,7 +39,7 @@ import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, sw
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
-import { CELL_UNITS, DEFAULT_JACKET, DOWN_UNITS, loadPlayerArt, playerFrame, walkFrame, wantJacket } from './playerArt';
+import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantSoldier } from './soldier';
 import { drawGunSide, drawGunTop } from './gunArt';
 import { drawTool, drawToolShadow, healField, type Tool } from './toolArt';
 import { BOOM_LIFE, boomReady, drawBoom, drawBurn } from './boom';
@@ -331,7 +331,7 @@ interface Particle {
   /** Drawn as a motion streak this many seconds of travel long (sparks). */
   streak?: number;
   /** A spent casing: tumbles, then stays on the floor. */
-  casing?: { w: number; h: number; a: number; spin: number };
+  casing?: { w: number; h: number; a: number; spin: number; rim?: string };
   /** Something wet. Everything else that is solid is a splinter. */
   drop?: boolean;
 }
@@ -923,9 +923,19 @@ function glowSprite(color: string): HTMLCanvasElement {
   return c;
 }
 
-const SURVIVOR_JACKET = '#ff8a2b';
-/** Flashes pale for a moment when you take a hit. */
-const HURT_JACKET = '#ffe4de';
+/** Your jacket without a skin: white like on the title, a shade below the hair and the muzzle flash. */
+const DEFAULT_JACKET = '#c9d2d8';
+/** Hair of the squad, by slot: you know who is who even when the jackets are muddy. */
+const HAIR = ['', '#4a4240', '#c0622a', '#e0b86a'];
+/** The line of light around you. Nobody else on the field has a white one. */
+const HERO_RIM = '225,242,255';
+const SURVIVOR: Look = { jacket: '#ff8a2b', rim: '255,206,160', civ: true };
+/** How long the left arm needs for a throw. */
+const TOSS_T = 0.42;
+/** How long a shot lights up the one who fired it. */
+const FLASH_T = 0.075;
+/** Room between the shapes a dash leaves behind. */
+const GHOST_GAP = 24;
 
 /** Who doesn't bleed red. The floor gets a dull shade of it: bright colors down there mean danger. */
 const BLEEDS: Partial<Record<ZombieKind, keyof typeof GORE>> = { bloater: 'toxic', spitter: 'toxic', sludger: 'toxic', sludge: 'toxic', blob: 'slime', wraith: 'slime', reaper: 'slime', icer: 'chill', roller: 'chill', titan: 'chill', bomber: 'ember', juggernaut: 'ember', brood: 'amber', electric: 'amber', psyker: 'violet', zero: 'violet' };
@@ -1098,9 +1108,12 @@ export class Game {
   private comboPop = 0;
   private bestCombo = 0;
   private heartT = 0;
-  private ghosts: { x: number; y: number; a: number; life: number }[] = [];
-  /** Per-soldier walk distance and last position (player = -1, allies by slot), for the stride animation. */
-  private strides = new Map<number, { x: number; y: number; d: number; moving: number }>();
+  private ghosts: { x: number; y: number; life: number; pic?: HTMLCanvasElement }[] = [];
+  /** How everybody moves: you = -1, allies by slot, the survivor = -50. */
+  private bodies = new Map<number, Body>();
+  /** When (on this.clock) you last fired and last threw something. */
+  private shotAt = -9;
+  private tossAt = -9;
   /** Recoil kick on the player's arms, set on each shot and eased back. */
   private kick = 0;
   private kickTwist = 0;
@@ -1206,7 +1219,7 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     this.newRun();
     this.state = 'menu';
-    loadPlayerArt();
+    loadSoldier();
     loadChopper();
     // Paint the detailed zombie sprites a kind at a time while the title screen is up,
     // so the first wave doesn't hitch painting them mid-fight.
@@ -1243,6 +1256,7 @@ export class Game {
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
     this.zoom = clamp(Math.min(innerWidth, innerHeight) / 410, 0.7, 1.8) / unit;
     swarmDetail(this.zoom * this.dpr);
+    soldierDetail(this.zoom * this.dpr * HERO_SCALE);
     hudPixels(this.dpr);
   }
 
@@ -1393,9 +1407,8 @@ export class Game {
     this.reviveOffered = false;
     this.awaitingRevive = false;
     this.skin = meta.skinColors();
-    wantJacket(this.skin?.[0] ?? DEFAULT_JACKET);
-    if (this.hotDropOn()) wantJacket(SURVIVOR_JACKET);
-    wantJacket(HURT_JACKET);
+    wantSoldier(this.clothesOf(-1));
+    if (this.hotDropOn()) wantSoldier(SURVIVOR);
     this.getReady(this.op?.level ?? this.nextWave());
     wantPools();
     if (this.has('glass')) {
@@ -2584,17 +2597,14 @@ export class Game {
     const s = D.survivor;
     if (!s) return;
     const ctx = this.ctx;
-    const tint = SURVIVOR_JACKET;
-    if (s.state === 'dead') {
-      const flat = playerFrame('down', tint);
+    if (s.state === 'dead' || s.trip > 0) {
+      // Flat on the floor: for good, or only until they are back on their feet.
+      const dead = s.state === 'dead';
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.angle);
-      ctx.fillStyle = 'rgba(90,20,14,0.8)';
-      ctx.beginPath();
-      ctx.ellipse(-2, 3, 30, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      if (flat) ctx.drawImage(flat, -(DOWN_UNITS * 0.31), -(DOWN_UNITS * 0.31), DOWN_UNITS * 0.62, DOWN_UNITS * 0.62);
+      if (dead) this.bloodPool();
+      if (soldierReady()) drawDowned(ctx, SURVIVOR, dead ? 0 : this.clock);
       ctx.restore();
       return;
     }
@@ -2604,41 +2614,22 @@ export class Game {
       lift = D.lift ? clamp((D.lift.t - 0.9) / 0.8, 0, 1) : 1;
       if (lift >= 1) return;
     }
-    let st = this.strides.get(-50);
-    if (!st) this.strides.set(-50, (st = { x: s.x, y: s.y, d: 0, moving: 0 }));
-    const step = Math.hypot(s.x - st.x, s.y - st.y);
-    if (step < 40) st.d += step * 1.3;
-    st.moving = step > 0.3 ? 0.25 : Math.max(0, st.moving - 1 / 60);
-    st.x = s.x;
-    st.y = s.y;
-    const lower = playerFrame(st.moving > 0 ? walkFrame(st.d) : 'idle_under', tint);
-    const upper = playerFrame('idle_over', tint);
+    const body = this.bodyOf(-50, s.x, s.y, s.angle);
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
-    if (lift) {
-      ctx.globalAlpha = Math.min(1, (1 - lift) * 5);
-      ctx.scale(1 + lift * 0.2, 1 + lift * 0.2);
-    }
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(3, 5, 15, 13, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Sprawled after a stumble: tipped over and smaller.
-    ctx.rotate(s.angle + (s.trip > 0 ? 0.9 : 0));
-    const sz = CELL_UNITS * (s.trip > 0 ? 0.85 : 0.92);
-    if (lower) ctx.drawImage(lower, -sz / 2, -sz / 2, sz, sz);
-    if (upper) ctx.drawImage(upper, -sz / 2, -sz / 2, sz, sz);
-    if (!lower) {
-      ctx.fillStyle = tint;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 12, 15, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#c9a27e';
-      ctx.beginPath();
-      ctx.arc(1, 0, 8, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    if (lift) ctx.globalAlpha = Math.min(1, (1 - lift) * 5);
+    ctx.scale(1 + lift * 0.2, 1 + lift * 0.2);
+    if (soldierReady()) drawRunner(ctx, body, SURVIVOR, this.clock, this.liteZombies);
+    else this.plainSoldier(s.angle, [SURVIVOR.jacket, '#8a3f16', '#c9a27e'], false);
     ctx.restore();
+  }
+
+  private bloodPool() {
+    const ctx = this.ctx;
+    ctx.fillStyle = 'rgba(90,20,14,0.8)';
+    ctx.beginPath();
+    ctx.ellipse(-2, 3, 32, 17, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   /** Cinematic letterbox and captions while the chopper flies in. */
@@ -3344,6 +3335,11 @@ export class Game {
     this.sfx.play('reload');
   }
 
+  /** How far a reload has come, 0 to 1. */
+  private reloaded(w: OwnedWeapon) {
+    return clamp(1 - w.reloadT / (w.def.reload * this.stats.reload), 0, 1);
+  }
+
   private startReload() {
     const w = this.weapons[this.wi];
     if (w.reloadT > 0 || w.ammo >= this.weaponMag(w)) return;
@@ -3361,6 +3357,7 @@ export class Game {
     const a = this.p.angle;
     this.grenades.push({ x: this.p.x + Math.cos(a) * 20, y: this.p.y + Math.sin(a) * 20, vx: Math.cos(a) * 560 + this.p.vx * 0.5, vy: Math.sin(a) * 560 + this.p.vy * 0.5, z: 10, vz: 260, fuse: 1.05 });
     this.sfx.play('throw');
+    this.tossAt = this.clock;
   }
 
   /** HP that kills may still heal right now (Vampire). */
@@ -3435,7 +3432,8 @@ export class Game {
       this.dashT -= dt;
       p.vx = this.dashDir.x * 230 * this.stats.speed * 3.6;
       p.vy = this.dashDir.y * 230 * this.stats.speed * 3.6;
-      this.ghosts.push({ x: p.x, y: p.y, a: p.angle, life: 0.25 });
+      const last = this.ghosts[this.ghosts.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > GHOST_GAP) this.ghosts.push({ x: p.x, y: p.y, life: 0.3 });
     } else {
       // Slight acceleration for a weightier feel (and very little grip on ice).
       const k = 1 - Math.exp(-dt * (slip ? 2.4 : 18));
@@ -3476,7 +3474,9 @@ export class Game {
       if (this.spin > 0.02) this.sfx.loop('spin', this.spin * 0.8);
     }
     if (w.reloadT > 0) {
+      const was = this.reloaded(w);
       w.reloadT -= dt;
+      if (was < MAG_OUT && this.reloaded(w) >= MAG_OUT) this.dropMag();
       if (w.reloadT <= 0) w.ammo = this.weaponMag(w);
     } else if (w.def.charge) this.chargeRail(w, firing, dt);
     else if (firing && this.fireCd <= 0) {
@@ -7706,6 +7706,20 @@ export class Game {
     });
   }
 
+  /** The empty magazine falls to your left and stays there. */
+  private dropMag() {
+    const { x, y, angle: a } = this.p;
+    const [c, s] = [Math.cos(a), Math.sin(a)];
+    const at = 16 * HERO_SCALE;
+    const off = -9 * HERO_SCALE;
+    const sp = rand(60, 110);
+    this.particles.push({
+      x: x + c * at - s * off, y: y + s * at + c * off, vx: s * sp + this.p.vx * 0.5, vy: -c * sp + this.p.vy * 0.5,
+      life: 0.5, max: 0.5, size: 1, grow: 0, color: '#23272d', drag: 4, decal: false, glow: false,
+      casing: { w: 12, h: 5.5, a, spin: rand(4, 9) * (Math.random() < 0.5 ? -1 : 1), rim: '#59626d' },
+    });
+  }
+
   private drawCasing(c: CanvasRenderingContext2D, q: Particle, scale: number) {
     const { w, h, a } = q.casing!;
     c.save();
@@ -7714,7 +7728,7 @@ export class Game {
     c.scale(scale, scale);
     c.fillStyle = q.color;
     c.fillRect(-w / 2, -h / 2, w, h);
-    c.fillStyle = '#ffe9a8'; // the brass rim
+    c.fillStyle = q.casing!.rim ?? '#ffe9a8'; // the brass rim
     c.fillRect(-w / 2, -h / 2, w * 0.28, h);
     c.restore();
   }
@@ -7723,6 +7737,7 @@ export class Game {
   private kickGun(def: WeaponDef) {
     const { twist, cam } = fxFor(def.id).recoil;
     this.kick = 1;
+    this.shotAt = this.clock;
     this.kickTwist = rand(-twist, twist);
     if (settings.shake) this.rig.push(this.p.angle, cam);
   }
@@ -8798,9 +8813,9 @@ export class Game {
     ctx.rotate(a);
     if (fx.trail === 'bolt') {
       // Crossbow: a shaft with fletching and a glinting head, trailing a faint streak.
-      const tl = Math.min(46, flown);
-      ctx.globalAlpha = 0.45 * fade;
-      ctx.drawImage(tracerSprite(b.color), -tl, -5, tl, 10);
+      const tl = Math.min(56, flown);
+      ctx.globalAlpha = 0.5 * fade;
+      ctx.drawImage(tracerSprite(b.color), -tl, -6, tl, 12);
       ctx.globalAlpha = fade;
       ctx.fillStyle = '#b8a070';
       ctx.fillRect(-17, -1, 20, 2);
@@ -8822,10 +8837,11 @@ export class Game {
     }
     const slug = fx.trail === 'slug';
     const pellet = fx.trail === 'pellet';
-    const len = Math.min(flown, clamp(sp * (slug ? 0.075 : pellet ? 0.024 : 0.042), 12, slug ? 160 : 72));
     const h = b.width * (slug ? 3.6 : 3);
+    // At least as long as the bead is round, or a round fresh out of the barrel is a flat disc.
+    const len = Math.max(h * 1.6, Math.min(flown, clamp(sp * (slug ? 0.08 : pellet ? 0.034 : 0.06), 18, slug ? 180 : 84)));
     ctx.globalAlpha = fade;
-    ctx.drawImage(tracerSprite(b.color), -len, -h, len + h * 0.4, h * 2);
+    ctx.drawImage(tracerSprite(b.color), -len, -h, len / TRACER_HEAD, h * 2);
     ctx.restore();
     if (!this.liteZombies) glowDot(b.x, b.y, b.width * (slug ? 4.5 : 3.2), b.color, 0.55 * fade);
   }
@@ -11176,18 +11192,52 @@ export class Game {
     ctx.restore();
   }
 
+  /** What somebody wears: your own jacket or skin, everybody else their squad color. */
+  private clothesOf(who: number): Look {
+    if (who < 0) return { jacket: this.skin?.[0] ?? DEFAULT_JACKET, rim: HERO_RIM };
+    const light = (SUITS[who] ?? SUITS[0])[2];
+    return { jacket: light, hair: HAIR[who], rim: [1, 3, 5].map((i) => Math.min(255, parseInt(light.slice(i, i + 2), 16) + 60)).join() };
+  }
+
+  /** Moves somebody's legs and shoulders along with them. Once a frame. */
+  private bodyOf(who: number, x: number, y: number, aim: number): Body {
+    let b = this.bodies.get(who);
+    if (!b) this.bodies.set(who, (b = newBody(x, y, aim)));
+    walk(b, x, y, aim, this.clock);
+    return b;
+  }
+
   private drawPlayer() {
     const ctx = this.ctx;
     const p = this.p;
     const w = this.weapons[this.wi];
-    for (const g of this.ghosts) {
-      ctx.globalAlpha = g.life * 1.6;
-      ctx.fillStyle = this.skin?.[2] ?? SUITS[this.slot][2];
-      ctx.beginPath();
-      ctx.ellipse(g.x, g.y, 13, 17, g.a, 0, Math.PI * 2);
-      ctx.fill();
+    const body = this.bodyOf(-1, p.x, p.y, p.angle);
+    const fx = fxFor(w.def.id);
+    const heat = w.loaner && this.drop.borrowed ? this.drop.heat : 0;
+    const since = this.clock - this.tossAt;
+    const act: Act = {
+      gun: w.def.id,
+      length: w.def.length,
+      kick: this.kick * this.kick * fx.recoil.back,
+      twist: this.kickTwist * this.kick,
+      draw: this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1,
+      reload: w.reloadT > 0 ? this.reloaded(w) : -1,
+      toss: since < TOSS_T ? since / TOSS_T : -1,
+      flash: fx.flash === 'none' ? 0 : (1 - (this.clock - this.shotAt) / FLASH_T) * Math.min(1, 0.4 + fx.size * 0.45),
+      glow: fx.glow,
+      hit: this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0,
+      lite: this.liteZombies,
+      extra: w.def.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
+    };
+    if (this.ghosts.length && soldierReady()) {
+      const size = GHOST_UNITS * HERO_SCALE;
+      for (const g of this.ghosts) {
+        g.pic ??= ghostOf(body, this.clothesOf(-1), act, this.clock, this.skin?.[2] ?? '#5ae1ff');
+        ctx.globalAlpha = Math.min(0.55, g.life * 1.9);
+        ctx.drawImage(g.pic, g.x - size / 2, g.y - size / 2, size, size);
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
     // A pool of shade and a bright ring: find yourself in the middle of a horde at a glance. Not in mid-air.
     if (!this.down && this.ropeHeight() === 0) {
       const low = p.hp < this.stats.maxHp * 0.3;
@@ -11204,15 +11254,22 @@ export class Game {
       ctx.lineWidth = 2.2;
       ctx.stroke();
     }
-    const hurt = this.hurtFlash > 0 && Math.floor(this.hurtFlash * 30) % 2 === 0;
-    const draw = this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1;
-    const heat = w.loaner && this.drop.borrowed ? this.drop.heat : 0;
-    this.drawSoldier(p.x, p.y, p.angle, w.def, this.spin, hurt, this.slot, this.down, this.reviveProg, -1, this.kick, draw, heat);
+    if (heat > 0.65) this.addLight(p.x + Math.cos(p.angle) * w.def.length * 0.8, p.y + Math.sin(p.angle) * w.def.length * 0.8, 30 + 57 * (heat - 0.3), 0.03, '#ff5a2a');
+    this.putSoldier(p.x, p.y, body, this.clothesOf(-1), act, this.down, this.reviveProg, (this.skin ?? SUITS[this.slot]) as string[]);
     if (!this.down) this.drawOrbitals();
   }
 
   private drawAllies() {
-    for (const a of this.allies) this.drawSoldier(a.x, a.y, a.angle, WEAPON_BY_ID.get(a.weapon) ?? WEAPONS[0], a.firing ? 1 : 0, false, a.slot, a.down, a.revive, a.slot, a.firing ? 0.5 + 0.5 * Math.sin(this.clock * 40) : 0);
+    for (const a of this.allies) {
+      const def = WEAPON_BY_ID.get(a.weapon) ?? WEAPONS[0];
+      const beat = a.firing ? 0.5 + 0.5 * Math.sin(this.clock * 40) : 0;
+      const fx = fxFor(def.id);
+      const act: Act = {
+        ...IDLE, gun: def.id, length: def.length, kick: beat * beat * fx.recoil.back, flash: fx.flash === 'none' ? 0 : beat * 0.7, glow: fx.glow, lite: this.liteZombies,
+        extra: def.id === 'minigun' ? () => this.drawSpin(def, a.firing ? 1 : 0, 0) : undefined,
+      };
+      this.putSoldier(a.x, a.y, this.bodyOf(a.slot, a.x, a.y, a.angle), this.clothesOf(a.slot), act, a.down, a.revive, SUITS[a.slot] ?? SUITS[0]);
+    }
   }
 
   /** Names and health bars over teammates, drawn above the darkness. */
@@ -11234,24 +11291,13 @@ export class Game {
     }
   }
 
-  private drawSoldier(x: number, y: number, angle: number, def: WeaponDef, spin: number, hurt: boolean, slot: number, down: boolean, revive: number, who = -1, kick = 0, draw = 1, heat = 0) {
+  /** One soldier on the field, standing or down. */
+  private putSoldier(x: number, y: number, body: Body, look: Look, act: Act, down: boolean, revive: number, suit: string[]) {
     const ctx = this.ctx;
-    const suit = (slot === this.slot && this.skin) || SUITS[slot] || SUITS[0];
-    // Blender-rendered operator sprites (falls back to the flat shapes until the atlas loads).
-    const jacket = hurt ? HURT_JACKET : who < 0 ? (this.skin?.[0] ?? DEFAULT_JACKET) : (SUITS[slot] ?? SUITS[0])[0];
-    let st = this.strides.get(who);
-    if (!st) this.strides.set(who, (st = { x, y, d: 0, moving: 0 }));
-    const step = Math.hypot(x - st.x, y - st.y);
-    if (step < 40) st.d += step; // ignore teleports and respawns
-    st.moving = step > 0.3 ? 0.25 : Math.max(0, st.moving - 1 / 60);
-    st.x = x;
-    st.y = y;
-    const lower = playerFrame(st.moving > 0 ? walkFrame(st.d) : 'idle_under', jacket);
-    const upper = playerFrame('idle_over', jacket);
     ctx.save();
     ctx.translate(x, y);
     if (down) {
-      // Knocked down: flat on the floor with a pulsing ring and the revive progress.
+      // Knocked down: a pulsing ring to get to, and how far the rescue has come.
       ctx.strokeStyle = `rgba(255,70,60,${0.35 + 0.25 * Math.sin(this.clock * 6)})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -11261,110 +11307,59 @@ export class Game {
         ctx.strokeStyle = '#5dff7a';
         ctx.lineWidth = 6;
         ctx.beginPath();
-        ctx.arc(0, 0, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
+        ctx.arc(0, 0, 40, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
         ctx.stroke();
       }
-      ctx.rotate(angle);
-      const flat = playerFrame('down', jacket);
-      if (flat) {
-        // Blood pool, then the operator lying on their back (drawn a bit smaller than life).
-        ctx.fillStyle = 'rgba(90,20,14,0.8)';
-        ctx.beginPath();
-        ctx.ellipse(-2, 3, 30, 14, 0, 0, Math.PI * 2);
-        ctx.fill();
-        const sz = DOWN_UNITS * 0.62;
-        ctx.drawImage(flat, -sz / 2, -sz / 2, sz, sz);
-        ctx.restore();
-        return;
-      }
-      ctx.scale(1, 0.75);
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = '#5a1a14';
-      ctx.beginPath();
-      ctx.ellipse(-4, 4, 22, 16, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = suit[0];
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 17, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = suit[2];
-      ctx.beginPath();
-      ctx.arc(14, 0, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      ctx.globalAlpha = 1;
-      return;
+      ctx.rotate(body.aim);
+      this.bloodPool();
     }
-    ctx.scale(HERO_SCALE, HERO_SCALE);
-    ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.beginPath();
-    ctx.ellipse(3, 5, 17, 15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.rotate(angle);
-    const half = CELL_UNITS / 2;
+    if (!soldierReady()) this.plainSoldier(down ? 0 : body.aim, suit, !down);
+    else if (down) drawDowned(ctx, look, this.clock);
+    else {
+      ctx.scale(HERO_SCALE, HERO_SCALE);
+      drawSoldier(ctx, body, look, act, this.clock);
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  /** Light sliding over the minigun's barrels as they spin, and their glow as the borrowed one heats up. */
+  private drawSpin(def: WeaponDef, spin: number, heat: number) {
+    const ctx = this.ctx;
     const gl = def.length;
-    const kind = def.id;
-    const jump = kick * kick * fxFor(kind).recoil.back;
-    if (lower) ctx.drawImage(lower, -half, -half, CELL_UNITS, CELL_UNITS);
-    // Arms and head; a shot kicks them back a touch.
-    if (upper) ctx.drawImage(upper, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
-    // Pulling a gun: it swings up from the hip into the aim.
-    ctx.save();
-    if (draw < 1) {
-      const e = 1 - draw * draw * (3 - 2 * draw);
-      ctx.translate(-e * 14, e * 12);
-      ctx.rotate(e * 1.4);
-      ctx.globalAlpha = Math.min(1, draw * 2.5);
+    const roll = (this.clock * 60 * spin) % 3;
+    if (spin > 0.05) {
+      ctx.fillStyle = `rgba(255,255,255,${0.3 * spin})`;
+      for (let i = -1; i <= 1; i++) ctx.fillRect(18, i * 3 - 1.4 + roll, gl - 14, 0.9);
     }
-    if (kick > 0) {
-      ctx.translate(-jump, 0);
-      ctx.rotate(this.kickTwist * kick);
+    if (heat > 0.3) {
+      // Flickers near the end.
+      const k = (heat - 0.3) / 0.7;
+      const fl = heat > 0.85 ? 0.75 + 0.25 * Math.sin(this.clock * 40) : 1;
+      ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.6 * k) * fl})`;
+      for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.55, i * 3 - 1 + roll * 0.3, gl * 0.45 + 4, 1.7);
     }
-    drawGunTop(ctx, kind, gl);
-    if (kind === 'minigun') {
-      // Light sliding over the barrels as they spin.
-      const spinOff = (this.clock * 60 * spin) % 3;
-      if (spin > 0.05) {
-        ctx.fillStyle = `rgba(255,255,255,${0.3 * spin})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(18, i * 3 - 1.4 + spinOff, gl - 14, 0.9);
-      }
-      if (heat > 0.3) {
-        // Barrels glow as the loaner heats up, flickering near the end.
-        const k = (heat - 0.3) / 0.7;
-        const fl = heat > 0.85 ? 0.75 + 0.25 * Math.sin(this.clock * 40) : 1;
-        ctx.fillStyle = `rgba(255,${Math.round(150 - 90 * k)},40,${(0.25 + 0.6 * k) * fl})`;
-        for (let i = -1; i <= 1; i++) ctx.fillRect(gl * 0.55, i * 3 - 1 + spinOff * 0.3, gl * 0.45 + 4, 1.7);
-        if (k > 0.5) this.addLight(x + Math.cos(angle) * gl * 0.8, y + Math.sin(angle) * gl * 0.8, 30 + 40 * k, 0.03, '#ff5a2a');
-      }
+  }
+
+  /** Flat shapes until the soldier's pictures are in. */
+  private plainSoldier(aim: number, [body, pack, head]: string[], gun: boolean) {
+    const ctx = this.ctx;
+    const blob = (x: number, y: number, rx: number, ry: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ctx.rotate(aim);
+    if (gun) {
+      ctx.fillStyle = '#1c1c1c';
+      ctx.fillRect(8, -3.5, 36, 7);
+      blob(14, 5, 4, 4, '#c9a27e');
+      blob(20, -1, 4, 4, '#c9a27e');
     }
-    ctx.restore();
-    if (upper) {
-      // The head leans over the stock.
-      ctx.drawImage(playerFrame('head', jacket)!, -half - jump * 0.45, -half, CELL_UNITS, CELL_UNITS);
-      ctx.restore();
-      return;
-    }
-    // Arms holding the gun
-    ctx.fillStyle = '#c9a27e';
-    ctx.beginPath();
-    ctx.arc(14, 5, 4, 0, Math.PI * 2);
-    ctx.arc(20, -1, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = hurt ? '#ff6a5a' : suit[0];
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 13, 17, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Backpack
-    ctx.fillStyle = hurt ? '#ff8a7a' : suit[1];
-    ctx.fillRect(-13, -8, 7, 16);
-    ctx.fillStyle = hurt ? '#ffaaa0' : suit[2];
-    ctx.beginPath();
-    ctx.arc(1, 0, 10, 0, Math.PI * 2);
-    ctx.fill();
-    // Helmet lamp
-    ctx.fillStyle = '#fff6cc';
-    ctx.fillRect(8, -2.5, 3, 5);
-    ctx.restore();
+    blob(0, 0, 13, 17, body);
+    blob(-9, 0, 4, 9, pack);
+    blob(1, 0, 10, 10, head);
   }
 
   private drawOrbitals() {
