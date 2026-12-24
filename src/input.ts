@@ -75,6 +75,11 @@ export class Input {
     return false;
   }
 
+  /** True if any key or button went down since the last frame. */
+  anyPressed() {
+    return this.pressed.size > 0;
+  }
+
   clearPressed() {
     this.pressed.clear();
   }

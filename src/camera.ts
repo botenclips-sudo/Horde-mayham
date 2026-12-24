@@ -59,6 +59,14 @@ export class CameraRig {
     this.follow = 3;
   }
 
+  /** Puts the camera exactly here (an entrance moves it on its own rails), then hands back gently. */
+  place(cam: { x: number; y: number }, x: number, y: number) {
+    cam.x = x;
+    cam.y = y;
+    this.leanX = this.leanY = 0;
+    this.follow = 3;
+  }
+
   /** One short shake away from a blast. A chain of blasts is one shake, not an earthquake. */
   blast(angle: number, strength: number) {
     const s = this.shake;

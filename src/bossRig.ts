@@ -588,7 +588,7 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
 }
 
 /** Draws the rig at the boss's position. Returns false if the parts aren't loaded yet. */
-export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, tint: Tint, hurt: number): boolean {
+export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, tint: Tint, hurt: number, only?: Set<number>): boolean {
   const a = loadRig(st.kind);
   if (!a || !a.ready) return false;
   const sk = skeleton(st.kind);
@@ -598,6 +598,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   ctx.scale(S, S);
   for (const i of sk.draw) {
     const ins = sk.insts[i];
+    if (only && !only.has(i)) continue;
     if (ins.seg !== undefined && st.sc[i].v < -0.5) continue;
     const p = ins.p;
     const tn = st.flash[i] > 0 ? Tint.Hit : tint;
@@ -632,6 +633,42 @@ export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: numb
     ctx.restore();
   }
   ctx.restore();
+}
+
+/**
+ * The boss taken apart: every limb with whatever hangs off it, the body last. `at` is the limb's middle in
+ * the world.
+ */
+export function rigLimbs(st: RigState, S: number): { ids: Set<number>; at: [number, number]; body: boolean }[] {
+  const sk = skeleton(st.kind);
+  const core = sk.insts.findIndex((n) => n.part === 'body');
+  const top = (i: number): number => {
+    const up = sk.insts[i].parent;
+    return i === core || up < 0 || up === core ? i : top(up);
+  };
+  const limbs = new Map<number, Set<number>>();
+  sk.insts.forEach((ins, i) => {
+    if (ins.seg !== undefined && st.sc[i].v < -0.5) return;
+    const t = top(i);
+    if (!limbs.has(t)) limbs.set(t, new Set());
+    limbs.get(t)!.add(i);
+  });
+  const c = Math.cos(st.face);
+  const s = Math.sin(st.face);
+  return [...limbs]
+    .map(([t, ids]) => {
+      let x = 0;
+      let y = 0;
+      for (const i of ids) {
+        const { r } = sk.insts[i].p;
+        const my = r[1] + r[3] / 2;
+        const [bx, by] = apply(st.world[i], r[0] + r[2] / 2, sk.insts[i].side < 0 ? -my : my);
+        x += bx / ids.size;
+        y += by / ids.size;
+      }
+      return { ids, at: [st.x + (x * c - y * s) * S, st.y + (x * s + y * c) * S] as [number, number], body: t === core };
+    })
+    .sort((a, b) => +a.body - +b.body);
 }
 
 /** Where the eyes are now (world), following the head. */
