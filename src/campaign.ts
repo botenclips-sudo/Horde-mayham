@@ -147,7 +147,7 @@ export const OPS: OpDef[] = [
     id: 'op5',
     name: 'Mind Games',
     map: 'gas',
-    brief: 'Psykers: test subjects with their brains on the outside. They yank you across the room with their minds. Take out 6 of them.',
+    brief: 'Psykers: test subjects with their brains on the outside. They yank you across the room with their minds. Put them down.',
     goal: { type: 'kill', n: 9, kind: 'psyker' },
     level: 9,
     crowd: 36,
@@ -207,7 +207,7 @@ export const OPS: OpDef[] = [
     radio: [
       [1, HALE, 'Chopper is 25 seconds out. Clear a path.'],
       [25, HALE, 'Landing zone is marked! Get in the circle and STAY there.'],
-      [40, OKAFOR, "Don't leave the circle, the timer only runs while you're in it!"],
+      [34, OKAFOR, 'The timer only runs while you stand in the circle. Our door gunner covers you there!'],
     ],
   },
   {

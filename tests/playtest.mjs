@@ -121,7 +121,11 @@ function botScript({ seed, skill }) {
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
       const m = window.metaMod;
       if (map) m.data.map = map;
-      if (mode) m.data.mode = mode;
+      if (mode) {
+        m.data.mode = mode;
+        const { MODES } = await import('/src/meta.ts');
+        m.data.level = Math.max(m.data.level, MODES.find((x) => x.id === mode).unlock);
+      }
       if ((story || brains) && !B.settled) {
         // Nobody starts here: the first run of a save is always Endless.
         B.settled = true;
@@ -139,7 +143,8 @@ function botScript({ seed, skill }) {
         if (story) document.querySelectorAll('.ms-map.op')[story - 1].click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
       }
-      while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 20)); // the deploy card may come first
+      // The deploy card may come first. Boss Rush opens on a draft.
+      while (g.state !== 'playing' && $('perks').classList.contains('hidden')) await new Promise((ok) => setTimeout(ok, 20));
       B.t = 0;
       B.dir = { x: 0, y: 0 };
       B.think = 0;
@@ -447,7 +452,10 @@ function botScript({ seed, skill }) {
           // The dearest gun they can afford, then upgrades for the gun in hand, then armor.
           const guns = [...document.querySelectorAll('#shop-items .shop-item[data-id^="buy:"]:not([disabled])')].sort((a, b) => price(b) - price(a));
           const gunVal = window.weaponsMod.find((w) => w.id === g.weapons[g.wi].def.id)?.price ?? 0;
-          if (guns.length && price(guns[0]) > gunVal * 1.3 && g.weapons.length < 4) guns[0].click();
+          // With a purse to spend before a boss, tastes differ.
+          const liked = g.mode === 'bossrush' ? guns.filter((b) => price(b) > price(guns[0]) * 0.55) : guns;
+          const gun = liked[Math.floor(rnd() * (g.mode === 'bossrush' ? liked.length : 1))];
+          if (gun && price(gun) > gunVal * 1.3 && g.weapons.length < 4) gun.click();
           else {
             const up = document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
             if (!up) break;

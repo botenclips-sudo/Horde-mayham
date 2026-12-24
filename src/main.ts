@@ -241,16 +241,16 @@ function resumeWave() {
  * Flow runs, after a wave: any level-ups still owed, then the shop after some waves (shopWave), otherwise a few
  * seconds' breather with a Shop button before the next wave rolls in by itself.
  */
-function afterClear() {
+function afterClear(picks = game.levelsQueued) {
   while (game.levelsQueued > 0 && !game.rollPerks(1).length) {
     game.levelsQueued--;
     game.maxedLevel();
   }
   if (game.levelsQueued > 0) {
     sfx.play('xplevel');
-    showPerks(`Level ${game.level + 1}!`, () => {
+    showPerks(picks > 1 ? `Perk ${picks - game.levelsQueued + 1} of ${picks}` : `Level ${game.level + 1}!`, () => {
       game.levelsQueued--;
-      afterClear();
+      afterClear(picks);
     });
     return;
   }
@@ -675,7 +675,7 @@ function showOpOver(r: OpResult) {
     over: r.op.name,
     title: r.won ? 'Mission complete' : 'Mission failed',
   });
-  $('over-tip').textContent = cause?.tip ?? '';
+  $('over-tip').textContent = [cause?.tip, !r.won && `Next try you get a better vest: ${vestLine(r.op)}.`].filter(Boolean).join(' ');
   markStars(got, meta.data.campaign[r.op.id] ?? 0);
   const row = (ok: boolean, text: string) => `<p class="${ok ? 'gold' : 'dim'}">${ok ? '★' : '☆'} ${esc(text)}</p>`;
   $('over-stats').innerHTML =
@@ -1747,8 +1747,12 @@ function beginRun() {
   track('run', 'start', game.mode, game.map.id);
   ftue('02 start run');
   show(null);
-  game.startWave();
   clips.start();
+  if (game.mode === 'bossrush') {
+    // The draft and the shop come first.
+    clips.pause(true);
+    afterClear();
+  } else game.startWave();
 }
 
 /** Analytics for a finished run: how it ended, how far, how long, and what killed them. */

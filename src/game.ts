@@ -5,6 +5,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
+import { DRAFT, PURSE, ROUND, rushGrade, rushStep, RUSH_HURT, SPOILS } from './rush';
 import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
@@ -60,6 +61,9 @@ import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp,
 const PLAYER_R = 16;
 const DASH_TIME = 0.18;
 const DASH_COOLDOWN = 2.2;
+/** A boss's blow sends you flying this long, and this fast at first. */
+const FLING_T = 0.3;
+const FLING_V = 900;
 const COMBO_TIME = 2.5;
 const FLASHLIGHT = 560;
 /** Damage multiplier for mini-boss attacks. */
@@ -331,6 +335,8 @@ const SWEEP_R = 215;
 const SWEEP_ARC = 1.05;
 /** The Juggernaut's ground slam, and how far a charging boss gets (540 a second for 0.8 s). */
 const SLAM_R = 240;
+/** Its warning: just long enough to run out of the circle. */
+const SLAM_T = 1.15;
 const CHARGE_REACH = 432;
 /** Seconds of notice before the brood spits, the Reaper lets go of his souls and the Abomination calls runners. */
 const SPIT_CUE = 0.5;
@@ -1114,6 +1120,8 @@ export class Game {
   private heat = { id: -1, n: 0 };
   /** Psyker / Patient Zero pull: you're dragged toward (x, y) for t seconds. */
   private pull = { x: 0, y: 0, t: 0 };
+  /** Which way a boss's blow is sending you (see fling). */
+  private flung = { x: 0, y: 0, t: 0 };
   private latchWarned = false;
   /** What somebody says over the radio. `brief`: on one line, when there is more to look at than words. */
   private subtitle: { who: string; text: string; t: number; brief?: boolean } = { who: '', text: '', t: 0 };
@@ -1493,6 +1501,12 @@ export class Game {
       for (const w of this.weapons) w.ammo = this.weaponMag(w);
       this.cash = 0;
     }
+    // Boss Rush opens on a draft and the shop, so you never meet a boss with a bare pistol.
+    if (this.rush) {
+      this.cash += PURSE;
+      this.xpLevel = this.levelsQueued = DRAFT;
+      this.state = 'between';
+    }
     this.opS = Game.emptyOp();
     this.consoles = (this.map.consoles ?? []).map((c) => ({ x: c.x, y: c.y, axis: c.axis, hold: 0, cd: 6, phase: 'idle', t: 0, pos: 0, dir: 1, hit: [] }));
     this.consoleWarned = false;
@@ -1502,6 +1516,7 @@ export class Game {
     this.charge = 0;
     this.heat = { id: -1, n: 0 };
     this.pull.t = 0;
+    this.flung.t = 0;
     this.latchWarned = false;
     this.subtitle.t = 0;
     this.trains = (this.map.tracks ?? []).map((y, i) => ({ y, dir: i % 2 ? -1 : 1, phase: 'idle', t: rand(9, 14) + i * 5, x: 0, hitPlayer: false, hitBoss: [] }));
@@ -1803,7 +1818,24 @@ export class Game {
 
   /** Boss Rush jumps straight from boss wave to boss wave. */
   private nextWave() {
-    return this.mode === 'bossrush' ? (Math.floor(this.wave / 10) + 1) * 10 : this.wave + 1;
+    return this.rush ? (Math.floor(this.wave / 10) + 1) * 10 : this.wave + 1;
+  }
+
+  private get rush() {
+    return this.mode === 'bossrush';
+  }
+
+  /** A solo run's first full boss (see FIRST_BOSS). */
+  private get firstBoss() {
+    return this.flowRun && this.wave === FIRST_BOSS.wave;
+  }
+
+  /** How hard a wave is, as the wave of a normal run it compares to: `wave` only says which one it is. */
+  private gradeOf(wave: number) {
+    return this.rush ? rushGrade(wave) : wave;
+  }
+  private get grade() {
+    return this.gradeOf(this.wave);
   }
 
   startWave() {
@@ -1813,8 +1845,8 @@ export class Game {
     const boss = this.wave % 10 === 0;
     // Mini-boss waves halfway between: a smaller version of a boss you haven't met yet.
     const miniBoss = !boss && this.wave % 10 === 5;
-    this.toSpawn = waveSize(this.wave);
-    if (boss) this.toSpawn = Math.round(this.toSpawn * (this.mode === 'bossrush' ? 0.3 : BOSS_CROWD));
+    this.toSpawn = waveSize(this.grade);
+    if (boss) this.toSpawn = Math.round(this.toSpawn * (this.rush ? 0.3 : BOSS_CROWD));
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
     if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
@@ -1836,7 +1868,7 @@ export class Game {
     if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0 });
     this.hooks.onWaveStart?.(this.wave);
     const ch = this.challenge;
-    if (ch && this.wave > ch.wave && this.wave - (this.mode === 'bossrush' ? 10 : 1) <= ch.wave) {
+    if (ch && this.wave > ch.wave && this.wave - (this.rush ? 10 : 1) <= ch.wave) {
       this.showShout('CHALLENGE BEATEN!', '#ffd23f');
       this.flare('#ffd23f', 0.4);
       this.sfx.play('levelup');
@@ -1847,7 +1879,7 @@ export class Game {
   /** Mimics: a supply crate or two on the floor is really a zombie waiting for you to walk up. */
   private hideMimics() {
     // Not before wave 4: a 150 HP ambusher on a pistol-only player was an early run-killer.
-    if (this.wave < 4 || this.mode === 'bossrush') return;
+    if (this.wave < 4 || this.rush) return;
     let n = this.wave === 4 ? 1 : Math.random() < 0.55 ? 1 : 0;
     if (this.wave >= 12 && Math.random() < 0.5) n++;
     if (this.wave >= 25) n++;
@@ -1881,7 +1913,7 @@ export class Game {
   private beginWave() {
     this.callOffEvent();
     this.spawnT = this.op ? 1.2 : 0;
-    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.wave) : 0;
+    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) : 0;
     this.quietT = 0;
     this.mortars = [];
     this.spikes = [];
@@ -1991,7 +2023,7 @@ export class Game {
   private stripAt = 0;
 
   private planEvent() {
-    this.nextUp = this.flowRun && this.mode !== 'bossrush' ? this.planner.next(this.wave, meta.data.totals.runs) : '';
+    this.nextUp = this.flowRun && !this.rush ? this.planner.next(this.wave, meta.data.totals.runs) : '';
     this.waveN = Math.max(1, this.toSpawn + this.zombies.length);
     this.waveT = 0;
     if (this.nextUp) loadPieces();
@@ -2042,7 +2074,7 @@ export class Game {
     this.extraT = 0.9;
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk && !z.role) alive++;
-    if (alive >= 4 + this.wave / 2) return;
+    if (alive >= 4 + this.grade / 2) return;
     const n = Math.min(3, this.extras);
     this.extras -= n;
     const at = this.spawnPoint();
@@ -2329,7 +2361,7 @@ export class Game {
         this.bossOver(z);
       }
       if (z.jug && z.jug.windup > 0) {
-        warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, 0.9), d < SLAM_R));
+        warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, SLAM_T), d < SLAM_R));
         this.bossOver(z);
       }
       const R = z.reap;
@@ -2425,7 +2457,7 @@ export class Game {
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
   private hotDropOn() {
-    return !this.net && !this.op && this.mode !== 'bossrush';
+    return !this.net && !this.op && !this.rush;
   }
 
   /** The survivor still needs you, or the rescue perk pick is about to open: the wave can't end yet. */
@@ -3414,7 +3446,7 @@ export class Game {
 
   shopItems(): ShopItem[] {
     const items: ShopItem[] = [];
-    const heal = 30 + this.wave * 6;
+    const heal = 30 + this.grade * 6;
     const missing = this.stats.maxHp - this.p.hp;
     if (this.mode !== 'hardcore') items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
     const armorLvl = Math.round((this.armor - 0.03 * meta.train('armor') - this.gear.dr) / 0.08);
@@ -3428,7 +3460,7 @@ export class Game {
     }
     if (this.kit.length < 4)
       for (const [k, d] of Object.entries(DEPLOYS) as [DeployKind, (typeof DEPLOYS)[DeployKind]][]) {
-        const price = d.price(this.wave);
+        const price = d.price(this.grade);
         const have = this.kit.filter((x) => x === k).length;
         items.push({ id: `kit:${k}`, label: d.name, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
       }
@@ -3664,6 +3696,11 @@ export class Game {
     this.returnBorrowed();
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
     if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
+    if (this.rush) {
+      this.heal(this.stats.maxHp);
+      this.xpLevel += SPOILS;
+      this.levelsQueued += SPOILS;
+    }
     this.state = 'between';
     if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
@@ -3873,6 +3910,12 @@ export class Game {
       p.vx = (dx / d) * sp + mv.x * speed * 0.25;
       p.vy = (dy / d) * sp + mv.y * speed * 0.25;
       if (Math.random() < 0.6) this.spawnParticle(p.x + rand(-10, 10), p.y + rand(-10, 10), 0, 0, 0.25, 4, '#e08aff', 2, false, true);
+    } else if (this.flung.t > 0 && this.dashT <= 0) {
+      const v = FLING_V * (this.flung.t / FLING_T);
+      this.flung.t -= dt;
+      p.vx = this.flung.x * v;
+      p.vy = this.flung.y * v;
+      this.dirt(p.x, p.y, 1);
     } else if (this.dashT > 0) {
       this.dashT -= dt;
       p.vx = this.dashDir.x * 230 * this.stats.speed * 3.6;
@@ -4217,10 +4260,10 @@ export class Game {
     this.spawnT = 0.7;
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
-    const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.wave) * surge(this.runTime)) - alive);
+    const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.grade) * surge(this.runTime)) - alive);
     if (n <= 0) return;
     const at = this.spawnPoint();
-    for (let i = 0; i < n; i++) this.spawnZombie(this.wave > 10 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
+    for (let i = 0; i < n; i++) this.spawnZombie(this.grade > 10 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
     this.addsLeft -= n;
   }
 
@@ -4233,7 +4276,7 @@ export class Game {
     if (this.spawnT > 0) return;
     const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
     // How many should be after you right now.
-    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.wave) * (bossUp ? BOSS_CROWD : 1)) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
+    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : 1)) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
     const cap = Math.min(want, 95);
@@ -4241,11 +4284,11 @@ export class Game {
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
     if (alive >= cap) return;
     this.spawnT = 0.35 * (this.op?.goal.type === 'boss' ? 2.4 : this.op ? 1.5 : 1);
-    const group = Math.min(this.toSpawn, Math.ceil(cap - alive), 2 + Math.floor(Math.random() * (2 + this.wave / 3)));
+    const group = Math.min(this.toSpawn, Math.ceil(cap - alive), 2 + Math.floor(Math.random() * (2 + this.grade / 3)));
     // Defending a generator needs a warning: that horde still walks in from the gates.
     const far = this.map.gates.filter((g) => Math.hypot(g.x - this.p.x, g.y - this.p.y) > 520);
     const gate = this.op?.goal.type === 'defend' && far.length ? far[Math.floor(Math.random() * far.length)] : this.spawnPoint();
-    const w = this.wave;
+    const w = this.grade;
     const chances = this.chances(w);
     let eliteChance = w >= 15 ? Math.min(0.15, 0.04 + (w - 15) * 0.006) : 0;
     if (this.has('d-elite') && w >= 6) eliteChance = Math.max(eliteChance, 0.06) + 0.02;
@@ -4346,12 +4389,14 @@ export class Game {
 
   /** Makes the pictures of everyone who can show up in a wave, in quiet moments before it starts (see bakery.ts). */
   getReady(wave: number, op = this.op) {
-    const kinds = this.chances(wave, op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
+    const kinds = this.chances(op ? wave : this.gradeOf(wave), op).filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]).map((c) => c[0]);
     for (const kind of ['walker' as const, ...kinds]) this.getKind(kind);
     // Two of them are on the survivor's heels.
     if (wave === 1 && !op && this.hotDropOn()) this.getKind('runner');
     if (!swarmOn()) return;
     const goal = op?.goal;
+    if (op?.beats || goal?.type === 'nests') loadPieces();
+    if (goal?.type === 'nests') this.getKind('egg');
     const boss = goal ? (goal.type === 'boss' ? goal.kind : '') : this.bossOf(wave);
     if (boss) wantRig(boss, this.zombies.map((z) => z.def.kind));
   }
@@ -4411,14 +4456,14 @@ export class Game {
     // Start loading a Swarm boss's Blender part rig as soon as it spawns.
     if (BOSS_KINDS.has(kind) && swarmOn()) rigReady(kind);
     const def = ZOMBIES[kind];
-    const wv = Math.max(1, this.wave);
+    const wv = Math.max(1, this.grade);
     const fodder = kind === 'walker' || kind === 'runner';
     const spScale = Math.min(1.35, 1 + 0.02 * (wv - 1));
     const { elite, mini } = opts;
     let hp = def.hp * (fodder ? fodderHp(wv) : hpScale(wv)) * (kind === 'boss' || kind === 'brood' || kind === 'reaper' || kind === 'sludge' || kind === 'titan' || kind === 'zero' ? 1 + wv / 20 : 1);
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
-    else if (BOSS_KINDS.has(kind) && this.flowRun && wv === FIRST_BOSS.wave) hp *= FIRST_BOSS.hp;
+    else if (BOSS_KINDS.has(kind) && this.firstBoss && !this.rush) hp *= FIRST_BOSS.hp;
     else if (this.op?.goal.type === 'boss' && this.op.goal.kind === kind) hp *= this.op.goal.hp;
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
@@ -4442,7 +4487,7 @@ export class Game {
       attackCd: 0,
       bladeCd: 0,
       phase: Math.random() * 10,
-      gait: gaitOf(kind, BOSS_KINDS.has(kind), this.wave),
+      gait: gaitOf(kind, BOSS_KINDS.has(kind), this.grade),
       hid: this.op ? undefined : 0,
       sx: 0,
       sy: 0,
@@ -4685,7 +4730,7 @@ export class Game {
     const block = this.event?.solid();
     let shown = 0;
     for (const z of zs) if (!z.dead && !z.lurk && this.onScreen(z.x, z.y, -12)) shown++;
-    const lonely = shown < hardlyAnyone(this.wave) * this.mercy();
+    const lonely = shown < hardlyAnyone(this.grade) * this.mercy();
     for (const z of zs) {
       if (z.dead) continue;
       if (z.flash > 0) z.flash -= dt;
@@ -4927,7 +4972,7 @@ export class Game {
           R.sweep = Math.min(R.sweep, 0.35);
         } else if (R.orbs <= 0 && d < 750) {
           R.orbs = rand(5, 6.5);
-          const n = 10 + Math.min(6, Math.floor(this.wave / 20));
+          const n = 10 + Math.min(6, Math.floor(this.grade / 20));
           const base = Math.atan2(dy, dx);
           for (let i = 0; i < n; i++) {
             const a = base + (i / n) * Math.PI * 2;
@@ -4938,7 +4983,7 @@ export class Game {
         }
         if (!R.summoned && z.hp < z.maxHp * 0.5) {
           R.summoned = true;
-          for (let i = 0; i < 4 + Math.floor(this.wave / 20); i++) {
+          for (let i = 0; i < 4 + Math.floor(this.grade / 20); i++) {
             const a = (i / 4) * Math.PI * 2;
             const x = z.x + Math.cos(a) * 110;
             const y = z.y + Math.sin(a) * 110;
@@ -5098,7 +5143,7 @@ export class Game {
         if (!T.enraged && z.hp < z.maxHp * 0.5) {
           T.enraged = true;
           z.speed *= 1.3;
-          for (let i = 0; i < 3 + Math.floor(this.wave / 20); i++) {
+          for (let i = 0; i < 3 + Math.floor(this.grade / 20); i++) {
             const a = (i / 3) * Math.PI * 2 + rand(-0.3, 0.3);
             const x = z.x + Math.cos(a) * (z.r + 50);
             const y = z.y + Math.sin(a) * (z.r + 50);
@@ -5119,7 +5164,7 @@ export class Game {
           J.windup -= dt;
           if (J.windup <= 0) this.groundSlam(z);
         } else if (J.slam <= 0 && d < 280 && z.boss?.state === 'walk') {
-          J.windup = 0.9;
+          J.windup = SLAM_T;
           J.slam = rand(4.5, 6.5);
         }
       }
@@ -5130,7 +5175,7 @@ export class Game {
         B.spit -= dt;
         if (B.lay <= 0) {
           B.lay = 8;
-          const n = 3 + Math.floor(this.wave / 20);
+          const n = 3 + Math.floor(this.grade / 20);
           for (let i = 0; i < n; i++) {
             const a = z.face + Math.PI + rand(-1.4, 1.4);
             this.spawnZombie('egg', z.x + Math.cos(a) * (z.r + 30), z.y + Math.sin(a) * (z.r + 30));
@@ -5156,7 +5201,7 @@ export class Game {
         b.summon -= dt;
         if (kind === 'boss' && b.summon <= 0) {
           b.summon = 7;
-          for (let i = 0; i < 3 + Math.floor(this.wave / 10); i++) this.spawnZombie(Math.random() < 0.3 ? 'bloater' : 'runner', z.x + rand(-60, 60), z.y + rand(-60, 60));
+          for (let i = 0; i < 3 + Math.floor(this.grade / 10); i++) this.spawnZombie(Math.random() < 0.3 ? 'bloater' : 'runner', z.x + rand(-60, 60), z.y + rand(-60, 60));
           this.ring({ x: z.x, y: z.y, r: 0, max: 130, life: 0.5, color: 'rgba(190,90,255,' });
         }
         if (z.jug && z.jug.windup > 0) b.t = Math.max(b.t, 0.5);
@@ -5295,7 +5340,9 @@ export class Game {
         if (kind === 'egg') continue;
         z.attackCd = 0.8;
         const rolling = kind === 'roller' && z.leap?.state === 'leap';
+        const had = this.p.hp;
         this.hurtPlayer(z.dmg * (rolling ? 1.3 : 1), z, p, rolling ? { x: z.leap!.dx * 420, y: z.leap!.dy * 420 } : undefined);
+        if (isBoss(z) && this.p.hp < had) this.fling(z);
         if (kind === 'icer') this.chillPlayer(p, 1.6, 0.6);
         if (z.elite === 'vampiric') {
           z.hp = Math.min(z.maxHp, z.hp + z.maxHp * 0.25);
@@ -5345,7 +5392,7 @@ export class Game {
 
   private hatchEgg(z: Zombie) {
     z.dead = true;
-    const n = this.wave >= 40 ? 3 : 2;
+    const n = this.grade >= 40 ? 3 : 2;
     for (let i = 0; i < n; i++) this.spawnZombie(Math.random() < 0.5 ? 'leaper' : 'runner', z.x + rand(-20, 20), z.y + rand(-20, 20));
     for (let i = 0; i < 14; i++) this.spawnBlood(z.x, z.y, rand(0, Math.PI * 2), i % 2 ? '#d8c89a' : '#8a7a4a');
     this.wsfx('splat');
@@ -5357,7 +5404,7 @@ export class Game {
     this.addLight(z.x, z.y, 200, 0.2, '#a0f0ff');
     if (d < 300) {
       this.bolt({ x1: z.x, y1: z.y, x2: target.x, y2: target.y, life: 0.18, color: '#a0f0ff' });
-      this.hurtPlayer(12 * (1 + 0.04 * this.wave), z, target);
+      this.hurtPlayer(12 * (1 + 0.04 * this.grade), z, target);
     }
     let n = 0;
     for (const o of this.zombies) {
@@ -5382,7 +5429,7 @@ export class Game {
     }
     this.zoomKick = Math.max(this.zoomKick, 0.06);
     this.wsfx('slam');
-    for (const t of this.targets()) if (Math.hypot(t.x - z.x, t.y - z.y) < R) this.hurtPlayer(38 * (1 + 0.03 * this.wave), z, t);
+    for (const t of this.targets()) if (Math.hypot(t.x - z.x, t.y - z.y) < R) this.hurtPlayer(38 * (1 + 0.03 * this.grade), z, t);
   }
 
   /** The Reaper: a wide scythe swing in front of him after a telegraphed wind-up. */
@@ -5398,7 +5445,7 @@ export class Game {
       const d = Math.hypot(t.x - z.x, t.y - z.y);
       if (d > SWEEP_R + PLAYER_R) continue;
       if (Math.cos(Math.atan2(t.y - z.y, t.x - z.x) - aim) < Math.cos(SWEEP_ARC)) continue;
-      this.hurtPlayer(36 * (1 + 0.03 * this.wave), z, t);
+      this.hurtPlayer(36 * (1 + 0.03 * this.grade), z, t);
     }
   }
 
@@ -5494,7 +5541,7 @@ export class Game {
       return;
     }
     if (this.invT > 0) return;
-    const dps = 6 * (1 + 0.04 * this.wave) * (1 - this.armor);
+    const dps = 6 * (1 + 0.04 * this.grade) * (1 - this.armor);
     p.hp -= dps * dt * this.mercy();
     this.hurtFlash = Math.max(this.hurtFlash, 0.1);
     if (Math.random() < dt * 8) this.spawnBlood(p.x, p.y, rand(0, Math.PI * 2), '#b0201a');
@@ -5596,7 +5643,7 @@ export class Game {
     if (Z.summon <= 0) {
       Z.summon = (Z.phase === 1 ? 9 : 10) * mini;
       const kinds: ZombieKind[] = Z.phase === 1 ? ['parasite', 'parasite', 'parasite'] : Z.phase === 2 ? ['blob', 'blob', 'parasite', 'parasite'] : ['mutant', 'parasite', 'parasite', 'parasite'];
-      if (this.wave >= 30) kinds.push('parasite', 'parasite');
+      if (this.grade >= 30) kinds.push('parasite', 'parasite');
       kinds.forEach((k, i) => {
         const a = (i / kinds.length) * Math.PI * 2 + rand(-0.3, 0.3);
         const x = z.x + Math.cos(a) * (z.r + 30);
@@ -5664,7 +5711,7 @@ export class Game {
         for (const t of this.targets()) {
           if (s.hit.includes(t) || segDist(t.x, t.y, s.x1, s.y1, s.x2, s.y2) > SPIKE_W + PLAYER_R * 0.6) continue;
           s.hit.push(t);
-          this.hurtPlayer(26 * (1 + 0.03 * this.wave), { x: s.x1, y: s.y1 }, t, undefined, 'spikes');
+          this.hurtPlayer(26 * (1 + 0.03 * this.grade), { x: s.x1, y: s.y1 }, t, undefined, 'spikes');
         }
       }
       if (s.t > -SPIKE_LIFE) keep.push(s);
@@ -5700,7 +5747,7 @@ export class Game {
     for (const t of this.targets()) {
       if (Z.laserHit.includes(t) || segDist(t.x, t.y, ex, ey, x2, y2) > 14 + PLAYER_R * 0.6) continue;
       Z.laserHit.push(t);
-      this.hurtPlayer(34 * (1 + 0.03 * this.wave), null, t, undefined, 'laser');
+      this.hurtPlayer(34 * (1 + 0.03 * this.grade), null, t, undefined, 'laser');
     }
     // It doesn't care what else is in the way.
     for (const o of this.zombies) {
@@ -6124,9 +6171,26 @@ export class Game {
     this.wsfx('raise');
   }
 
+  /** A boss's blow sends you flying: away from it, or past it when your back is against a wall. Nothing else gets you on the way. */
+  private fling(z: Zombie) {
+    const { p } = this;
+    const away = Math.atan2(p.y - z.y, p.x - z.x);
+    const open = (a: number) =>
+      [45, 90, 135].every((d) => {
+        const x = p.x + Math.cos(a) * d;
+        const y = p.y + Math.sin(a) * d;
+        return x > BORDER + PLAYER_R && x < WORLD_W - BORDER - PLAYER_R && y > BORDER + PLAYER_R && y < WORLD_H - BORDER - PLAYER_R && !this.pointInWall(x, y);
+      });
+    const a = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4].map((turn) => away + turn).find(open) ?? away;
+    this.flung = { x: Math.cos(a), y: Math.sin(a), t: FLING_T };
+    this.invT = Math.max(this.invT, FLING_T + 0.2);
+    this.sfx.play('slam');
+  }
+
   /** The share of the damage that gets through: new players are let off a little (ROOKIE), and missions say for themselves. */
   private mercy(): number {
     if (this.op) return this.op.hurt * this.vest;
+    if (this.rush) return RUSH_HURT;
     return this.flowRun && this.mode === 'endless' && !this.challenge ? (ROOKIE[meta.data.totals.runs] ?? 1) : 1;
   }
 
@@ -6135,7 +6199,7 @@ export class Game {
     // Mini-bosses (waves 5, 15, 25, 35) hit softer than the real thing: the wave 5 Frost Titan was the first
     // big difficulty cliff, killing a pistol player in under 30s after four waves that barely scratched them.
     if (from && (from as Partial<Zombie>).mini) amount *= MINI_DMG;
-    else if (this.flowRun && this.wave === FIRST_BOSS.wave && from && BOSS_KINDS.has((from as Partial<Zombie>).def?.kind as ZombieKind)) amount *= FIRST_BOSS.damage;
+    else if (this.firstBoss && from && BOSS_KINDS.has((from as Partial<Zombie>).def?.kind as ZombieKind)) amount *= FIRST_BOSS.damage;
     if (who === this.drop.survivor) {
       this.hurtSurvivor(amount, from);
       return;
@@ -6643,16 +6707,16 @@ export class Game {
       if (hit) {
         this.shotBreaks(s);
         if (s.web) {
-          this.hurtPlayer(4 * (1 + 0.04 * this.wave), null, hit, undefined, 'web');
+          this.hurtPlayer(4 * (1 + 0.04 * this.grade), null, hit, undefined, 'web');
           this.webPlayer(hit);
           continue;
         }
         if (s.shard) {
-          this.hurtPlayer(7 * (1 + 0.04 * this.wave), s, hit, undefined, 'shard');
+          this.hurtPlayer(7 * (1 + 0.04 * this.grade), s, hit, undefined, 'shard');
           this.chillPlayer(hit, 1.2, 0.6);
           continue;
         }
-        this.hurtPlayer(10 * (1 + 0.04 * this.wave), s, hit, undefined, 'spit');
+        this.hurtPlayer(10 * (1 + 0.04 * this.grade), s, hit, undefined, 'spit');
         if (!s.soul) this.puddles.push({ x: s.x, y: s.y, r: 34, life: 2.5, max: 2.5, kind: 'acid' });
         continue;
       }
@@ -6672,7 +6736,7 @@ export class Game {
     this.puddles = this.puddles.filter((pd) => {
       pd.life -= dt;
       // Ice sheets only make you slide (see onIce); they used to fall through to 12 damage a second.
-      if (pd.kind !== 'ice' && Math.hypot(pd.x - p.x, pd.y - p.y) < pd.r + PLAYER_R * 0.5) dps = Math.max(dps, pd.kind === 'acid' ? 14 : pd.kind === 'sludge' ? 11 + 0.25 * this.wave : 12);
+      if (pd.kind !== 'ice' && Math.hypot(pd.x - p.x, pd.y - p.y) < pd.r + PLAYER_R * 0.5) dps = Math.max(dps, pd.kind === 'acid' ? 14 : pd.kind === 'sludge' ? 11 + 0.25 * this.grade : 12);
       return pd.life > 0;
     });
     const inPool = dps > 0 && this.dashT <= 0 && this.invT <= 0 && !this.down;
@@ -6788,7 +6852,7 @@ export class Game {
       for (const t of ts) {
         if (n.hit.includes(t) || Math.abs(Math.hypot(t.x - n.x, t.y - n.y) - n.r) > NOVA_W + PLAYER_R * 0.5) continue;
         n.hit.push(t);
-        this.hurtPlayer(16 * (1 + 0.03 * this.wave) * (n.mini ? MINI_DMG : 1), null, t, undefined, 'nova');
+        this.hurtPlayer(16 * (1 + 0.03 * this.grade) * (n.mini ? MINI_DMG : 1), null, t, undefined, 'nova');
         this.chillPlayer(t, 2.4, 0.45);
       }
       return n.r < n.max;
@@ -6810,7 +6874,7 @@ export class Game {
         this.ring({ x: m.x, y: m.y, r: 10, max: BOULDER_R, life: 0.35, color: 'rgba(200,236,255,' });
         for (const t of this.targets())
           if (Math.hypot(t.x - m.x, t.y - m.y) < BOULDER_R + PLAYER_R * 0.5) {
-            this.hurtPlayer(22 * (1 + 0.03 * this.wave), m, t, undefined, 'mortar');
+            this.hurtPlayer(22 * (1 + 0.03 * this.grade), m, t, undefined, 'mortar');
             this.chillPlayer(t, 1.2, 0.6);
           }
         this.wsfx('boulder', 0.7);
@@ -6820,7 +6884,7 @@ export class Game {
       }
       this.puddles.push({ x: m.x, y: m.y, r: 56, life: 4, max: 4, kind: 'sludge' });
       this.ring({ x: m.x, y: m.y, r: 10, max: MORTAR_R, life: 0.3, color: 'rgba(200,255,60,' });
-      for (const t of this.targets()) if (Math.hypot(t.x - m.x, t.y - m.y) < MORTAR_R + PLAYER_R * 0.5) this.hurtPlayer(18 * (1 + 0.03 * this.wave), m, t, undefined, 'mortar');
+      for (const t of this.targets()) if (Math.hypot(t.x - m.x, t.y - m.y) < MORTAR_R + PLAYER_R * 0.5) this.hurtPlayer(18 * (1 + 0.03 * this.grade), m, t, undefined, 'mortar');
       this.wsfx('splat', 0.5);
     }
     this.mortars = keep;
@@ -6867,7 +6931,7 @@ export class Game {
             continue;
           }
           this.cause = 'vent';
-          this.damageZombie(z, (260 + 12 * this.wave) * dt, rand(0, Math.PI * 2), false, 0, true);
+          this.damageZombie(z, (260 + 12 * this.grade) * dt, rand(0, Math.PI * 2), false, 0, true);
           z.burn = Math.max(z.burn, 0.5);
           this.cause = '';
         }
@@ -6875,7 +6939,7 @@ export class Game {
           if (v.hit.includes(t) || Math.hypot(t.x - v.x, t.y - v.y) > VENT_R + PLAYER_R * 0.5) continue;
           v.hit.push(t);
           const a = Math.atan2(t.y - v.y, t.x - v.x);
-          this.hurtPlayer(28 * (1 + 0.02 * this.wave), null, t, { x: Math.cos(a) * 600, y: Math.sin(a) * 600 }, 'steam');
+          this.hurtPlayer(28 * (1 + 0.02 * this.grade), null, t, { x: Math.cos(a) * 600, y: Math.sin(a) * 600 }, 'steam');
         }
         if (v.t <= 0) {
           v.phase = 'idle';
@@ -7322,7 +7386,7 @@ export class Game {
     if (boss || (z.elite && Math.random() < 0.03)) this.pickups.push({ x: z.x, y: z.y, vx: rand(-60, 60), vy: rand(-60, 60), kind: 'crate', value: boss ? 1 : 0, pulled: false });
     if (kind === 'tank' || kind === 'shield' || boss) this.hitstop = boss ? 0.12 : 0.05;
     if (kind === 'bloater') this.explode(z.x, z.y, 60 * this.stats.damage, 95, 18, false, 'toxic');
-    if (kind === 'bomber') this.explode(z.x, z.y, 90 * this.stats.damage, 125, 24 * (1 + 0.03 * this.wave));
+    if (kind === 'bomber') this.explode(z.x, z.y, 90 * this.stats.damage, 125, 24 * (1 + 0.03 * this.grade));
     if (kind === 'sludger') {
       this.puddles.push({ x: z.x, y: z.y, r: 56, life: 4.5, max: 4.5, kind: 'sludge' });
       this.wsfx('gurgle', 0.6);
@@ -7900,7 +7964,7 @@ export class Game {
         this.deploys.push({ ...base, kind, ...o, t: 0.8, r: 10 });
       }
     } else if (kind === 'turret') this.deploys.push({ ...base, kind, ...at(44), hp: 260, maxHp: 260, life: 60, r: 16 });
-    else if (kind === 'barricade') this.deploys.push({ ...base, kind, ...at(56), hp: 700 + this.wave * 25, maxHp: 700 + this.wave * 25, r: 30 });
+    else if (kind === 'barricade') this.deploys.push({ ...base, kind, ...at(56), hp: 700 + this.grade * 25, maxHp: 700 + this.grade * 25, r: 30 });
     else this.deploys.push({ ...base, kind, ...at(40), hp: 200, maxHp: 200, life: 40, r: 16 });
     // It lands with a thump of dust.
     for (const d of this.deploys.slice(before)) {
@@ -7946,14 +8010,14 @@ export class Game {
           const a = want + rand(-0.05, 0.05);
           const mx = d.x + Math.cos(a) * 22;
           const my = d.y + Math.sin(a) * 22;
-          this.bullets.push({ kind: 'bullet', x: mx, y: my, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.stats.damage * (1 + 0.05 * this.wave), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false });
+          this.bullets.push({ kind: 'bullet', x: mx, y: my, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.stats.damage * (1 + 0.05 * this.grade), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false });
           this.addLight(mx, my, 90, 0.05, '#ffd080');
           this.sfx.play('smg', 0.35);
         }
       } else if (d.kind === 'mine' && d.t <= 0) {
         if (this.zombies.some((z) => !z.dead && z.def.kind !== 'egg' && Math.hypot(z.x - d.x, z.y - d.y) < z.r + 18)) {
           d.hp = 0;
-          this.explode(d.x, d.y, 220 * this.stats.damage * (1 + 0.04 * this.wave), 120, 0);
+          this.explode(d.x, d.y, 220 * this.stats.damage * (1 + 0.04 * this.grade), 120, 0);
         }
       } else if (d.kind === 'medic') {
         if (Math.hypot(p.x - d.x, p.y - d.y) < 90 && p.hp < this.stats.maxHp && !this.down) {
