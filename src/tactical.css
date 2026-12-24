@@ -53,6 +53,40 @@ body {
   padding-top: 16px;
 }
 
+/* ---------------------------------------------------------------- opening a screen */
+
+/*
+ * Nothing blinks in: the picture behind darkens, the bar comes down and what is on the screen rises after it.
+ * Title, perk cards, results, revive and exfil have entrances of their own. `.swap` = one dark screen follows
+ * another (see show() in main.ts): then only what is on it moves, or it would flash.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :is(#modes, #coop, #base, #shop, #pause, #settings) {
+    animation: scr-in 0.16s ease-out;
+  }
+  .swap :is(#modes, #coop, #base, #shop, #pause, #settings) {
+    animation: none;
+  }
+  :is(#modes, #coop, #base, #shop, #pause, #settings) > .topbar {
+    animation: scr-bar 0.26s cubic-bezier(0.2, 0.9, 0.25, 1);
+  }
+  .swap :is(#modes, #coop, #base, #shop, #pause, #settings) > .topbar {
+    animation: none;
+  }
+  :is(#modes, #coop, #base, #shop, #pause, #settings) > :not(.topbar) {
+    animation: scr-rise 0.3s 0.03s cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+  }
+}
+@keyframes scr-in {
+  from { opacity: 0; }
+}
+@keyframes scr-bar {
+  from { transform: translateY(-100%); }
+}
+@keyframes scr-rise {
+  from { opacity: 0; transform: translateY(18px); }
+}
+
 /* ---------------------------------------------------------------- top bar + back button */
 
 .topbar {
@@ -1077,6 +1111,7 @@ button:not(:disabled):active {
   position: fixed;
   left: 50%;
   bottom: max(10px, env(safe-area-inset-bottom));
+  width: max-content;
   transform: translateX(-50%);
   z-index: 30;
   display: grid;
@@ -1090,6 +1125,7 @@ button:not(:disabled):active {
 }
 .breather-title {
   grid-column: 1 / -1;
+  justify-self: center;
   display: flex;
   flex-direction: column;
   align-items: center;

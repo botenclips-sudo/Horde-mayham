@@ -68,6 +68,8 @@ function show(id: string | null) {
   }
   if (id) track('screen', id);
   hideBreather();
+  // One dark screen after another: only what is on it moves (see tactical.css).
+  document.body.classList.toggle('swap', screens.some((s) => s !== 'menu' && s !== id && !$(s).classList.contains('hidden')));
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   canvas.style.cursor = id === null && !input.touchMode ? 'none' : 'default';
 }

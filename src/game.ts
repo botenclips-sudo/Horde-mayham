@@ -11872,7 +11872,7 @@ export class Game {
       const { shown } = C.guide[k];
       if (shown <= 0) continue;
       const left = (k === 'move') !== settings.leftHanded;
-      const x = this.w * (left ? 0.2 : 0.72);
+      const x = this.w * (left ? 0.2 : 0.66);
       ctx.globalAlpha = shown;
       dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
       guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, left ? -1 : 1, k === 'aim');
