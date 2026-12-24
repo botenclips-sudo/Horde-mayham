@@ -184,7 +184,7 @@ export interface LevelReward {
 /** What each level unlocks. Levels not listed give bonus brains. */
 export const LEVEL_REWARDS: LevelReward[] = [
   { level: 2, text: 'Ricochet perk unlocked', perk: 'ricochet' },
-  { level: 3, text: 'Second loadout slot', slot: true },
+  { level: 3, text: 'Second gun slot', slot: true },
   { level: 4, text: 'Shockwave perk unlocked', perk: 'nova' },
   { level: 5, text: 'Explosive Rounds perk unlocked', perk: 'explode' },
   { level: 6, text: 'Gun Drone perk unlocked', perk: 'drone' },
@@ -948,7 +948,7 @@ class Meta {
     for (const m of d.missions) {
       const def = MISSIONS.find((x) => x.id === m.id);
       if (!def || m.done || m.progress <= 0) continue;
-      const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
+      const left = def.max ? `Best ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
       out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
     }
     const reward = LEVEL_REWARDS.find((r) => r.level === d.level + 1);

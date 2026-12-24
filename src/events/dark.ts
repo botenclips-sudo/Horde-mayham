@@ -1,6 +1,6 @@
 /** Blackout: every lamp dies and only your torch and their eyes are left. Kills count double until the power is back. */
 import { HALE, OKAFOR } from '../campaign';
-import { clamp, type Field, pick, purse, rand, type Strip, WaveEvent } from './event';
+import { clamp, type Field, joined, pay, pick, purse, rand, type Strip, WaveEvent } from './event';
 
 const COLD = '#9fc4ff';
 /** The lamps flicker, stay dead and flicker back on. */
@@ -64,8 +64,7 @@ export class Blackout extends WaveEvent {
     f.sfx('clear', 0.8);
     f.buzz('reward');
     f.flash('#dfeaff', 0.45, 0.5);
-    f.banner('LIGHTS ON', `YOU MADE IT · +${Math.round(purse(f.wave) * 0.6)} 🪙`, COLD, '#ffd23f');
-    f.coins(f.p.x + rand(-30, 30), f.p.y + rand(-30, 30), 8, Math.round(purse(f.wave) * 0.6));
+    f.banner('LIGHTS ON', joined('YOU MADE IT', pay(f, f.p.x + rand(-30, 30), f.p.y + rand(-30, 30), 8, Math.round(purse(f.wave) * 0.6))), COLD, '#ffd23f');
   }
 
   onKill() {

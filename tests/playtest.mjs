@@ -11,6 +11,8 @@
 //   JSON=file     full results, for before/after comparisons
 //   MAXWAVE=40    stop a run that gets this far
 //   MODE / MAP    play something other than what a fresh save starts with
+//   BRAINS=300    spent before the first run, to play as somebody who has been here a while
+//   STORY=1       the story missions in order, RUNS tries in all: the next one opens when you win. STORY=4 starts at mission 4
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -21,6 +23,7 @@ const CAREERS = Number(env.CAREERS || 1);
 const SKILL = env.SKILL || 'average';
 const SEED = Number(env.SEED || 1);
 const MAXWAVE = Number(env.MAXWAVE || 40);
+const STORY = Number(env.STORY || 0);
 const SHOTS = env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -51,7 +54,7 @@ async function career(seed) {
   await shot('title');
   const out = [];
   for (let r = 1; r <= RUNS; r++) {
-    await page.evaluate((o) => window.bot.begin(o), { mode: env.MODE, map: env.MAP });
+    await page.evaluate((o) => window.bot.begin(o), { mode: STORY ? 'campaign' : env.MODE, map: env.MAP, story: STORY, brains: Number(env.BRAINS || 0) });
     let last = null;
     for (;;) {
       // A slice of play; screenshots land between slices.
@@ -74,6 +77,7 @@ async function career(seed) {
 
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
 function line(r) {
+  if (r.op) return `mission ${r.op} ${r.won ? `won, ${r.stars} star${r.stars > 1 ? 's' : ''}` : `lost${r.killer ? ` to ${r.killer}` : ''} with ${Math.round(r.share * 100)}% done`}${r.gen === undefined ? '' : ` · generator ${Math.round(r.gen * 100)}%`} · ${Math.round(r.time)} s · ${r.kills} kills · ${r.took} hits taken · bought ${r.bought.join(', ') || '-'}`;
   return `wave ${r.wave} ${r.end}${r.killer ? ` by ${r.killer}` : ''} · ${Math.floor(r.time / 60)}:${String(Math.round(r.time % 60)).padStart(2, '0')} · ${r.kills} kills · lvl ${r.level}, ${r.perks} perks, evo ${r.evos} · guns ${r.guns.join('/')} · dead air ${Math.round(r.deadAir * 100)}% · menus ${r.menus} · brains +${r.brains} · bought ${r.bought.join(', ') || '-'}`;
 }
 
@@ -111,17 +115,28 @@ function botScript({ seed, skill }) {
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
   const DT = 1 / 60;
   const B = (window.bot = {
-    async begin({ mode, map }) {
+    async begin({ mode, map, story, brains }) {
       const g = window.game;
       // Sounds draw random numbers on a real-time throttle, which would break the seed.
       g.sfx.play = g.sfx.loop = g.sfx.setMusic = g.sfx.unlock = () => {};
       const m = window.metaMod;
       if (map) m.data.map = map;
       if (mode) m.data.mode = mode;
+      if ((story || brains) && !B.settled) {
+        // Nobody starts here: the first run of a save is always Endless.
+        B.settled = true;
+        m.data.totals.runs = Math.max(3, m.data.totals.runs);
+        const ops = (await import('/src/campaign.ts')).OPS;
+        for (const op of ops.slice(0, Math.max(0, story - 1))) m.data.campaign[op.id] = 1;
+        // What the missions before this one would have paid, spent the usual way.
+        m.data.brains = Math.max(m.data.brains, brains || 130 * (story - 1));
+        B.spend();
+      }
       // The buttons a player would press.
       if (!$('over').classList.contains('hidden')) $('again').click();
       else {
         $('play').click();
+        if (story) document.querySelectorAll('.ms-map.op')[story - 1].click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
       }
       while (g.state !== 'playing') await new Promise((ok) => setTimeout(ok, 20)); // the deploy card may come first
@@ -293,6 +308,9 @@ function botScript({ seed, skill }) {
       for (const m of g.vents) if (m.phase !== 'idle' && notice(m)) spots.push([m.x, m.y, 80, 2]);
       for (const m of g.spits) if (notice(m)) spots.push([m.x + m.vx * 0.2, m.y + m.vy * 0.2, 34, 1.6]);
       for (const m of g.spikes) if (notice(m)) for (let k = 0; k <= 1; k += 0.1) spots.push([m.x1 + (m.x2 - m.x1) * k, m.y1 + (m.y2 - m.y1) * k, 44, 2]);
+      // Short-range guns (flamethrower, shotgun) mean stepping in, not hanging back out of reach.
+      const gun = g.weapons[g.wi].def;
+      const reach = gun.speed ? gun.speed * gun.life : 400;
       // Something worth walking to.
       let goal = null;
       let best = Infinity;
@@ -314,8 +332,17 @@ function botScript({ seed, skill }) {
         if (m && E.kind === 'supply') {
           if (d < 95) hold = m;
           else (goal = m), (pull = 1.1);
-        } else if (m && E.kind !== 'bounty' && d > (E.kind === 'nest' ? 190 : 170)) (goal = m), (pull = 0.95);
+        } else if (m && E.kind !== 'bounty' && d > Math.min(E.kind === 'nest' ? 190 : 170, reach * 0.7)) (goal = m), (pull = 0.95);
         best = goal === m ? 0 : best;
+      }
+      // Story missions: be where the mission is.
+      const M = g.op?.goal.type;
+      if (M === 'collect' || M === 'evac' || M === 'defend') {
+        const spots = M === 'collect' ? g.opS.drives : [M === 'evac' ? g.opS.zone : g.opS.gen].filter(Boolean);
+        const far = (o) => Math.hypot(o.x - p.x, o.y - p.y);
+        const m = [...spots].sort((a, b) => far(a) - far(b))[0];
+        if (m && M === 'evac' && far(m) < m.r - 18) hold = m;
+        else if (m && far(m) > (M === 'defend' ? 230 : 0)) (goal = m), (pull = M === 'defend' ? 0.8 : 1), (best = 0);
       }
       const lane = E?.kind === 'stampede' && notice(E.lane) ? E.lane : null;
       if (!goal && !see.length) {
@@ -324,9 +351,6 @@ function botScript({ seed, skill }) {
         for (const z of g.zombies) if (!z.dead && !z.lurk && (!nz || Math.hypot(z.x - p.x, z.y - p.y) < Math.hypot(nz.x - p.x, nz.y - p.y))) nz = z;
         goal = nz ?? { x: 1000, y: 700 };
       }
-      // Short-range guns (flamethrower, shotgun) mean stepping in, not hanging back out of reach.
-      const gun = g.weapons[g.wi].def;
-      const reach = gun.speed ? gun.speed * gun.life : 400;
       const fearK = Math.min(1, Math.max(0.55, reach / 330));
       if (!goal || best > 220) {
         let nz = null;
@@ -378,7 +402,8 @@ function botScript({ seed, skill }) {
       // Around walls the horde's own path map knows the way; people see it too.
       B.dir = dir;
       const near = see.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 85 + z.r).length;
-      const told = g.coach?.tip === 'dash' && see.length > 0 && rnd() < 0.15; // the coach tip says so
+      const told = (g.coach?.tip === 'dash' && see.length > 0 && rnd() < 0.15) // the coach tip says so
+        || (g.zombies.some((z) => z.latch && !z.dead) && rnd() < S.dash * 0.6); // PARASITE! DASH TO SHAKE IT OFF
       if ((near >= 3 || bestS < -4 || told) && g.dashCd <= 0 && (told || rnd() < S.dash)) {
         g.input.pressed.add('dash');
         B.R.dashes++;
@@ -448,6 +473,7 @@ function botScript({ seed, skill }) {
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
             build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
+            ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.opShare(g.op.goal), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,
             missionSet: m.missionSet ?? 1,
             // How close the nearest thing on the end screen is (1 = can be bought right now).
@@ -510,6 +536,18 @@ for (let r = 0; r < RUNS; r++) {
   console.log(`${String(r + 1).padStart(3)}  ${String(med(w)).padStart(4)} (${Math.min(...w)}-${Math.max(...w)})`.padEnd(24), f1(mean(rs.map((x) => x.time)) / 60).padStart(6), `${med(rs.map((x) => x.levelT[0] ?? 0))}s`.padStart(10), `${Math.round(mean(rs.map((x) => x.deadAir)) * 100)}%`.padStart(9), f1(mean(rs.map((x) => (x.menus / x.time) * 60))).padStart(9), f1(mean(rs.map((x) => x.evos))).padStart(6), String(Math.round(mean(rs.map((x) => x.brains)))).padStart(6));
 }
 const flat = all.flat();
+if (STORY) {
+  console.log('\nmission  tries  won  tries to win (med, worst)  secs  hits taken  stars  health left  lost to');
+  for (let n = STORY; n <= 8; n++) {
+    const rs = flat.filter((r) => r.op === n);
+    if (!rs.length) continue;
+    const won = rs.filter((r) => r.won);
+    const need = all.map((c) => c.filter((r) => r.op === n)).filter((c) => c.some((r) => r.won)).map((c) => c.findIndex((r) => r.won) + 1);
+    const by = {};
+    for (const r of rs) if (!r.won) by[r.killer] = (by[r.killer] ?? 0) + 1;
+    console.log(String(n).padStart(7), String(rs.length).padStart(6), `${Math.round((won.length / rs.length) * 100)}%`.padStart(5), `${med(need)}, ${Math.max(0, ...need)}`.padStart(18), f1(mean(rs.map((r) => r.time))).padStart(12), f1(mean(rs.map((r) => r.took))).padStart(9), f1(mean(won.map((r) => r.stars))).padStart(8), `${Math.round(mean(won.map((r) => r.hpLeft)) * 100)}%`.padStart(9), `  ${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  }
+}
 {
   const sum = {};
   let played = 0;

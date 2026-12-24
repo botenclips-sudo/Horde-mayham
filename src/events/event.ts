@@ -44,6 +44,8 @@ export interface Field {
   readonly p: Point & { vx: number; vy: number; angle: number };
   readonly wave: number;
   readonly clock: number;
+  /** Is there a shop in this run? Coins buy nothing on a mission. */
+  readonly shop: boolean;
   /** Few effects, please: this phone is struggling. */
   readonly lite: boolean;
   /** Half the size of what you can see, and its middle. */
@@ -200,5 +202,18 @@ export function spotFor(f: Field, lo: number, hi: number, r: number): Point {
   }
   return best ?? f.clearing(p.x + lo, p.y, r);
 }
+
+/** Hands over a prize and says what it was: coins where there is a shop, XP on a mission. */
+export function pay(f: Field, x: number, y: number, n: number, coins: number): string {
+  if (f.shop) {
+    f.coins(x, y, n, coins);
+    return `+${coins} 🪙`;
+  }
+  f.gems(x, y, n, 6 + f.wave * 0.6);
+  return '';
+}
+
+/** The parts of a line that have something to say. */
+export const joined = (...parts: (string | false)[]) => parts.filter(Boolean).join(' · ');
 
 export { eventPurse as purse } from '../pacing';

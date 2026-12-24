@@ -98,6 +98,8 @@ export interface Deployment {
   map: string;
   /** Small line above the map's name. */
   mode: string;
+  /** A story mission: no tips about coins and waves. */
+  mission?: boolean;
   /** Is this map's floor painted already? */
   built: boolean;
   /** Paints it (takes a moment, so it happens behind the card). */
@@ -123,7 +125,7 @@ export async function deploy(d: Deployment) {
   card.querySelector<HTMLElement>('.dp-pic')!.style.backgroundImage = `url("${mapPicture(d.map)}")`;
   $('dp-mode').textContent = d.mode;
   $('dp-map').textContent = mapById(d.map).name;
-  $('dp-tip').textContent = loadingTip(d.map);
+  $('dp-tip').textContent = loadingTip(d.map, d.mission);
   fill(0);
   card.classList.remove('hidden', 'done');
   const since = performance.now();

@@ -43,6 +43,8 @@ export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level
 
 /** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
 export const HEALTH_DROP = 0.012;
+/** On a mission, which has no shop and no break to patch you up. */
+export const MISSION_HEALTH = 0.02;
 export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;

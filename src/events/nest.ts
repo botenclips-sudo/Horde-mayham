@@ -18,6 +18,8 @@ export class Nest extends WaveEvent {
   private burned = 0;
   private broke = false;
   private over = 0;
+  /** An egg burst a moment ago: how many are left is said once, not for each. */
+  private count = 0;
 
   constructor(f: Field) {
     super(f);
@@ -43,6 +45,7 @@ export class Nest extends WaveEvent {
       this.done = this.over <= 0;
       return;
     }
+    if (this.count > 0 && (this.count -= dt) <= 0) f.text(at.x, at.y - 46, `${this.laid - this.burned} LEFT`, '#ffd0a0', 16);
     this.eggs = this.eggs.filter((e) => !e.dead);
     if (!this.eggs.length && this.burned >= this.laid) this.win();
     else if (!this.eggs.length || this.t > RISE + HATCH + 2.5) {
@@ -79,12 +82,11 @@ export class Nest extends WaveEvent {
   }
 
   onKill(z: Beast) {
-    const { f, at } = this;
+    const { f } = this;
     this.burned++;
     f.gems(z.x, z.y, 2, 2);
     f.light(z.x, z.y, 130, 0.25, SLIME);
-    const left = this.laid - this.burned;
-    if (left > 0) f.text(at.x, at.y - 46, `${left} LEFT`, '#ffd0a0', 16);
+    this.count = this.burned < this.laid ? 0.12 : 0;
   }
 
   private win() {

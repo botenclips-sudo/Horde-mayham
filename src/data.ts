@@ -282,7 +282,7 @@ export const PERKS: PerkDef[] = [
   { id: 'sprint', name: 'Sprinter', icon: '👟', desc: '+15% move speed', rarity: 'common', max: 3, apply: (s) => (s.speed += 0.15) },
   { id: 'tough', name: 'Tough Skin', icon: '❤️', desc: '+25 max HP', rarity: 'common', max: 6, apply: (s) => (s.maxHp += 25) },
   { id: 'greed', name: 'Greed', icon: '💰', desc: '+35% cash from kills', rarity: 'common', max: 4, apply: (s) => (s.cash += 0.35) },
-  { id: 'magnet', name: 'Magnet', icon: '🧲', desc: 'Pick up cash from further away', rarity: 'common', max: 3, apply: (s) => (s.magnet += 0.8) },
+  { id: 'magnet', name: 'Magnet', icon: '🧲', desc: 'Coins and XP fly to you from further away', rarity: 'common', max: 3, apply: (s) => (s.magnet += 0.8) },
   { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, apply: (s) => (s.pierce += 1) },
   { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, apply: (s) => (s.ricochet += 1) },
   { id: 'vampire', name: 'Vampire', icon: '🧛', desc: 'Kills heal you, up to 1 HP a second', rarity: 'rare', max: 3, apply: (s) => (s.lifesteal += 1) },

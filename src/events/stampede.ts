@@ -1,7 +1,7 @@
 /** A stampede: the hive drives a pack straight through the arena. Get off the lane, or let them run your enemies over. */
 import { HALE, OKAFOR } from '../campaign';
 import type { ZombieKind } from '../data';
-import { type Beast, clamp, type Ctx, dist, type Dot, type Field, pick, type Point, purse, rand, type Strip, TAU, WaveEvent } from './event';
+import { type Beast, clamp, type Ctx, dist, type Dot, type Field, joined, pay, pick, type Point, purse, rand, type Strip, TAU, WaveEvent } from './event';
 
 const RED = '#ff5a3a';
 /** From the first rumble to the first claw, half the width of the lane, how fast they run. */
@@ -174,9 +174,7 @@ export class Stampede extends WaveEvent {
     this.done = true;
     this.won = !this.touched;
     if (this.touched) return;
-    const prize = Math.round(purse(f.wave) * 0.9);
-    f.banner('CLEAN DODGE', `+${prize} 🪙${this.trampled ? ` · ${this.trampled} TRAMPLED` : ''}`, '#5dff7a', '#ffd23f');
-    f.coins(f.p.x, f.p.y - 30, 10, prize);
+    f.banner('CLEAN DODGE', joined(pay(f, f.p.x, f.p.y - 30, 10, Math.round(purse(f.wave) * 0.9)), this.trampled > 0 && `${this.trampled} TRAMPLED`), '#5dff7a', '#ffd23f');
     f.sfx('clear', 0.8);
     f.buzz('reward');
   }

@@ -6,6 +6,7 @@
 //   FPS=6        pictures per second (60 / FPS must be whole)
 //   SKIP=0       play this many seconds first without taking pictures
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest
+//   OP=3         a story mission, as somebody who has won the ones before it
 //   WAVE=8       start there instead of wave 1, with GUNS=smg,shotgun and PERKS=hollow:3,trigger:2
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
@@ -189,7 +190,16 @@ if (!env.WAVE) {
     await page.evaluate(() => window.__tick(1000 / 60));
     if (i % every === 0) await page.screenshot({ path: `${OUT}/f${String(n++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 82 });
   }
+  if (env.OP)
+    await page.evaluate(async (n) => {
+      const { OPS } = await import('/src/campaign.ts');
+      const d = window.metaMod.data;
+      d.totals.runs = 9;
+      d.mode = 'campaign';
+      for (const op of OPS.slice(0, n - 1)) d.campaign[op.id] = 2;
+    }, Number(env.OP));
   await page.evaluate(() => document.getElementById('play').click());
+  if (env.OP) await page.evaluate((n) => document.querySelectorAll('.ms-map.op')[n - 1].click(), Number(env.OP));
 }
 for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
   const over = await page.evaluate(

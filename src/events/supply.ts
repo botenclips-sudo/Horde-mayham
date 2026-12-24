@@ -6,6 +6,7 @@ import { HALE, OKAFOR } from '../campaign';
 import { type Chopper, passing } from '../chopper';
 import { drawPiece } from './art';
 import { clamp, type Ctx, dist, type Dot, type Field, type Hole, pick, type Point, rand, spotFor, type Strip, TAU, WaveEvent } from './event';
+import { standHere } from './ring';
 
 const GREEN = '#5dff7a';
 const AMBER = '#ffc84a';
@@ -163,60 +164,8 @@ export class SupplyDrop extends WaveEvent {
 
   drawFloor(c: Ctx) {
     const { at, f } = this;
-    const on = this.phase === 'hold';
-    const shown = on ? 1 : this.phase === 'open' ? Math.max(0, 1 - this.age * 3) : this.phase === 'lost' ? 0 : 0.5;
-    if (shown > 0) {
-      c.globalAlpha = shown;
-      const g = c.createRadialGradient(at.x, at.y, REACH * 0.45, at.x, at.y, REACH);
-      g.addColorStop(0, 'rgba(93,255,122,0)');
-      g.addColorStop(1, `rgba(93,255,122,${this.inside ? 0.2 : 0.11})`);
-      c.fillStyle = g;
-      c.beginPath();
-      c.arc(at.x, at.y, REACH, 0, TAU);
-      c.fill();
-      c.strokeStyle = 'rgba(190,255,200,0.85)';
-      c.lineWidth = 2;
-      c.stroke();
-      c.lineWidth = 5;
-      c.strokeStyle = 'rgba(93,255,122,0.55)';
-      c.setLineDash([20, 13]);
-      c.lineDashOffset = -f.clock * (this.inside ? 60 : 22);
-      c.beginPath();
-      c.arc(at.x, at.y, REACH - 7, 0, TAU);
-      c.stroke();
-      c.setLineDash([]);
-      if (!this.inside) {
-        // Arrows run inward: come here.
-        const k = (f.clock * 0.9) % 1;
-        c.fillStyle = '#8affa0';
-        for (let i = 0; i < 8; i++) {
-          const a = (i / 8) * TAU;
-          const r = REACH + 26 - k * 40;
-          c.save();
-          c.translate(at.x + Math.cos(a) * r, at.y + Math.sin(a) * r);
-          c.rotate(a + Math.PI);
-          c.globalAlpha = shown * Math.sin(k * Math.PI);
-          c.beginPath();
-          c.moveTo(9, 0);
-          c.lineTo(-4, -8);
-          c.lineTo(0, 0);
-          c.lineTo(-4, 8);
-          c.fill();
-          c.restore();
-        }
-      }
-      if (this.held > 0) {
-        c.globalAlpha = shown;
-        c.strokeStyle = GREEN;
-        c.lineWidth = 9;
-        c.lineCap = 'round';
-        c.beginPath();
-        c.arc(at.x, at.y, REACH - 20, -Math.PI / 2, -Math.PI / 2 + TAU * (this.held / HOLD));
-        c.stroke();
-        c.lineCap = 'butt';
-      }
-      c.globalAlpha = 1;
-    }
+    const shown = this.phase === 'hold' ? 1 : this.phase === 'open' ? Math.max(0, 1 - this.age * 3) : this.phase === 'lost' ? 0 : 0.5;
+    if (shown > 0) standHere(c, at, REACH, f.clock, this.inside, this.held / HOLD, shown);
     if (this.phase === 'fall') {
       // Its shadow pulls together under it.
       const k = this.high / 300;

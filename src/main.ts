@@ -28,7 +28,7 @@ import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, TRAINING, trainingCost, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { evolutionFor, type PerkDef, WEAPONS } from './data';
-import { goalText, type OpDef, OPS, star3Text } from './campaign';
+import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, BADGES, badgesInReach } from './achievements';
 import { Clip, ClipRecorder } from './clips';
@@ -586,6 +586,11 @@ let opPick = Math.max(0, OPS.findIndex((o, i) => meta.opUnlocked(i) && !meta.dat
 if (opPick < 0 || !meta.opUnlocked(opPick)) opPick = 0;
 /** What the PLAY AGAIN button does after an op: retry it, or go to the next one. */
 let opAfter: { retry: number; next: number } | null = null;
+/** Losses in a row on each mission. Command helps after the first (see VEST), so nobody stays stuck. */
+const losses = new Map<string, number>();
+const vestOf = (op: OpDef) => VEST[Math.min(losses.get(op.id) ?? 0, VEST.length - 1)];
+/** "28% less damage", or nothing before the first loss. */
+const vestLine = (op: OpDef) => (vestOf(op) < 1 ? `${Math.round((1 - vestOf(op)) * 100)}% less damage` : '');
 
 const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
@@ -594,7 +599,7 @@ function startOp(i: number) {
   if (!op || !meta.opUnlocked(i)) return;
   sfx.unlock();
   goFullscreen();
-  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, ...mapWork(op.map, op.level, op), go: () => beginOp(op, i) });
+  void deploy({ map: op.map, mode: `Story ${i + 1} · ${op.name}`, mission: true, ...mapWork(op.map, op.level, op), go: () => beginOp(op, i) });
 }
 
 /** Whether a map's floor is painted and whoever you meet first has their pictures, and how to get there, for the deploy card. */
@@ -615,7 +620,7 @@ function beginOp(op: OpDef, i: number) {
   abandonSave();
   opPick = i;
   challenge = null;
-  game.configureOp(op);
+  game.configureOp(op, vestOf(op));
   game.modeLabel = 'STORY';
   runBadges = [];
   game.newRun();
@@ -642,6 +647,8 @@ function showOpOver(r: OpResult) {
   const got = r.won ? 1 + (r.hpFrac >= 0.5 ? 1 : 0) + (third ? 1 : 0) : 0;
   const from = { level: meta.data.level, xp: meta.data.xp };
   const clear = r.won ? meta.clearOp(r.op.id, got) : { brains: 0, first: false, newStars: 0 };
+  if (r.won) losses.delete(r.op.id);
+  else losses.set(r.op.id, (losses.get(r.op.id) ?? 0) + 1);
   const res = meta.finishRun(r.summary.report, 'campaign', game.map.id, null);
   if (clear.brains) {
     res.rewards.unshift(clear.first ? `First clear: +${clear.brains} 🧠` : `New stars: +${clear.brains} 🧠`);
@@ -664,7 +671,7 @@ function showOpOver(r: OpResult) {
     scene,
     portrait: who,
     code: `OP ${i + 1}`,
-    where: `${r.op.name} · ${game.map.name}`,
+    where: game.map.name,
     over: r.op.name,
     title: r.won ? 'Mission complete' : 'Mission failed',
   });
@@ -1630,8 +1637,10 @@ function renderModes() {
     name.textContent = op.name;
     info.innerHTML =
       `<p class="ms-brief">“${esc(op.brief)}”</p>` +
-      `<p>🎯 ${esc(goalText(op.goal))}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
-      `<p class="ms-kit">${op.guns.map(gunPic).join('')}<span><em>${esc(guns)}${op.perks?.length ? ` · ${op.perks.length} perk${op.perks.length > 1 ? 's' : ''}` : ''}<br></em>First clear +${op.reward} 🧠</span></p>`;
+      `<p>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
+      `<p class="ms-kit">${op.guns.map(gunPic).join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}</p>` +
+      `<p>${esc(guns)}${op.gunLevel > 1 ? ` <b class="gold">Lv${op.gunLevel}</b>` : ''}</p>` +
+      (vestOf(op) < 1 ? `<p><b class="gold">🛡️ Command sent a better vest: ${vestLine(op)}</b></p>` : '');
   } else if (d.mode === 'daily') {
     const ds = dailySetup();
     const muts = ds.mutators.map((id) => MUTATORS.find((x) => x.id === id)!);

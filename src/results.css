@@ -207,7 +207,10 @@
 }
 
 .rs-stats p {
+  align-self: flex-start;
   margin: 0;
+  padding: calc(1 * var(--u)) calc(26 * var(--u)) calc(1 * var(--u)) 0;
+  background: linear-gradient(90deg, rgba(5, 8, 12, 0.7) 55%, transparent);
   font: 600 calc(12.5 * var(--u)) / 1.25 var(--body);
   text-shadow: 0 1px 3px #000, 0 0 6px #000;
 }
@@ -502,6 +505,10 @@
 }
 
 .over-goals .ng-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font: 600 calc(12.5 * var(--u)) / 1.08 var(--body);
 }
 
@@ -511,6 +518,8 @@
 }
 
 .over-goals .ng-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: calc(2 * var(--u)) 0;
   font: 500 calc(11.5 * var(--u)) / 1.1 var(--body);
   white-space: nowrap;

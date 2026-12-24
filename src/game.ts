@@ -5,7 +5,7 @@ import { baseStats, BOSS_KINDS, BOSS_NAMES, BOSS_ORDER, COMBO_TIERS, MINI_BOSS_O
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport } from './meta';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
@@ -31,7 +31,7 @@ import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gor
 import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
 import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
-import { type OpDef, OKAFOR } from './campaign';
+import { type Goal, type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { COIN_ROUND, drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
@@ -42,7 +42,7 @@ import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantLit, wantSoldier } from './soldier';
-import { type EventKind, type Field, makeEvent, Planner, type WaveEvent } from './events';
+import { type EventKind, type Field, makeEvent, Planner, standHere, type WaveEvent } from './events';
 import { loadPieces } from './events/art';
 import { drawStrip } from './events/strip';
 import { drawGunSide, drawGunRim, drawGunTop, wantGunRim } from './gunArt';
@@ -297,6 +297,8 @@ interface Beam {
   soft?: boolean;
   /** Plasma Cutter: 0 (cold) to 1 (melting through). Drawn as twisting strands around a core. */
   plasma?: number;
+  /** A round from the chopper's door gun: a streak on its way from one end to the other. */
+  round?: boolean;
 }
 
 /** Story mode: where an op stands. */
@@ -307,9 +309,14 @@ interface OpState {
   done: boolean;
   end: number;
   radio: number;
-  drives: { x: number; y: number }[];
+  /** How many of the mission's surprises have come up, and when the next nest does. */
+  beat: number;
+  next: number;
+  /** `got`: seconds of it copied. */
+  drives: { x: number; y: number; got: number }[];
   gen: { x: number; y: number; vx: number; vy: number; hp: number; max: number; hurt: number } | null;
-  zone: { x: number; y: number; r: number; hold: number } | null;
+  /** `gunT`, `round`: when the door gunner fires next, and which round of the burst that is. */
+  zone: { x: number; y: number; r: number; hold: number; gunT: number; round: number } | null;
 }
 
 export interface OpResult {
@@ -628,6 +635,8 @@ interface Vent {
 
 const VENT_R = 62;
 const MORTAR_R = 72;
+/** How close you have to stay to a data drive for it to copy. */
+const DRIVE_R = 96;
 const VORTEX_R = 240;
 const WEB_TIME = 2.2;
 const BOULDER_R = 84;
@@ -1110,6 +1119,8 @@ export class Game {
   private subtitle: { who: string; text: string; t: number; brief?: boolean } = { who: '', text: '', t: 0 };
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
+  /** Share of the mission's damage that is left once command has sent better armor (campaign.ts VEST). */
+  private vest = 1;
   /** What last hurt the player (zombie kind, or 'hazard'), for the death analytics. */
   lastHitBy = '';
   /** The boss on the field, if there is one: some of the things that hit you are its work. */
@@ -1361,8 +1372,9 @@ export class Game {
   }
 
   /** Story mode: set up an op (its map, guns and perks apply on the next newRun). */
-  configureOp(op: OpDef) {
+  configureOp(op: OpDef, vest = 1) {
     this.mode = 'campaign';
+    this.vest = vest;
     this.challenge = null;
     this.mutators = new Set();
     this.op = op;
@@ -1370,7 +1382,7 @@ export class Game {
   }
 
   static emptyOp(): OpState {
-    return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, drives: [], gen: null, zone: null };
+    return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, beat: 0, next: 5, drives: [], gen: null, zone: null };
   }
 
   /** Can a run on this map start at once: is it the current one, with its floor painted? */
@@ -1470,6 +1482,8 @@ export class Game {
     }
     if (this.has('rich')) this.stats.cash *= 2;
     if (this.op) {
+      this.kit = [...(this.op.kit ?? [])];
+      for (const w of this.weapons) w.level = this.op.gunLevel;
       for (const id of this.op.perks ?? []) {
         const perk = PERKS.find((x) => x.id === id);
         if (!perk) continue;
@@ -1708,6 +1722,11 @@ export class Game {
       this.xpLevel++;
       this.levelsQueued++;
     }
+  }
+
+  /** Kills give XP and XP gives perks: every run but co-op, where nobody can stop to pick a card. */
+  private get levels() {
+    return !this.net;
   }
 
   /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
@@ -2010,6 +2029,11 @@ export class Game {
     if (E.done) {
       this.hooks.onWaveEvent?.(E.kind, E.won ? 'won' : 'lost');
       this.event = null;
+      if (E.kind === 'nest' && this.op?.goal.type === 'nests') {
+        // The next one is already on its way up.
+        if (E.won) this.opS.n++;
+        this.opS.next = this.opS.t + 4;
+      }
       return;
     }
     // Nobody left but the event itself: a few more drift in, so it never plays out on an empty floor.
@@ -2056,6 +2080,7 @@ export class Game {
   private lendField(): Field {
     const g = this as Game;
     const fling = (kind: 'cash' | 'xp', x: number, y: number, n: number, total: number) => {
+      if (kind === 'cash' && g.op) return;
       for (let i = 0; i < n; i++) {
         const a = rand(0, Math.PI * 2);
         const v = rand(70, 260);
@@ -2071,6 +2096,9 @@ export class Game {
       },
       get clock() {
         return g.clock;
+      },
+      get shop() {
+        return !g.op;
       },
       get lite() {
         return g.liteZombies || settings.quality === 'low';
@@ -3060,7 +3088,7 @@ export class Game {
     this.spawnT = 2;
     const S = (this.opS = Game.emptyOp());
     const g = op.goal;
-    if (g.type === 'collect') S.drives = this.openSpots(g.n, 260);
+    if (g.type === 'collect') S.drives = this.openSpots(g.n, 260).map((o) => ({ ...o, got: 0 }));
     if (g.type === 'defend') S.gen = { x: WORLD_W / 2, y: WORLD_H / 2 - 110, vx: 0, vy: 0, hp: g.hp, max: g.hp, hurt: 0 };
     if (g.type === 'boss') {
       const gate = this.farthestGate();
@@ -3107,7 +3135,9 @@ export class Game {
       case 'kill':
         return `KILL ${g.n} ${(g.kind ?? 'zombie').toUpperCase()}S`;
       case 'collect':
-        return `FIND ${g.n} DATA DRIVES`;
+        return `COPY ${g.n} DATA DRIVES`;
+      case 'nests':
+        return `BURN ${g.n} NESTS`;
       case 'defend':
         return `DEFEND THE GENERATOR FOR ${g.time}s`;
       case 'evac':
@@ -3134,6 +3164,11 @@ export class Game {
       this.subtitle = { who, text, t: 5.5 };
       this.sfx.play('radio');
     }
+    const beat = op.beats?.[S.beat];
+    if (beat && beat[0] <= S.t && !this.event && !this.down) {
+      S.beat++;
+      this.startEvent(beat[1]);
+    }
     if (g.type === 'survive' && S.t >= g.time) this.winOp();
     else if (g.type === 'defend') {
       const G = S.gen!;
@@ -3145,10 +3180,18 @@ export class Game {
         return;
       }
       if (S.t >= g.time) this.winOp();
+    } else if (g.type === 'nests') {
+      if (S.n >= g.n) this.winOp();
+      else if (!this.event && S.t >= S.next) this.startEvent('nest');
     } else if (g.type === 'collect') {
       for (let i = S.drives.length - 1; i >= 0; i--) {
         const dv = S.drives[i];
-        if (Math.hypot(dv.x - this.p.x, dv.y - this.p.y) > PLAYER_R + 22) continue;
+        const near = !this.down && Math.hypot(dv.x - this.p.x, dv.y - this.p.y) < DRIVE_R;
+        const was = dv.got;
+        dv.got = clamp(dv.got + (near ? dt : -dt * 0.4), 0, g.hold);
+        // It ticks along while it copies.
+        if (near && Math.floor(was * 4) !== Math.floor(dv.got * 4)) this.sfxAt('unlock', dv.x, dv.y, 0.4 + 0.5 * (dv.got / g.hold));
+        if (dv.got < g.hold) continue;
         S.drives.splice(i, 1);
         S.n++;
         this.addText(dv.x, dv.y - 20, `DATA DRIVE ${S.n}/${g.n}`, '#5dff7a', 15);
@@ -3165,9 +3208,9 @@ export class Game {
           { x: WORLD_W - 330, y: 300 },
           { x: 330, y: WORLD_H - 300 },
           { x: WORLD_W - 330, y: WORLD_H - 300 },
-        ].map((c) => this.openCircle(c.x, c.y, 118));
+        ].map((c) => this.openCircle(c.x, c.y, 132));
         spots.sort((a, b) => Math.hypot(b.x - this.p.x, b.y - this.p.y) - Math.hypot(a.x - this.p.x, a.y - this.p.y));
-        S.zone = { x: spots[0].x, y: spots[0].y, r: 110, hold: 0 };
+        S.zone = { x: spots[0].x, y: spots[0].y, r: 128, hold: 0, gunT: 0.8, round: 0 };
         this.showShout('LANDING ZONE MARKED!', '#5dff7a');
         this.sfx.play('alarm');
       }
@@ -3175,9 +3218,39 @@ export class Game {
       if (Z && !this.down && Math.hypot(this.p.x - Z.x, this.p.y - Z.y) < Z.r) {
         Z.hold += dt;
         if (Z.hold >= g.hold) this.winOp();
+        else this.doorGun(Z, Z.hold / g.hold, dt);
       }
     } else if (g.type === 'kill' && S.n >= g.n) this.winOp();
     // Boss ops are won in killZombie.
+  }
+
+  /** Where the chopper circles above the landing zone, lower and lower the longer you hold it. */
+  private circling(Z: { x: number; y: number }, held: number): Chopper {
+    const a = this.clock * 0.7;
+    const high = 420 - 220 * held;
+    const far = 250 - 90 * held;
+    return { x: Z.x + Math.cos(a) * far - high * 0.2, y: Z.y + Math.sin(a) * far - high * 1.25, angle: a + Math.PI / 2, high, scale: 1, lean: 0, alpha: 1 };
+  }
+
+  /** Its door gunner works the crowd around you in bursts, for as long as you stand in the zone. */
+  private doorGun(Z: NonNullable<OpState['zone']>, held: number, dt: number) {
+    Z.gunT -= dt;
+    if (Z.gunT > 0) return;
+    const { p } = this;
+    const near = this.zombies.filter((z) => !z.dead && !offLimits(z) && !z.latch && Math.hypot(z.x - p.x, z.y - p.y) < 300);
+    if (!near.length) return;
+    Z.round = (Z.round + 1) % 8;
+    Z.gunT = Z.round ? 0.08 : 0.9;
+    const t = near[Math.floor(Math.random() * near.length)];
+    const c = this.choppers()[0]?.c ?? this.circling(Z, held);
+    const a = Math.atan2(t.y - c.y, t.x - c.x);
+    const x2 = t.x + rand(-6, 6);
+    const y2 = t.y + rand(-6, 6);
+    this.beams.push({ x1: c.x, y1: c.y, x2, y2, life: 0.12, max: 0.12, color: '#ffd080', width: 4, round: true });
+    this.dirt(x2, y2, 2);
+    this.addLight(x2, y2, 90, 0.08, '#ffd080');
+    this.sfxAt('minigun', t.x, t.y, 0.6);
+    this.damageZombie(t, 24 * fodderHp(this.wave), a, false, 160);
   }
 
   private winOp() {
@@ -3298,11 +3371,12 @@ export class Game {
 
   rollPerks(n = 3): PerkDef[] {
     const own = (id: string) => this.perkCounts.get(id) ?? 0;
-    const full = this.flowRun && this.build().length >= PERK_SLOTS;
-    const pool = PERKS.filter((p) => !p.recipe && own(p.id) < p.max && meta.perkUnlocked(p.id) && (!full || own(p.id) > 0));
+    const full = this.levels && this.build().length >= PERK_SLOTS;
+    // There is nothing to buy on a mission.
+    const pool = PERKS.filter((p) => !p.recipe && own(p.id) < p.max && meta.perkUnlocked(p.id) && (!full || own(p.id) > 0) && !(this.op && p.id === 'greed'));
     // The missing half of an evolution you've started turns up three times as often: chasing one should pay off.
     const partner = (p: PerkDef) => PERKS.some((e) => e.recipe && e.recipe.includes(p.id) && e.recipe.some((r) => r !== p.id && own(r) > 0));
-    const weight = (p: PerkDef) => RARITY_WEIGHT[p.rarity] * (this.flowRun && partner(p) ? 3 : 1);
+    const weight = (p: PerkDef) => RARITY_WEIGHT[p.rarity] * (this.levels && partner(p) ? 3 : 1);
     // A ready evolution always takes the first slot: that's the moment the build comes together.
     const out: PerkDef[] = this.evolutionsReady().slice(0, 1);
     while (out.length < n && pool.length) {
@@ -3510,10 +3584,8 @@ export class Game {
     if (!client) this.zombies = this.zombies.filter((z) => !z.dead);
     inp.clearPressed();
     if (client || this.state !== 'playing') return;
-    if (this.op) {
-      this.updateOp(dt);
-      return;
-    }
+    if (this.op) this.updateOp(dt);
+    if (this.state !== 'playing' || this.opS.done) return;
 
     // A perk pick never cuts into slow motion: it waits until the boss has come apart.
     if (this.levelsQueued > 0 && this.slowT <= 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
@@ -3530,6 +3602,7 @@ export class Game {
       this.hooks.onLevelUp(this.level);
       return;
     }
+    if (this.op) return;
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy() && !this.event) {
       // The last one was a boss: give it the time to blow first.
       this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
@@ -4159,10 +4232,8 @@ export class Game {
     this.spawnT -= dt;
     if (this.spawnT > 0) return;
     const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
-    // How many should be after you right now. Story ops keep the crowd smaller (a boss fight smaller
-    // still) so the objective stays readable.
-    const opCap = this.op ? (this.op.goal.type === 'boss' ? 22 : this.op.goal.type === 'defend' ? 32 : 44) : Infinity;
-    let want = Math.min(crowdSize(this.wave) * (bossUp ? BOSS_CROWD : 1), opCap) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
+    // How many should be after you right now.
+    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.wave) * (bossUp ? BOSS_CROWD : 1)) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
     const cap = Math.min(want, 95);
@@ -4215,6 +4286,32 @@ export class Game {
     }
   }
 
+  /** A mission starts with a few, fills up over the first quarter minute, and is at its worst just before the end. */
+  private opCrowd(op: OpDef) {
+    return op.crowd * (0.45 + 0.55 * clamp(this.opS.t / 15, 0, 1)) * (1 + 0.3 * clamp((this.opShare(op.goal) - 0.78) / 0.1, 0, 1));
+  }
+
+  /** How much of the mission is done, 0 to 1. */
+  private opShare(g: Goal): number {
+    const S = this.opS;
+    switch (g.type) {
+      case 'survive':
+      case 'defend':
+        return clamp(S.t / g.time, 0, 1);
+      case 'kill':
+      case 'nests':
+        return clamp(S.n / g.n, 0, 1);
+      case 'collect':
+        return clamp((S.n + Math.max(0, ...S.drives.map((d) => d.got / g.hold))) / g.n, 0, 1);
+      case 'evac':
+        return S.zone ? 0.4 + 0.6 * clamp(S.zone.hold / g.hold, 0, 1) : 0.4 * clamp(S.t / g.after, 0, 1);
+      case 'boss': {
+        const z = this.zombies.find(isBoss);
+        return z ? 1 - clamp(z.hp / z.maxHp, 0, 1) : 0;
+      }
+    }
+  }
+
   /** How likely each kind is to be the next one in, in this wave. The rest are walkers. */
   private chances(w: number, op = this.op): [ZombieKind, number][] {
     const out: [ZombieKind, number][] = [
@@ -4242,8 +4339,8 @@ export class Game {
       ...(op?.mix ?? []),
       ['runner', w >= 2 ? Math.min(0.36, 0.12 + (w - 2) * 0.04) : 0],
     ];
-    // Story ops keep their hand-made mix.
-    if (!op) for (const c of out) if (c[0] !== 'runner') c[1] *= SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
+    const share = SPECIAL_SHARE * (this.has('d-special') ? 1.5 : 1);
+    for (const c of out) if (c[0] !== 'runner' && !op?.mix?.includes(c)) c[1] *= share;
     return out;
   }
 
@@ -4322,6 +4419,7 @@ export class Game {
     if (elite) hp *= elite === 'armored' ? 3 : 1.6;
     if (mini) hp *= 0.4;
     else if (BOSS_KINDS.has(kind) && this.flowRun && wv === FIRST_BOSS.wave) hp *= FIRST_BOSS.hp;
+    else if (this.op?.goal.type === 'boss' && this.op.goal.kind === kind) hp *= this.op.goal.hp;
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
     if (gen) hp *= [1, 0.45, 0.22][gen];
@@ -5835,7 +5933,7 @@ export class Game {
   private hurtGen(amount: number) {
     const G = this.opS.gen;
     if (!G || amount <= 0) return;
-    G.hp -= amount * 0.45; // armored casing
+    G.hp -= amount * 0.7 * this.mercy(); // armored casing
     G.hurt = 0.2;
     if (Math.random() < 0.5) this.spawnParticle(G.x + rand(-30, 30), G.y + rand(-20, 20), rand(-140, 140), rand(-200, -60), 0.35, 3, '#ffd23f', 4, false, true);
     if (G.hp < G.max * 0.3 && Math.random() < 0.05) this.showShout('THE GENERATOR IS FAILING!', '#ff5a4a', false, true);
@@ -6026,8 +6124,9 @@ export class Game {
     this.wsfx('raise');
   }
 
-  /** The share of the damage that gets through: new players are let off a little (ROOKIE). */
+  /** The share of the damage that gets through: new players are let off a little (ROOKIE), and missions say for themselves. */
   private mercy(): number {
+    if (this.op) return this.op.hurt * this.vest;
     return this.flowRun && this.mode === 'endless' && !this.challenge ? (ROOKIE[meta.data.totals.runs] ?? 1) : 1;
   }
 
@@ -7197,13 +7296,14 @@ export class Game {
 
     const mult = (1 + Math.min(this.combo, 100) * 0.01) * (this.active.cash > 0 ? 2 : 1);
     const value = z.def.cash * (boss ? 1 : KILL_CASH) * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult;
-    const coins = boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
+    // There is no shop on a mission, so no coins either.
+    const coins = this.op ? 0 : boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
       const a = rand(0, Math.PI * 2);
       const s = coins > 1 ? rand(60, 220) : rand(20, 60);
       this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'cash', value: value / coins, pulled: false });
     }
-    if (this.flowRun && kind !== 'egg') {
+    if (this.levels && kind !== 'egg') {
       const xp = boss ? (z.mini ? 15 : 30) : z.mini ? 1 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 3 : 1;
       const gems = boss ? 6 : 1;
       for (let i = 0; i < gems; i++) {
@@ -7212,10 +7312,10 @@ export class Game {
         this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * (E?.xpBoost ?? 1)) / gems, pulled: false });
       }
     }
-    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : HEALTH_DROP;
+    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP;
     if (Math.random() < healthChance) this.pickups.push({ x: z.x, y: z.y, vx: rand(-40, 40), vy: rand(-40, 40), kind: 'health', value: 25, pulled: false });
     if (this.state === 'playing' && (boss || (Math.random() < POWER_DROP && this.powers.length < 2))) {
-      const kinds: PowerKind[] = boss ? ['rage'] : ['nuke', 'rage', 'freeze', 'ammo', 'cash'];
+      const kinds: PowerKind[] = boss ? ['rage'] : POWER_KINDS.filter((k) => k !== 'cash' || !this.op);
       this.powers.push({ x: z.x, y: z.y, kind: kinds[Math.floor(Math.random() * kinds.length)], life: 14 });
     }
     // Loot crates: always from bosses, rarely from elites.
@@ -9716,6 +9816,17 @@ export class Game {
         this.drawPlasma(bm, k, glowDot);
         continue;
       }
+      if (bm.round) {
+        const dx = bm.x2 - bm.x1;
+        const dy = bm.y2 - bm.y1;
+        const at = 1 - k * 0.8;
+        ctx.globalAlpha = 1;
+        this.turnTo(bm.x1 + dx * at, bm.y1 + dy * at, Math.atan2(dy, dx));
+        ctx.drawImage(tracerSprite(bm.color), -150, -bm.width * 2, 150, bm.width * 4);
+        this.unturn();
+        glowDot(bm.x2, bm.y2, 26, bm.color, 0.7 * (1 - k));
+        continue;
+      }
       ctx.globalAlpha = k;
       ctx.strokeStyle = bm.color;
       ctx.lineWidth = bm.width * (0.6 + 0.4 * k);
@@ -10244,7 +10355,13 @@ export class Game {
     }
     const S = this.opS;
     if (!this.op) return;
-    for (const dv of S.drives) this.putProp('drive', dv.x, dv.y, 3 + Math.sin(this.clock * 4 + dv.x) * 2);
+    const { goal } = this.op;
+    if (goal.type === 'collect')
+      for (const dv of S.drives) {
+        if (!this.sees(dv.x, dv.y, DRIVE_R + 40)) continue;
+        standHere(ctx, dv, DRIVE_R, this.clock, Math.hypot(dv.x - this.p.x, dv.y - this.p.y) < DRIVE_R, dv.got / goal.hold, dv.got > 0 ? 1 : 0.7);
+        this.putProp('drive', dv.x, dv.y, 3 + Math.sin(this.clock * 4 + dv.x) * 2);
+      }
     const G = S.gen;
     if (G) {
       this.putProp('gen', G.x, G.y, 8);
@@ -10297,12 +10414,8 @@ export class Game {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
       if (g.type === 'evac' && Z.hold < hold - CHOPPER_IN) {
-        // The chopper's shadow circles lower as you hold the zone.
-        const k = Z.hold / hold;
-        const a = this.clock * 0.7;
-        const high = 420 - 220 * k;
-        const far = 250 - 90 * k;
-        drawChopperGround(ctx, { x: Z.x + Math.cos(a) * far - high * 0.2, y: Z.y + Math.sin(a) * far - high * 1.25, angle: a + Math.PI / 2, high, scale: 1, lean: 0, alpha: 1 }, this.clock, true);
+        // Only its shadow is in the picture until it comes down for you.
+        drawChopperGround(ctx, this.circling(Z, Z.hold / hold), this.clock, true);
       }
     }
   }
@@ -11885,6 +11998,8 @@ export class Game {
         return `${(g.kind ?? 'zombie').toUpperCase()}S  ${Math.min(S.n, g.n)} / ${g.n}`;
       case 'collect':
         return `DATA DRIVES  ${S.n} / ${g.n}`;
+      case 'nests':
+        return `NESTS BURNED  ${S.n} / ${g.n}`;
       case 'defend':
         return `DEFEND THE GENERATOR  ·  ${left(g.time)} LEFT`;
       case 'evac':
@@ -12004,17 +12119,19 @@ export class Game {
     const blink = Math.sin(this.clock * 9) > 0;
     badge(ctx, pad + 15, pad + 14, 18, low && blink ? 'red' : this.xpPulse > 0 ? 'cyan' : 'steel');
     ctx.textAlign = 'center';
-    if (this.flowRun) label(ctx, String(this.level), pad + 15, pad + 15, 16, '#fff', FONT, 24);
+    if (this.levels) label(ctx, String(this.level), pad + 15, pad + 15, 16, '#fff', FONT, 24);
     else label(ctx, '❤', pad + 15, pad + 15, 14, '#fff');
     ctx.textAlign = 'left';
     bar(ctx, left, pad, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
     label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, pad + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.flowRun) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    if (this.levels) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
     let lx = left - 6;
     const ly = pad + 31;
-    drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
-    lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
+    if (!this.op) {
+      drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
+      lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
+    }
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
 
     // Squad, then the combo, stacked down the left edge.
@@ -12028,7 +12145,7 @@ export class Game {
       const hot = this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f';
       ctx.textAlign = 'left';
       const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, hot, FONT);
-      label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
+      if (!this.op) label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
       bar(ctx, pad, leftY + 21, 74, 4, this.comboT / COMBO_TIME, hot);
     }
 
@@ -12036,8 +12153,15 @@ export class Game {
     ctx.textAlign = 'center';
     // Whatever is free between the health bar and the gun label (its size is from the last frame).
     const room = 2 * Math.min(mid - left - hw - 40, mid - 70 - this.plateW);
-    if (this.op) label(ctx, this.opHudLine(), mid, pad + 6, 15, '#ffd23f', FONT, room);
-    else {
+    if (this.op) {
+      const wide = label(ctx, this.opHudLine(), mid, pad + 4, 15, '#ffd23f', FONT, room);
+      // A boss has a bar of its own.
+      if (this.op.goal.type !== 'boss') {
+        ctx.textAlign = 'left';
+        bar(ctx, mid - wide / 2, pad + 16, wide, 3, this.opS.done ? 1 : this.opShare(this.op.goal), '#ffd23f');
+        ctx.textAlign = 'center';
+      }
+    } else {
       const still = this.toSpawn + this.zombies.length;
       if (this.waveSeen.wave !== this.wave) this.waveSeen = { wave: this.wave, most: 1 };
       this.waveSeen.most = Math.max(this.waveSeen.most, still);
@@ -12097,7 +12221,7 @@ export class Game {
     const strip = this.state === 'playing' ? this.event?.strip() : null;
     if (strip) {
       if (strip.title !== this.stripIs) (this.stripIs = strip.title), (this.stripAt = this.clock);
-      top = drawStrip(ctx, strip, mid, top, room, this.clock - this.stripAt, this.clock);
+      top = drawStrip(ctx, strip, mid, top, room, 54, this.clock - this.stripAt, this.clock);
     } else this.stripIs = '';
 
     // Top right: the gun. On touch it is also the swap button, so it gets a faint outline there.
@@ -12158,7 +12282,7 @@ export class Game {
   buildSummary(): string[] {
     const out: string[] = [];
     if (this.modeLabel) out.push(this.modeLabel);
-    if (this.flowRun) out.push(`Level ${this.level}`);
+    if (this.levels) out.push(`Level ${this.level}`);
     if (this.armor > 0) out.push(`🛡️ Armor ${Math.round(this.armor * 100)}%`);
     for (const p of PERKS) {
       const n = this.perkCounts.get(p.id);

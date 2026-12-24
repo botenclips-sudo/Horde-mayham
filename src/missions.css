@@ -255,6 +255,12 @@
   width: clamp(56px, 9vw, 96px);
 }
 
+.ms-kit .pk-pic,
+.ms-kit .kit-pic {
+  flex: none;
+  width: clamp(30px, 4.6vw, 44px);
+}
+
 .ms-stage .danger-row {
   position: absolute;
   left: 14px;

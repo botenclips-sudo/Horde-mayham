@@ -8,6 +8,7 @@ import { Stampede } from './stampede';
 import { SupplyDrop } from './supply';
 
 export type { Beast, EventKind, Field, Mark, Strip, WaveEvent } from './event';
+export { standHere } from './ring';
 
 const MAKE: Record<EventKind, new (f: Field) => WaveEvent> = {
   gold: GoldRush,
