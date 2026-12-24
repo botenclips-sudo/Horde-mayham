@@ -45,6 +45,8 @@
   width: calc(156 * var(--u));
   height: auto;
   transform: rotate(-14deg);
+  /* The butt fades out under the longest title. */
+  mask-image: linear-gradient(90deg, transparent 4%, #000 30%);
 }
 
 .ct-pic > .rs-card {

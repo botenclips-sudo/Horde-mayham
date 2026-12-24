@@ -1283,7 +1283,7 @@ function renderBase() {
       el.className = `badge${have.has(b.id) ? ' got' : at ? ' near' : ''}`;
       const from = /^w\d/.test(b.id) ? 'Best' : b.id === 'runs25' || b.id === 'k10k' ? 'So far' : 'Last run';
       el.innerHTML =
-        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink">${b.reward} 🧠</span>`}</div>` +
+        `<div class="bi rs-card ${have.has(b.id) ? 'medal' : 'plate'}"><span class="rs-disc">${b.icon}</span></div><div class="bt"><div class="name">${esc(b.name)}</div><div class="sub">${esc(b.desc)} · ${have.has(b.id) ? '<span class="green">Earned</span>' : `<span class="pink nb">${b.reward} 🧠</span>`}</div>` +
         (at ? `<div class="sub">${from}: <b>${at.n.toLocaleString()}</b> of ${b.goal!.toLocaleString()}</div><i class="ng-bar"><b style="width:${Math.round(at.frac * 100)}%"></b></i>` : '') +
         '</div>';
       grid.appendChild(el);

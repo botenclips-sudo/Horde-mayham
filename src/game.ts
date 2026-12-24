@@ -1203,10 +1203,14 @@ export class Game {
   // ---------------------------------------------------------------- setup
 
   resize() {
-    this.dpr = this.sharp.ratio;
     this.vignette = null;
-    this.w = window.innerWidth;
-    this.h = window.innerHeight;
+    const { innerWidth, innerHeight } = window;
+    // The game's own pixels: the size of the page's on a phone, larger on a tablet or computer, or the readouts would be tiny there.
+    const unit = clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
+    this.input.unit = unit;
+    this.dpr = this.sharp.ratio * unit;
+    this.w = innerWidth / unit;
+    this.h = innerHeight / unit;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
     this.light.width = Math.ceil(this.w / 2);
@@ -1214,7 +1218,7 @@ export class Game {
     this.beam.width = this.light.width;
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
-    this.zoom = clamp(Math.min(this.w, this.h) / 410, 0.7, 1.8);
+    this.zoom = clamp(Math.min(innerWidth, innerHeight) / 410, 0.7, 1.8) / unit;
     swarmDetail(this.zoom * this.dpr);
     hudPixels(this.dpr);
   }
@@ -5231,6 +5235,8 @@ export class Game {
     if (this.net === 'client') return;
     if (!this.map.blizzard && B.phase === 'calm') return;
     B.t -= dt;
+    // Kill the Titan and the storm it called dies down with it.
+    if (!this.map.blizzard && B.t > 1 && !this.zombies.some((z) => z.titan)) B.t = 1;
     if (B.phase === 'calm' && B.t <= 0) {
       B.phase = 'warn';
       B.t = 3;
@@ -5250,7 +5256,10 @@ export class Game {
 
   private startBlizzard(len: number) {
     const B = this.blizzard;
-    if (B.phase !== 'blow') B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
+    if (B.phase !== 'blow') {
+      B.dir = (Math.random() < 0.5 ? 0 : Math.PI) + rand(-0.35, 0.35);
+      B.t = 0; // until now it counted the calm
+    }
     B.phase = 'blow';
     B.t = Math.max(B.t, len);
     this.wsfx('wind');
@@ -7540,9 +7549,10 @@ export class Game {
     return false;
   }
 
-  /** Where you are on the screen. */
+  /** Where you are on the page. */
   heroAt() {
-    return this.toScreen(this.p.x, this.p.y);
+    const s = this.toScreen(this.p.x, this.p.y);
+    return { x: s.x * this.input.unit, y: s.y * this.input.unit };
   }
 
   private toScreen(x: number, y: number) {

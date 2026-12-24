@@ -75,14 +75,18 @@ export function perkKey(key: string) {
 
 /** The chosen card flares up and shrinks into the soldier while the fight is already going again. */
 function flyOff(card: HTMLElement, to: Point | null) {
-  const r = card.getBoundingClientRect();
+  // Big screens blow the menus up (--grow), and browsers disagree on whether a box on the page counts that.
+  const grow = Number(getComputedStyle(card).getPropertyValue('--grow')) || 1;
+  const box = card.getBoundingClientRect();
+  const k = box.width / card.offsetWidth;
+  const r = { left: box.left / k, top: box.top / k, width: box.width / k, height: box.height / k };
   const rows = `${card.querySelector<HTMLElement>('.name')!.offsetTop - 3}px repeat(4, auto)`;
   const ghost = card.cloneNode(true) as HTMLElement;
   ghost.classList.add('pk-ghost');
   Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, gridTemplateRows: rows });
   document.body.append(ghost);
   const end = to
-    ? { transform: `translate(${to.x - r.left - r.width / 2}px, ${to.y - r.top - r.height / 2}px) scale(0.1)`, opacity: 0.35 }
+    ? { transform: `translate(${to.x / grow - r.left - r.width / 2}px, ${to.y / grow - r.top - r.height / 2}px) scale(0.1)`, opacity: 0.35 }
     : { transform: 'scale(1.2)', opacity: 0 };
   const flight = ghost.animate(
     [

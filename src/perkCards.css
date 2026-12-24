@@ -9,11 +9,11 @@
 .pk-cards {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, max(290px, 46vh));
+  grid-auto-columns: minmax(0, max(290px, 46vh / var(--grow, 1)));
   grid-template-rows: minmax(56px, 1fr) repeat(4, auto);
   justify-content: center;
   gap: 0 12px;
-  flex: 0 1 max(380px, 62vh);
+  flex: 0 1 max(380px, 62vh / var(--grow, 1));
   width: 100%;
   min-height: 0;
   perspective: 900px;

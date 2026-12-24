@@ -1296,3 +1296,27 @@ button:not(:disabled):active {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---------------------------------------------------------------- tablets and computers */
+
+/* Menus sized in a phone's pixels grow with the screen. Title, results and "Revive?" do that by themselves. */
+:is(#modes, #coop, #base, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost) {
+  zoom: var(--grow, 1);
+  /* What is sized in --u follows the screen already. */
+  --u: calc(var(--u1) / var(--grow, 1));
+}
+@media (min-width: 1100px) and (min-height: 600px) {
+  :root {
+    --grow: 1.2;
+  }
+}
+@media (min-width: 1360px) and (min-height: 720px) {
+  :root {
+    --grow: 1.4;
+  }
+}
+@media (min-width: 1800px) and (min-height: 940px) {
+  :root {
+    --grow: 1.8;
+  }
+}

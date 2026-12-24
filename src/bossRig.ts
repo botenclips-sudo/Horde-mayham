@@ -627,7 +627,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
     ctx.save();
     ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    if (ins.part === 'strap' && st.loose > 0) ctx.globalAlpha *= 1 - st.loose / BURST;
+    if (ins.part === 'strap' && st.loose > 0) ctx.globalAlpha *= Math.min(1, (1 - st.loose / BURST) * 3);
     ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]);
     ctx.restore();
   }
