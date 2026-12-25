@@ -406,8 +406,11 @@ const called = await page.evaluate(async () => {
     window.lead('', 24, map);
     g.entrance = null;
     // Next to the walls and in the corners, where it goes wrong if it does.
-    const spots = [...g.map.walls.map((w) => [w.x + w.w + 60, w.y + w.h / 2]), [100, 100], [WORLD_W - 100, WORLD_H - 100]];
-    for (const [x, y] of spots.filter(([x, y]) => x < WORLD_W - 90 && y < WORLD_H - 90 && !g.pointInWall(x, y)).slice(-14)) {
+    const spots = [...g.map.walls.map((w) => [w.x + w.w + 60, w.y + w.h / 2]), [100, 100], [WORLD_W - 100, WORLD_H - 100]].filter(([x, y]) => x < WORLD_W - 90 && y < WORLD_H - 90 && !g.pointInWall(x, y));
+    for (const [x, y] of spots.slice(-14)) {
+      // You are far off: a bomber that climbs out at your feet goes off at once.
+      const far = spots.reduce((a, b) => (Math.hypot(b[0] - x, b[1] - y) > Math.hypot(a[0] - x, a[1] - y) ? b : a));
+      Object.assign(g.p, { x: far[0], y: far[1] });
       [g.zombies, g.spits, g.puddles] = [[], [], []];
       const z = g.spawnZombie('boss', x, y);
       z.speed = 0;
