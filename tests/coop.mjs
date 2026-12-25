@@ -21,6 +21,8 @@ const code = (await host.textContent('#co-codeview')).replace(/[^A-Z0-9]/gi, '')
 await guest.click('#coop-btn'); await guest.fill('#co-name', 'Guest'); await guest.fill('#co-code', code); await guest.click('#co-join');
 await host.waitForTimeout(2500);
 await host.click('#co-start').catch((e) => errs.push('start: ' + e));
+// Both land behind the loading card.
+for (const pg of [host, guest]) await pg.waitForFunction(() => window.game.state === 'playing', null, { timeout: 30000 }).catch(() => errs.push('never landed'));
 // The host decides who comes next, a cast (direct) or a boss (relay). Settled before the fight: the first wave may be
 // over before this test has seen enough of it.
 if (relay) for (const pg of [host, guest]) await pg.evaluate(() => (window.game.wave = 4));

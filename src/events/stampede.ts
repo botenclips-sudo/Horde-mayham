@@ -28,8 +28,9 @@ export class Stampede extends WaveEvent {
   private ran = new Set<number>();
   private sent = false;
   private touched = false;
-  private nextHit = 0;
   private trampled = 0;
+  /** Until when those who got hit are left alone. */
+  private readonly spared = new Map<Point, number>();
 
   constructor(f: Field) {
     super(f);
@@ -42,9 +43,10 @@ export class Stampede extends WaveEvent {
     ] as [string, string][]));
   }
 
-  /** Marks the next lane: through where you stand, along the longest open stretch. */
+  /** Marks the next lane: through where somebody stands, along the longest open stretch. */
   private next() {
     const { f } = this;
+    const p = pick(f.players);
     this.pass++;
     this.age = this.pass > 1 ? 0.7 : 0;
     this.sent = false;
@@ -53,30 +55,30 @@ export class Stampede extends WaveEvent {
     const before = this.lane?.a;
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * TAU;
-      const back = this.reach(a + Math.PI);
-      const ahead = this.reach(a);
+      const back = this.reach(p, a + Math.PI);
+      const ahead = this.reach(p, a);
       // They should come from out of sight and run past you, not into a wall at your feet.
       let s = Math.min(back, 620) * 1.2 + Math.min(ahead, 480) + rand(0, 90);
       if (before !== undefined) s -= 160 * Math.abs(Math.cos(a - before));
       if (s > top) {
         top = s;
         const [c, n] = [Math.cos(a), Math.sin(a)];
-        best = { from: { x: f.p.x - c * back, y: f.p.y - n * back }, to: { x: f.p.x + c * ahead, y: f.p.y + n * ahead }, a, long: back + ahead };
+        best = { from: { x: p.x - c * back, y: p.y - n * back }, to: { x: p.x + c * ahead, y: p.y + n * ahead }, a, long: back + ahead };
       }
     }
     this.lane = best!;
-    f.sfx('stampede', 1, { x: (this.lane.from.x + f.p.x) / 2, y: (this.lane.from.y + f.p.y) / 2 });
+    f.sfx('stampede', 1, { x: (this.lane.from.x + p.x) / 2, y: (this.lane.from.y + p.y) / 2 });
     f.warn(this.pass > 1 ? 'ANOTHER ONE!' : 'STAMPEDE!', RED);
     f.buzz('hurt');
   }
 
-  /** How far a lane stays open from you in this direction, for its whole width. */
-  private reach(a: number) {
+  /** How far a lane stays open from there in this direction, for its whole width. */
+  private reach(p: Point, a: number) {
     const { f } = this;
     const [c, s] = [Math.cos(a), Math.sin(a)];
     let d = 0;
     for (d = 30; d < 660; d += 30)
-      for (const w of [-0.6, 0, 0.6]) if (f.wall(f.p.x + c * d - s * HALF * w, f.p.y + s * d + c * HALF * w)) return d - 30;
+      for (const w of [-0.6, 0, 0.6]) if (f.wall(p.x + c * d - s * HALF * w, p.y + s * d + c * HALF * w)) return d - 30;
     return d;
   }
 
@@ -93,7 +95,7 @@ export class Stampede extends WaveEvent {
     this.t += dt;
     this.age += dt;
     const rumble = this.sent ? 1 : 0.35 + 0.65 * (this.age / WARN);
-    f.loop('rumble', rumble);
+    this.hum = ['rumble', rumble];
     if (settle(this.age, dt)) f.jolt(rand(0, TAU), 1 + 2.4 * rumble);
     // Dust jumps off the floor before they are there.
     if (!f.lite && Math.random() < dt * 40 * rumble) {
@@ -105,13 +107,12 @@ export class Stampede extends WaveEvent {
       if (this.age >= WARN) this.send();
       return;
     }
-    this.nextHit -= dt;
-    const [here] = this.onLane(f.p);
+    const here = Math.max(...f.players.map((p) => this.onLane(p)[0]));
     let running = 0;
     for (const z of this.pack) {
       if (z.dead || !z.will) continue;
       const [far] = this.onLane(z);
-      // Held up by a wall, or past you: from here on it is an ordinary one, and turns round.
+      // Held up by a wall, or past everybody: from here on it is an ordinary one, and turns round.
       if (far > Math.min(lane.long - 20, here + 300) || (this.age > WARN + 0.8 && Math.hypot(z.x - (z.lastX ?? 0), z.y - (z.lastY ?? 0)) < SPEED * dt * 0.3)) {
         z.will = undefined;
         z.role = undefined;
@@ -120,11 +121,12 @@ export class Stampede extends WaveEvent {
       z.lastX = z.x;
       z.lastY = z.y;
       running++;
-      if (dist(z, f.p) < z.r + 17 && this.nextHit <= 0) {
-        this.nextHit = 0.45;
+      for (const p of f.players) {
+        if (dist(z, p) >= z.r + 17 || (this.spared.get(p) ?? 0) > this.t) continue;
+        this.spared.set(p, this.t + 0.45);
         this.touched = true;
-        const side = Math.sign(this.onLane(f.p)[1]) || 1;
-        f.hurt(11 + f.wave * 0.7, z, { x: -Math.sin(lane.a) * side * 420, y: Math.cos(lane.a) * side * 420 });
+        const side = Math.sign(this.onLane(p)[1]) || 1;
+        f.hurt(p, 11 + f.wave * 0.7, z, { x: -Math.sin(lane.a) * side * 420, y: Math.cos(lane.a) * side * 420 });
       }
     }
     // Whoever stands in the way gets run over.
@@ -174,9 +176,14 @@ export class Stampede extends WaveEvent {
     this.done = true;
     this.won = !this.touched;
     if (this.touched) return;
-    f.banner('CLEAN DODGE', joined(pay(f, f.p.x, f.p.y - 30, 10, Math.round(purse(f.wave) * 0.9)), this.trampled > 0 && `${this.trampled} TRAMPLED`), '#5dff7a', '#ffd23f');
+    f.banner('CLEAN DODGE', joined(pay(f, 10, Math.round(purse(f.wave) * 0.9)), this.trampled > 0 && `${this.trampled} TRAMPLED`), '#5dff7a', '#ffd23f');
     f.sfx('clear', 0.8);
     f.buzz('reward');
+  }
+
+  glide(dt: number) {
+    super.glide(dt);
+    this.age += dt;
   }
 
   strip(): Strip | null {

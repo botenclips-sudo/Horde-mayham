@@ -39,3 +39,4 @@ jobs:
       - run: npm run test:settings
       - run: npm run test:analytics
       - run: npm run test:coop
+      - run: npm run test:link

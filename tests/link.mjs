@@ -158,7 +158,7 @@ async function phone(name, { join = '', direct = true } = {}) {
       me.page.evaluate(() => {
         const g = window.game;
         const a = g.allies[0];
-        return { state: g.state, wave: g.wave, net: g.net, z: g.zombies.filter((z) => !z.dead).length, hp: Math.round(g.p.hp), down: g.down, paused: g.hostPaused, allies: g.allies.length, ally: a && { x: Math.round(a.x), y: Math.round(a.y), away: a.idle || a.quiet, down: a.down }, over: !document.getElementById('over').classList.contains('hidden'), at: [Math.round(g.p.x), Math.round(g.p.y)], guns: g.weapons.map((w) => w.def.id + w.level).join(), perks: [...g.perkCounts].join(' '), cash: Math.floor(g.cash) };
+        return { state: g.state, wave: g.wave, net: g.net, z: g.zombies.filter((z) => !z.dead).length, hp: Math.round(g.p.hp), down: g.down, paused: g.hostPaused, allies: g.allies.length, ally: a && { x: Math.round(a.x), y: Math.round(a.y), away: a.away || !a.landed, down: a.down }, over: !document.getElementById('over').classList.contains('hidden'), at: [Math.round(g.p.x), Math.round(g.p.y)], guns: g.weapons.map((w) => w.def.id + w.level).join(), perks: [...g.perkCounts].join(' '), cash: Math.floor(g.cash) };
       }),
     until: (what, ms = 8000) => me.page.waitForFunction(what, null, { polling: 50, timeout: ms }).then(() => true, () => false),
   });
@@ -425,7 +425,7 @@ const stories = [
     await host.kill();
     await wait(4000);
     const g = await guest.look();
-    check(g.state === 'playing' && (await guest.page.evaluate(() => window.game.hostQuiet)), "the host's phone closes the game: the friend waits", g);
+    check(g.state === 'playing' && (await guest.page.evaluate(() => window.game.hostAway)), "the host's phone closes the game: the friend waits", g);
     await host.open();
     const shops = await Promise.all([host, guest].map((p) => p.until("window.game.net && window.game.state === 'between' && !document.getElementById('shop').classList.contains('hidden')", 20000)));
     const [h1, g1] = await Promise.all([host.look(), guest.look()]);
@@ -460,6 +460,88 @@ const stories = [
     const g = await guest.look();
     check(t.ok && g.allies === 2 && g.state === 'playing' && g.wave === 3, 'and then they fight together, all three', { t, g });
     await close(host, guest, late);
+  },
+  // 13. The friend sees what a boss is up to, and what hit them, though only the host's phone runs the enemies.
+  async () => {
+    const { host, guest } = await fight();
+    await guest.page.evaluate(() => {
+      const g = window.game;
+      const draw = g.drawBossWarnings;
+      window.seen = {};
+      g.drawBossWarnings = function () {
+        draw.call(this);
+        for (const z of this.zombies) for (const name in z.cues ?? {}) window.seen[name] = z.boss?.holes ?? [];
+      };
+    });
+    for (const [kind, part, timer, cue] of [['brood', 'brood', 'spit', 'spit'], ['reaper', 'reap', 'orbs', 'souls'], ['boss', 'boss', 'summon', 'call']]) {
+      await host.page.evaluate(({ kind, part, timer }) => {
+        const g = window.game;
+        for (const z of g.zombies) z.dead = true;
+        const z = g.spawnZombie(kind, g.p.x + 260, g.p.y);
+        z[part][timer] = 1.6;
+      }, { kind, part, timer });
+      const seen = await guest.until(`'${cue}' in window.seen`, 6000);
+      check(seen, `the friend sees the ${kind}'s ${cue} coming`, await guest.page.evaluate(() => ({ seen: window.seen, z: window.game.zombies.map((z) => z.def.kind) })));
+    }
+    const holes = await guest.page.evaluate(() => window.seen.call ?? []);
+    check(holes.length >= 3 && holes.every((h) => h.x > 0 && h.y > 0), 'and where the ones it calls climb out', holes);
+    await host.page.evaluate(() => {
+      const g = window.game;
+      for (const z of g.zombies) z.dead = true;
+      for (let i = 0; i < 6; i++) g.spawnZombie('walker', g.allies[0].x + 40 * Math.cos(i), g.allies[0].y + 40 * Math.sin(i));
+    });
+    const bitten = await guest.until("window.game.lastHitBy === 'walker' && window.game.zombies.some((z) => z.attackCd > 0)", 8000);
+    check(bitten, 'a zombie bites them: they see it, and their phone knows who it was', await guest.page.evaluate(() => window.game.lastHitBy));
+    await close(host, guest);
+  },
+  // 14. Surprises in the middle of a wave: the host's phone runs them, both see them, and both get what is in them.
+  async () => {
+    const { host, guest } = await fight();
+    const start = (kind) =>
+      host.page.evaluate((kind) => {
+        const g = window.game;
+        for (const z of g.zombies) if (z.role) z.dead = true;
+        g.event = null;
+        g.startEvent(kind);
+      }, kind);
+    const line = (p) => p.page.evaluate(() => window.game.event?.strip()?.title);
+    const off = [];
+    for (const kind of ['dark', 'nest', 'stampede', 'bounty', 'gold']) {
+      await start(kind);
+      const there = await guest.until(`window.game.event?.kind === '${kind}'`, 4000);
+      await wait(700);
+      const [h, g] = await Promise.all([line(host), line(guest)]);
+      if (!there || !h || h !== g) off.push([kind, h, g]);
+    }
+    check(!off.length, 'the friend sees every surprise with the same line on top', off);
+    // The bug is still out there, and the friend gets it.
+    const before = (await guest.look()).cash;
+    await host.page.evaluate(() => {
+      const g = window.game;
+      const bug = g.zombies.find((z) => z.role === 'gold');
+      Object.assign(bug, { x: g.allies[0].x + 50, y: g.allies[0].y });
+      g.damageZombie(bug, 1e9, 0, false, 0, true);
+    });
+    const jackpot = await guest.until("window.game.banner.text === 'JACKPOT!'", 3000);
+    const rich = await guest.until(`window.game.cash > ${before + 40}`, 5000);
+    check(jackpot && rich && (await guest.until('!window.game.event', 2000)), 'the golden bug bursts beside the friend: they get its coins', { before, after: await guest.look() });
+    await start('supply');
+    await guest.until("window.game.event?.phase === 'fall'", 6000);
+    // Both hold the ring.
+    for (const p of [host, guest])
+      await p.page.evaluate(() => {
+        const g = window.game;
+        const side = g.net === 'host' ? 60 : -60;
+        window.stand = setInterval(() => g.event?.at && Object.assign(g.p, { x: g.event.at.x + side, y: g.event.at.y }), 30);
+      });
+    const armed = await Promise.all([host, guest].map((p) => p.until("window.game.drop.borrowed && /HEAVY/.test(window.game.banner.sub)", 15000)));
+    check(armed.every(Boolean), 'both hold the ground around the supply drop: both get a heavy gun', { armed, host: await host.look(), guest: await guest.look() });
+    await Promise.all([host, guest].map((p) => p.page.evaluate(() => clearInterval(window.stand))));
+    await host.until('!window.game.event', 5000);
+    await clearWave(host);
+    const [h, g] = await Promise.all([host, guest].map(async (p) => (await p.until("window.game.state === 'between'")) && !(await p.page.evaluate(() => !!window.game.drop.borrowed || !!window.game.event))));
+    check(h && g, 'which goes back when the wave is over', { h, g });
+    await close(host, guest);
   },
 ];
 

@@ -36,7 +36,8 @@ export class GoldRush extends WaveEvent {
     this.bug = f.spawn('goldback', at.x, at.y, 'gold');
     this.bug.hp = this.bug.maxHp = clamp(f.punch * TOUGH, 200, 500 * hpScale(f.wave) ** 1.6);
     this.bug.will = { x: 0, y: 0 };
-    this.dir = Math.atan2(f.p.y - at.y, f.p.x - at.x);
+    const p = f.closest(at);
+    this.dir = Math.atan2(p.y - at.y, p.x - at.x);
     f.say(...pick([
       [HALE, 'Something shiny! Drop it before it digs in.'],
       [OKAFOR, 'A Goldback! It eats coins. Get ours back!'],
@@ -50,7 +51,8 @@ export class GoldRush extends WaveEvent {
     const { f, bug } = this;
     this.t += dt;
     if (bug.dead) return;
-    const d = dist(bug, f.p);
+    const p = f.closest(bug);
+    const d = dist(bug, p);
     const inView = Math.abs(bug.x - f.view.x) < f.view.hw - 30 && Math.abs(bug.y - f.view.y) < f.view.hh - 30;
     if (inView && !this.seen) {
       // The clock starts when you can see it.
@@ -67,7 +69,7 @@ export class GoldRush extends WaveEvent {
     let speed = 0;
     if (!this.seen) {
       speed = FAST;
-      this.dir = this.steer(f.p, true);
+      this.dir = this.steer(p, true);
     } else if (this.rest > 0) this.rest -= dt;
     else {
       this.restIn -= dt;
@@ -76,7 +78,7 @@ export class GoldRush extends WaveEvent {
         this.rest = 0.55;
       }
       speed = d < AWAY * 0.8 ? FAST : EASY;
-      this.dir = this.steer(f.p, false);
+      this.dir = this.steer(p, false);
     }
     const k = 1 - Math.exp(-dt * 9);
     will.x += (Math.cos(this.dir) * speed - will.x) * k;

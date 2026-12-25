@@ -1,23 +1,11 @@
-/** Which surprise comes in which wave of a solo run. */
-import { Blackout } from './dark';
-import { Bounty } from './bounty';
-import type { EventKind, Field, WaveEvent } from './event';
-import { GoldRush } from './gold';
-import { Nest } from './nest';
-import { Stampede } from './stampede';
-import { SupplyDrop } from './supply';
+/** Which surprise comes in which wave. */
+import type { EventKind, Field } from './event';
+import { MAKE } from './kinds';
 
 export type { Beast, EventKind, Field, Mark, Strip, WaveEvent } from './event';
+export { mirrorEvent, packEvent } from './mirror';
 export { standHere } from './ring';
-
-const MAKE: Record<EventKind, new (f: Field) => WaveEvent> = {
-  gold: GoldRush,
-  supply: SupplyDrop,
-  nest: Nest,
-  dark: Blackout,
-  stampede: Stampede,
-  bounty: Bounty,
-};
+export { heavyGun } from './supply';
 
 export const EVENTS = Object.keys(MAKE) as EventKind[];
 export const makeEvent = (kind: EventKind, f: Field) => new MAKE[kind](f);

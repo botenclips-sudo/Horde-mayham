@@ -26,6 +26,13 @@ const HEAVY: [gun: string, shots: number][] = [
 ];
 const POWER = 1.35;
 
+/** One from the pod for somebody who has these already, if there is one they don't have. */
+export function heavyGun(owns: (gun: string) => boolean) {
+  const fresh = HEAVY.filter(([gun]) => !owns(gun));
+  const [gun, shots] = pick(fresh.length ? fresh : HEAVY);
+  return { gun, shots, power: POWER };
+}
+
 export class SupplyDrop extends WaveEvent {
   readonly kind = 'supply';
   private readonly at: Point;
@@ -35,7 +42,7 @@ export class SupplyDrop extends WaveEvent {
   private held = 0;
   private inside = false;
   private beep = 0;
-  private gun = '';
+  private empty = false;
 
   constructor(f: Field) {
     super(f);
@@ -67,7 +74,7 @@ export class SupplyDrop extends WaveEvent {
       f.sfx('chute');
     } else if (this.phase === 'fall' && this.age >= FALL) this.land();
     else if (this.phase === 'hold') this.hold(dt);
-    else if (this.phase === 'open' && this.age >= LIFT && !this.gun) this.arm();
+    else if (this.phase === 'open' && this.age >= LIFT && !this.empty) this.arm();
     else if ((this.phase === 'open' && this.age > 1.6) || (this.phase === 'lost' && this.age > 0.8)) this.done = true;
     if (this.phase === 'open' && !f.lite && Math.random() < dt * 24) f.spark(at.x + rand(-18, 18), at.y + rand(-10, 10), -Math.PI / 2 + rand(-0.6, 0.6), rand(40, 160), rand(0.4, 0.8), 2, AMBER);
   }
@@ -90,15 +97,14 @@ export class SupplyDrop extends WaveEvent {
     }
     f.sfx('podland', 1, at);
     f.buzz('blast');
-    const d = dist(at, f.p);
-    f.jolt(Math.PI / 2, clamp(9 - d / 80, 3, 9));
+    f.jolt(Math.PI / 2, clamp(9 - dist(at, f.closest(at)) / 80, 3, 9));
     // Whatever stood under it, and a head start for you.
     for (const z of f.near(at.x, at.y, REACH + 40)) f.hit(z, dist(z, at) < 80 ? 260 : 45, Math.atan2(z.y - at.y, z.x - at.x), 520);
   }
 
   private hold(dt: number) {
     const { f, at } = this;
-    this.inside = dist(at, f.p) < REACH;
+    this.inside = dist(at, f.closest(at)) < REACH;
     this.held = clamp(this.held + (this.inside ? dt : -dt * 0.35), 0, HOLD);
     if (this.inside) {
       this.beep -= dt;
@@ -128,18 +134,20 @@ export class SupplyDrop extends WaveEvent {
 
   private arm() {
     const { f, at } = this;
-    const fresh = HEAVY.filter(([gun]) => !f.owns(gun));
-    const [gun, shots] = pick(fresh.length ? fresh : HEAVY);
-    this.gun = f.lend(gun, shots, POWER);
-    f.banner(this.gun.toUpperCase(), 'HEAVY GUN · FIRE IT UNTIL IT RUNS DRY', AMBER, '#ffffff');
-    f.sfx('perk');
-    f.light(f.p.x, f.p.y, 220, 0.4, AMBER);
-    f.highlight(`${this.gun} from the sky`);
+    this.empty = true;
+    // One for everybody who held the ground with you.
+    const here = f.players.filter((p) => dist(at, p) < REACH);
+    for (const p of here.length ? here : [f.closest(at)]) f.arm(p);
     // The noise brings them. That is the fun part.
     f.rush(Math.round(12 + f.wave * 1.6));
     f.warn('HERE THEY COME!', '#ff6a3a');
     for (let i = 0; i < 12; i++) f.spark(at.x, at.y, rand(0, TAU), rand(120, 360), 0.4, 2, AMBER);
     this.won = true;
+  }
+
+  glide(dt: number) {
+    super.glide(dt);
+    this.age += dt;
   }
 
   strip(): Strip | null {

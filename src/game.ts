@@ -47,7 +47,7 @@ import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantLit, wantSoldier } from './soldier';
-import { type EventKind, type Field, makeEvent, Planner, standHere, type WaveEvent } from './events';
+import { type EventKind, type Field, heavyGun, makeEvent, mirrorEvent, packEvent, Planner, standHere, type WaveEvent } from './events';
 import { loadPieces } from './events/art';
 import { drawStrip } from './events/strip';
 import { drawGunSide, drawGunRim, drawGunTop, wantGunRim } from './gunArt';
@@ -187,8 +187,8 @@ interface Zombie {
   /** Bosses: how many of its health marks it has passed (looks only), and that its end has been staged. */
   stage?: number;
   gone?: boolean;
-  /** Co-op guests: when the warning they see now began. */
-  cue?: { name: string; at: number; seen: number };
+  /** Co-op guests: when the warnings they see now began. */
+  cues?: Record<string, { at: number; seen: number }>;
   face: number;
   dead: boolean;
   spitCd: number;
@@ -261,6 +261,12 @@ interface Bolt {
   life: number;
   color: string;
 }
+
+/** Something the host tells its friends: a number, a word or a spot. */
+type Told = string | number | boolean | undefined | { x: number; y: number };
+/** What a surprise shows and plays through its field goes to friends in co-op by these names, in as few digits as will do. */
+const SHOWN = ['say', 'banner', 'warn', 'text', 'sfx', 'buzz', 'jolt', 'flash', 'light', 'puff', 'chip', 'spark', 'dirt', 'crack', 'highlight'] as const;
+const short = (v: Told): Told => (typeof v === 'number' ? Math.round(v * 100) / 100 : v && typeof v === 'object' ? { x: Math.round(v.x), y: Math.round(v.y) } : v);
 
 /** '#rrggbb' as the open 'rgba(r,g,b,' that rings take. */
 const rgbOf = (hex: string) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},`;
@@ -364,6 +370,29 @@ const chargeReach = (z: Zombie, d: number) => (z.jug ? Math.min(432, d + 150) : 
 const SPIT_CUE = 0.5;
 const ORB_CUE = 0.6;
 const CALL_CUE = 0.8;
+/** While this much is left until its next bite, a zombie still shows the last one. */
+const BITING = 0.45;
+/** Below this share of its health the Frost Titan gets angry. */
+const TITAN_RAGE = 0.5;
+/** Radians a second of Patient Zero's laser. */
+const LASER_V = 1.3;
+
+/** A boss's timers. Friends in co-op draw its warnings and its moves from them. */
+const timersOf = (z: Zombie) => [z.brood?.spit, z.brood?.lay, z.reap?.orbs, z.boss?.summon, z.sludge?.mortar, z.titan?.boulder, z.zero?.tendril].map((t) => t ?? 0);
+
+/** The same on the friend's side: the timers in hundredths, then the places where the ones it calls climb out. */
+function setTimers(z: Zombie, row: number[]) {
+  const [spit, lay, orbs, summon, mortar, boulder, tendril] = row.map((t) => t / 100);
+  if (z.brood) Object.assign(z.brood, { spit, lay });
+  if (z.reap) z.reap.orbs = orbs;
+  if (z.sludge) z.sludge.mortar = mortar;
+  if (z.titan) z.titan.boulder = boulder;
+  if (z.zero) z.zero.tendril = tendril;
+  if (!z.boss) return;
+  const at = row.slice(7);
+  z.boss.summon = summon;
+  z.boss.holes = at.length ? at.flatMap((x, i) => (i % 2 ? [] : [{ x, y: at[i + 1] }])) : undefined;
+}
 
 interface Particle {
   x: number;
@@ -516,16 +545,16 @@ export interface Ally {
   fireT: number;
   /** Host: ignore "I'm down" from this guest for a moment after reviving them (it's stale). */
   grace: number;
-  /** They told us that they are busy with something else: another app, the pause menu, the shop of a wave that began without them. */
-  idle: boolean;
-  /** Nothing from them for a moment: their phone sleeps, or the network is gone. */
-  quiet: boolean;
-  /** Since when they are away, one way or the other (Game.clock). */
+  /** Busy with something else, asleep or without network. */
+  away: boolean;
+  /** On the field already? Newcomers pick their things first. */
+  landed: boolean;
+  /** Since when they are one or the other (Game.clock). */
   since: number;
 }
 
 /** Not playing right now. The horde leaves them alone, and nobody waits for them. */
-const away = (a: Ally) => a.idle || a.quiet;
+const absent = (a: Ally) => a.away || !a.landed;
 
 type Mate = { id: string; name: string; slot: number };
 
@@ -1290,9 +1319,7 @@ export class Game {
   reviveProg = 0;
   hostPaused = false;
   /** Guests: nothing from the host for a moment. */
-  hostQuiet = false;
-  /** Guests: what the host knows about it: are we busy with something else? */
-  private idle: boolean | null = null;
+  hostAway = false;
   /** Guests: comes in late, beside a friend. */
   private landing = false;
   /** Host: how the wave that is on was announced. */
@@ -1308,7 +1335,7 @@ export class Game {
   private netT = 0;
   private netHits: number[][] = [];
   private hitT = 0;
-  private netEv: (string | number)[][] = [];
+  private netEv: Told[][] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1605,8 +1632,7 @@ export class Game {
     this.down = false;
     this.reviveProg = 0;
     this.invT = 0;
-    this.hostPaused = this.hostQuiet = this.landing = false;
-    this.idle = null;
+    this.hostPaused = this.hostAway = this.landing = false;
     this.netHits = [];
     this.netEv = [];
     for (const a of this.allies) {
@@ -2125,7 +2151,7 @@ export class Game {
   private stripAt = 0;
 
   private planEvent() {
-    this.nextUp = this.flowRun && !this.rush ? this.planner.next(this.wave, this.mode === 'daily' ? Infinity : meta.data.totals.runs) : '';
+    this.nextUp = this.net !== 'client' && !this.op && !this.rush ? this.planner.next(this.wave, this.mode === 'daily' ? Infinity : meta.data.totals.runs) : '';
     this.waveN = Math.max(1, this.toSpawn + this.zombies.length);
     this.waveT = 0;
     if (this.nextUp) loadPieces();
@@ -2160,6 +2186,7 @@ export class Game {
       return;
     }
     E.update(dt);
+    if (E.hum) this.sfx.loop(...E.hum);
     if (E.done) {
       this.hooks.onWaveEvent?.(E.kind, E.won ? 'won' : 'lost');
       this.event = null;
@@ -2214,16 +2241,23 @@ export class Game {
   private lendField(): Field {
     const g = this as Game;
     const fling = (kind: 'cash' | 'xp', x: number, y: number, n: number, total: number) => {
-      if (kind === 'cash' && g.op) return;
+      if (kind === 'cash' ? g.op : !g.levels) return;
       for (let i = 0; i < n; i++) {
         const a = rand(0, Math.PI * 2);
         const v = rand(70, 260);
         g.pickups.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, kind, value: total / n, pulled: false });
       }
     };
-    return {
+    const field: Field = {
       get p() {
         return g.p;
+      },
+      get players() {
+        return g.playing();
+      },
+      closest: (at) => g.nearest(g.playing(), at.x, at.y),
+      get levels() {
+        return g.levels;
       },
       get wave() {
         return g.wave;
@@ -2243,7 +2277,7 @@ export class Game {
       },
       near: (x, y, r) => g.zombies.filter((z) => !z.dead && !z.lurk && !offLimits(z) && Math.hypot(z.x - x, z.y - y) < r + z.r),
       get punch() {
-        return Math.max(...(g.drop.borrowed?.weapons ?? g.weapons).map((w) => g.firepower(w)));
+        return Math.max(...(g.drop.borrowed?.weapons ?? g.weapons).map((w) => g.firepower(w))) * (1 + 0.6 * g.mates);
       },
       wall: (x, y) => g.pointInWall(x, y),
       clearing: (x, y, r) => g.openCircle(x, y, r),
@@ -2267,15 +2301,7 @@ export class Game {
           for (let k = i; k < Math.min(n, i + 6) && g.zombies.length < 95; k++) g.spawnZombie(Math.random() < 0.35 && g.wave > 2 ? 'runner' : 'walker', at.x + rand(-34, 34), at.y + rand(-34, 34));
         }
       },
-      owns: (id) => (g.drop.borrowed?.weapons ?? g.weapons).some((w) => w.def.id === id),
-      lend: (id, shots, power) => {
-        g.returnBorrowed();
-        const def = WEAPONS.find((w) => w.id === id)!;
-        const w = g.lend({ ...def, mag: shots, damage: def.damage * power, ...(def.spinup ? { spinup: 0.3, moveSlow: 0.85 } : {}) }, 'shots');
-        w.level = 1 + Math.floor(g.wave / 5);
-        g.swapT = SWAP_T;
-        return def.name;
-      },
+      arm: (who) => (who === g.p ? g.goHeavy() : g.netSend?.((who as Ally).id, { t: 'arm' })),
       say: (who, text) => {
         g.subtitle = { who, text, t: 4, brief: true };
         g.sfx.play('radio');
@@ -2284,13 +2310,13 @@ export class Game {
       warn: (text, color) => g.showShout(text, color, false, true),
       text: (x, y, text, color, size) => void g.addText(x, y, text, color, size),
       sfx: (kind, vol = 1, at) => (at ? g.sfxAt(kind, at.x, at.y, vol) : g.sfx.play(kind, vol)),
-      loop: (kind, level) => g.sfx.loop(kind, level),
       buzz: (kind) => g.haptics.play(kind),
       jolt: (angle, px) => {
         if (settings.shake) g.rig.push(angle, px);
       },
       flash: (color, life, power, at) => g.flare(color, life, at ?? null, power),
-      slow: (secs) => void (g.slowT = Math.max(g.slowT, secs)),
+      // In co-op one of you can't slow down the other.
+      slow: (secs) => void (g.net || (g.slowT = Math.max(g.slowT, secs))),
       light: (x, y, r, life, color) => g.addLight(x, y, r, life, color),
       ring: (x, y, r, max, life, color) => g.ring({ x, y, r, max, life, color }),
       puff: (x, y, vx, vy, life, size, color, grow) => g.spawnParticle(x, y, vx, vy, life, size, color, 2, false, false, grow),
@@ -2298,14 +2324,41 @@ export class Game {
       spark: (x, y, a, speed, life, size, color) => g.spark(x, y, a, speed, life, size, color),
       dirt: (x, y, n) => g.dirt(x, y, n),
       crack: (x, y, r) => g.crack(x, y, r),
-      coins: (x, y, n, total) => fling('cash', x, y, n, total),
+      coins: (x, y, n, total) => fling('cash', x, y, n, total * g.playing().length),
       gems: (x, y, n, total) => fling('xp', x, y, n, total),
-      brains: (n, x, y) => g.gainBrains(n, x, y),
+      brains: (n, x, y) => {
+        g.gainBrains(n, x, y);
+        if (g.net) g.netSend?.(null, { t: 'brains', v: n, x: Math.round(x), y: Math.round(y) });
+      },
       power: (x, y) => void g.powers.push({ x, y, kind: POWER_KINDS[Math.floor(Math.random() * POWER_KINDS.length)], life: 14 }),
       hit: (z, dmg, angle, knock) => g.damageZombie(z as Zombie, dmg, angle, false, knock, true),
-      hurt: (amount, from, knock) => g.hurtPlayer(amount, from, g.p, knock),
+      hurt: (who, amount, from, knock) => g.hurtPlayer(amount, from, who, knock),
       highlight: (text) => g.hooks.onHighlight?.(text),
     };
+    // Co-op host: friends see and hear it too.
+    const calls = field as unknown as Record<string, (...args: Told[]) => void>;
+    for (const name of SHOWN) {
+      const own = calls[name];
+      calls[name] = (...args) => {
+        own(...args);
+        g.netEvent('f', name, ...args.map(short));
+      };
+    }
+    return field;
+  }
+
+  /** A heavy gun out of a supply drop, until it runs dry. */
+  private goHeavy() {
+    this.returnBorrowed();
+    const { gun, shots, power } = heavyGun((id) => this.weapons.some((w) => w.def.id === id));
+    const def = WEAPON_BY_ID.get(gun)!;
+    const w = this.lend({ ...def, mag: shots, damage: def.damage * power, ...(def.spinup ? { spinup: 0.3, moveSlow: 0.85 } : {}) }, 'shots');
+    w.level = 1 + Math.floor(this.wave / 5);
+    this.swapT = SWAP_T;
+    this.showBanner(def.name.toUpperCase(), 'HEAVY GUN · FIRE IT UNTIL IT RUNS DRY', '#ffc84a', false, '#ffffff');
+    this.sfx.play('perk');
+    this.addLight(this.p.x, this.p.y, 220, 0.4, '#ffc84a');
+    this.hooks.onHighlight?.(`${def.name} from the sky`);
   }
 
   /** Roughly the damage this gun does to one target every second, reloads included. */
@@ -2423,9 +2476,10 @@ export class Game {
   /** How close a boss's hit is, 0 to 1. Guests aren't told the timers, so they count from when they saw it start. */
   private warnQ(z: Zombie, name: string, left: number, total: number): number {
     if (this.net !== 'client') return clamp(1 - left / total, 0, 1);
-    if (!z.cue || z.cue.name !== name || this.clock - z.cue.seen > 0.25) z.cue = { name, at: this.clock, seen: 0 };
-    z.cue.seen = this.clock;
-    return clamp((this.clock - z.cue.at) / total, 0, 1);
+    const cues = (z.cues ??= {});
+    if (!cues[name] || this.clock - cues[name].seen > 0.25) cues[name] = { at: this.clock, seen: 0 };
+    cues[name].seen = this.clock;
+    return clamp((this.clock - cues[name].at) / total, 0, 1);
   }
 
   /** A boss stands on its own warning: what it is about to do must not hide what it is. */
@@ -2480,12 +2534,14 @@ export class Game {
         warnCone(ctx, z.x, z.y, 700, a, b, w(DANGER.impact, this.warnQ(z, 'laser', Z.laserW, 0.9), d < 700 && off((a + b) / 2) < 0.98));
         this.bossOver(z);
       }
-      // From here on: attacks that used to come out of nowhere. Only the host knows these timers.
-      if (this.net === 'client') continue;
+      // From here on: attacks that used to come out of nowhere. They go for whoever is closest.
+      const q = this.nearest(this.targets(), z.x, z.y);
+      const far = Math.hypot(q.x - z.x, q.y - z.y);
+      const aim = Math.atan2(q.y - z.y, q.x - z.x);
       const B = z.brood;
-      if (B && B.spit < SPIT_CUE && d < 580) cueSpit(ctx, z, 1 - Math.max(0, B.spit) / SPIT_CUE, to, this.clock);
-      if (R && R.windup <= 0 && R.orbs < ORB_CUE && d < 770) cueSouls(ctx, z, 1 - Math.max(0, R.orbs) / ORB_CUE, this.soulsOf(), to, this.clock);
-      if (z.boss?.holes) cueCall(ctx, z.boss.holes, 1 - Math.max(0, z.boss.summon) / CALL_CUE, this.clock);
+      if (B && B.spit < SPIT_CUE && far < 580) cueSpit(ctx, z, this.warnQ(z, 'spit', Math.max(0, B.spit), SPIT_CUE), aim, this.clock);
+      if (R && R.windup <= 0 && R.orbs < ORB_CUE && far < 770) cueSouls(ctx, z, this.warnQ(z, 'souls', Math.max(0, R.orbs), ORB_CUE), this.soulsOf(), aim, this.clock);
+      if (z.boss?.holes) cueCall(ctx, z.boss.holes, this.warnQ(z, 'call', Math.max(0, z.boss.summon), CALL_CUE), this.clock);
     }
   }
 
@@ -3377,7 +3433,7 @@ export class Game {
   /** share: on the co-op host, show it to the whole squad too. */
   private showBanner(text: string, sub: string, color: string, share = false, subColor = BANNER_SUB) {
     this.banner = { text, sub, t: 2.4, color, subColor };
-    if (share) this.netEvent('b', text, sub, color);
+    if (share) this.netEvent('b', text, sub, color, subColor);
   }
 
   /** `warn` = you must react to it. A warning is never replaced by praise. */
@@ -3412,7 +3468,7 @@ export class Game {
   }
 
   /** Queues a world event for the next co-op snapshot (host only). */
-  private netEvent(...e: (string | number)[]) {
+  private netEvent(...e: Told[]) {
     if (this.net === 'host' && this.netEv.length < 60) this.netEv.push(e);
   }
 
@@ -3600,7 +3656,7 @@ export class Game {
     }
     const calm = this.state === 'between';
     const client = this.net === 'client';
-    if (client && (this.hostPaused || this.hostQuiet)) {
+    if (client && (this.hostPaused || this.hostAway)) {
       if (this.input.consume('p') || this.input.consume('escape') || this.input.consume('pause')) this.pause();
       this.input.clearPressed();
       return;
@@ -3703,8 +3759,8 @@ export class Game {
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy() && !this.event) {
       // The last one was a boss: give it the time to blow first.
       this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
-      this.showBanner(this.rush ? 'BOSS DOWN' : 'WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', false, '#ffd23f');
-      this.sfx.play('clear');
+      this.showBanner(this.rush ? 'BOSS DOWN' : 'WAVE CLEARED', `+${this.clearBonus()} 🪙 ${this.hitThisWave ? 'CLEAR BONUS' : 'FLAWLESS BONUS'}`, '#5dff7a', true, '#ffd23f');
+      this.wsfx('clear');
       // Vacuum up any cash left on the floor.
       for (const pk of this.pickups) if (pk.kind !== 'health') pk.pulled = true;
     }
@@ -3746,6 +3802,7 @@ export class Game {
   /** The fight is over: nothing stays in the air or on the floor that could hurt anybody. */
   private sweep() {
     if (this.down) this.getUp(0.3);
+    this.callOffEvent();
     this.bullets = [];
     this.spits = [];
     this.puddles = [];
@@ -4651,11 +4708,14 @@ export class Game {
   }
 
   /** Everyone the horde can go for: the host and any co-op guests still on their feet. */
-  private targets(): { x: number; y: number; vx: number; vy: number }[] {
-    const ts: { x: number; y: number; vx: number; vy: number }[] = [];
-    if (!this.down) ts.push(this.p);
-    for (const a of this.allies) if (!a.down && !away(a)) ts.push(a);
-    if (!ts.length) ts.push(this.p);
+  private playing(): { x: number; y: number; vx: number; vy: number }[] {
+    const ts: { x: number; y: number; vx: number; vy: number }[] = this.allies.filter((a) => !a.down && !absent(a));
+    if (!this.down || !ts.length) ts.unshift(this.p);
+    return ts;
+  }
+
+  private targets() {
+    const ts = this.playing();
     // Story mode: the horde goes for the generator too.
     if (this.opS.gen && this.opS.gen.hp > 0) ts.push(this.opS.gen);
     return ts;
@@ -5160,7 +5220,7 @@ export class Game {
           }
           this.wsfx('mortar');
         }
-        if (!T.enraged && z.hp < z.maxHp * 0.5) {
+        if (!T.enraged && z.hp < z.maxHp * TITAN_RAGE) {
           T.enraged = true;
           z.speed *= 1.3;
           for (let i = 0; i < 3 + Math.floor(this.grade / 20); i++) {
@@ -5854,7 +5914,7 @@ export class Game {
       return;
     }
     Z.laserT -= dt;
-    Z.laserA += Z.laserDir * dt * 1.3;
+    Z.laserA += Z.laserDir * dt * LASER_V;
     const ex = z.x + Math.cos(Z.laserA) * z.r * 0.6;
     const ey = z.y + Math.sin(Z.laserA) * z.r * 0.6;
     const len = this.rayWall(ex, ey, Z.laserA, 760);
@@ -6331,7 +6391,9 @@ export class Game {
   /** Hurts the local player, or (on the co-op host) tells a guest it got hurt. */
   private hurtPlayer(amount: number, from: { x: number; y: number } | null, who: { x: number; y: number } = this.p, knock?: { x: number; y: number }, cause = 'hazard') {
     // A hit by hand, or by something that was thrown.
-    if (from) amount *= 'def' in from ? this.softness(from as Zombie) : ((from as Partial<Spit>).soft ?? 1);
+    const z = from && 'def' in from ? (from as Zombie) : null;
+    const by = z ? `${z.def.kind}${z.mini ? ' mini' : ''}` : cause;
+    if (from) amount *= z ? this.softness(z) : ((from as Partial<Spit>).soft ?? 1);
     if (who === this.drop.survivor) {
       this.hurtSurvivor(amount, from);
       return;
@@ -6342,8 +6404,8 @@ export class Game {
     }
     if (who !== this.p) {
       const a = who as Ally;
-      if (a.down || away(a) || amount <= 0) return;
-      this.netSend?.(a.id, { t: 'hurt', a: Math.round(amount * 10) / 10, x: from ? Math.round(from.x) : null, y: from ? Math.round(from.y) : null, kx: knock ? Math.round(knock.x) : 0, ky: knock ? Math.round(knock.y) : 0 });
+      if (a.down || absent(a) || amount <= 0) return;
+      this.netSend?.(a.id, { t: 'hurt', a: Math.round(amount * 10) / 10, x: from ? Math.round(from.x) : null, y: from ? Math.round(from.y) : null, kx: knock ? Math.round(knock.x) : 0, ky: knock ? Math.round(knock.y) : 0, b: by });
       return;
     }
     if (this.dashT > 0 || this.invT > 0 || this.down || this.state !== 'playing' || amount <= 0) return;
@@ -6353,8 +6415,7 @@ export class Game {
     }
     const dmg = amount * (1 - this.armor) * this.mercy();
     this.p.hp -= dmg;
-    const z = from as Partial<Zombie> | null;
-    this.lastHitBy = z?.def ? `${z.def.kind}${z.mini ? ' mini' : ''}` : cause;
+    this.lastHitBy = by;
     this.report.hitsTaken++;
     this.hitThisWave = true;
     this.hurtFlash = 0.25;
@@ -7533,7 +7594,9 @@ export class Game {
     if (z.role && z.role === E?.kind) E.onKill(z);
 
     const mult = (1 + Math.min(this.combo, 100) * 0.01) * (this.active.cash > 0 ? 2 : 1);
-    const value = z.def.cash * (boss ? 1 : KILL_CASH) * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult;
+    // Kills count double in the dark: as XP, or in co-op as coins.
+    const boost = E?.xpBoost ?? 1;
+    const value = z.def.cash * (boss ? 1 : KILL_CASH) * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult * (this.levels ? 1 : boost);
     // There is no shop on a mission, so no coins either.
     const coins = this.op ? 0 : boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
@@ -7547,7 +7610,7 @@ export class Game {
       for (let i = 0; i < gems; i++) {
         const a = rand(0, Math.PI * 2);
         const s = gems > 1 ? rand(80, 200) : rand(10, 40);
-        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * (E?.xpBoost ?? 1)) / gems, pulled: false });
+        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * boost) / gems, pulled: false });
       }
     }
     const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP;
@@ -8690,7 +8753,7 @@ export class Game {
   }
 
   private ally({ id, name, slot }: Mate, x: number, y: number): Ally {
-    return { id, name, slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0, idle: false, quiet: false, since: 0 };
+    return { id, name, slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0, away: false, landed: true, since: 0 };
   }
 
   /** Somebody came or left in the middle of a run. */
@@ -8699,7 +8762,7 @@ export class Game {
       if (p.id === this.myId || this.allies.some((a) => a.id === p.id)) continue;
       // Not on the field yet: they pick their things first.
       const a = this.ally(p, -900, -900);
-      a.idle = true;
+      a.landed = false;
       a.since = this.clock;
       this.allies.push(a);
       this.toast(`${p.name} joined the squad`);
@@ -8737,7 +8800,7 @@ export class Game {
   }
 
   private landBeside() {
-    const a = this.allies.find((x) => !x.down && !away(x)) ?? this.allies[0];
+    const a = this.allies.find((x) => !x.down && !absent(x)) ?? this.allies[0];
     if (!a) return;
     this.landing = false;
     for (let i = 0; i < 24; i++) {
@@ -8764,12 +8827,12 @@ export class Game {
     this.allies = [];
     this.netSend = null;
     this.down = false;
-    this.hostPaused = this.hostQuiet = false;
+    this.hostPaused = this.hostAway = false;
   }
 
   /** How many friends are playing along right now. */
   private get mates() {
-    return this.allies.filter((a) => !away(a)).length;
+    return this.allies.filter((a) => !absent(a)).length;
   }
 
   /** Nobody left who could help you up. A friend who is away gets a moment to come back. */
@@ -8779,29 +8842,21 @@ export class Game {
 
   /** How long this friend has been away, in seconds. */
   awayFor(a: Ally) {
-    return away(a) ? this.clock - a.since : 0;
+    return absent(a) ? this.clock - a.since : 0;
   }
 
-  private setAway(id: string, why: 'idle' | 'quiet', on: boolean) {
+  /** This player can't play right now, or is back. */
+  setAway(id: string, on: boolean) {
+    if (this.net === 'client') {
+      this.hostAway = on;
+      // What hit you while nobody could tell you about it doesn't count.
+      if (!on) this.invT = Math.max(this.invT, 1.5);
+      return;
+    }
     const a = this.allies.find((x) => x.id === id);
     if (!a) return;
-    if (!away(a)) a.since = this.clock;
-    a[why] = on;
-  }
-
-  /** Nothing from this player for a moment, or here they are again. */
-  setQuiet(id: string, quiet: boolean) {
-    if (this.net !== 'client') return this.setAway(id, 'quiet', quiet);
-    this.hostQuiet = quiet;
-    // What hit you while nobody could tell you about it doesn't count.
-    if (!quiet) this.invT = Math.max(this.invT, 1.5);
-  }
-
-  /** Co-op guests: tells the host that you are busy with something else, or back, so that the horde leaves you alone. */
-  setIdle(on: boolean) {
-    if (this.net !== 'client' || on === this.idle) return;
-    this.idle = on;
-    this.netSend?.(null, { t: 'away', on });
+    if (on && !a.away) a.since = this.clock;
+    a.away = on;
   }
 
   /** The others get the latest right now: this phone may be asleep in a moment. */
@@ -8829,7 +8884,7 @@ export class Game {
     } else {
       this.netT = STATE_EVERY;
       const p = this.p;
-      const firing = this.firing && this.state === 'playing' && !this.hostPaused && !this.hostQuiet;
+      const firing = this.firing && this.state === 'playing' && !this.hostPaused && !this.hostAway;
       this.netSend(null, { t: 'p', x: r(p.x), y: r(p.y), a: r(p.angle * 100) / 100, vx: r(p.vx), vy: r(p.vy), hp: r(p.hp), mh: r(this.stats.maxHp), dn: this.down ? 1 : 0, w: this.weapons[this.wi].def.id, f: firing ? 1 : 0, d: this.dashT > 0 ? 1 : 0 }, true);
     }
   }
@@ -8848,19 +8903,20 @@ export class Game {
         r(z.hp),
         r(z.maxHp),
         r(z.r),
-        (z.elite ? ELITE_KINDS.indexOf(z.elite) + 1 : 0) | (z.mini ? 8 : 0) | (z.frozenT > 0 ? 16 : 0) | (z.burn > 0 ? 32 : 0) | (z.buff > 0 ? 64 : 0) | (z.zapT > 0 ? 128 : 0) | (z.slow > 0 ? 256 : 0) | (z.dig?.state === 'under' ? 512 : 0) | (z.dig?.state === 'rise' ? 1024 : 0) | (z.ghostT > 0 ? 2048 : 0) | (z.fuse > 0 ? 4096 : 0) | ((z.reap?.windup ?? 0) > 0 ? 8192 : 0) | (z.lurk ? 16384 : 0) | ((z.titan?.windup ?? 0) > 0 ? 32768 : 0) | ((z.stun ?? 0) > 0 ? 65536 : 0) | (z.charm > 0 ? 131072 : 0) | (z.healing ? 262144 : 0) | ((z.yank?.windup ?? 0) > 0 ? 524288 : 0) | (z.latch ? 1048576 : 0) | (z.guard === 0 ? 2097152 : 0) | ((z.jug?.spent ?? 0) > 0 ? 4194304 : 0),
+        (z.elite ? ELITE_KINDS.indexOf(z.elite) + 1 : 0) | (z.mini ? 8 : 0) | (z.frozenT > 0 ? 16 : 0) | (z.burn > 0 ? 32 : 0) | (z.buff > 0 ? 64 : 0) | (z.zapT > 0 ? 128 : 0) | (z.slow > 0 ? 256 : 0) | (z.dig?.state === 'under' ? 512 : 0) | (z.dig?.state === 'rise' ? 1024 : 0) | (z.ghostT > 0 ? 2048 : 0) | (z.fuse > 0 ? 4096 : 0) | ((z.reap?.windup ?? 0) > 0 ? 8192 : 0) | (z.lurk ? 16384 : 0) | ((z.titan?.windup ?? 0) > 0 ? 32768 : 0) | ((z.stun ?? 0) > 0 ? 65536 : 0) | (z.charm > 0 ? 131072 : 0) | (z.healing ? 262144 : 0) | ((z.yank?.windup ?? 0) > 0 ? 524288 : 0) | (z.latch ? 1048576 : 0) | (z.guard === 0 ? 2097152 : 0) | ((z.jug?.spent ?? 0) > 0 ? 4194304 : 0) | (z.attackCd > BITING ? 8388608 : 0) | (z.sunk ? 16777216 : 0),
         z.boss ? ['walk', 'windup', 'charge'].indexOf(z.boss.state) : 0,
         z.leap ? ['walk', 'crouch', 'leap'].indexOf(z.leap.state) : 0,
-        z.jug ? r(z.jug.windup * 100) : 0,
+        // The Juggernaut's slam, or how long until this one screams, heals or hatches.
+        r(z.jug ? z.jug.windup * 100 : clamp(z.abilityCd, 0, 20) * 10),
         z.plates,
-        // Patient Zero: form + mutating, eye-beam angle, beam state (1 aim, 2 sweep), pull wind-up
+        // Patient Zero: form + mutating, eye-beam angle, beam state (1 aim, 2 sweep; below zero = the other way round), pull wind-up
         z.zero ? z.zero.phase * 2 + (z.zero.trans > 0 ? 1 : 0) : 0,
         z.zero ? r(z.zero.laserA * 100) : 0,
-        z.zero ? (z.zero.laserW > 0 ? 1 : z.zero.laserT > 0 ? 2 : 0) : 0,
+        z.zero ? (z.zero.laserW > 0 ? 1 : z.zero.laserT > 0 ? 2 : 0) * z.zero.laserDir : 0,
         z.zero ? r(z.zero.yankT * 100) : 0,
       ]);
     const me = [this.myId, r(p.x), r(p.y), r(p.angle * 100), r(p.hp), r(this.stats.maxHp), this.down ? 1 : 0, this.weapons[this.wi].def.id, this.firing && this.state === 'playing' ? 1 : 0, r(this.reviveProg * 100), this.dashT > 0 ? 1 : 0];
-    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : away(a) ? 2 : 0, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0])];
+    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : a.away ? 2 : a.landed ? 0 : 3, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0])];
     return {
       t: 's',
       w: this.wave,
@@ -8872,6 +8928,7 @@ export class Game {
       pw: this.powers.map((w) => [r(w.x), r(w.y), POWER_KINDS.indexOf(w.kind), r(w.life * 10)]),
       sp: this.spits.map((q) => [r(q.x), r(q.y), r(q.vx), r(q.vy), r(q.life * 100), (q.soul ? 1 : 0) | (q.web ? 2 : 0) | (q.shard ? 4 : 0)]),
       pd: this.puddles.map((q) => [r(q.x), r(q.y), r(q.r), r(q.life * 100), r(q.max * 100), PUDDLE_KINDS.indexOf(q.kind)]),
+      bo: this.zombies.filter((z) => !z.dead && isBoss(z)).map((z) => [z.id, ...timersOf(z).map((t) => r(clamp(t, 0, 9) * 100)), ...(z.boss?.holes ?? []).flatMap((h) => [r(h.x), r(h.y)])]),
       mo: this.mortars.map((m) => [r(m.x), r(m.y), r(m.sx), r(m.sy), r(m.t * 100), r(m.max * 100), m.ice ? 1 : 0]),
       nv: this.novas.map((n) => [r(n.x), r(n.y), r(n.r), r(n.max)]),
       bz: [['calm', 'warn', 'blow'].indexOf(this.blizzard.phase), r(this.blizzard.dir * 100)],
@@ -8884,6 +8941,7 @@ export class Game {
       sk: this.spikes.map((q) => [r(q.x1), r(q.y1), r(q.x2), r(q.y2), r(q.t * 100)]),
       cs: this.consoles.map((c) => [['idle', 'warn', 'sweep'].indexOf(c.phase), r(c.pos), c.dir, r(c.cd * 10), r(c.hold * 100), r(c.t * 100)]),
       pc: r(this.power.out * 10),
+      up: this.event && packEvent(this.event),
       ev: this.netEv,
     };
   }
@@ -8897,7 +8955,7 @@ export class Game {
     if (kind === 'burrower') z.dig = { state: 'walk', t: 0 };
     if (kind === 'reaper') z.reap = { sweep: 0, windup: 0, aim: 0, blink: 0, orbs: 0, summoned: true };
     if (kind === 'sludge') z.sludge = { mortar: 0, drip: 0, splits: 2 };
-    if (kind === 'titan') z.titan = { boulder: 0, nova: 0, windup: 0, enraged: true };
+    if (kind === 'titan') z.titan = { boulder: 0, nova: 0, windup: 0, enraged: false };
     if (kind === 'boss' || kind === 'juggernaut') z.boss = { state: 'walk', t: 0, dx: 0, dy: 0, summon: 0 };
     if (kind === 'juggernaut') z.jug = { slam: 0, windup: 0, spent: 0 };
     if (kind === 'brood') z.brood = { lay: 0, spit: 0 };
@@ -8911,7 +8969,7 @@ export class Game {
     const old = new Map(this.zombies.map((z) => [z.id, z]));
     const next: Zombie[] = [];
     for (const e of s.z as Row[]) {
-      const [id, ki, x, y, face, hp, maxHp, rad, fl, bs, ls, jw, plates, zf, za, zl, zy] = e;
+      const [id, ki, x, y, face, hp, maxHp, rad, fl, bs, ls, tm, plates, zf, za, zl, zy] = e;
       let z = old.get(id);
       if (z) old.delete(id);
       else z = this.mirrorZombie(id, KINDS[ki], x, y);
@@ -8940,7 +8998,10 @@ export class Game {
         z.reap.aim = z.face;
       }
       z.lurk = !!(fl & 16384);
-      if (z.titan) z.titan.windup = fl & 32768 ? 0.3 : 0;
+      if (z.titan) {
+        z.titan.windup = fl & 32768 ? 0.3 : 0;
+        z.titan.enraged ||= hp < maxHp * TITAN_RAGE;
+      }
       z.stun = fl & 65536 ? 1 : 0;
       if (z.boss) z.boss.state = (['walk', 'windup', 'charge'] as const)[bs] ?? 'walk';
       if (z.leap) {
@@ -8949,9 +9010,12 @@ export class Game {
         z.leap.dy = Math.sin(z.face);
       }
       if (z.jug) {
-        z.jug.windup = jw / 100;
+        z.jug.windup = tm / 100;
         z.jug.spent = fl & 4194304 ? 0.3 : 0;
-      }
+      } else z.abilityCd = tm / 10;
+      if (z.def.kind === 'egg') z.brew ??= z.abilityCd;
+      z.attackCd = fl & 8388608 ? 0.7 : 0;
+      z.sunk = !!(fl & 16777216);
       if (plates < z.plates) {
         z.plates = plates;
         this.dropScute(z);
@@ -8970,16 +9034,24 @@ export class Game {
         Z.phase = Math.max(1, Math.min(3, zf >> 1)) as 1 | 2 | 3;
         Z.trans = zf & 1 ? 0.5 : 0;
         Z.laserA = (za ?? 0) / 100;
-        Z.laserW = zl === 1 ? 0.5 : 0;
-        Z.laserT = zl === 2 ? 0.5 : 0;
+        Z.laserDir = zl < 0 ? -1 : 1;
+        Z.laserW = Math.abs(zl) === 1 ? 0.5 : 0;
+        Z.laserT = Math.abs(zl) === 2 ? 0.5 : 0;
         Z.yankT = (zy ?? 0) / 100;
       }
       next.push(z);
+    }
+    for (const [id, ...row] of (s.bo as Row[]) ?? []) {
+      const z = next.find((x) => x.id === id);
+      if (z) setTimers(z, row);
     }
     // Whatever the host no longer has just died.
     for (const z of old.values()) this.deathFx(z, z.face + Math.PI);
     this.zombies = next;
     this.toSpawn = Math.max(0, (s.left as number) - next.length);
+    const up = s.up as { kind: EventKind } | null;
+    if (up && !this.event) loadPieces();
+    this.event = up && mirrorEvent(up, this.field, this.event, (id) => next.find((z) => z.id === id));
 
     for (const e of s.pl as (string | number)[][]) {
       const [id, x, y, ang, hp, maxHp, down, weapon, firing, revive, dashing] = e as [string, number, number, number, number, number, number, string, number, number, number];
@@ -8999,7 +9071,8 @@ export class Game {
       a.hp = hp;
       a.maxHp = maxHp;
       a.down = down === 1;
-      a.idle = down === 2;
+      a.away = down === 2;
+      a.landed = down !== 3;
       a.weapon = weapon;
       a.firing = !!firing;
       a.revive = revive / 100;
@@ -9055,18 +9128,21 @@ export class Game {
       c.t = t / 100;
     });
     if (s.pc !== undefined) this.power.out = Number(s.pc) / 10;
-    for (const e of s.ev as (string | number)[][]) this.applyEvent(e);
+    for (const e of s.ev as Told[][]) this.applyEvent(e);
   }
 
-  private applyEvent(e: (string | number)[]) {
+  private applyEvent(e: Told[]) {
     const [k, ...a] = e;
     const n = a as number[];
-    if (k === 'x') {
+    if (k === 'f') {
+      const [name, ...args] = a;
+      if (SHOWN.includes(name as (typeof SHOWN)[number])) (this.field as unknown as Record<string, (...args: Told[]) => void>)[String(name)](...args.map((v) => v ?? undefined));
+    } else if (k === 'x') {
       if (a[5] !== this.myId) this.explodeFx(n[0], n[1], n[2], !!n[3]);
     } else if (k === 'a') this.sfx.play(a[0] as SfxKind, n[1]);
     else if (k === 'r') this.rings.push({ x: n[0], y: n[1], r: n[2], max: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'z') this.bolts.push({ x1: n[0], y1: n[1], x2: n[2], y2: n[3], life: n[4], color: String(a[5]) });
-    else if (k === 'b') this.showBanner(String(a[0]), String(a[1]), String(a[2]));
+    else if (k === 'b') this.showBanner(String(a[0]), String(a[1]), String(a[2]), false, String(a[3]));
     else if (k === 'h') this.showShout(String(a[0]), String(a[1]), false, true);
     else if (k === 'ib') this.iceBurst(n[0], n[1]);
     else if (k === 'down') {
@@ -9085,6 +9161,7 @@ export class Game {
         a.nx = num('x');
         a.ny = num('y');
         if (Math.hypot(a.x - a.nx, a.y - a.ny) > 300) [a.x, a.y] = [a.nx, a.ny];
+        a.landed = true;
         a.vx = num('vx');
         a.vy = num('vy');
         a.angle = num('a');
@@ -9102,8 +9179,7 @@ export class Game {
             this.netEvent('down', a.id);
           }
         }
-      } else if (m.t === 'away') this.setAway(from, 'idle', !!m.on);
-      else if (m.t === 'h' && this.state === 'playing') {
+      } else if (m.t === 'h' && this.state === 'playing') {
         const byId = new Map(this.zombies.map((z) => [z.id, z]));
         this.killer = from;
         for (const [id, dmg, ang, knock, f] of m.h as number[][]) {
@@ -9177,7 +9253,7 @@ export class Game {
         if (POWER_KINDS.includes(m.k as PowerKind)) this.activatePower(m.k as PowerKind);
         break;
       case 'hurt':
-        this.hurtPlayer(num('a'), m.x === null ? null : { x: num('x'), y: num('y') }, this.p, m.kx || m.ky ? { x: num('kx'), y: num('ky') } : undefined);
+        this.hurtPlayer(num('a'), m.x === null ? null : { x: num('x'), y: num('y') }, this.p, m.kx || m.ky ? { x: num('kx'), y: num('ky') } : undefined, String(m.b));
         break;
       case 'revive':
         if (this.down) this.getUp(0.35);
@@ -9190,6 +9266,12 @@ export class Game {
         break;
       case 'yank':
         this.pullPlayer(this.p, num('x'), num('y'));
+        break;
+      case 'arm':
+        if (!this.down) this.goHeavy();
+        break;
+      case 'brains':
+        this.gainBrains(num('v'), num('x'), num('y'));
         break;
       case 'saved':
         this.report.teamRevives++;
@@ -9217,12 +9299,15 @@ export class Game {
       z.x += (z.nx - z.x) * k;
       z.y += (z.ny - z.y) * k;
       z.phase += Math.hypot(z.x - ox, z.y - oy) * 0.08;
+      if (z.zero && z.zero.laserT > 0) z.zero.laserA += z.zero.laserDir * dt * LASER_V;
     }
     for (const pk of this.pickups) {
       pk.x += pk.vx * dt;
       pk.y += pk.vy * dt;
     }
     for (const pw of this.powers) pw.life -= dt;
+    this.event?.glide(dt);
+    if (this.event?.hum) this.sfx.loop(...this.event.hum);
   }
 
   /** Teammates: glide toward where they really are and fire tracers when they shoot. */
@@ -9232,7 +9317,7 @@ export class Game {
       a.x += (a.nx - a.x) * k;
       a.y += (a.ny - a.y) * k;
       if (a.grace > 0) a.grace -= dt;
-      if (!a.firing || a.down || away(a)) {
+      if (!a.firing || a.down || absent(a)) {
         a.fireT = Math.max(0, a.fireT - dt);
         continue;
       }
@@ -9298,7 +9383,7 @@ export class Game {
     const all: { id: string; x: number; y: number; down: boolean; ally: Ally | null }[] = [{ id: this.myId, x: this.p.x, y: this.p.y, down: this.down, ally: null }, ...this.allies.map((a) => ({ id: a.id, x: a.x, y: a.y, down: a.down, ally: a }))];
     for (const d of all) {
       if (!d.down) continue;
-      const helper = all.find((o) => !o.down && !(o.ally && away(o.ally)) && Math.hypot(o.x - d.x, o.y - d.y) < REVIVE_RANGE);
+      const helper = all.find((o) => !o.down && !(o.ally && absent(o.ally)) && Math.hypot(o.x - d.x, o.y - d.y) < REVIVE_RANGE);
       let prog = d.ally ? d.ally.revive : this.reviveProg;
       prog = helper ? prog + dt / REVIVE_TIME : Math.max(0, prog - dt / REVIVE_TIME);
       if (prog >= 1 && helper) {
@@ -11326,7 +11411,7 @@ export class Game {
   private swarmSprite(z: Zombie, tint: Tint, windup: boolean, hurt: number) {
     const kind = z.def.kind;
     loadSwarm(kind);
-    const attacking = windup || z.attackCd > 0.45 || z.reap?.windup || z.zero?.yankT;
+    const attacking = windup || z.attackCd > BITING || z.reap?.windup || z.zero?.yankT;
     const f = attacking ? SWARM_WALK : swarmWalk(z.phase);
     z.bugF = f;
     return swarmFrame(kind, f, z.id % VARIANTS, tint, kind === 'blob' ? 0 : hurt);
@@ -12176,7 +12261,7 @@ export class Game {
         ...IDLE, gun: def.id, length: def.length, kick: beat * beat * fx.recoil.back, flash: fx.flash === 'none' ? 0 : beat * 0.7, glow: fx.glow, lite: this.liteZombies,
         extra: def.id === 'minigun' ? () => this.drawSpin(def, a.firing ? 1 : 0, 0) : undefined,
       };
-      if (away(a)) this.ctx.globalAlpha = 0.45;
+      if (absent(a)) this.ctx.globalAlpha = 0.45;
       this.putSoldier(a.x, a.y, this.bodyOf(a.slot, a.x, a.y, a.angle), this.clothesOf(a.slot), act, a.down, a.revive, SUITS[a.slot] ?? SUITS[0]);
       this.ctx.globalAlpha = 1;
     }
@@ -12190,7 +12275,7 @@ export class Game {
     ctx.lineJoin = 'round';
     for (const a of this.allies) {
       const y = a.y - 30;
-      const gone = away(a);
+      const gone = absent(a);
       const text = a.down ? `${a.name} · DOWN` : gone ? `${a.name} · AWAY` : a.name;
       ctx.font = `700 ${13 * u}px ${TEXT}`;
       ctx.lineWidth = 3.5 * u;
@@ -12320,8 +12405,9 @@ export class Game {
       const suit = SUITS[a.slot][2];
       mateBadge(ctx, pad + 6, y, 9, suit);
       bar(ctx, pad + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
-      label(ctx, a.down ? `${a.name} DOWN` : away(a) ? `${a.name} AWAY` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : away(a) ? '#aab4ba' : '#eef0e6', MONO, 90);
+      label(ctx, a.down ? `${a.name} DOWN` : !a.landed ? `${a.name} JOINING` : a.away ? `${a.name} AWAY` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : absent(a) ? '#aab4ba' : '#eef0e6', MONO, 90);
       y += 18;
+      if (absent(a)) continue;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
       const m = 28;
@@ -12345,7 +12431,7 @@ export class Game {
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
       bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
     }
-    if (this.hostPaused || this.hostQuiet) {
+    if (this.hostPaused || this.hostAway) {
       const y = this.h * 0.42;
       dim(ctx, this.w / 2, y, 460, 110);
       label(ctx, this.hostPaused ? 'HOST PAUSED' : 'NO CONNECTION', this.w / 2, y, 28, '#ffd23f', FONT);
@@ -12504,7 +12590,8 @@ export class Game {
     // Squad, then the combo, stacked down the left edge.
     let leftY = pad + 53;
     if (this.allies.length) {
-      this.drawSquadHud(pad, leftY);
+      // Not under the perks and the shop.
+      if (this.state !== 'between') this.drawSquadHud(pad, leftY);
       leftY += this.allies.length * 18;
     }
     if (this.combo >= 3) {

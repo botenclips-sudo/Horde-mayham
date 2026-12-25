@@ -562,6 +562,7 @@
 }
 
 .co-who {
+  padding-left: 14px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -746,18 +747,18 @@
   min-height: 0;
   padding: 0 10px 0 62px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
   overflow: hidden;
-  font: 600 15px var(--body);
+  font: 600 15px/1.15 var(--body);
   background: linear-gradient(90deg, color-mix(in srgb, var(--c) 55%, #18252f), rgba(9, 15, 23, 0.92) 55%);
   border: 1px solid rgba(150, 200, 225, 0.18);
   border-left: 5px solid var(--c);
 }
 
 .co-players li b {
-  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -781,9 +782,13 @@
   height: auto;
 }
 
-.co-players li span {
-  font: 12px var(--body);
-  color: #a5b5be;
+.co-players li small {
+  font: 500 11.5px/1.15 var(--body);
+  color: #b4c3cc;
+}
+
+.co-players li small:empty {
+  display: none;
 }
 
 .co-players .free {

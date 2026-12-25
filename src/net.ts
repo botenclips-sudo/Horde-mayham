@@ -179,6 +179,8 @@ export class Peer {
   lastSeen = performance.now();
   /** Nothing from them for a while now. */
   quiet = false;
+  /** By their own word they are busy: in another app, in the pause menu, or shopping while the others fight. */
+  idle = false;
   /** How long to wait for them then. */
   patience = GONE;
 
@@ -215,6 +217,10 @@ export class Peer {
     public born: number,
     private room: Room,
   ) {}
+
+  get away() {
+    return this.quiet || this.idle;
+  }
 
   /** Do we hear them over the direct link? */
   get hears() {
@@ -419,8 +425,8 @@ export class Room {
   /** Somebody's page was closed and opened again: they know nothing any more. */
   onback: (id: string) => void = () => {};
   onclose: (why: string) => void = () => {};
-  /** Nothing from this one for a moment, or here they are again. */
-  onquiet: (id: string, quiet: boolean) => void = () => {};
+  /** This one can't play right now (busy, asleep, or without network), or is back. */
+  onaway: (id: string, away: boolean) => void = () => {};
   /** The line to the server broke, or is back. */
   online: (up: boolean) => void = () => {};
   /** Host: somebody was turned away because their version is older, or newer, than this one. */
@@ -428,6 +434,8 @@ export class Room {
   private sig: Signal | null = null;
   private alive = 0;
   private closed = false;
+  /** What the host knows about us: are we busy? */
+  private told = false;
   private ticked = performance.now();
   private pinged = 0;
   private frame = 0;
@@ -523,15 +531,12 @@ export class Room {
 
   /** A message has arrived, in whatever way. */
   deliver(from: string, m: NetMsg) {
-    if (m.t === 'ping') return;
-    if (m.t === 'bye') this.drop(from);
-    else if (m.t === 'left') this.left(from);
-    else this.onmsg(from, m);
-  }
-
-  private left(from: string) {
     const p = this.peers.get(from);
-    if (p) p.patience = LEFT;
+    if (m.t === 'ping' || !p) return;
+    if (m.t === 'bye') this.drop(from);
+    else if (m.t === 'left') p.patience = LEFT;
+    else if (m.t === 'busy') this.mark(p, 'idle', !!m.on);
+    else this.onmsg(from, m);
   }
 
   private async onSignal(m: Record<string, unknown>) {
@@ -560,7 +565,7 @@ export class Room {
     }
     if (m.k === 'gone') return this.close('You were away for too long, so the others went on without you.');
     if (m.k === 'bye') return this.drop(from);
-    if (m.k === 'left') return this.left(from);
+    if (m.k === 'left') return void (peer.patience = LEFT);
     // A letter to somebody else is no sign that they reach us.
     if (mail && !mine) return;
     this.hear(peer);
@@ -575,7 +580,8 @@ export class Room {
     old.close();
     const p = new Peer(old.id, old.name, born, this);
     this.peers.set(p.id, p);
-    if (old.quiet) this.onquiet(p.id, false);
+    this.told = false;
+    if (old.away) this.onaway(p.id, false);
     if (this.isHost) p.link();
     this.onback(p.id);
     return p;
@@ -584,16 +590,23 @@ export class Room {
   /** A sign of life. */
   hear(p: Peer) {
     p.lastSeen = performance.now();
-    this.hush(p, false);
-  }
-
-  private hush(p: Peer, quiet: boolean) {
-    if (p.quiet === quiet) return;
-    p.quiet = quiet;
-    this.onquiet(p.id, quiet);
-    if (quiet) return;
+    if (!p.quiet) return;
+    this.mark(p, 'quiet', false);
     p.patience = GONE;
     p.welcomeBack();
+  }
+
+  private mark(p: Peer, what: 'quiet' | 'idle', on: boolean) {
+    const was = p.away;
+    p[what] = on;
+    if (p.away !== was) this.onaway(p.id, p.away);
+  }
+
+  /** Guests: tells the host that you are busy with something else, or back. */
+  busy(on: boolean) {
+    if (this.isHost || on === this.told || !this.peers.size) return;
+    this.told = on;
+    this.broadcast({ t: 'busy', on });
   }
 
   /** Host: somebody knocks. */
@@ -624,7 +637,7 @@ export class Room {
     const ping = now - this.pinged >= 2 * TICK - 50;
     if (ping) this.pinged = now;
     for (const p of [...this.peers.values()]) {
-      if (now - p.lastSeen > QUIET) this.hush(p, true);
+      if (now - p.lastSeen > QUIET) this.mark(p, 'quiet', true);
       if (ping) p.tick(now, this.isHost);
       if (now - p.lastSeen > p.patience) this.drop(p.id, p.patience === LEFT ? undefined : 'No word from the host for too long.');
     }
@@ -643,7 +656,7 @@ export class Room {
   /** How each guest is connected, for the lobby list. */
   linkOf(id: string) {
     const p = this.peers.get(id);
-    return p?.quiet ? 'away' : p?.slow ? 'slow link' : '';
+    return p?.away ? 'away' : p?.slow ? 'slow link' : '';
   }
 
   send(to: string, m: NetMsg, fast = false) {

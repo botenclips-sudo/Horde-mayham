@@ -482,10 +482,10 @@ function showShop() {
   title.classList.toggle('vs', !!faces.length);
   if (faces.length) {
     const what = mini ? 'Mini-boss' : !kind ? `Wave ${wave}` : game.mode === 'bossrush' && wave <= ROUND * 10 ? `Boss ${wave / 10} of ${ROUND}` : 'Boss';
-    title.innerHTML = `<span class="foe-row"></span><b>${esc(boss || cast!.name)}</b><i>${esc(what)} is next</i>`;
+    title.innerHTML = `<span class="foe-row"></span><b>${esc(boss || cast!.name)}</b><i>${esc(what)} is ${missed ? 'on' : 'next'}</i>`;
     title.firstElementChild!.append(...faces.map((k) => foeTile(k)));
   } else title.innerHTML = '<b>SUPPLY</b> // Field armory';
-  $('next-wave').textContent = missed ? 'JUMP IN' : kind ? 'FIGHT' : 'NEXT WAVE';
+  $('next-wave').textContent = imReady ? 'READY' : missed ? 'JUMP IN' : kind ? 'FIGHT' : 'NEXT WAVE';
   const wrap = $('shop-items');
   wrap.innerHTML = '';
   const items = game.shopItems();
@@ -1841,8 +1841,9 @@ const ready = new Set<string>();
 let imReady = false;
 /** Guests: the wave that the others began without you. You get in once you have picked your things. */
 let missed: NetMsg | null = null;
-/** Perks you still have to pick. */
+/** Perks you still have to pick, and if they are for waves that you weren't there for. */
 let owed = 0;
+let catchUp = false;
 /** Set while you knock on a friend's door: gives up. */
 const knocking: Call = {};
 const lobbyText = (r: Room) => (r.isHost ? 'Send your friends the code, then start when everyone is in.' : 'You are in. Waiting for the host to start…');
@@ -1913,7 +1914,7 @@ function renderCoop() {
     const name = document.createElement('b');
     name.textContent = p.name;
     li.append(face, name);
-    const tag = document.createElement('span');
+    const tag = document.createElement('small');
     tag.textContent = [p.slot === 0 ? 'host' : '', p.id === r.me ? 'you' : '', r.linkOf(p.id)].filter(Boolean).join(' · ');
     li.appendChild(tag);
     list.appendChild(li);
@@ -1959,7 +1960,7 @@ function wireRoom(r: Room) {
   r.onback = (id) => r.isHost && bringIn(id);
   r.onmismatch = (name, older) =>
     older ? setCoopMsg(`${name} has an older version. They have to close the game and open it again.`) : setCoopMsg(`${name} has a newer version than yours.`, true);
-  r.onquiet = (id, quiet) => game.setQuiet(id, quiet);
+  r.onaway = (id, on) => game.setAway(id, on);
   r.online = (up) => setCoopMsg(up ? lobbyText(r) : 'No connection right now. Trying again…');
   r.onclose = (why) => {
     if (room !== r) return;
@@ -1997,6 +1998,13 @@ function newBreak() {
   $('wait-msg').textContent = '';
 }
 
+/** Friends who both kept the name in the box can still be told apart. */
+function ownName(name: string) {
+  let own = name;
+  for (let n = 2; squad.some((p) => p.name === own); n++) own = `${name} ${n}`;
+  return own;
+}
+
 function hostPeersChanged() {
   const r = room;
   if (!r?.isHost) return;
@@ -2005,7 +2013,7 @@ function hostPeersChanged() {
   const fresh = ids.filter((id) => !squad.some((p) => p.id === id));
   for (const id of fresh) {
     const used = new Set(squad.map((p) => p.slot));
-    squad.push({ id, name: r.peers.get(id)!.name, slot: [1, 2, 3].find((s) => !used.has(s)) ?? 1 });
+    squad.push({ id, name: ownName(r.peers.get(id)!.name), slot: [1, 2, 3].find((s) => !used.has(s)) ?? 1 });
   }
   syncRun();
   tellSquad();
@@ -2083,8 +2091,11 @@ function enterWave(wave: NetMsg, late = false) {
 
 /** The perks you may pick, one after the other, then the shop. */
 function pickOwed() {
-  if (owed <= 0) return showShop();
-  showPerks(owed > 1 ? `${owed} perks to pick` : undefined, () => {
+  if (owed <= 0) {
+    catchUp = false;
+    return showShop();
+  }
+  showPerks(catchUp ? `Catch up: ${owed} ${owed > 1 ? 'perks' : 'perk'}` : owed > 1 ? `${owed} perks to pick` : undefined, () => {
     owed--;
     pickOwed();
   });
@@ -2112,13 +2123,13 @@ function hostWave() {
 }
 
 /** The host leaves you alone while you are in another app, in the pause menu or behind the others. */
-const tellIdle = () => game.setIdle(document.hidden || game.state === 'paused' || !!missed);
+const tellBusy = () => room?.busy(document.hidden || (!!game.net && game.state === 'paused') || !!missed);
 
 /** Another app came to the front, or the game is back. */
 function squadVisible() {
   const r = room;
   if (!r) return;
-  tellIdle();
+  tellBusy();
   if (document.hidden) {
     // Now, because this phone may be asleep in a moment.
     rememberSquad();
@@ -2257,7 +2268,7 @@ function beginCoopRun({ news, run = news && backWith }: { news?: Briefing; run?:
   game.state = 'between';
   if (run) game.restore(run);
   // Somebody may be in another app at this moment.
-  for (const p of r.peers.values()) if (p.quiet) game.setQuiet(p.id, true);
+  for (const p of r.peers.values()) if (p.away) game.setAway(p.id, true);
   show(null);
   if (news) {
     game.comeIn(news);
@@ -2268,9 +2279,10 @@ function beginCoopRun({ news, run = news && backWith }: { news?: Briefing; run?:
   // Newcomers pick a perk for each wave they missed.
   if (run) owed = run.perkPending ? 1 : 0;
   else if (news) owed = Math.min(5, news.cleared);
+  catchUp = !!news && !run;
   const late = !!(news || run);
   if (late) pickOwed();
-  tellIdle();
+  tellBusy();
   rememberSquad();
   let landed = 0;
   void deploy({
@@ -2489,6 +2501,7 @@ $('next-wave').addEventListener('click', () => {
     }
     // Co-op: the next wave starts once the whole squad is ready.
     $<HTMLButtonElement>('next-wave').disabled = true;
+    $('next-wave').textContent = 'READY';
     imReady = true;
     if (room.isHost) tryNextWave();
     else {
@@ -2789,7 +2802,7 @@ function frame(now: number) {
   const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
   game.update(dt);
   tickBreather(dt);
-  if (room) tellIdle();
+  tellBusy();
   game.netTick(dt);
   // The title picture and the results screen hide the game: don't draw what nobody sees.
   if (!covered) {

@@ -197,6 +197,19 @@
   filter: none;
 }
 
+#shop #next-wave:disabled {
+  background: linear-gradient(180deg, #2b3740, #1b242c);
+  color: #b9c9d2;
+  box-shadow: none;
+}
+
+/* Co-op: who isn't ready yet. */
+#wait-msg {
+  margin: 0 0 8px;
+  font: 600 15px/1.2 var(--body);
+  color: #ffcf5c;
+}
+
 #wait-msg:empty {
   display: none;
 }
