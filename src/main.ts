@@ -56,7 +56,8 @@ import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } 
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
-import { MAX_SQUAD, NetMsg, Room } from './net';
+import { MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
+import { BUILT } from './version';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
 import { pay, PACKS } from './monetize/pay';
@@ -1835,7 +1836,12 @@ function openCoop(code = '') {
   sfx.unlock();
   $<HTMLInputElement>('co-name').value = meta.data.player || '';
   if (code) $<HTMLInputElement>('co-code').value = code;
-  setCoopMsg(isFramed() ? '' : code ? 'Pick a name and tap Join.' : '');
+  // Whoever comes with an invite is here to join, and sees nothing else to do.
+  $('co-pick').classList.toggle('invited', !!code);
+  $('co-in-title').textContent = code ? 'Your friend is waiting' : 'Join a friend';
+  $('co-in-text').textContent = code ? 'This is their room code. Pick a name and tap Join.' : 'Type the 4 letters your friend sent you.';
+  $('co-join').className = code ? 'big' : 'buy';
+  setCoopMsg('');
   if (!$('co-squad').childElementCount) {
     $('co-squad').append(...SUITS.map((s) => titleArt.portrait(jacketLight(s[2]))));
     $('co-squad').insertAdjacentHTML('beforeend', '<p><b>Four soldiers, one horde</b>Everyone brings their own guns, training and gear. Friends can pick you up.</p>');
@@ -1844,8 +1850,14 @@ function openCoop(code = '') {
   show('coop');
 }
 
-function setCoopMsg(t: string) {
+/** `update` offers the newest version, and comes back here with the room code when there is one. */
+function setCoopMsg(t: string, update = false, code = '') {
   $('co-msg').textContent = t;
+  $('co-update').classList.toggle('hidden', !update);
+  $('co-update').onclick = () => {
+    if (code) location.hash = `join=${code}`;
+    location.reload();
+  };
 }
 
 function coopName() {
@@ -1927,6 +1939,8 @@ function wireRoom(r: Room) {
   room = r;
   r.onmsg = onRoomMsg;
   r.onpeers = hostPeersChanged;
+  r.onmismatch = (name, older) =>
+    older ? setCoopMsg(`${name} has an older version. They have to close the game and open it again.`) : setCoopMsg(`${name} has a newer version than yours.`, true);
   r.onclose = (why) => {
     if (room !== r) return;
     room = null;
@@ -2094,7 +2108,8 @@ $('co-join').addEventListener('click', async () => {
     setCoopMsg('You are in. Waiting for the host to start…');
   } catch (e) {
     const msg = (e as Error).message;
-    setCoopMsg(/^(No game|That game)/.test(msg) ? msg : "Couldn't reach the co-op server. Check your connection and try again.");
+    if (msg === TOO_OLD) setCoopMsg('That game has a newer version than yours.', true, code);
+    else setCoopMsg(/^(No game|That game)/.test(msg) ? msg : "Couldn't reach the co-op server. Check your connection and try again.");
   }
   $<HTMLButtonElement>('co-join').disabled = false;
   renderCoop();
@@ -2349,6 +2364,7 @@ onInstallChange(() => {
 });
 $('settings2').addEventListener('click', () => openSettings('pause'));
 $('settings-back').addEventListener('click', () => show(settingsFrom));
+$('built').textContent = BUILT ? `Version ${BUILT.replace('T', ' ')}` : 'Development version';
 $('licences').addEventListener('toggle', async (e) => {
   const box = e.target as HTMLDetailsElement;
   if (box.childElementCount > 1) return;
@@ -2524,9 +2540,9 @@ void openTitle(() => sfx.prepare()).then(() => {
   if (thrifty) return;
   inTurn('offline copy', LATER, async () => {
     const keeps = await keeper;
-    const ask = () => keeps.active?.postMessage({ keep: import.meta.url });
-    // Right after an update the old version's worker is still on duty and turns this down: the new one gets asked too.
-    navigator.serviceWorker.addEventListener('controllerchange', ask);
+    // Only the worker of this page's version says yes. Right after an update that is a new one, still in the making.
+    const ask = () => [keeps.installing, keeps.waiting, keeps.active].forEach((w) => w?.postMessage({ keep: import.meta.url }));
+    keeps.addEventListener('updatefound', ask);
     ask();
     return true;
   });

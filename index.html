@@ -126,21 +126,21 @@
       <header class="topbar">
         <button id="co-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>SQUAD</b> // Online co-op</div>
-        <div class="topbar-right"><button id="co-start" class="big hidden">START</button></div>
+        <div class="topbar-right"><button id="co-update" class="big hidden">UPDATE NOW</button><button id="co-start" class="big hidden">START</button></div>
       </header>
       <div class="co">
         <p id="co-msg" class="co-msg"></p>
         <div id="co-pick" class="co-pick">
           <div id="co-squad" class="co-squad" aria-hidden="true"></div>
           <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
-          <section>
+          <section class="co-new">
             <h3>Start a squad</h3>
             <p>You get a room code for up to 3 friends.</p>
             <button id="co-host" class="big">HOST A GAME</button>
           </section>
-          <section>
-            <h3>Join a friend</h3>
-            <p>Type the 4 letters your friend sent you.</p>
+          <section class="co-in">
+            <h3 id="co-in-title"></h3>
+            <p id="co-in-text"></p>
             <div class="challenge-row"><input id="co-code" class="co-code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" /><button id="co-join" class="buy">Join</button></div>
           </section>
         </div>
@@ -352,6 +352,7 @@
         <details id="licences" class="credits">
           <summary>Instruments from Fluid (R3) by Frank Wen, sounds by Kenney, Freedoom and others. All licences</summary>
         </details>
+        <p id="built" class="credits"></p>
       </div>
     </div>
 

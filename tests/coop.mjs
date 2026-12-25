@@ -1,5 +1,6 @@
 // Co-op sync test: a host and a guest in two tabs (?local, plus ?local&relay for the relay path).
-// Fails if they disagree on the wave or zombie count, or if either page throws.
+// Fails if they disagree on the wave or zombie count, or if either page throws. And two phones with different versions
+// of the game are told so, instead of playing a broken fight.
 // Usage: npm run test:coop
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -60,6 +61,43 @@ if (errs.length) {
   console.log('errors', errs);
 }
 await ctx.close();
+}
+// One phone has an older version: '' stands for one from before versions were compared, which says nothing.
+for (const [who, mine, theirs, guestSees, hostSees] of [
+  ['the guest', '2026-12-25T05:00', '2026-12-20T05:00', /^That game has a newer version than yours\. UPDATE$/, /^Guest has an older version/],
+  ['the host', '2026-12-20T05:00', '2026-12-25T05:00', /older version than yours\. The host/, /^Guest has a newer version than yours\. UPDATE$/],
+  ['the guest, by far', '2026-12-25T05:00', '', /^That game has a newer version than yours\. UPDATE$/, /^Guest has an older version/],
+]) {
+  const ctx = await browser.newContext({ viewport: { width: 844, height: 390 } });
+  const open = async (built) => {
+    const page = await ctx.newPage();
+    await page.route('**/src/version.ts*', (r) => r.fulfill({ contentType: 'text/javascript', body: `export const BUILT = '${built}';` }));
+    await page.goto(server.resolvedUrls.local[0] + '?local');
+    await page.waitForFunction(() => window.ui);
+    await page.click('#coop-btn');
+    return page;
+  };
+  const [host, guest] = [await open(mine), await open(theirs)];
+  await host.fill('#co-name', 'Host');
+  await host.click('#co-host');
+  await host.waitForFunction(() => /^[A-Z]{4}$/.test(document.getElementById('co-codeview').textContent));
+  await guest.fill('#co-name', 'Guest');
+  await guest.fill('#co-code', await host.textContent('#co-codeview'));
+  await guest.click('#co-join');
+  await guest.waitForFunction(() => !/^(Joining|)…?$/.test(document.getElementById('co-msg').textContent), null, { timeout: 9000 }).catch(() => {});
+  const said = await Promise.all([guest, host].map(async (p) => (await p.textContent('#co-msg')) + ((await p.isVisible('#co-update')) ? ' UPDATE' : '')));
+  const ok = guestSees.test(said[0]) && hostSees.test(said[1]) && (await host.locator('#co-players li:not(.free)').count()) === 1;
+  if (!ok) failed = true;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} older version on the phone of ${who}: "${said[0]}" / "${said[1]}"`);
+  if (process.env.SHOTS) for (const [n, p] of [['guest', guest], ['host', host]]) await p.screenshot({ path: `${process.env.SHOTS}/${n}-${mine.slice(8, 10)}${theirs.slice(8, 10)}.png` });
+  if (/UPDATE/.test(said[0])) {
+    // The button brings the newest version, and the room code is still there.
+    const back = guest.waitForEvent('load');
+    await guest.click('#co-update');
+    await back;
+    await guest.waitForFunction(() => window.ui && !document.querySelector('#coop').classList.contains('hidden') && /^[A-Z]{4}$/.test(document.querySelector('#co-code').value), null, { timeout: 15000 }).catch(() => ((failed = true), console.log('FAIL the room code is gone after the update')));
+  }
+  await ctx.close();
 }
 await browser.close();
 await server.close();

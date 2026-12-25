@@ -4,6 +4,7 @@
 // block it), messages fall back to the signaling channel itself at a lower rate.
 
 import { SUPABASE_KEY, SUPABASE_URL } from './leaderboard';
+import { BUILT } from './version';
 
 export type NetMsg = { t: string; [k: string]: unknown };
 
@@ -17,6 +18,12 @@ const ICE: RTCIceServer[] = LOCAL ? [] : [{ urls: ['stun:stun.l.google.com:19302
 const MAX_GUESTS = 3;
 export const MAX_SQUAD = MAX_GUESTS + 1;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+/** Two versions can't play together: what the messages mean changes between them. */
+export const TOO_OLD = 'That game has a newer version than yours. Close yours, open it again, then join.';
+const TOO_NEW = 'That game has an older version than yours. The host has to close it and open it again.';
+/** Versions from before they were compared say nothing. */
+const older = (theirs: unknown) => String(theirs ?? '') < BUILT;
 
 interface Signal {
   send(m: Record<string, unknown>): void;
@@ -201,6 +208,8 @@ export class Room {
   onmsg: (from: string, m: NetMsg) => void = () => {};
   onpeers: () => void = () => {};
   onclose: (why: string) => void = () => {};
+  /** Host: somebody was turned away because their version is older, or newer, than this one. */
+  onmismatch: (name: string, older: boolean) => void = () => {};
   private sig: Signal | null = null;
   private alive = 0;
   private closed = false;
@@ -233,7 +242,7 @@ export class Room {
         } else resolve();
       };
       room.welcomed = done;
-      const hello = () => room.signal({ k: 'hello', name });
+      const hello = () => room.signal({ k: 'hello', name, v: BUILT });
       hello();
       // Knock a few times in case the first one is lost.
       const knock = window.setInterval(hello, 1500);
@@ -273,19 +282,26 @@ export class Room {
       const known = this.peers.get(from);
       if (known) {
         // A repeated knock from a guest we already let in.
-        this.signal({ k: 'welcome', to: from });
+        this.signal({ k: 'welcome', to: from, v: BUILT });
+        return;
+      }
+      if (m.v !== BUILT) {
+        this.signal({ k: 'nope', to: from, why: older(m.v) ? TOO_OLD : TOO_NEW });
+        this.onmismatch(String(m.name ?? 'Player').slice(0, 16), older(m.v));
         return;
       }
       if (!this.open) return this.signal({ k: 'nope', to: from, why: 'That game has already started.' });
       if (this.peers.size >= MAX_GUESTS) return this.signal({ k: 'nope', to: from, why: 'That game is full (4 players).' });
       const p = new Peer(from, String(m.name ?? 'Player').slice(0, 16), this);
       this.peers.set(from, p);
-      this.signal({ k: 'welcome', to: from });
+      this.signal({ k: 'welcome', to: from, v: BUILT });
       p.setup(true);
       this.onpeers();
       return;
     }
     if (!this.isHost && m.k === 'welcome') {
+      // Only a version from before this check lets another one in.
+      if (m.v !== BUILT) return this.welcomed?.(TOO_NEW);
       if (!this.peers.has(from)) this.peers.set(from, new Peer(from, 'Host', this));
       this.welcomed?.();
       return;
