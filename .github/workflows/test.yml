@@ -29,5 +29,9 @@ jobs:
           SOAK_WAVES: 1,9,24
       - run: npm run test:guns
       - run: npm run test:paths
+      - run: npm run test:casts
+      - run: npm run test:events
+      - run: npm run test:shop
+      - run: npm run test:settings
       - run: npm run test:analytics
       - run: npm run test:coop

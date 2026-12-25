@@ -46,10 +46,10 @@ const open = async () => {
     };
     /** One sixtieth of a second, unhurt, with every level-up taken. Drawn now and then: that is what takes long. */
     let n = 0;
-    window.step = () => {
+    window.step = (drawn = true) => {
       const g = window.game;
       g.p.hp = g.stats.maxHp;
-      if (n++ % 40 === 0) g.render(1 / 60);
+      if (drawn && n++ % 40 === 0) g.render(1 / 60);
       (g.cam.x = g.p.x), (g.cam.y = g.p.y);
       g.update(1 / 60);
       if (g.state === 'paused') document.querySelector('#perk-cards .card')?.click();
@@ -188,6 +188,39 @@ const ignore = async (kind, wave, map) => {
   await page.close();
 };
 
+/**
+ * Every one of them on every map, with a player who stands somewhere and doesn't care: none may get lost behind a wall
+ * and hold up the wave. TRIES=10 looks harder.
+ */
+const everywhere = async (kinds) => {
+  const page = await open();
+  const r = await page.evaluate(async ([kinds, tries]) => {
+    const { MAPS } = await import('/src/maps.ts');
+    const g = window.game;
+    g.pickAutoTarget = () => null;
+    window.requestAnimationFrame = () => 0;
+    const slow = [];
+    let most = 0;
+    for (const { id } of MAPS)
+      for (const kind of kinds)
+        for (let k = 0; k < tries; k++) {
+          const e = window.fight(kind, 8, id);
+          const at = g.openCircle(300 + Math.random() * 1800, 250 + Math.random() * 1100, 30);
+          let secs = 0;
+          for (; g.event && secs < 50; secs += 1 / 60) {
+            Object.assign(g.p, { x: at.x, y: at.y });
+            if (kind === 'bounty' && secs > 25) g.damageZombie(e.who, 1e7, 0, false, 0, true);
+            window.step(false);
+          }
+          most = Math.max(most, secs);
+          if (g.event) slow.push([kind, id, Math.round(at.x), Math.round(at.y)]);
+        }
+    return { slow, most };
+  }, [kinds, Number(process.env.TRIES || 2)]);
+  check(!r.slow.length, `${kinds.join(', ')}: over within ${Math.ceil(r.most)} s on every map when nobody cares`, r);
+  await page.close();
+};
+
 /** The gun from the sky: fires out, falls, and yours is back. */
 const loan = async () => {
   const page = await open();
@@ -241,8 +274,8 @@ const shots = async () => {
   await page.close();
 };
 
-const jobs = [plan, loan, shots];
-if (process.env.ONLY) jobs.splice(0, 3, { plan, loan, shots }[process.env.ONLY]);
+const jobs = [plan, () => everywhere(['gold', 'dark']), () => everywhere(['supply', 'stampede']), () => everywhere(['nest', 'bounty']), loan, shots];
+if (process.env.ONLY) jobs.splice(0, jobs.length, ...{ plan: [plan], loan: [loan], shots: [shots], everywhere: jobs.slice(1, 4) }[process.env.ONLY]);
 else for (const [kind, wave, map] of [['gold', 6, 'lot'], ['supply', 6, 'gas'], ['nest', 8, 'graveyard'], ['dark', 7, 'subway'], ['stampede', 9, 'refinery'], ['bounty', 8, 'lab']]) jobs.push(() => win(kind, wave, map), () => ignore(kind, wave, map));
 // Three at a time.
 const line = jobs.values();

@@ -7,6 +7,8 @@ const GOLD = '#ffc82e';
 /** Seconds until it digs in, and how long the digging takes. */
 const STAY = 18;
 const DIG = 1.1;
+/** Seconds it has to find its way to you. Then it digs its way there. */
+const LOST = 6;
 /** Seconds of steady fire from your best gun it takes: a chase for a pistol and for a maxed-out minigun alike. */
 const TOUGH = 3.4;
 /** How many times it spills on the way down. */
@@ -55,8 +57,7 @@ export class GoldRush extends WaveEvent {
       this.seen = true;
       this.t = 0;
     }
-    // Nobody waits forever for a bug that got stuck out there.
-    if (!this.seen && this.t > 9) this.t = STAY;
+    if (!this.seen && this.t > LOST) this.comeUp();
     const left = STAY - this.t;
     const will = bug.will!;
     if (left <= 0) {
@@ -85,6 +86,17 @@ export class GoldRush extends WaveEvent {
       this.shine = f.lite ? 0.22 : 0.09;
       f.spark(bug.x + rand(-1, 1) * bug.r, bug.y + rand(-1, 1) * bug.r, rand(0, TAU), rand(10, 60), rand(0.3, 0.6), 1.8, pick(['#fff2b0', GOLD]));
     }
+  }
+
+  /** Something was in its way: it went under it. */
+  private comeUp() {
+    const { f, bug } = this;
+    const a = rand(0, TAU);
+    Object.assign(bug, f.clearing(f.view.x + Math.cos(a) * f.view.hw * 0.7, f.view.y + Math.sin(a) * f.view.hh * 0.6, bug.r + 12));
+    f.dirt(bug.x, bug.y, 14);
+    f.sfx('dig', 1, bug);
+    this.seen = true;
+    this.t = 0;
   }
 
   /** Picks the way that keeps its distance and doesn't end at a wall. */

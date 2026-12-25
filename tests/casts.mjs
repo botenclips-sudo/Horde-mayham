@@ -149,6 +149,7 @@ const rows = await page.evaluate(() => {
     for (let i = 0; i < 900; i++) {
       const had = g.zombies.length;
       g.spawnT = 0;
+      g.toSpawn = 50;
       g.updateSpawning(1 / 60);
       const row = g.zombies.slice(had).filter((z) => z.def.kind === 'shield');
       for (const z of row) n++, (inWall += g.pointInWall(z.x, z.y) ? 1 : 0);
