@@ -72,6 +72,8 @@ export class Input {
     window.addEventListener('pointerup', (e) => this.up(e));
     window.addEventListener('pointercancel', (e) => this.up(e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    // An iPhone takes a thumb that comes in from the edge of the screen for "back to the last page".
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     el.addEventListener(
       'wheel',
       (e) => {

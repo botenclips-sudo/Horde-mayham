@@ -238,7 +238,7 @@ export class Sfx {
     if (!this.ctx || offline) return;
     const first = !this.beat;
     if (first) this.beat = window.setInterval(() => this.schedule(), 25);
-    if (first || this.ctx.state === 'suspended') void (this.ctx as AudioContext).resume();
+    if (first || this.ctx.state !== 'running') void (this.ctx as AudioContext).resume().catch(() => {});
   }
 
   /**
@@ -490,8 +490,19 @@ export class Sfx {
 
   /** Nobody is looking: not a sound until they are back. */
   sleep(on: boolean) {
-    if (!(this.ctx instanceof AudioContext) || !this.beat) return;
-    void (on ? this.ctx.suspend() : this.ctx.resume());
+    if (!this.beat) return;
+    const ctx = this.ctx as AudioContext;
+    void (on ? ctx.suspend() : ctx.resume()).catch(() => {});
+  }
+
+  /**
+   * To be called on every touch. A phone call, Siri or a locked screen cuts the sound of an iPhone off for good
+   * ("interrupted"), and only a touch may bring it back.
+   */
+  wake() {
+    if (!this.beat || document.hidden) return;
+    const ctx = this.ctx as AudioContext;
+    if (ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
   }
 
   private schedule() {

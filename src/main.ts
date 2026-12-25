@@ -2771,8 +2771,9 @@ document.addEventListener('pointerdown', (e) => {
   if (b && !b.disabled) navigator.vibrate?.(8);
 });
 clickWithAnyFinger();
-// Any first touch anywhere unlocks audio on mobile browsers.
+// Any first touch anywhere unlocks audio on mobile browsers. An iPhone only listens when the finger leaves the glass.
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+for (const e of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(e, () => sfx.wake(), { capture: true, passive: true });
 
 const openScreen = () => {
   const id = screens.find((s) => !$(s).classList.contains('hidden'));
@@ -2791,12 +2792,16 @@ const pad = new Pad({
 // Its battery died, or it was pulled out: nobody is holding the soldier any more.
 window.addEventListener('gamepaddisconnected', () => pad.on && game.pause());
 
+/** Behind these the fight stands still: ten pictures of it a second are plenty, and the battery lasts longer. */
+const STILL = new Set(['pause', 'settings', 'perks', 'shop', 'revive']);
 let last = performance.now();
+let drawn = 0;
 function frame(now: number) {
   // Asked for first: an error in one frame must not be the end of the game.
   requestAnimationFrame(frame);
-  speed.tick((now - last) / 1000, game.state === 'playing');
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const real = (now - last) / 1000;
+  speed.tick(real, game.state === 'playing');
+  const dt = Math.min(0.05, real);
   last = now;
   pad.poll(dt);
   const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
@@ -2804,11 +2809,14 @@ function frame(now: number) {
   tickBreather(dt);
   tellBusy();
   game.netTick(dt);
+  const still = !game.live && !game.net && STILL.has(openScreen()?.id ?? '');
   // The title picture and the results screen hide the game: don't draw what nobody sees.
-  if (!covered) {
+  if (!covered && (!still || now - drawn > 95)) {
+    drawn = now;
     game.render(dt);
     clips.shoot(now);
   }
+  if (covered || still) game.sharp.idle(real);
   // No fight going on: a good moment to make the pictures for the next one.
   if (!game.live) spare(6);
   else if (game.calm) spare(3);

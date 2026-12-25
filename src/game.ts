@@ -1134,7 +1134,7 @@ export class Game {
   private zoomKick = 0;
   /** Set when the device can't hold ~45 fps in a big fight: zombies drop their animated arms and feet. */
   liteZombies = false;
-  private sharp = new Sharpness();
+  readonly sharp = new Sharpness();
   private cam = { x: WORLD_W / 2, y: WORLD_H / 2 };
   private ground!: HTMLCanvasElement;
   /** The HD map: floor, props, walls and lamps. */

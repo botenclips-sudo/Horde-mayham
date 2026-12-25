@@ -13,6 +13,10 @@ const KEY = 'horde-sharpness';
 const SMOOTH = 45;
 /** So many times that before it tries a step again that lagged once: maybe the phone was only hot that day. */
 const AGAIN = 8;
+/** A phone that saves power (an iPhone in Low Power Mode, say) draws 30 pictures a second, however little there is to do. */
+const SAVING = 1 / 30;
+/** So many menu frames in a row at that pace, and it is no coincidence. */
+const SURE = 24;
 
 export class Sharpness {
   private at = guess();
@@ -23,6 +27,8 @@ export class Sharpness {
   private avg = 1 / 60;
   private slow = 0;
   private smooth = 0;
+  private steady = 0;
+  private saving = false;
 
   constructor() {
     try {
@@ -39,6 +45,13 @@ export class Sharpness {
     return Math.min(screen, settings.quality === 'low' ? 1 : settings.quality === 'high' ? 3 : STEPS[this.at]);
   }
 
+  /** A frame of a menu. There is next to nothing to do then, so it shows how fast this screen goes at best. */
+  idle(dt: number) {
+    this.steady = Math.min(SURE, Math.max(0, this.steady + (Math.abs(dt - SAVING) < 0.003 ? 1 : -2)));
+    if (this.steady === SURE) this.saving = true;
+    else if (!this.steady) this.saving = false;
+  }
+
   /**
    * Watches the frame rate of a fight with `crowd` enemies. 'pixels' = draw fewer of them from now on (ratio has
    * changed), 'lite' = that and simpler enemies. `spare` switches off something the fight doesn't need, if there is
@@ -48,7 +61,9 @@ export class Sharpness {
     this.avg += (dt - this.avg) * 0.05;
     if (settings.quality !== 'auto') return '';
     const plenty = this.at > PLENTY;
-    this.slow = this.avg > (plenty ? 1 / 50 : 1 / 45) && (plenty || crowd > 25) ? this.slow + dt : 0;
+    // 30 a second is lag, unless this screen has no more to give.
+    const lag = this.saving ? 1 / 24 : plenty ? 1 / 50 : 1 / 45;
+    this.slow = this.avg > lag && (plenty || crowd > 25) ? this.slow + dt : 0;
     if (this.slow > (plenty ? 1 : 2)) {
       if (spare?.()) {
         this.rest();
