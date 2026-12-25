@@ -196,7 +196,7 @@ export function trailing(key: string, now: number, clock: number): number {
 
 let shade: HTMLCanvasElement | null = null;
 /** A soft dark fade along the top edge. It replaces the boxes that used to sit behind each readout. */
-export function topShade(ctx: Ctx, w: number) {
+export function topShade(ctx: Ctx, w: number, h: number) {
   if (!shade) {
     shade = document.createElement('canvas');
     shade.width = 1;
@@ -209,7 +209,7 @@ export function topShade(ctx: Ctx, w: number) {
     c.fillStyle = g;
     c.fillRect(0, 0, 1, 64);
   }
-  ctx.drawImage(shade, 0, 0, w, 64);
+  ctx.drawImage(shade, 0, 0, w, h);
 }
 
 /** A warning you must act on: a dark strip with stripes in the danger color at both ends, never over the soldier. */

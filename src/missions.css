@@ -28,7 +28,7 @@
   max-height: 600px;
   margin: auto;
   display: grid;
-  grid-template: minmax(0, 1fr) / clamp(176px, 25vw, 250px) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / clamp(176px, 25 * var(--vw), 250px) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -203,7 +203,7 @@
 
 .ms-name {
   display: block;
-  font: 400 clamp(22px, 3.4vw, 34px) / 1 var(--display);
+  font: 400 clamp(22px, 3.4 * var(--vw), 34px) / 1 var(--display);
   letter-spacing: 1px;
   text-transform: uppercase;
   color: #fff;
@@ -211,7 +211,7 @@
 }
 
 .ms-info {
-  font: clamp(13px, 1.75vw, 18px) / 1.32 var(--body);
+  font: clamp(13px, 1.75 * var(--vw), 18px) / 1.32 var(--body);
   color: #d5e0e6;
   text-shadow: 0 1px 4px #000;
 }
@@ -253,13 +253,13 @@
 
 .ms-kit .gunpic {
   flex: none;
-  width: clamp(56px, 9vw, 96px);
+  width: clamp(56px, 9 * var(--vw), 96px);
 }
 
 .ms-kit .pk-pic,
 .ms-kit .kit-pic {
   flex: none;
-  width: clamp(30px, 4.6vw, 44px);
+  width: clamp(30px, 4.6 * var(--vw), 44px);
 }
 
 .ms-stage .danger-row {
@@ -302,12 +302,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: clamp(8px, 1.6vw, 16px);
+  margin-top: clamp(8px, 1.6 * var(--vw), 16px);
 }
 
 .ms-home .foe-tile {
   flex: none;
-  width: clamp(46px, 7vw, 72px);
+  width: clamp(46px, 7 * var(--vw), 72px);
   --rim: #ff6a4a;
 }
 
@@ -318,7 +318,7 @@
 
 .ms-home b {
   display: block;
-  font: 400 clamp(16px, 2.3vw, 24px) / 1.1 var(--display);
+  font: 400 clamp(16px, 2.3 * var(--vw), 24px) / 1.1 var(--display);
   letter-spacing: 0.5px;
   color: #ff9a80;
 }
@@ -383,7 +383,7 @@
   padding: 0 10px 0 6px;
   background: rgba(9, 15, 23, 0.86);
   border: 1px solid rgba(150, 200, 225, 0.28);
-  font: 600 clamp(12px, 1.6vw, 15px) / 1.1 var(--body);
+  font: 600 clamp(12px, 1.6 * var(--vw), 15px) / 1.1 var(--body);
   color: #e4edf2;
 }
 
@@ -412,22 +412,23 @@
   box-shadow: 0 0 0 1px rgba(5, 10, 16, 0.8);
 }
 
-@media (max-width: 720px) {
-  .ms-text {
-    width: 62%;
-  }
-  .ms-kit em {
-    display: none;
-  }
-  .ms-stage .danger-row {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-  .ms-stage .dg-text {
-    order: -1;
-    flex: 1 0 100%;
-    margin: 0;
-  }
+.upto-720 .ms-text {
+  width: 62%;
+}
+
+.upto-720 .ms-kit em {
+  display: none;
+}
+
+.upto-720 .ms-stage .danger-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.upto-720 .ms-stage .dg-text {
+  order: -1;
+  flex: 1 0 100%;
+  margin: 0;
 }
 
 /* ---------------------------------------------------------------- thumbnails (here and in the co-op room) */
@@ -501,7 +502,7 @@
   inset: auto 0 0;
   padding: 8px 4px 3px;
   background: linear-gradient(0deg, rgba(5, 10, 16, 0.95), transparent);
-  font: 600 clamp(10px, 1.5vw, 14px) / 1.1 var(--body);
+  font: 600 clamp(10px, 1.5 * var(--vw), 14px) / 1.1 var(--body);
   white-space: nowrap;
 }
 

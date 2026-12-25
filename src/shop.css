@@ -22,7 +22,7 @@
 
 /* It lies in its case with the price tag on the rim, so the longest name still has a line to itself. */
 .shop-item {
-  --pic: clamp(70px, 11.3vw, 88px);
+  --pic: clamp(70px, 11.3 * var(--vw), 88px);
   display: grid;
   grid-template-columns: var(--pic) minmax(0, 1fr);
   column-gap: 10px;
@@ -129,20 +129,17 @@
 }
 
 /* On a narrow phone the numbers say it without the bars. */
-@media (max-width: 800px) {
-  .wstats.power.than {
-    grid-template-columns: 1fr auto;
-  }
-
-  .wstats.power.than i {
-    display: none;
-  }
+.upto-800 .wstats.power.than {
+  grid-template-columns: 1fr auto;
 }
 
-@media (max-width: 700px) {
-  #shop .cash span {
-    display: none;
-  }
+.upto-800 .wstats.power.than i {
+  display: none;
+}
+
+/* And the coin says it without the word. */
+.upto-800 #shop .cash span {
+  display: none;
 }
 
 .shop-pic {
@@ -329,6 +326,18 @@
 .topbar-title.vs b {
   align-self: end;
   line-height: 1.1;
+}
+
+/* Three new kinds at once: on two lines rather than cut off. */
+.topbar-title.vs.long b {
+  font-size: 13px;
+  letter-spacing: 1px;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.upto-800 .topbar-title.vs.long .foe-tile {
+  width: 40px;
 }
 
 .topbar-title.vs i {

@@ -480,6 +480,7 @@ function showShop() {
   const { wave, kind, boss, mini, cast, faces } = game.ahead();
   const title = $('shop-title');
   title.classList.toggle('vs', !!faces.length);
+  title.classList.toggle('long', (boss || cast?.name || '').length > 17);
   if (faces.length) {
     const what = mini ? 'Mini-boss' : !kind ? `Wave ${wave}` : game.mode === 'bossrush' && wave <= ROUND * 10 ? `Boss ${wave / 10} of ${ROUND}` : 'Boss';
     title.innerHTML = `<span class="foe-row"></span><b>${esc(boss || cast!.name)}</b><i>${esc(what)} is ${missed ? 'on' : 'next'}</i>`;

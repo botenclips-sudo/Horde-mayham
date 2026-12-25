@@ -43,7 +43,7 @@
   --c: #5dff7a;
   display: flex;
   flex-direction: column;
-  flex: 0 0 clamp(190px, 29vw, 270px);
+  flex: 0 0 clamp(190px, 29 * var(--vw), 270px);
   gap: 2px;
   padding: 14px 16px 14px;
   text-align: left;

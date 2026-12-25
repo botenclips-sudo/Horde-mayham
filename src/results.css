@@ -10,7 +10,7 @@
   --mood: #ff5a4a;
   display: block;
   padding-top: calc(var(--topbar-h) + env(safe-area-inset-top));
-  padding-bottom: calc(14 * var(--u));
+  padding-bottom: calc(14 * var(--u) + env(safe-area-inset-bottom));
   background: #05080c;
   overflow-x: hidden;
 }
@@ -57,7 +57,7 @@
   grid-template-columns: calc(272 * var(--u)) minmax(0, 1fr);
   gap: calc(16 * var(--u));
   max-width: calc(900 * var(--u));
-  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - 24 * var(--u));
+  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
   margin: 0 auto;
   padding: calc(6 * var(--u)) 0 calc(3 * var(--u));
   box-sizing: border-box;
@@ -65,7 +65,7 @@
 
 @supports (height: 1dvh) {
   .rs-top {
-    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - 24 * var(--u));
+    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
   }
 }
 

@@ -39,6 +39,7 @@ import { type Goal, type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
+import { safeArea } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
@@ -1469,6 +1470,12 @@ export class Game {
     swarmDetail(zoomFor(later) * this.dpr);
     soldierDetail(zoomFor(later) * this.dpr * HERO_SCALE);
     hudPixels(this.dpr);
+  }
+
+  /** What to keep clear at the edges of the screen (notch, round corners, home bar), in the game's own pixels. */
+  private get edge() {
+    const u = this.input.unit;
+    return { l: safeArea.left / u, t: safeArea.top / u, r: safeArea.right / u, b: safeArea.bottom / u };
   }
 
   /** Bakes the floor of a map into one big canvas. With `later` the HD one comes when it is ready. */
@@ -3205,9 +3212,10 @@ export class Game {
     ctx.globalAlpha = seen;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
+    const { l, r } = this.edge;
     ctx.font = `600 14px ${MONO}`;
     ctx.fillStyle = color;
-    ctx.fillText(title, 18, y);
+    ctx.fillText(title, l + 18, y);
     ctx.textAlign = 'center';
     ctx.font = `600 15px ${MONO}`;
     ctx.fillStyle = noteColor;
@@ -3217,7 +3225,7 @@ export class Game {
       ctx.font = `13px ${MONO}`;
       ctx.globalAlpha = seen * (0.7 + 0.3 * Math.sin(this.clock * 5));
       ctx.fillStyle = '#f2f2e8';
-      ctx.fillText('TAP TO SKIP ▸', this.w - 18, y);
+      ctx.fillText('TAP TO SKIP ▸', this.w - r - 18, y);
     }
     ctx.globalAlpha = 1;
   }
@@ -3247,7 +3255,10 @@ export class Game {
     const ctx = this.ctx;
     const sp = this.toScreen(s.x, s.y);
     const pad = 44;
-    const onScreen = sp.x > pad && sp.y > pad && sp.x < this.w - pad && sp.y < this.h - pad;
+    // The same distance to both sides, so the arrow points the right way.
+    const { l, r } = this.edge;
+    const side = pad + Math.max(l, r);
+    const onScreen = sp.x > side && sp.y > pad && sp.x < this.w - side && sp.y < this.h - pad;
     const frac = clamp(s.hp / SURVIVOR_HP, 0, 1);
     ctx.save();
     if (onScreen) {
@@ -3266,11 +3277,10 @@ export class Game {
       const cx = this.w / 2;
       const cy = this.h / 2;
       const a = Math.atan2(sp.y - cy, sp.x - cx);
-      const t = Math.min((this.w / 2 - pad) / Math.abs(Math.cos(a) || 1e-6), (this.h / 2 - pad) / Math.abs(Math.sin(a) || 1e-6));
+      const t = Math.min((this.w / 2 - side) / Math.abs(Math.cos(a) || 1e-6), (this.h / 2 - pad) / Math.abs(Math.sin(a) || 1e-6));
       const x = cx + Math.cos(a) * t;
-      const y = cy + Math.sin(a) * t;
       const pulse = 1 + 0.12 * Math.sin(this.clock * 8);
-      ctx.translate(x, y);
+      ctx.translate(x, this.clearY(x, cy + Math.sin(a) * t, 28));
       disc(ctx, 0, 0, 22);
       timeRing(ctx, 0, 0, 20.5, frac, frac > 0.25 ? '#ff8a2b' : '#e0483e');
       ctx.rotate(a);
@@ -4014,7 +4024,10 @@ export class Game {
 
   private updateButtons() {
     const inp = this.input;
-    const btns: TouchButton[] = [{ id: 'pause', x: this.w - 32, y: 32, r: 24, label: 'II' }];
+    const { l, t, b } = this.edge;
+    /** From here to the left. */
+    const right = this.w - this.edge.r;
+    const btns: TouchButton[] = [{ id: 'pause', x: right - 32, y: t + 32, r: 24, label: 'II' }];
     if (inp.touchMode && this.live) {
       // Sized for thumbs: every button is at least 56px across, with clear gaps between them.
       // Settings scale the cluster, and left-handed mode mirrors it onto the left edge.
@@ -4022,19 +4035,19 @@ export class Game {
       // Keep the top button (swap) clear of the HUD rows in the top corners.
       const cy = clamp(this.h * 0.5, 76 + 100 * k, this.h - 100 * k);
       const add = (id: string, dx: number, dy: number, r: number, label: string) =>
-        btns.push({ id, x: settings.leftHanded ? dx * k : this.w - dx * k, y: cy + dy * k, r: r * k, label });
+        btns.push({ id, x: settings.leftHanded ? l + dx * k : right - dx * k, y: cy + dy * k, r: r * k, label });
       add('dash', 58, 18, 36, 'DASH');
       add('nade', 142, 34, 31, 'NADE');
       // Deployables sit alone on the other edge, under the combo, so the thumb side only ever has two buttons.
-      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? this.w - 40 : 40, y: 122 + this.allies.length * 18, r: 26, label: '' });
+      if (this.kit.length) btns.push({ id: 'deploy', x: settings.leftHanded ? right - 40 : l + 40, y: t + 122 + this.allies.length * 18, r: 26, label: '' });
       // Two thumb buttons only: reloads happen by themselves, and the weapon plate (top right) is the
       // swap button (or a manual reload when you carry one gun).
       const plateW = this.plateW || 120;
-      btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: this.w - 58 - plateW / 2, y: 30, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
+      btns.push({ id: this.weapons.length > 1 ? 'swap' : 'reload', x: right - 58 - plateW / 2, y: t + 30, r: Math.max(30, plateW / 2 - 6), label: '', hidden: true });
     }
     else if (this.live) {
       // Nothing to tap here, but you want to see when the dash is back.
-      const at = (i: number) => ({ x: this.w - 38 - 62 * i, y: this.h - 42, r: 25, label: '' });
+      const at = (i: number) => ({ x: right - 38 - 62 * i, y: this.h - b - 42, r: 25, label: '' });
       const key = inp.pad?.key ?? ((what: string) => KEYS[what]);
       btns.push({ id: 'dash', key: key('dash'), ...at(0) }, { id: 'nade', key: key('nade'), ...at(1) });
       if (this.kit.length) btns.push({ id: 'deploy', key: key('deploy'), ...at(2) });
@@ -7448,8 +7461,9 @@ export class Game {
     ctx.globalAlpha = Math.min(1, C.t / 0.2);
     // A tip about a button sits right above it; the rest go in one slim line under the wave plate.
     const w = labelWidth(ctx, C.text, 15, `700 ${TEXT}`);
-    const x = btn ? clamp(btn.x, 10 + w / 2, this.w - 10 - w / 2) : this.w / 2;
-    const y = btn ? btn.y - btn.r - 28 : Math.max(this.hudTop, 54) + 22;
+    const { l, t, r } = this.edge;
+    const x = btn ? clamp(btn.x, l + 10 + w / 2, this.w - r - 10 - w / 2) : this.w / 2;
+    const y = btn ? btn.y - btn.r - 28 : Math.max(this.hudTop, t + 54) + 22;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     dim(ctx, x, y, w * 1.35, 56);
@@ -9796,10 +9810,11 @@ export class Game {
     this.drawChoppers();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
+    const top = this.edge.t;
     for (const t of this.texts) {
       // Never over the readouts: numbers fade out as they reach the top of the screen.
       const s = this.toScreen(t.x, t.y);
-      const clear = Math.abs(s.x - this.w / 2) < this.w * 0.24 + 40 ? this.textTop : 84;
+      const clear = Math.abs(s.x - this.w / 2) < this.w * 0.24 + 40 ? this.textTop : top + 84;
       const a = Math.min(1, t.life * 3, (s.y - t.size - clear) / 14);
       if (a <= 0) continue;
       ctx.globalAlpha = a;
@@ -12630,29 +12645,32 @@ export class Game {
   }
 
   /** Co-op: teammates' health on the left, arrows to anyone off screen, and the downed overlay. */
-  private drawSquadHud(pad: number, y: number) {
+  private drawSquadHud(x0: number, y: number) {
     const ctx = this.ctx;
+    const { l, r } = this.edge;
     const top = y + this.allies.length * 18 + 40;
     ctx.textAlign = 'left';
     for (const a of this.allies) {
       const f = a.down ? a.revive : clamp(a.hp / a.maxHp, 0, 1);
       const suit = SUITS[a.slot][2];
-      mateBadge(ctx, pad + 6, y, 9, suit);
-      bar(ctx, pad + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
-      label(ctx, a.down ? `${a.name} DOWN` : !a.landed ? `${a.name} JOINING` : a.away ? `${a.name} AWAY` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : absent(a) ? '#aab4ba' : '#eef0e6', MONO, 90);
+      mateBadge(ctx, x0 + 6, y, 9, suit);
+      bar(ctx, x0 + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
+      label(ctx, a.down ? `${a.name} DOWN` : !a.landed ? `${a.name} JOINING` : a.away ? `${a.name} AWAY` : a.name, x0 + 70, y, 12, a.down ? '#ff6a5a' : absent(a) ? '#aab4ba' : '#eef0e6', MONO, 90);
       y += 18;
       if (absent(a)) continue;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
       const m = 28;
-      if (sp.x < m || sp.y < m || sp.x > this.w - m || sp.y > this.h - m) {
+      const side = m + Math.max(l, r);
+      if (sp.x < side || sp.y < m || sp.x > this.w - side || sp.y > this.h - m) {
         const cx = this.w / 2;
         const cy = this.h / 2;
         const ang = Math.atan2(sp.y - cy, sp.x - cx);
-        const t = Math.min(Math.abs((cx - m) / (Math.cos(ang) || 1e-6)), Math.abs((cy - m) / (Math.sin(ang) || 1e-6)));
+        const t = Math.min(Math.abs((cx - side) / (Math.cos(ang) || 1e-6)), Math.abs((cy - m) / (Math.sin(ang) || 1e-6)));
         // Beside the readouts in the corner, not on them.
         const [ax, ay] = [cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t)];
-        pointer(ctx, ay < top ? Math.max(192, ax) : ax, ay, ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
+        const at = ay < top ? Math.max(l + 192, ax) : ax;
+        pointer(ctx, at, this.clearY(at, ay), ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
       }
     }
     ctx.textAlign = 'center';
@@ -12696,6 +12714,19 @@ export class Game {
     }
   }
 
+  /** An arrow at the screen's edge, `size` big: how high it can be seen, clear of the thumb buttons and the combo. */
+  private clearY(x: number, y: number, size = 20): number {
+    const { l, t, b } = this.edge;
+    if (this.combo >= 3 && x < l + 130) y = Math.max(y, t + 90 + this.allies.length * 18 + size);
+    for (const btn of this.input.buttons) {
+      const near = btn.r + size;
+      if (btn.hidden || Math.abs(x - btn.x) >= near || Math.abs(y - btn.y) >= near) continue;
+      const [over, under] = [btn.y - near, btn.y + near];
+      y = under > this.h - b - size || (y < btn.y && over > t + 70 + size) ? over : under;
+    }
+    return y;
+  }
+
   /** Arrows at the screen edge pointing to off-screen objectives. */
   private drawObjectiveArrows() {
     const ctx = this.ctx;
@@ -12718,13 +12749,14 @@ export class Game {
       if (S.gen) marks.push({ x: S.gen.x, y: S.gen.y, color: S.gen.hurt > 0 ? '#ff5a4a' : '#ffd23f' });
     }
     if (this.event) marks.push(...this.event.marks());
+    const { l, t, r, b } = this.edge;
     for (const m of marks) {
       const s = this.toScreen(m.x, m.y);
       const mg = 46;
-      if (s.x > mg && s.x < this.w - mg && s.y > mg && s.y < this.h - mg) continue;
+      if (s.x > l + mg && s.x < this.w - r - mg && s.y > t + mg && s.y < this.h - b - mg) continue;
       const a = Math.atan2(s.y - this.h / 2, s.x - this.w / 2);
-      const ex = clamp(s.x, mg, this.w - mg);
-      const ey = clamp(s.y, mg + 40, this.h - mg);
+      const ex = clamp(s.x, l + mg, this.w - r - mg);
+      const ey = this.clearY(ex, clamp(s.y, t + mg + 40, this.h - b - mg));
       const bob = Math.sin(this.clock * 6) * 4;
       pointer(ctx, ex + Math.cos(a) * bob, ey + Math.sin(a) * bob, a, m.color, m.hot ? 1.6 + 0.2 * Math.sin(this.clock * 24) : 1);
     }
@@ -12757,7 +12789,7 @@ export class Game {
       return top + 26;
     }
     const maxW = Math.min(400, this.w * 0.56);
-    top = Math.max(top, 54); // clear of the gun label
+    top = Math.max(top, this.edge.t + 54); // clear of the gun label
     ctx.font = `600 13px ${TEXT}`;
     const lines: string[] = [];
     let cur = '';
@@ -12791,30 +12823,32 @@ export class Game {
 
   private drawHud() {
     const ctx = this.ctx;
-    const pad = 12;
+    // The corners start inside of what the phone's own corners and notch take.
+    const { l, t, r } = this.edge;
+    const [x0, y0] = [l + 12, t + 12];
     const mid = this.w / 2;
     const touch = this.input.touchMode;
     ctx.textBaseline = 'middle';
-    topShade(ctx, this.w);
+    topShade(ctx, this.w, t + 64);
 
     // Top left: the level badge, health with XP under it, then what you are carrying.
-    const left = pad + 36;
+    const left = x0 + 36;
     const hw = Math.min(150, this.w * 0.185);
     const maxHp = this.stats.maxHp;
     const frac = clamp(this.p.hp / maxHp, 0, 1);
     const low = frac <= 0.3;
     const blink = Math.sin(this.clock * 9) > 0;
-    badge(ctx, pad + 15, pad + 14, 18, low && blink ? 'red' : this.xpPulse > 0 ? 'cyan' : 'steel');
+    badge(ctx, x0 + 15, y0 + 14, 18, low && blink ? 'red' : this.xpPulse > 0 ? 'cyan' : 'steel');
     ctx.textAlign = 'center';
-    if (this.levels) label(ctx, String(this.level), pad + 15, pad + 15, 16, '#fff', FONT, 24);
-    else label(ctx, '❤', pad + 15, pad + 15, 14, '#fff');
+    if (this.levels) label(ctx, String(this.level), x0 + 15, y0 + 15, 16, '#fff', FONT, 24);
+    else label(ctx, '❤', x0 + 15, y0 + 15, 14, '#fff');
     ctx.textAlign = 'left';
-    bar(ctx, left, pad, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
-    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, pad + 6, 15, low ? '#ff6a5a' : '#fff');
+    bar(ctx, left, y0, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
+    label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, y0 + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.levels) bar(ctx, left - 6, pad + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    if (this.levels) bar(ctx, left - 6, y0 + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
     let lx = left - 6;
-    const ly = pad + 31;
+    const ly = y0 + 31;
     if (!this.op) {
       drawLoot(ctx, 'coin', lx + 8, ly - 0.5, 0, this.coinTurn, 0);
       lx += 18 + label(ctx, String(Math.floor(this.cash)), lx + 18, ly, this.cashPulse > 0 ? 17 : 15, '#ffd23f', FONT) + 12;
@@ -12822,31 +12856,31 @@ export class Game {
     lx += label(ctx, `🧠 ${this.report.brains}${this.extractable() && this.choppersPassed ? ` ×${this.haulMult()}` : ''}${this.reviveLeft ? ' 👼' : ''}`, lx, ly, this.brainsPulse > 0 ? 15 : 13, '#ff8ad8') + 12;
 
     // Squad, then the combo, stacked down the left edge.
-    let leftY = pad + 53;
+    let leftY = y0 + 53;
     if (this.allies.length) {
       // Not under the perks and the shop.
-      if (this.state !== 'between') this.drawSquadHud(pad, leftY);
+      if (this.state !== 'between') this.drawSquadHud(x0, leftY);
       leftY += this.allies.length * 18;
     }
     if (this.combo >= 3) {
       const pop = 1 + Math.max(0, this.comboPop) * 1.6;
       const hot = this.combo >= 50 ? '#ff5a4a' : this.combo >= 25 ? '#ffb347' : '#ffd23f';
       ctx.textAlign = 'left';
-      const cw = label(ctx, `x${this.combo}`, pad, leftY + 6, 22 * pop, hot, FONT);
-      if (!this.op) label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, pad + cw + 7, leftY + 7, 12, '#e8e4d0');
-      bar(ctx, pad, leftY + 21, 74, 4, this.comboT / COMBO_TIME, hot);
+      const cw = label(ctx, `x${this.combo}`, x0, leftY + 6, 22 * pop, hot, FONT);
+      if (!this.op) label(ctx, `+${Math.min(this.combo, 100)}% 🪙`, x0 + cw + 7, leftY + 7, 12, '#e8e4d0');
+      bar(ctx, x0, leftY + 21, 74, 4, this.comboT / COMBO_TIME, hot);
     }
 
     // Top middle: one line for the wave or the mission, the boss under it, then power-ups.
     ctx.textAlign = 'center';
     // Whatever is free between the health bar and the gun label (its size is from the last frame).
-    const room = 2 * Math.min(mid - left - hw - 40, mid - 70 - this.plateW);
+    const room = 2 * Math.min(mid - left - hw - 40, mid - r - 70 - this.plateW);
     if (this.op) {
-      const wide = label(ctx, this.opHudLine(), mid, pad + 4, 15, '#ffd23f', FONT, room);
+      const wide = label(ctx, this.opHudLine(), mid, y0 + 4, 15, '#ffd23f', FONT, room);
       // A boss has a bar of its own.
       if (this.op.goal.type !== 'boss') {
         ctx.textAlign = 'left';
-        bar(ctx, mid - wide / 2, pad + 16, wide, 3, this.opS.done ? 1 : this.goalShare(this.op.goal), '#ffd23f');
+        bar(ctx, mid - wide / 2, y0 + 16, wide, 3, this.opS.done ? 1 : this.goalShare(this.op.goal), '#ffd23f');
         ctx.textAlign = 'center';
       }
     } else {
@@ -12864,13 +12898,13 @@ export class Game {
       ctx.textAlign = 'left';
       const all = w1 + 10 + w2 + w3;
       const x = mid - all / 2;
-      label(ctx, wave, x, pad + 4, 17, '#fff', FONT);
-      label(ctx, count, x + w1 + 10, pad + 5, 13, '#c9d1b8');
+      label(ctx, wave, x, y0 + 4, 17, '#fff', FONT);
+      label(ctx, count, x + w1 + 10, y0 + 5, 13, '#c9d1b8');
       // How far the wave is.
-      bar(ctx, x, pad + 16, all, 3, 1 - still / this.waveSeen.most, '#d9e2e6');
-      if (goal) label(ctx, goal, x + w1 + 10 + w2, pad + 5, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
+      bar(ctx, x, y0 + 16, all, 3, 1 - still / this.waveSeen.most, '#d9e2e6');
+      if (goal) label(ctx, goal, x + w1 + 10 + w2, y0 + 5, 13, goal.includes('✓') ? '#5dff7a' : '#ffd23f');
     }
-    let top = pad + 22;
+    let top = y0 + 22;
     const boss = this.zombies.find(isBoss);
     if (boss) {
       const face = 40; // room for its face
@@ -12898,23 +12932,23 @@ export class Game {
       act.forEach((k, i) => {
         const def = POWERUPS[k];
         const x = mid + (i - (act.length - 1) / 2) * 40;
-        const t = this.active[k];
+        const rest = this.active[k];
         disc(ctx, x, top + 17, 16);
-        timeRing(ctx, x, top + 17, 14.5, t / def.duration, def.color);
+        timeRing(ctx, x, top + 17, 14.5, rest / def.duration, def.color);
         // The last two seconds blink.
-        if (t > 2 || Math.sin(this.clock * 16) > -0.3) label(ctx, def.icon, x, top + 18, 14, def.color, TEXT);
+        if (rest > 2 || Math.sin(this.clock * 16) > -0.3) label(ctx, def.icon, x, top + 18, 14, def.color, TEXT);
       });
       top += 37;
     }
     const strip = this.state === 'playing' ? this.event?.strip() : null;
     if (strip) {
       if (strip.title !== this.stripIs) (this.stripIs = strip.title), (this.stripAt = this.clock);
-      top = drawStrip(ctx, strip, mid, top, room, 54, this.clock - this.stripAt, this.clock);
+      top = drawStrip(ctx, strip, mid, top, room, t + 54, this.clock - this.stripAt, this.clock);
     } else this.stripIs = '';
 
     // Top right: the gun. On touch it is also the swap button, so it gets a faint outline there.
     const w = this.weapons[this.wi];
-    const right = this.w - 66;
+    const right = this.w - r - 66;
     const canSwap = this.weapons.length > 1;
     const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
     ctx.font = `12px ${FONT}`;
@@ -12922,52 +12956,52 @@ export class Game {
     const swap = touch && canSwap ? 20 : 0;
     const boxW = Math.max(118, nameW + swap) + 16;
     this.plateW = boxW;
-    gunPlate(ctx, this.w - 58 - boxW, 5, boxW, 49, touch && canSwap);
+    gunPlate(ctx, right + 8 - boxW, t + 5, boxW, 49, touch && canSwap);
     if (touch && canSwap) {
       ctx.textAlign = 'left';
-      label(ctx, '⇄', this.w - 51 - boxW, 16, 15, HUD_AMBER);
+      label(ctx, '⇄', right + 15 - boxW, t + 16, 15, HUD_AMBER);
     }
-    drawGunSide(ctx, w.def.id, right - boxW + 48, 32, 70);
+    drawGunSide(ctx, w.def.id, right - boxW + 48, t + 32, 70);
     ctx.textAlign = 'right';
-    label(ctx, wName, right, 15, 12, '#fff', FONT, nameW);
+    label(ctx, wName, right, t + 15, 12, '#fff', FONT, nameW);
     const mag = this.weaponMag(w);
     const barW = boxW - 16;
     if (w.loaner === 'heat') {
       // The borrowed minigun has heat instead of ammo: amber, then red and flashing near the top.
       const ht = this.drop.heat;
       const danger = ht > 0.75;
-      label(ctx, danger ? 'TOO HOT!' : `HEAT ${Math.round(ht * 100)}%`, right, 34, 14, danger ? (Math.floor(this.clock * 6) % 2 ? '#ff6a4a' : '#fff') : '#e8e4d0');
-      bar(ctx, right - barW, 45, barW, 4, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
+      label(ctx, danger ? 'TOO HOT!' : `HEAT ${Math.round(ht * 100)}%`, right, t + 34, 14, danger ? (Math.floor(this.clock * 6) % 2 ? '#ff6a4a' : '#fff') : '#e8e4d0');
+      bar(ctx, right - barW, t + 45, barW, 4, ht, danger ? '#ff4a2a' : ht > 0.5 ? '#ff9a3a' : '#ffd23f');
     } else if (w.reloadT > 0) {
-      label(ctx, 'RELOAD', right, 34, 15, '#ffb347');
-      bar(ctx, right - barW, 45, barW, 4, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
+      label(ctx, 'RELOAD', right, t + 34, 15, '#ffb347');
+      bar(ctx, right - barW, t + 45, barW, 4, 1 - w.reloadT / (w.def.reload * this.stats.reload), '#ffb347');
     } else if (this.active.ammo > 0) {
-      label(ctx, '∞', right, 34, 20, '#ffd23f');
-      bar(ctx, right - barW, 45, barW, 4, 1, '#ffd23f');
+      label(ctx, '∞', right, t + 34, 20, '#ffd23f');
+      bar(ctx, right - barW, t + 45, barW, 4, 1, '#ffd23f');
     } else {
       const few = w.ammo <= mag * 0.25;
       const rest = `/${mag}`;
-      label(ctx, rest, right, 35, 12, '#aab29c');
+      label(ctx, rest, right, t + 35, 12, '#aab29c');
       ctx.font = `12px ${MONO}`;
-      label(ctx, String(w.ammo), right - widthOf(ctx, rest) - 1, 34, 18, few ? '#ff6a5a' : '#fff');
-      bar(ctx, right - barW, 45, barW, 4, w.ammo / mag, few ? '#ff5a4a' : '#d9e2e6', 0, mag <= 30 ? mag : 0); // small magazines show every bullet
+      label(ctx, String(w.ammo), right - widthOf(ctx, rest) - 1, t + 34, 18, few ? '#ff6a5a' : '#fff');
+      bar(ctx, right - barW, t + 45, barW, 4, w.ammo / mag, few ? '#ff5a4a' : '#d9e2e6', 0, mag <= 30 ? mag : 0); // small magazines show every bullet
     }
 
     this.drawObjectiveArrows();
     const dark = !!this.map.powercut && this.power.out > 0;
     if (settings.meter && speed.now) {
       ctx.textAlign = 'right';
-      label(ctx, `${speed.now} FPS · LOW ${speed.low || speed.now}`, this.w - pad, dark ? 82 : 66, 12, speed.now >= 50 ? '#a8e08a' : speed.now >= 35 ? '#ffb347' : '#ff6a5a');
+      label(ctx, `${speed.now} FPS · LOW ${speed.low || speed.now}`, this.w - r - 12, t + (dark ? 82 : 66), 12, speed.now >= 50 ? '#a8e08a' : speed.now >= 35 ? '#ffb347' : '#ff6a5a');
     }
     if (dark) {
       ctx.textAlign = 'right';
-      label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - pad, 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
+      label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - r - 12, t + 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
     }
     if (this.state === 'playing') top = this.drawRadio(top);
     this.hudTop = top;
 
     this.drawTouchControls();
-    this.drawMessages(Math.max(top, 54));
+    this.drawMessages(Math.max(top, t + 54));
     ctx.textBaseline = 'alphabetic';
   }
 
@@ -13127,7 +13161,7 @@ export class Game {
     }
     if (this.state === 'playing' || this.state === 'between') {
       // Above the bottom bar between waves.
-      this.news.draw(ctx, mid, this.h - (this.state === 'between' ? 112 : 16), this.w * 0.6);
+      this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - (this.state === 'between' ? 102 : 6), this.w * 0.6);
     }
   }
 }

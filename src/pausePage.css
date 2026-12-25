@@ -7,7 +7,7 @@
 
 .ps {
   display: grid;
-  grid-template: minmax(0, 1fr) / clamp(196px, 27vw, 270px) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / clamp(196px, 27 * var(--vw), 270px) minmax(0, 1fr);
   gap: calc(14 * var(--u));
   width: 100%;
   max-width: 1080px;

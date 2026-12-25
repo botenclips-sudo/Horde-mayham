@@ -233,32 +233,28 @@
 }
 
 /* A narrow phone: the choices need the room, and they speak for themselves. */
-@media (max-width: 780px) {
-  .sg-row:has(.sg-pick) i {
-    display: none;
-  }
-
-  .sg-pick button {
-    min-width: 44px;
-    padding: 0 calc(6 * var(--u));
-  }
-
-  .sg-row {
-    gap: 4px;
-    padding-inline: calc(9 * var(--u)) calc(8 * var(--u));
-  }
+.upto-780 .sg-row:has(.sg-pick) i {
+  display: none;
 }
 
-@media (max-width: 620px) {
-  .set-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.upto-780 .sg-pick button {
+  min-width: 44px;
+  padding: 0 calc(6 * var(--u));
+}
 
-  .sg-card.wide {
-    grid-column: auto;
-  }
+.upto-780 .sg-row {
+  gap: 4px;
+  padding-inline: calc(9 * var(--u)) calc(8 * var(--u));
+}
 
-  .sg-how {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.upto-620 .set-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.upto-620 .sg-card.wide {
+  grid-column: auto;
+}
+
+.upto-620 .sg-how {
+  grid-template-columns: minmax(0, 1fr);
 }

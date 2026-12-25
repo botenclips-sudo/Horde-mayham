@@ -61,13 +61,12 @@
   border-bottom-color: var(--accent);
 }
 
-@media (max-width: 759px) {
-  .base .tabs .ti {
-    display: none;
-  }
-  .base .tabs button {
-    font-size: 13px;
-  }
+.upto-759 .base .tabs .ti {
+  display: none;
+}
+
+.upto-759 .base .tabs button {
+  font-size: 13px;
 }
 
 #base-body {
