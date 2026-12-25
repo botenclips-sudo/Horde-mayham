@@ -369,10 +369,10 @@ const small = await page.evaluate(() => {
     hold(z, secs);
     return 1000 - g.p.hp;
   };
-  const shots = (kind, mini) => {
+  const shots = (kind, mini, secs) => {
     const z = face(kind, mini, 330);
     let [n, before] = [0, 0];
-    hold(z, 40, () => {
+    hold(z, secs, () => {
       g.p.hp = g.stats.maxHp;
       const now = g.spits.length;
       if (now > before + 3) n++;
@@ -387,7 +387,7 @@ const small = await page.evaluate(() => {
     one,
     near: spit(false, 24), away: spit(false, 300), nearMini: spit(true, 24),
     slam: slam(false, 130), slamMini: slam(true, 90), slamMiniFar: slam(true, 150),
-    volleys: [shots('brood', false), shots('brood', true)], souls: [shots('reaper', false), shots('reaper', true)],
+    volleys: [shots('brood', false, 60), shots('brood', true, 60)], souls: [shots('reaper', false, 120), shots('reaper', true, 120)],
   };
   g.pointInWall = wall;
   return out;
@@ -396,6 +396,44 @@ check(small.near > small.one * 1.2 && small.near < small.one * 2.05, 'five shots
 check(Math.abs(small.nearMini / small.near - 0.6) < 0.02, 'what a small boss throws is softer, like its fists', small);
 check(small.slam > 0 && small.slamMini > 0 && small.slamMiniFar === 0, 'a small Juggernaut shakes less ground', small);
 check([small.volleys, small.souls].every(([a, b]) => b > 0 && b < a * 0.9), 'small ones rest longer between two attacks', small);
+
+// 9. Whoever the Abomination calls comes out where the floor heaved, one per hole, never in a wall or off the map.
+const called = await page.evaluate(async () => {
+  const g = window.game;
+  const { WORLD_W, WORLD_H } = await import('/src/maps.ts');
+  const out = { calls: 0, came: 0, astray: 0, buried: 0, early: 0 };
+  for (const { id: map } of window.places) {
+    window.lead('', 24, map);
+    g.entrance = null;
+    // Next to the walls and in the corners, where it goes wrong if it does.
+    const spots = [...g.map.walls.map((w) => [w.x + w.w + 60, w.y + w.h / 2]), [100, 100], [WORLD_W - 100, WORLD_H - 100]];
+    for (const [x, y] of spots.filter(([x, y]) => x < WORLD_W - 90 && y < WORLD_H - 90 && !g.pointInWall(x, y)).slice(-14)) {
+      [g.zombies, g.spits, g.puddles] = [[], [], []];
+      const z = g.spawnZombie('boss', x, y);
+      z.speed = 0;
+      z.boss.t = 1e9;
+      z.boss.summon = 1;
+      let holes;
+      for (let t = 0; t < 70 && z.boss.summon <= 1; t++) {
+        g.toSpawn = 1;
+        g.spawnT = 9;
+        z.attackCd = 9;
+        g.p.hp = g.stats.maxHp = 1e6;
+        holes = z.boss.holes ?? holes;
+        if (!holes && g.zombies.length > 1) out.early++;
+        g.update(1 / 60);
+      }
+      const came = g.zombies.filter((o) => o !== z);
+      out.calls++;
+      out.came += came.length;
+      out.astray += came.filter((o) => !holes.some((h) => Math.hypot(h.x - o.x, h.y - o.y) < 12)).length + Math.abs(came.length - holes.length);
+      out.buried += holes.filter((h) => g.pointInWall(h.x, h.y) || h.x < 0 || h.y < 0 || h.x > WORLD_W || h.y > WORLD_H).length;
+    }
+  }
+  return out;
+});
+check(called.calls > 40 && called.came >= called.calls * 3 && !called.astray && !called.early, 'whoever the Abomination calls climbs out where the floor heaved', called);
+check(!called.buried, 'and never inside a wall or off the map', called);
 
 if (errors.length) console.log('page errors', errors.slice(0, 5));
 await browser.close();

@@ -3,9 +3,12 @@
 // so co-op guests see the same thing without anything extra being sent.
 
 import { drawRig, drawRigGlow, rigLimbs, type RigState } from './bossRig';
+import { drawBit, moundBit } from './bugBits';
 import type { ZombieKind } from './data';
 import { drawPiece, iceRing, iceWave } from './fx';
 import { FONT, label, MONO } from './hud';
+import { DANGER } from './readability';
+import { drawShot } from './shots';
 import { Tint } from './zombieArt';
 
 type Ctx = CanvasRenderingContext2D;
@@ -578,4 +581,110 @@ export function warnLane(ctx: Ctx, x: number, y: number, a: number, len: number,
   }
   ctx.stroke();
   ctx.restore();
+}
+
+// Three attacks have no area to stay out of. What comes next gathers in plain sight instead.
+
+/** The Reaper's souls rise and circle in on him: as many as will fly out, each to where it will leave from. */
+export function cueSouls(ctx: Ctx, z: Place, q: number, n: number, to: number, clock: number) {
+  const k = smooth(q);
+  const far = z.r * (3 - 1.8 * k);
+  const g = ctx.createRadialGradient(z.x, z.y, z.r * 0.7, z.x, z.y, far + 26);
+  g.addColorStop(0, `rgba(${DANGER.mind},0)`);
+  g.addColorStop(0.75, `rgba(${DANGER.mind},${0.34 * q})`);
+  g.addColorStop(1, `rgba(${DANGER.mind},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(z.x, z.y, far + 26, 0, TAU);
+  ctx.fill();
+  // They look where they go: round him at first, outward when they are about to.
+  const turn = (-Math.PI / 2) * (1 - smooth(clamp01((q - 0.55) / 0.45)));
+  for (let i = 0; i < n; i++) {
+    const a = to + (i / n) * TAU + (1 - k) * 2.4;
+    ctx.save();
+    ctx.globalAlpha = clamp01(q * 3.5);
+    ctx.translate(z.x + Math.cos(a) * far, z.y + Math.sin(a) * far);
+    ctx.rotate(a + turn);
+    ctx.scale(0.5 + 0.5 * k, 0.5 + 0.5 * k);
+    drawShot(ctx, 'soul', clock, i / n);
+    ctx.restore();
+  }
+}
+
+/** The brood is about to spit: five lanes with room between them, and a glob swelling at the mouth of each. */
+export function cueSpit(ctx: Ctx, z: Place, q: number, to: number, clock: number) {
+  const len = 360;
+  const [from, end] = [3, 15];
+  const lane = (k: number) => {
+    const half = from + (end - from) * k;
+    ctx.beginPath();
+    ctx.moveTo(0, -from);
+    ctx.lineTo(len * k, -half);
+    ctx.lineTo(len * k + half, 0);
+    ctx.lineTo(len * k, half);
+    ctx.lineTo(0, from);
+    ctx.closePath();
+  };
+  const fade = (color: string, a: number) => {
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, `rgba(${color},${a})`);
+    g.addColorStop(0.45, `rgba(${color},${a * 0.6})`);
+    g.addColorStop(1, `rgba(${color},0)`);
+    return g;
+  };
+  const [shade, fill, edge] = [fade('0,0,0', 0.4), fade(DANGER.poison, 0.42), fade(DANGER.poison, 0.9)];
+  const at = (i: number, far: number, draw: () => void) => {
+    ctx.save();
+    ctx.translate(z.x, z.y);
+    ctx.rotate(to + i * 0.22);
+    ctx.translate(far, 0);
+    draw();
+    ctx.restore();
+  };
+  for (let i = -2; i <= 2; i++)
+    at(i, z.r * 1.2, () => {
+      lane(1);
+      ctx.strokeStyle = shade;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      lane(q);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    });
+  for (let i = -2; i <= 2; i++)
+    at(i, z.r * (0.95 + 0.25 * q), () => {
+      ctx.scale(0.35 + 0.75 * q, 0.35 + 0.75 * q);
+      drawShot(ctx, 'acid', clock, (i + 2) / 5);
+    });
+}
+
+/** Somebody is digging their way up around the Abomination: the floor heaves where they will come out. */
+export function cueCall(ctx: Ctx, holes: { x: number; y: number }[], q: number, clock: number) {
+  for (const [i, h] of holes.entries()) {
+    // One after the other, all of them open at the end.
+    const k = clamp01(q * 1.35 - i * 0.12);
+    if (k <= 0) continue;
+    const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, 62);
+    g.addColorStop(0, `rgba(${DANGER.mind},${0.55 * k})`);
+    g.addColorStop(1, `rgba(${DANGER.mind},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, 62, 0, TAU);
+    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = clamp01(k * 3);
+    ctx.translate(h.x + Math.sin(clock * 47 + i) * 1.6 * k, h.y);
+    ctx.rotate(i * 2.1);
+    drawBit(ctx, moundBit(clock + i * 0.3), 10 + 20 * easeOut(k));
+    ctx.restore();
+  }
+}
+
+interface Place {
+  x: number;
+  y: number;
+  r: number;
 }

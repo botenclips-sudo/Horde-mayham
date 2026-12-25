@@ -1,6 +1,6 @@
 import { place, under } from './affine';
 import { MusicMood, Sfx, SfxKind } from './audio';
-import { crackFloor, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
+import { crackFloor, cueCall, cueSouls, cueSpit, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import { danger } from './danger';
@@ -189,7 +189,8 @@ interface Zombie {
   spitCd: number;
   tx?: number;
   ty?: number;
-  boss?: { state: 'walk' | 'windup' | 'charge'; t: number; dx: number; dy: number; summon: number };
+  /** `holes`: where the ones it calls are about to climb out. */
+  boss?: { state: 'walk' | 'windup' | 'charge'; t: number; dx: number; dy: number; summon: number; holes?: { x: number; y: number }[] };
   brood?: { lay: number; spit: number };
   leap?: { state: 'walk' | 'crouch' | 'leap'; t: number; dx: number; dy: number };
   elite?: EliteKind;
@@ -2416,55 +2417,9 @@ export class Game {
       // From here on: attacks that used to come out of nowhere. Only the host knows these timers.
       if (this.net === 'client') continue;
       const B = z.brood;
-      if (B && B.spit < SPIT_CUE && d < 580) {
-        // Five shots, aimed where you are now.
-        const q = 1 - Math.max(0, B.spit) / SPIT_CUE;
-        ctx.lineCap = 'round';
-        for (let i = -2; i <= 2; i++) {
-          const a = to + i * 0.22;
-          const [c, s] = [Math.cos(a), Math.sin(a)];
-          ctx.beginPath();
-          ctx.moveTo(z.x + c * z.r, z.y + s * z.r);
-          ctx.lineTo(z.x + c * (z.r + 330 * q), z.y + s * (z.r + 330 * q));
-          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-          ctx.lineWidth = 9;
-          ctx.stroke();
-          ctx.strokeStyle = `rgba(${DANGER.poison},${0.35 + 0.5 * q})`;
-          ctx.lineWidth = 5;
-          ctx.stroke();
-        }
-        ctx.lineCap = 'butt';
-      }
-      if (R && R.windup <= 0 && R.orbs < ORB_CUE && d < 770) {
-        // Souls gather around him before they fly out.
-        const q = 1 - Math.max(0, R.orbs) / ORB_CUE;
-        for (let i = 0; i < 12; i++) {
-          const a = this.clock * 4 + (i / 12) * Math.PI * 2;
-          const far = z.r * (2.6 - 1.3 * q);
-          ctx.fillStyle = `rgba(${DANGER.mind},${0.3 + 0.7 * q})`;
-          ctx.beginPath();
-          ctx.arc(z.x + Math.cos(a) * far, z.y + Math.sin(a) * far, 4 + 5 * q, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.strokeStyle = `rgba(${DANGER.mind},${0.8 * q})`;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(z.x, z.y, z.r * 1.3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (z.def.kind === 'boss' && z.boss && z.boss.summon < CALL_CUE) {
-        // The floor under it opens before the runners climb out.
-        const q = 1 - Math.max(0, z.boss.summon) / CALL_CUE;
-        ctx.strokeStyle = `rgba(${DANGER.mind},${0.85 * q})`;
-        ctx.lineWidth = 5;
-        ctx.setLineDash([22, 14]);
-        ctx.lineDashOffset = -this.clock * 160;
-        ctx.beginPath();
-        ctx.arc(z.x, z.y, z.r * (1.9 - 0.5 * q), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.lineDashOffset = 0;
-      }
+      if (B && B.spit < SPIT_CUE && d < 580) cueSpit(ctx, z, 1 - Math.max(0, B.spit) / SPIT_CUE, to, this.clock);
+      if (R && R.windup <= 0 && R.orbs < ORB_CUE && d < 770) cueSouls(ctx, z, 1 - Math.max(0, R.orbs) / ORB_CUE, this.soulsOf(), to, this.clock);
+      if (z.boss?.holes) cueCall(ctx, z.boss.holes, 1 - Math.max(0, z.boss.summon) / CALL_CUE, this.clock);
     }
   }
 
@@ -4655,7 +4610,7 @@ export class Game {
       this.sfxAt('thud', z.x, z.y, 1.2 * run);
       this.dirt(z.x, z.y, 3);
     }
-    return 1 + (BOSS_RUN / z.speed - 1) * run;
+    return z.speed ? 1 + (BOSS_RUN / z.speed - 1) * run : 1;
   }
 
   private updateZombies(dt: number) {
@@ -4924,7 +4879,7 @@ export class Game {
           R.sweep = Math.min(R.sweep, 0.35);
         } else if (R.orbs <= 0 && d < 750) {
           R.orbs = rand(5, 6.5) * restOf(z);
-          const n = 10 + Math.min(6, Math.floor(this.grade / 20));
+          const n = this.soulsOf();
           const base = Math.atan2(dy, dx);
           const volley: unknown[] = [];
           for (let i = 0; i < n; i++) {
@@ -5158,9 +5113,14 @@ export class Game {
         const b = z.boss;
         b.t -= dt;
         b.summon -= dt;
+        if (kind === 'boss' && b.summon < CALL_CUE) b.holes ??= this.holesAround(z, 3 + Math.floor(this.grade / 10));
         if (kind === 'boss' && b.summon <= 0) {
           b.summon = 7;
-          for (let i = 0; i < 3 + Math.floor(this.grade / 10); i++) this.spawnZombie(Math.random() < 0.3 ? 'bloater' : 'runner', z.x + rand(-60, 60), z.y + rand(-60, 60));
+          for (const { x, y } of b.holes ?? []) {
+            this.dirt(x, y, 14);
+            this.spawnZombie(Math.random() < 0.3 ? 'bloater' : 'runner', x, y).flash = 0.2;
+          }
+          b.holes = undefined;
           this.ring({ x: z.x, y: z.y, r: 0, max: 130, life: 0.5, color: 'rgba(190,90,255,' });
         }
         if ((z.stun ?? 0) > 0 || (z.jug && (z.jug.windup > 0 || z.jug.spent > 0))) b.t = Math.max(b.t, 0.5);
@@ -5453,6 +5413,34 @@ export class Game {
     this.zoomKick = Math.max(this.zoomKick, 0.06);
     this.wsfx('slam');
     for (const t of this.targets()) if (Math.hypot(t.x - z.x, t.y - z.y) < R) this.hurtPlayer(38 * (1 + 0.03 * this.grade), z, t);
+  }
+
+  /** How many souls the Reaper lets go of at once. */
+  private soulsOf() {
+    return 10 + Math.min(6, Math.floor(this.grade / 20));
+  }
+
+  /** Where the ones the Abomination calls can come up: all around it, on open floor, each with a place of its own. */
+  private holesAround(z: Zombie, n: number) {
+    const from = rand(0, Math.PI * 2);
+    const room = 26;
+    const m = BORDER + room;
+    const holes: { x: number; y: number }[] = [];
+    const open = (x: number, y: number) =>
+      x > m && y > m && x < WORLD_W - m && y < WORLD_H - m
+      && !this.map.walls.some((w) => x > w.x - room && x < w.x + w.w + room && y > w.y - room && y < w.y + w.h + room)
+      && !holes.some((h) => Math.hypot(h.x - x, h.y - y) < 44);
+    for (let i = 0; i < n; i++)
+      // Its own part of the circle first, then further and further round. In a tight corner there may be no room for all.
+      for (let k = 0; k < 24; k++) {
+        const a = from + (i / n + k * 0.382) * Math.PI * 2;
+        const far = z.r + rand(38, 70 + k * 5);
+        const [x, y] = [z.x + Math.cos(a) * far, z.y + Math.sin(a) * far];
+        if (!open(x, y)) continue;
+        holes.push({ x, y });
+        break;
+      }
+    return holes;
   }
 
   /** The Reaper: a wide scythe swing in front of him after a telegraphed wind-up. */
