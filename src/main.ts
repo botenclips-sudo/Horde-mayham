@@ -11,7 +11,7 @@ import './bench.css';
 import './loading.css';
 import './exfil.css';
 import './pad.css';
-import { esc } from './html';
+import { esc, sentence } from './html';
 import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
@@ -426,12 +426,16 @@ function showBreather(left = BREATHER_S) {
   const isNew = cast?.id.startsWith('new:');
   $('breather-wave').textContent = !faces.length ? '' : boss ? `${mini ? 'Mini-boss' : 'Boss'} in wave ${wave}` : `${isNew ? 'New in' : 'Next:'} wave ${wave}`;
   $('breather-title').textContent = boss || cast?.name || `NEXT: WAVE ${wave}`;
-  $('breather-note').textContent = boss ? '' : cast ? cast.tip : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
+  $('breather-note').textContent = boss ? '' : cast ? sentence(cast.tip) : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
   $('breather-faces').replaceChildren(...faces.map((k) => foeTile(k)));
   $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
+  game.calm = true;
+  // On a narrow phone, or with large thumb buttons, the faces shrink and move over.
+  el.classList.remove('tight');
+  el.classList.toggle('tight', el.offsetWidth / 2 + 8 > game.elbowRoom());
+  el.classList.toggle('lefty', settings.leftHanded);
   breatherT = left;
   $('breather-count').textContent = String(Math.ceil(left));
-  game.calm = true;
 }
 /** Every frame of the break: counts down, then the wave rolls in by itself. */
 function tickBreather(dt: number) {
@@ -2036,6 +2040,7 @@ function renderCoop() {
     face.append(titleArt.portrait(jacketLight(color)));
     const name = document.createElement('b');
     name.textContent = p.name;
+    name.translate = false;
     li.append(face, name);
     const tag = document.createElement('small');
     tag.textContent = [p.slot === 0 ? 'host' : '', p.id === r.me ? 'you' : '', r.linkOf(p.id)].filter(Boolean).join(' · ');
@@ -2924,6 +2929,8 @@ document.addEventListener('pointerdown', (e) => {
 });
 clickWithAnyFinger();
 guardTaps();
+// A long press brings up no menu of the browser, except where that is useful: to paste a code, or to keep your picture.
+document.addEventListener('contextmenu', (e) => (e.target as Element).closest('input, textarea, #share-img, #share-vid') || e.preventDefault());
 // Any first touch anywhere unlocks audio on mobile browsers. An iPhone only listens when the finger leaves the glass.
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 for (const e of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(e, () => sfx.wake(), { capture: true, passive: true });

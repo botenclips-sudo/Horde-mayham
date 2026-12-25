@@ -6,14 +6,8 @@
   display: grid;
   grid-template: 1fr 1fr auto / minmax(0, 29fr) minmax(0, 35.5fr) minmax(0, 35.5fr);
   gap: calc(8 * var(--u));
-  min-height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 70px);
+  min-height: var(--room);
   max-height: 560px;
-}
-
-@supports (height: 1dvh) {
-  .bench {
-    min-height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 70px);
-  }
 }
 
 .bench section {

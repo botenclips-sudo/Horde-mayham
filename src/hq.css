@@ -9,13 +9,22 @@
 
 #base.overlay {
   align-items: flex-start;
-  padding-top: calc(var(--topbar-h) + env(safe-area-inset-top));
+  padding-top: calc(var(--topbar-h) + var(--notch-t));
+  padding-bottom: 8px;
 }
 
 .base {
+  /* What is left under the tabs. A page of this height fills the screen and does not scroll. */
+  --room: calc(100vh / var(--zoom) - var(--topbar-h) - var(--notch-t) - 68px);
   width: 100%;
   max-width: 1080px;
-  padding-bottom: 12px;
+  padding-bottom: 8px;
+}
+
+@supports (height: 1dvh) {
+  .base {
+    --room: calc(100dvh / var(--zoom) - var(--topbar-h) - var(--notch-t) - 68px);
+  }
 }
 
 .base .tabs {
@@ -26,7 +35,7 @@
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   gap: 0;
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   /* Covers what scrolls under it, right up to the screen's edges. */
   background: #0c141c;
   box-shadow: 0 0 0 100vmax #0c141c;

@@ -13,8 +13,9 @@ const browser = await chromium.launch();
 const errors = [];
 let problems = 0;
 
-const SIZES = [[740, 360], [640, 320], [667, 375], [915, 412], [1280, 720]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
+// The last two are a phone with large letters: Chrome zooms the page by the phone's font size.
+const SIZES = [[740, 360], [640, 320], [640, 360], [667, 375], [915, 412], [1280, 720], [615, 277], [533, 240]];
+const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -30,9 +31,11 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       const { OPS } = await import('/src/campaign.ts');
       const { PERKS, WEAPONS } = await import('/src/data.ts');
       const { Coach } = await import('/src/coach.ts');
+      const { castById } = await import('/src/casts.ts');
       meta.data.totals.runs = 5;
       meta.data.tutorial = 99;
       settings.leftHanded = scene === 'lefty';
+      settings.buttonSize = scene.endsWith('-large') ? 'large' : 'normal';
       const g = window.game;
       g.gameOver = () => {};
       g.allies = [];
@@ -143,11 +146,18 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.coach = Object.assign(new Coach(), { teach() {}, update() {} });
         g.coach.guide.move.shown = g.coach.guide.aim.shown = 1;
       }
-      if (scene === 'between') {
+      if (scene.startsWith('between')) {
         window.game.state = 'between';
         g.award({ on: 'medal', icon: '🐣', what: 'Badge earned', name: 'Warm-Up Lap', gain: '+15 🧠', color: '#ffc95a' });
         g.toast('🎬 Clip saved');
+        // Who comes next: nobody special, three faces with the longest words, or a boss.
+        const kind = scene.split('-')[1];
+        const next = { wave: 26, kind: '', boss: '', mini: false, cast: null, faces: [] };
+        if (kind === 'cast') Object.assign(next, { cast: castById('swarm', 26), faces: ['screamer', 'necro', 'medic'] });
+        if (kind === 'boss') Object.assign(next, { kind: 'boss', boss: 'THE ABOMINATION', faces: ['boss'] });
+        g.ahead = () => next;
         window.ui.showBreather();
+        delete g.ahead;
       }
       // Past the pop-in, when the text has its reading size.
       if (g.banner.t > 0) g.banner.t = 2;
@@ -216,6 +226,15 @@ await Promise.all(SIZES.map(async ([width, height]) => {
           const dy = Math.max(r.y0 - b.y, 0, b.y - r.y1);
           const inside = r.x0 > b.x - b.r - 14 && r.x1 < b.x + b.r + 14 && r.y0 > b.y - b.r - 14 && r.y1 < b.y + b.r + 14;
           if (!inside && Math.hypot(dx, dy) < b.r - 2) out.push(`under ${b.id} button: "${r.s}"`);
+        }
+      // The faces of who comes next, next to a thumb button.
+      const plate = document.querySelector('#breather.led:not(.hidden) .breather-next')?.getBoundingClientRect();
+      if (plate)
+        for (const b of g.input.buttons) {
+          const u = g.input.unit;
+          const dx = Math.max(plate.left / u - b.x, 0, b.x - plate.right / u);
+          const dy = Math.max(plate.top / u - b.y, 0, b.y - plate.bottom / u);
+          if (!b.hidden && Math.hypot(dx, dy) < b.r) out.push(`${b.id} button under the next wave's faces`);
         }
       return out;
     }, scene);

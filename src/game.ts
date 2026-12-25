@@ -39,7 +39,7 @@ import { type Goal, type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
-import { safeArea } from './safeArea';
+import { safeArea, shrink } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
@@ -1469,7 +1469,7 @@ export class Game {
     this.vignette = null;
     const { innerWidth, innerHeight } = window;
     // The game's own pixels: the size of the page's on a phone, larger on a tablet or computer, or the readouts would be tiny there.
-    const unit = clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
+    const unit = shrink < 1 ? shrink : clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
     this.input.unit = unit;
     this.dpr = this.sharp.ratio * unit;
     this.w = innerWidth / unit;
@@ -1481,7 +1481,7 @@ export class Game {
     this.beam.width = this.light.width;
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
-    const zoomFor = (short: number) => clamp(short / 410, 0.7, 1.8) / unit;
+    const zoomFor = (short: number) => clamp(short / 410, 0.4, 1.8) / unit;
     const short = Math.min(innerWidth, innerHeight);
     this.zoom = zoomFor(short);
     // START takes a phone to full screen. Pictures get that size right away, or the tap would throw out all that are made already.
@@ -4077,6 +4077,12 @@ export class Game {
     }
     if (this.state === 'menu') btns.length = 0;
     inp.buttons = btns;
+  }
+
+  /** From the middle of the screen sideways to the nearest thumb button. */
+  elbowRoom() {
+    this.updateButtons();
+    return Math.min(...this.input.buttons.map((b) => (b.id === 'pause' || b.hidden ? this.w : Math.abs(b.x - this.w / 2) - b.r)));
   }
 
   private switchWeapon(dir: number) {
@@ -13157,7 +13163,7 @@ export class Game {
 
   /**
    * The one lane for big messages, between the readouts at the top and the soldier. A warning beats a
-   * banner, a banner beats praise, and only one of them shows. Small news goes to the bottom edge.
+   * banner, a banner beats praise, and only one of them shows. Small news goes to the bottom edge, in a break up here.
    */
   private drawMessages(top: number) {
     const ctx = this.ctx;
@@ -13209,8 +13215,9 @@ export class Game {
       }
     }
     if (this.state === 'playing' || this.state === 'between') {
-      // Above the bottom bar between waves.
-      this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - (this.state === 'between' ? 102 : 6), this.w * 0.6);
+      // The break between waves has its bar down there, and nothing to shout about up here.
+      if (this.calm) this.news.draw(ctx, mid, this.textTop + 4, this.w * 0.6, true);
+      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6, this.w * 0.6);
     }
   }
 }

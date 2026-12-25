@@ -141,6 +141,8 @@ check(s.state === 'between' && s.live && s.bar && s.left >= 2, `Resume goes back
 // 4. The next wave rolls in by itself, and the thumb never let go.
 check(await until('playing'), 'the next wave starts by itself');
 await page.evaluate(() => ((window.game.p.x = 700), (window.game.p.y = 800)));
+// The thumb counts again from the first frame of the wave on.
+await page.waitForFunction(() => window.game.input.move, null, { timeout: 500 }).catch(() => {});
 s = await state();
 d = await walks();
 check(s.wave === 4 && s.thumb && d > 40, `the thumb steers straight into wave ${s.wave} (${d})`);

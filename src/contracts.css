@@ -210,9 +210,3 @@
   color: #fff;
 }
 
-@media (max-width: 560px) {
-  #base .missions,
-  .road-stops {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}

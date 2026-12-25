@@ -10,7 +10,7 @@ export function scoreRows(rows: Score[], me = ''): string {
   return rows
     .map(
       (r, i) =>
-        `<li${me && r.name.toLowerCase() === me.toLowerCase() ? ' class="me"' : ''}><i>${i + 1}</i><b>${esc(r.name)}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`,
+        `<li${me && r.name.toLowerCase() === me.toLowerCase() ? ' class="me"' : ''}><i>${i + 1}</i><b translate="no">${esc(r.name)}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`,
     )
     .join('');
 }

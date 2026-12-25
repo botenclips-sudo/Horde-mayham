@@ -1,8 +1,10 @@
 /**
- * How sharp the game is drawn, in canvas pixels per CSS pixel. "Auto" looks for the sharpest picture this phone can
- * keep up with: it starts with a guess, draws fewer pixels the moment a fight lags, and after a run without any lag
- * it tries one step more. What it found out is remembered on the device.
+ * How sharp the game is drawn, in canvas pixels per pixel of the page (on a phone with room for the menus as they are,
+ * see safeArea.ts). "Auto" looks for the sharpest picture this phone can keep up with: it starts with a guess, draws
+ * fewer pixels the moment a fight lags, and after a run without any lag it tries one step more. What it found out is
+ * remembered on the device.
  */
+import { shrink } from './safeArea';
 import { settings } from './settings';
 
 const STEPS = [1, 1.2, 1.5, 2, 2.5, 3];
@@ -42,8 +44,7 @@ export class Sharpness {
   }
 
   get ratio(): number {
-    const screen = window.devicePixelRatio || 1;
-    return Math.min(screen, settings.quality === 'low' ? 1 : settings.quality === 'high' ? 3 : STEPS[this.at]);
+    return Math.min(window.devicePixelRatio || 1, (settings.quality === 'low' ? 1 : settings.quality === 'high' ? 3 : STEPS[this.at]) / shrink);
   }
 
   /** A frame of a menu. There is next to nothing to do then, so it shows how fast this screen goes at best. */
@@ -95,7 +96,7 @@ export class Sharpness {
 
   private praise() {
     this.smooth = 0;
-    if (this.due || STEPS[this.at] >= (window.devicePixelRatio || 1)) return;
+    if (this.due || STEPS[this.at] / shrink >= (window.devicePixelRatio || 1)) return;
     if (this.at >= this.top) {
       if (++this.rounds < AGAIN || this.at >= STEPS.length - 1) return;
       this.top++;

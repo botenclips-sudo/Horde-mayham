@@ -247,14 +247,11 @@
   padding-inline: calc(9 * var(--u)) calc(8 * var(--u));
 }
 
-.upto-620 .set-body {
-  grid-template-columns: minmax(0, 1fr);
+.upto-700 .sg-row {
+  gap: 2px;
+  padding-inline: 7px 4px;
 }
 
-.upto-620 .sg-card.wide {
-  grid-column: auto;
-}
-
-.upto-620 .sg-how {
-  grid-template-columns: minmax(0, 1fr);
+.upto-700 .sg-card h3 {
+  padding-inline: 7px;
 }

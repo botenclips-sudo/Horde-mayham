@@ -4,17 +4,17 @@
  */
 
 #revive {
-  padding-bottom: calc(6 * var(--u) + env(safe-area-inset-bottom));
+  padding-bottom: calc(6 * var(--u) + var(--notch-b));
 }
 
 #revive .rs-top {
   grid-template-columns: calc(300 * var(--u)) minmax(0, 1fr);
-  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6 * var(--u));
+  min-height: calc(100vh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 6 * var(--u));
 }
 
 @supports (height: 1dvh) {
   #revive .rs-top {
-    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6 * var(--u));
+    min-height: calc(100dvh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 6 * var(--u));
   }
 }
 
@@ -24,6 +24,8 @@
   bottom: calc(-6 * var(--u));
   width: calc(326 * var(--u));
   height: calc(246 * var(--u));
+  /* The rest of the picture is no reason to scroll. */
+  overflow-y: clip;
 }
 
 #revive .rs-face .portrait {
@@ -187,12 +189,6 @@
   min-height: calc(14 * var(--u));
   font-size: calc(12 * var(--u));
   text-align: left;
-}
-
-@media (max-width: 560px) {
-  #revive .rs-top {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

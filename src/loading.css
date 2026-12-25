@@ -48,7 +48,7 @@
 
 .dp-name {
   position: absolute;
-  left: max(calc(30 * var(--u)), env(safe-area-inset-left));
+  left: max(calc(30 * var(--u)), var(--notch-l));
   bottom: calc(66 * var(--u));
   display: grid;
   gap: calc(4 * var(--u));
@@ -67,7 +67,7 @@
 
 .dp-tip {
   position: absolute;
-  left: max(calc(30 * var(--u)), env(safe-area-inset-left));
+  left: max(calc(30 * var(--u)), var(--notch-l));
   right: calc(30 * var(--u));
   bottom: calc(32 * var(--u));
   margin: 0;

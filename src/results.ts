@@ -94,7 +94,9 @@ export function setScene(screen: HTMLElement, e: Scene) {
 /** Sets the scene of the results. The numbers go in with the functions below; `playResults` then runs it. */
 export function setResults(e: Ending) {
   setScene(root, e);
-  root.querySelector('.topbar-title')!.innerHTML = `<b>${esc(e.code)}</b> // ${esc(e.where)}`;
+  // "Endless · Parking Lot": on a narrow phone the map is enough.
+  const [mode, ...rest] = e.where.split(' · ');
+  root.querySelector('.topbar-title')!.innerHTML = `<b>${esc(e.code)}</b> // ${rest.length ? `<span class="rs-mode">${esc(mode)} · </span>${esc(rest.join(' · '))}` : esc(mode)}`;
   mark.innerHTML = '';
 }
 

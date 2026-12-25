@@ -41,6 +41,7 @@ jobs:
       - run: npm run test:walls
       - run: npm run test:keep
       - run: npm run test:taps
+      - run: npm run test:screens
       - run: npm run test:casts
       - run: npm run test:events
       - run: npm run test:danger

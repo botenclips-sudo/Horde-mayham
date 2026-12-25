@@ -207,8 +207,3 @@
   margin: calc(4 * var(--u)) 0 0;
 }
 
-@media (max-width: 560px) {
-  #base .ranks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}

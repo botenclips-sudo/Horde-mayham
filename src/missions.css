@@ -4,7 +4,7 @@
  */
 #modes.overlay,
 #coop.overlay {
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-bottom: max(10px, var(--notch-b));
 }
 
 #modes #start,
@@ -148,8 +148,8 @@
   --w: max(100cqw, 285.8cqh);
   position: absolute;
   top: 50%;
-  left: clamp(100cqw - var(--w), 64cqw - var(--w) * 0.48, 0px);
-  width: var(--w);
+  left: clamp(100cqw - var(--vw), 64cqw - var(--vw) * 0.48, 0px);
+  width: var(--vw);
   height: auto;
   max-width: none;
   translate: 0 -50%;
@@ -450,7 +450,7 @@
 
 .ms-map {
   position: relative;
-  height: clamp(50px, 15vh, 84px);
+  height: clamp(50px, 15vh / var(--zoom), 84px);
   padding: 0;
   overflow: hidden;
   background: #0b121a;
@@ -508,6 +508,11 @@
 
 .ms-map.named span {
   inset: 0 0 14px;
+}
+
+.upto-700 .ms-map.named b {
+  font-size: 9.5px;
+  letter-spacing: -0.2px;
 }
 
 .ms .challenge-row {
