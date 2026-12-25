@@ -5,7 +5,7 @@
  */
 import { bake, type Recipe, unbake } from '../bakery';
 import { BORDER, isInnerGate, type MapDef, type Wall, WORLD_H, WORLD_W } from '../maps';
-import { canvas, colorBlob, entry, need, sheet } from './assets';
+import { canvas, colorBlob, drop, entry, need, sheet } from './assets';
 import type { Dress } from './dress';
 import { carLights, carPools, chimney, drawMist, drawSteam, isCar, isLit, isSmoky, sparkLights, sparkPools, type Vent, ventGlow } from './fx';
 import { groundPainter, Painter } from './ground';
@@ -84,8 +84,10 @@ export class World {
    */
   floor(map: MapDef, res: number, later = false): HTMLCanvasElement | null {
     if (this.map !== map) {
+      const old = this.dress?.art ?? [];
       this.map = map;
       this.dress = dressFor(map);
+      drop(old.filter((n) => !this.dress?.art.includes(n)));
       this.pieces = [];
       this.masonry = [];
       this.runs = borderRuns(map);

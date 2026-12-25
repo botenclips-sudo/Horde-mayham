@@ -123,14 +123,19 @@ export function updateWreck(w: Wreck, dt: number): boolean {
   return w.life > 0;
 }
 
-const shades = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
-/** The same sprite under a flat wash of color (charred, dead-gray, glowing). Painted once per sprite and color. */
+/** The last bodies shown, newest last: more than can lie around at once. */
+const shades: { img: HTMLCanvasElement; wash: string; c: HTMLCanvasElement }[] = [];
+const SHADES = 32;
+
+/** The same sprite under a flat wash of color (charred, dead-gray, glowing). Every kill brings another one, so old canvases are painted over. */
 function shaded(img: HTMLCanvasElement, wash: string): HTMLCanvasElement {
-  let m = shades.get(img);
-  if (!m) shades.set(img, (m = new Map()));
-  let c = m.get(wash);
-  if (c) return c;
-  c = document.createElement('canvas');
+  const known = shades.findIndex((s) => s.img === img && s.wash === wash);
+  if (known >= 0) {
+    const [s] = shades.splice(known, 1);
+    shades.push(s);
+    return s.c;
+  }
+  const c = shades.length < SHADES ? document.createElement('canvas') : shades.shift()!.c;
   c.width = img.width;
   c.height = img.height;
   const x = c.getContext('2d')!;
@@ -138,7 +143,7 @@ function shaded(img: HTMLCanvasElement, wash: string): HTMLCanvasElement {
   x.globalCompositeOperation = 'source-atop';
   x.fillStyle = wash;
   x.fillRect(0, 0, c.width, c.height);
-  m.set(wash, c);
+  shades.push({ img, wash, c });
   return c;
 }
 

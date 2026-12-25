@@ -23,7 +23,6 @@ import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITY_COLOR, roll
 
 export { WORLD_H, WORLD_W };
 
-const groundCache = new Map<string, HTMLCanvasElement>();
 import { Input, STICK_RADIUS, type Stick, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
@@ -61,6 +60,9 @@ import { Paths } from './paths';
 import { bend, freeWay, gaitOf, smooth, type Gait } from './steer';
 import { crowdShare, shareLight } from './crowd';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
+
+/** The painted floor of a map, for as long as its HD one is not there. */
+let stopgap: { map: string; floor: HTMLCanvasElement } | null = null;
 
 const PLAYER_R = 16;
 const DASH_TIME = 0.18;
@@ -1333,13 +1335,15 @@ export class Game {
     hudPixels(this.dpr);
   }
 
-  /** Bakes the floor of a map into one big canvas, once per map. With `later` the HD one comes when it is ready. */
+  /** Bakes the floor of a map into one big canvas. With `later` the HD one comes when it is ready. */
   private buildGround(map: MapDef, later = false): HTMLCanvasElement {
     const hd = this.world.floor(map, settings.quality === 'low' ? 1 : 1.5, later);
-    if (hd) return hd;
-    let g = groundCache.get(map.id);
-    if (g) return g;
-    g = document.createElement('canvas');
+    if (hd) {
+      stopgap = null;
+      return hd;
+    }
+    if (stopgap?.map === map.id) return stopgap.floor;
+    const g = document.createElement('canvas');
     g.width = WORLD_W / 2;
     g.height = WORLD_H / 2;
     const c = g.getContext('2d')!;
@@ -1350,7 +1354,7 @@ export class Game {
     c.fillStyle = floor.color;
     c.fillRect(0, 0, WORLD_W, WORLD_H);
     c.globalCompositeOperation = 'source-over';
-    groundCache.set(map.id, g);
+    stopgap = { map: map.id, floor: g };
     return g;
   }
 

@@ -44,6 +44,11 @@ export function picture(url: string, stage: Stage, then?: () => void): HTMLImage
   return j.img;
 }
 
+/** Lets go of a picture nobody needs for now. Asked for again it comes out of the browser's own store. */
+export function release(url: string) {
+  if (jobs.get(url)?.state === 'done') jobs.delete(url);
+}
+
 /** Starts what comes next. A stage only begins once the one before it is in: a slow phone connection has no room for both. */
 function pump() {
   due = false;
