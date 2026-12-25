@@ -1,22 +1,28 @@
 /**
- * Every picture loads through here, in the order the player needs it: first what the title shows, then
- * what a run starts with, then the rest. The loading screens ask here how far along a group is.
+ * Every picture and sound file loads through here, in the order the player needs it. The loading screens ask
+ * here how far along a group is.
  */
 
-/** When a picture is needed. */
+/** The title shows it. */
 export const TITLE = 0;
+/** No run starts without it. */
 export const RUN = 1;
-export const LATER = 2;
-export type Stage = 0 | 1 | 2;
+/** The first fight uses it, but can start without it: the sounds, the rarer effects. */
+export const FIGHT = 2;
+/** Within the first minute: the music, the perk cards. */
+export const SOON = 3;
+export const LATER = 4;
+export type Stage = 0 | 1 | 2 | 3 | 4;
 
 /** How many load side by side: the later ones stay out of the way. */
-const LANES = [8, 6, 2];
+const LANES = [8, 6, 3, 2, 2];
 const TRIES = 3;
 
 interface Job {
-  url: string;
   stage: number;
-  img: HTMLImageElement;
+  /** Fetches it, and says whether that worked. */
+  go: () => Promise<boolean>;
+  img?: HTMLImageElement;
   state: 'waiting' | 'loading' | 'done' | 'failed';
   tries: number;
   then: (() => void)[];
@@ -29,19 +35,38 @@ let due = false;
 
 /** Asks for a picture. `then` runs later, once it can be drawn; if it never arrives, it never runs. */
 export function picture(url: string, stage: Stage, then?: () => void): HTMLImageElement {
-  let j = jobs.get(url);
-  if (!j) jobs.set(url, (j = { url, stage, img: new Image(), state: 'waiting', tries: 0, then: [] }));
-  if (stage < j.stage) j.stage = stage;
+  const j: Job = inTurn(url, stage, () => arrival(j, url));
+  const img = (j.img ??= new Image());
   if (then) {
     if (j.state === 'done') queueMicrotask(then);
     else j.then.push(then);
   }
+  return img;
+}
+
+const arrival = (j: Job, url: string) =>
+  new Promise<boolean>((ok) => {
+    const img = j.img!;
+    img.onload = async () => {
+      // Decoding here keeps the first draw from hitching a frame.
+      if (j.stage < LATER) await img.decode().catch(() => {});
+      ok(true);
+    };
+    img.onerror = () => ok(false);
+    img.src = url;
+  });
+
+/** Puts anything else into the same line, such as the sounds. Asked for again with an earlier stage, it moves up. */
+export function inTurn(name: string, stage: Stage, go: () => Promise<boolean>): Job {
+  let j = jobs.get(name);
+  if (!j) jobs.set(name, (j = { stage, go, state: 'waiting', tries: 0, then: [] }));
+  if (stage < j.stage) j.stage = stage;
   // Waits until every module has asked, so the title's pictures really go first.
   if (!due) {
     due = true;
     queueMicrotask(pump);
   }
-  return j.img;
+  return j;
 }
 
 /** Lets go of a picture nobody needs for now. Asked for again it comes out of the browser's own store. */
@@ -56,31 +81,21 @@ function pump() {
   const now = Math.min(...open.map((j) => j.stage));
   for (const j of open) {
     if (busy >= LANES[now]) return;
-    if (j.stage === now && j.state === 'waiting') start(j);
+    if (j.stage === now && j.state === 'waiting') void start(j);
   }
 }
 
-function start(j: Job) {
+async function start(j: Job) {
   busy++;
   j.state = 'loading';
   j.tries++;
-  const settle = (state: Job['state']) => {
-    j.state = state;
-    busy--;
-    if (state === 'done') for (const f of j.then.splice(0)) f();
-    for (const w of watchers) w();
-    pump();
-  };
-  j.img.onload = async () => {
-    // Decoding here keeps the first draw from hitching a frame.
-    if (j.stage < LATER) await j.img.decode().catch(() => {});
-    settle('done');
-  };
-  j.img.onerror = () => {
-    if (j.tries >= TRIES) return settle('failed');
-    setTimeout(() => settle('waiting'), 900 * j.tries);
-  };
-  j.img.src = j.url;
+  const ok = await j.go().catch(() => false);
+  if (!ok && j.tries < TRIES) await new Promise((again) => setTimeout(again, 900 * j.tries));
+  j.state = ok ? 'done' : j.tries < TRIES ? 'waiting' : 'failed';
+  busy--;
+  if (ok) for (const f of j.then.splice(0)) f();
+  for (const w of watchers) w();
+  pump();
 }
 
 /** How much of a group is in, 0 to 1. Pictures that can't be loaded count as in, so nobody waits for them. */

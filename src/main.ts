@@ -39,13 +39,14 @@ import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeS
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { Clip, ClipRecorder } from './clips';
 import { baking, spare } from './bakery';
+import { FIGHT, inTurn, LATER, SOON } from './load';
 import { booting, deploy, openTitle, prepare } from './loading';
-import { gunPic } from './gunArt';
+import { gunPic, gunsIn, wantGuns } from './gunArt';
 import { mapNick, mapPic, mapPicture } from './mapPics';
 import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
 import { renderPause } from './pausePage';
-import { dealPerks, perkKey, perkPic } from './perkCards';
+import { dealPerks, perkKey, perkPic, wantPerks } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, type GearItem, RARITY_COLOR } from './gear';
 import { gearPic, playCrate, renderGear, stopCrate } from './gearPage';
@@ -656,7 +657,10 @@ function powerBars([a, b]: [number, number], o: { top: [number, number]; up?: [n
 const TOP_POWER: [number, number] = [Math.max(...WEAPONS.map((w) => w.power[0])), Math.max(...WEAPONS.map((w) => w.power[1]))];
 
 /** A gun on display, lit in the colour it shoots. */
-const gunCase = (w: { id: string; color: string }, tags = '') => `<div class="gun-case" style="--c:${w.color}">${gunPic(w.id)}${tags}</div>`;
+function gunCase(w: { id: string; color: string }, tags = '') {
+  wantGuns();
+  return `<div class="gun-case" style="--c:${w.color}">${gunPic(w.id)}${tags}</div>`;
+}
 
 // ------------------------------------------------------------------ story mode
 
@@ -844,7 +848,7 @@ function refreshMenu() {
   $('m-diamonds').textContent = String(d.diamonds);
   $('b-diamonds').textContent = $('c-diamonds').textContent = String(d.diamonds);
   $('best').textContent = `wave ${d.best}`;
-  $('m-gun').innerHTML = gunPic(d.loadout[0] ?? 'pistol');
+  gunsIn(() => ($('m-gun').innerHTML = gunPic(meta.data.loadout[0] ?? 'pistol')));
   titleArt.wear(jacketLight(meta.skinColors()?.[0]));
   syncContinue();
   renderToday();
@@ -1610,6 +1614,8 @@ function renderModes() {
       row.appendChild(b);
     });
     const op = OPS[opPick];
+    wantGuns();
+    wantPerks();
     const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
     stagePic(op.map, false);
     name.textContent = op.name;
@@ -2501,12 +2507,14 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 void openTitle(() => sfx.prepare()).then(() => {
-  void loadKit().then(() => sfx.loadMusic());
+  inTurn('sounds', FIGHT, loadKit);
+  inTurn('music', SOON, () => sfx.loadMusic());
   // For the tests: here once the loading screen is out of the way.
   if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
   if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
-  if (!thrifty) setTimeout(() => void navigator.serviceWorker.ready.then((r) => r.active?.postMessage({ keep: import.meta.url })), 8000);
+  const keeper = navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready);
+  keeper.catch(() => {});
+  if (!thrifty) inTurn('offline copy', LATER, async () => ((await keeper).active?.postMessage({ keep: import.meta.url }), true));
 });

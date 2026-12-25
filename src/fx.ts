@@ -7,7 +7,7 @@ import lightUrl from './assets/fx-light.webp?url';
 import { type M, place, under } from './affine';
 import { bake, type Recipe } from './bakery';
 import { FX, LIGHT } from './fxAtlas';
-import { picture, RUN } from './load';
+import { FIGHT, picture, RUN } from './load';
 
 export type Piece = keyof typeof FX;
 type Shaded = { [K in Piece]: (typeof FX)[K] extends { h: unknown } ? K : never }[Piece];
@@ -30,7 +30,7 @@ const TAU = Math.PI * 2;
 export const lightSheet = lightUrl;
 let solid = false;
 let lit = false;
-const things = picture(fxUrl, RUN, () => (solid = true));
+const things = picture(fxUrl, FIGHT, () => (solid = true));
 const lights = picture(lightUrl, RUN, () => (lit = true));
 
 /** 0 to 1, always the same for the same number. */

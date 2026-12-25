@@ -13,8 +13,7 @@ import { mapById } from './maps';
 import { soldierSheets } from './soldier';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
-import { toolSheet } from './toolArt';
-import { boomSheets } from './boom';
+import { fireball } from './boom';
 import { fireSheet } from './fire';
 import { lightSheet } from './fx';
 import { pictures } from './world/assets';
@@ -35,8 +34,7 @@ const runPictures = (map: string) => [
   ...pictures(dressFor(mapById(map))?.art ?? []),
   ...soldierSheets,
   gunSheet,
-  toolSheet,
-  ...boomSheets,
+  fireball,
   fireSheet,
   lightSheet,
   chopperSheet,

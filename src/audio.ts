@@ -465,7 +465,9 @@ export class Sfx {
 
   /** Fetches the instruments of the soundtrack (1 MB); until they are here the game plays without music. */
   async loadMusic() {
-    if (await loadBand()) this.strikeUp();
+    const ok = await loadBand();
+    if (ok) this.strikeUp();
+    return ok;
   }
 
   private strikeUp() {

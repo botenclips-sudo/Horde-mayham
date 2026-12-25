@@ -4,7 +4,7 @@ import url from './assets/gear.webp?url';
 import { GEAR, gearDef, type GearDef, type GearItem, gearValue, RARITIES, RARITY_COLOR, SCRAP_VALUE, type Slot } from './gear';
 import { GEAR_COLS, GEAR_LIGHT, GEAR_ROWS } from './gearAtlas';
 import { esc } from './html';
-import { LATER, picture } from './load';
+import { LATER, picture, TITLE } from './load';
 import { CRATE_COST, meta } from './meta';
 
 const ids = Object.keys(GEAR_LIGHT);
@@ -33,6 +33,7 @@ type Button = (label: string, cost: number | null, act: () => void, cls?: string
 
 /** Fills the tab. `button` makes one that does something and then draws the page again. */
 export function renderGear(body: HTMLElement, soldier: HTMLElement, button: Button, openCrate: () => void) {
+  picture(url, TITLE);
   const page = document.createElement('div');
   page.className = 'gr-page';
   body.append(page);

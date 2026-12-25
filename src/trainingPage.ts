@@ -4,10 +4,10 @@ import url from './assets/training.webp?url';
 import { gearPic } from './gearPage';
 import { hudPicEl } from './hudArt';
 import { esc } from './html';
-import { LATER, picture } from './load';
+import { LATER, picture, TITLE } from './load';
 import { meta, TRAINING, trainingCost, type TrainingDef } from './meta';
 import { PERK_LIGHT } from './perkAtlas';
-import { perkPic } from './perkCards';
+import { perkPic, wantPerks } from './perkCards';
 import { TRAINING_COLS, TRAINING_LIGHT } from './trainingAtlas';
 
 const own = Object.keys(TRAINING_LIGHT);
@@ -40,6 +40,8 @@ let bought = '';
 
 /** Fills the tab. `paid` draws HQ again after a purchase. */
 export function renderTraining(body: HTMLElement, paid: () => void) {
+  picture(url, TITLE);
+  wantPerks();
   const page = document.createElement('div');
   page.className = 'tr-page';
   for (const t of TRAINING) {

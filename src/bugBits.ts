@@ -7,7 +7,7 @@ import { mul, place, under } from './affine';
 import glowUrl from './assets/bits-glow.webp?url';
 import bitsUrl from './assets/bits.webp?url';
 import { BITS } from './bitsAtlas';
-import { picture, RUN } from './load';
+import { FIGHT, picture } from './load';
 import { Tint, TINTS } from './zombieArt';
 
 export type Bit = keyof typeof BITS;
@@ -16,8 +16,8 @@ type Ctx = CanvasRenderingContext2D;
 
 let ready = false;
 let lit = false;
-const things = picture(bitsUrl, RUN, () => (ready = true));
-const lights = picture(glowUrl, RUN, () => (lit = true));
+const things = picture(bitsUrl, FIGHT, () => (ready = true));
+const lights = picture(glowUrl, FIGHT, () => (lit = true));
 export const bitsReady = () => ready;
 
 /** Every picture on a canvas of its own, tinted if it has to be: quicker to draw than a piece of a big sheet. */

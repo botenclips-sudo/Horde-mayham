@@ -7,22 +7,29 @@ import { bake, type Recipe } from './bakery';
 import { SIDE, SIDE_CELL, SIDE_COLS, TOP } from './gunAtlas';
 import sideUrl from './assets/guns.webp?url';
 import topUrl from './assets/guns_top.webp?url';
-import { picture, RUN } from './load';
+import { FIGHT, picture, RUN, type Stage, TITLE } from './load';
 import { outline } from './readability';
 
 const rows = Math.ceil(SIDE.length / SIDE_COLS);
 
-function sheet(url: string) {
-  const s = { img: picture(url, RUN, () => (s.ready = true)), ready: false };
+function sheet(url: string, stage: Stage) {
+  const s = { img: picture(url, stage, () => (s.ready = true)), ready: false };
   return s;
 }
 
 /** The guns as you carry them, for the loading screen. */
 export const gunSheet = topUrl;
-const top = sheet(topUrl);
-const side = sheet(sideUrl);
-// One copy of the address for every picture in the menus (see .gunpic in art.css).
-document.documentElement.style.setProperty('--guns', `url("${sideUrl}")`);
+const top = sheet(topUrl, RUN);
+const side = sheet(sideUrl, FIGHT);
+// One copy of the address for every picture in the menus (see .gunpic in art.css), once it can be shown: the
+// title has a gun on it too, and would fetch the whole sheet ahead of what the first run needs.
+picture(sideUrl, FIGHT, () => document.documentElement.style.setProperty('--guns', `url("${sideUrl}")`));
+
+/** Calls `then` once the menus have pictures of the guns. */
+export const gunsIn = (then: () => void) => void picture(sideUrl, FIGHT, then);
+
+/** A page full of guns is open: their pictures can't wait any longer. */
+export const wantGuns = () => void picture(sideUrl, TITLE);
 
 /** A gun's picture for the menus. It takes its height from CSS and keeps its shape. */
 export function gunPic(id: string): string {

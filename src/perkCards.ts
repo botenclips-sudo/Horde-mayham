@@ -5,16 +5,19 @@ import './perkCards.css';
 import url from './assets/perks.webp?url';
 import { type PerkDef, PERKS } from './data';
 import { PERK_FLIGHT } from './game';
-import { LATER, picture } from './load';
+import { picture, SOON, TITLE } from './load';
 import { PERK_COLS, PERK_LIGHT, PERK_ROWS } from './perkAtlas';
 
 const ids = Object.keys(PERK_LIGHT);
 let ready = false;
-picture(url, LATER, () => {
+picture(url, SOON, () => {
   document.documentElement.style.setProperty('--perks', `url("${url}")`);
   ready = true;
   for (const el of document.querySelectorAll<HTMLElement>('.pk-icon')) el.outerHTML = perkPic(el.dataset.perk!);
 });
+
+/** Perks are on the screen: their pictures can't wait any longer. */
+export const wantPerks = () => void picture(url, TITLE);
 
 /** A perk's picture (its small icon until the big ones are in). */
 export function perkPic(id: string): string {
@@ -43,6 +46,7 @@ type Point = { x: number; y: number };
  */
 export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Point | null, pick: (p: PerkDef) => void) {
   dealt = performance.now();
+  wantPerks();
   wrap.replaceChildren(
     ...offers.map(({ perk, have, hint }, i) => {
       const evo = perk.rarity === 'evolution';
