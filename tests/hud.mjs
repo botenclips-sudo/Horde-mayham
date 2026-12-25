@@ -98,7 +98,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       }
       if (scene === 'banner') {
         g.showBanner('IT EVOLVES', 'PATIENT ZERO TEARS OFF ITS RESTRAINTS', '#ff5adc');
-        g.showShout('GENOCIDE!!!', '#ff3bd0');
+        g.showShout('MONSTER KILL!', '#ff3bd0');
         g.award({ on: 'plate', icon: '🦺', what: 'epic gear', name: 'Tactical Vest', gain: '+20% armor and a very long description', color: '#c065ff' });
         g.toast('🎬 Clip saved');
       }
@@ -130,7 +130,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.stripIs = e.strip().title;
         g.stripAt = -1;
         g.toast('🎬 Clip saved');
-        if (scene === 'event-bounty') g.showShout('GENOCIDE!!!', '#ff3bd0');
+        if (scene === 'event-bounty') g.showShout('MONSTER KILL!', '#ff3bd0');
         if (scene === 'event-supply') g.showBanner('AUTO SHOTGUN', 'HEAVY GUN · FIRE IT UNTIL IT RUNS DRY', '#ffc84a');
       }
       if (scene === 'mouse' || scene === 'pad') {

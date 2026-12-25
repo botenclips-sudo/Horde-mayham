@@ -846,6 +846,15 @@ const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
 const CLEAR_T = 1.2;
 /** A medkit further than an arm's length away stays there until you miss this much health. */
 const SCRATCH = 10;
+/** Multi kills: how many at once, the shout, its color, and how long time slows down for it. */
+const BURSTS: [number, string, string, number][] = [
+  [8, 'MULTI KILL!', '#ffd23f', 0.3],
+  [15, 'MEGA KILL!', '#ff8a3a', 0.45],
+  [25, 'MONSTER KILL!', '#ff3b3b', 0.6],
+  [40, 'WIPEOUT!!', '#ff3bd0', 0.8],
+];
+/** Seconds until one of the same size or smaller is worth a shout again. */
+const BURST_REST = 14;
 /** What to press on a keyboard. */
 const KEYS: Record<string, string> = { dash: 'SPACE', nade: 'G', deploy: 'F' };
 /** This close, an enemy is more urgent than anything you are after. */
@@ -1329,6 +1338,9 @@ export class Game {
   private cause: '' | 'train' | 'barrel' | 'vent' | 'pin' | 'laser' = '';
   private burst = 0;
   private burstT = 0;
+  /** When each size of multi kill may be celebrated again, and the next combo to call out in this wave. */
+  private burstRest = BURSTS.map(() => 0);
+  private comboNext = 0;
   private hitThisWave = false;
   readonly haptics = new Haptics();
   private news = new News();
@@ -1732,6 +1744,8 @@ export class Game {
     this.bestCombo = 0;
     this.burst = 0;
     this.burstT = 0;
+    this.burstRest.fill(0);
+    this.comboNext = 0;
     this.news.clear();
     this.hitMarks = [];
     this.killCam.t = 0;
@@ -3744,7 +3758,8 @@ export class Game {
       this.hitstop -= rawDt;
       return;
     }
-    if (this.slowT > 0) this.slowT -= rawDt;
+    // In co-op a slow moment on one phone would leave its soldier behind, or hold up everybody else's fight.
+    this.slowT = this.net ? 0 : Math.max(0, this.slowT - rawDt);
     this.backT = Math.max(0, this.backT - rawDt);
     const dt = rawDt * (this.slowT > 0 ? 0.3 : 1) * (1 - 0.75 * (this.backT / BACK_T) ** 1.5);
     if (!calm) this.runTime += rawDt;
@@ -3893,6 +3908,7 @@ export class Game {
     this.grenades = [];
     this.combo = 0;
     this.comboT = 0;
+    this.comboNext = 0;
   }
 
   /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
@@ -3917,7 +3933,7 @@ export class Game {
 
   /** Tells the band what is going on. A perk or the pause menu in the middle of a fight only closes a door on it. */
   private updateMusic() {
-    this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0);
+    this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0 && !this.net);
     this.sfx.hush(this.state === 'paused');
     this.sfx.setPlace(this.state === 'menu' || this.state === 'over' ? '' : this.map.id, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase]);
     if (this.state === 'paused') return;
@@ -7774,12 +7790,13 @@ export class Game {
     this.comboT = COMBO_TIME;
     this.comboPop = 0.15;
     if (this.combo > this.bestCombo) this.bestCombo = this.combo;
-    for (const [at, text] of COMBO_TIERS) {
-      if (this.combo === at) {
-        this.showShout(text, at >= 100 ? '#ff3bd0' : at >= 50 ? '#ff5a4a' : '#ffd23f');
-        this.sfx.play('combo');
-        if (at === 100) this.hooks.onHighlight?.('x100 combo');
-      }
+    for (const [i, [at, text]] of COMBO_TIERS.entries()) {
+      // Each of them once a wave, and the small ones not where every wave brings them.
+      if (this.combo !== at || i < this.comboNext || at < 2 * this.wave) continue;
+      this.comboNext = i + 1;
+      this.showShout(text, at >= 100 ? '#ff3bd0' : at >= 50 ? '#ff5a4a' : '#ffd23f');
+      this.sfx.play('combo');
+      if (at === 100) this.hooks.onHighlight?.('x100 combo');
     }
     if (this.stats.lifesteal > 0 && !this.down) {
       // Each kill heals 2 HP out of a bank that refills at the perk's rate. It used to heal per kill with no
@@ -7964,23 +7981,21 @@ export class Game {
     this.burst++;
     this.burstT = 0.3;
     if (this.burst > this.report.bestBurst) this.report.bestBurst = this.burst;
-    const tiers: [number, string, string, number][] = [
-      [8, 'MULTI KILL!', '#ffd23f', 0.35],
-      [15, 'MEGA KILL!', '#ff8a3a', 0.6],
-      [25, 'MASSACRE!!', '#ff3b3b', 0.9],
-      [40, 'GENOCIDE!!!', '#ff3bd0', 1.2],
-    ];
-    for (const [n, text, color, slow] of tiers) {
-      if (this.burst !== n) continue;
-      this.showShout(text, color);
-      this.slowT = Math.max(this.slowT, slow);
-      this.zoomKick = Math.max(this.zoomKick, 0.04 + slow * 0.08);
-      this.haptics.play('streak');
-      this.sfx.play('combo');
-      // Extra gore for the camera.
-      for (let i = 0; i < 10; i++) this.spawnBlood(x, y, rand(0, Math.PI * 2), blood, 2.2);
-      if (n >= 15) this.hooks.onHighlight?.(n >= 25 ? 'Massacre' : 'Mega kill');
-    }
+    // Late waves fall by the dozen anyway: what counts as big grows with them.
+    const grown = 1 + 0.12 * Math.max(0, this.wave - 5);
+    const i = BURSTS.findIndex(([n]) => this.burst === Math.round(n * grown));
+    // And the same again right away is no event.
+    if (i < 0 || this.clock < this.burstRest[i]) return;
+    for (let k = 0; k <= i; k++) this.burstRest[k] = this.clock + BURST_REST;
+    const [, text, color, slow] = BURSTS[i];
+    this.showShout(text, color);
+    this.slowT = Math.max(this.slowT, slow);
+    this.zoomKick = Math.max(this.zoomKick, 0.07 + i * 0.025);
+    this.haptics.play('streak');
+    this.sfx.play('combo');
+    // Extra gore for the camera.
+    for (let k = 0; k < 10; k++) this.spawnBlood(x, y, rand(0, Math.PI * 2), blood, 2.2);
+    if (i > 0) this.hooks.onHighlight?.(['', 'Mega kill', 'Monster kill', 'Wipeout'][i]);
   }
 
   private blastAt = new WeakMap<object, number>();
@@ -9626,9 +9641,10 @@ export class Game {
         const f = this.entrance.camera(p);
         this.rig.place(this.cam, f.x, f.y);
       } else if (this.killCam.t > 0) {
-        // Kill cam: drift toward a dying boss while time is slowed.
+        // Kill cam: drift toward a dying boss while time is slowed. In co-op it is not, so you have to stay in the picture.
         this.killCam.t -= dt;
-        this.rig.glide(this.cam, (p.x + this.killCam.x * 2) / 3, (p.y + this.killCam.y * 2) / 3, dt);
+        const lean = this.net ? 0.25 : 0.67;
+        this.rig.glide(this.cam, p.x + (this.killCam.x - p.x) * lean, p.y + (this.killCam.y - p.y) * lean, dt);
       } else if (this.drop.phase === 'heli') {
         const f = this.heliCam();
         this.rig.glide(this.cam, f.x, f.y, dt);
