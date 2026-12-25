@@ -8182,7 +8182,7 @@ export class Game {
   }
 
   private updatePickups(dt: number) {
-    const ts = this.targets();
+    const ts = this.playing();
     const keep: Pickup[] = [];
     for (const pk of this.pickups) {
       if (this.covered(pk)) {
@@ -8947,9 +8947,11 @@ export class Game {
   private as<T>(who: string | undefined, act: () => T) {
     const was = this.killer;
     this.killer = who ?? '';
-    const done = act();
-    this.killer = was;
-    return done;
+    try {
+      return act();
+    } finally {
+      this.killer = was;
+    }
   }
 
   /** Whose kill it is when nobody pulls the trigger: a fire, a wall, a train. Who hit it last, or who is closest. */
@@ -9304,6 +9306,25 @@ export class Game {
     }
   }
 
+  /** Co-op host: what a friend hit since their last message. */
+  private takeHits(hits: number[][]) {
+    const byId = new Map(this.zombies.map((z) => [z.id, z]));
+    for (const [id, dmg, ang, knock, f] of hits) {
+      const z = byId.get(id);
+      if (!z || z.dead) continue;
+      if (f & ON_GUARD) {
+        this.hitGuard(z, dmg);
+        continue;
+      }
+      if (f & 4) z.burn = 2.5;
+      if (f & 8) this.chill(z);
+      if (f & 16) this.addPsi(z);
+      this.how = DEATHS[(f >> 6) - 1];
+      this.damageZombie(z, dmg, ang, !!(f & 1), knock, !!(f & 2), f & 12);
+    }
+    this.how = undefined;
+  }
+
   /** Messages from the other players. */
   netRecv(from: string, m: NetMsg) {
     const num = (k: string) => Number(m[k]) || 0;
@@ -9335,30 +9356,12 @@ export class Game {
           }
         }
       } else if (m.t === 'h' && this.state === 'playing') {
-        const byId = new Map(this.zombies.map((z) => [z.id, z]));
-        this.killer = from;
-        for (const [id, dmg, ang, knock, f] of m.h as number[][]) {
-          const z = byId.get(id);
-          if (!z || z.dead) continue;
-          if (f & ON_GUARD) {
-            this.hitGuard(z, dmg);
-            continue;
-          }
-          if (f & 4) z.burn = 2.5;
-          if (f & 8) this.chill(z);
-          if (f & 16) this.addPsi(z);
-          this.how = DEATHS[(f >> 6) - 1];
-          this.damageZombie(z, dmg, ang, !!(f & 1), knock, !!(f & 2), f & 12);
-        }
-        this.killer = '';
-        this.how = undefined;
+        this.as(from, () => this.takeHits(m.h as number[][]));
       } else if (m.t === 'boom' && this.state === 'playing') {
-        this.killer = from;
         this.nadeBlast = !!m.n;
         this.seenBy = from;
-        this.explode(num('x'), num('y'), num('d'), num('r'), 0, false, m.s ? 'toxic' : 'fire');
+        this.as(from, () => this.explode(num('x'), num('y'), num('d'), num('r'), 0, false, m.s ? 'toxic' : 'fire'));
         this.nadeBlast = false;
-        this.killer = '';
       } else if (m.t === 'bar') {
         const b = this.barrels[num('i')];
         if (b && !b.dead && b.fuse <= 0) {

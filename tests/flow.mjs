@@ -197,6 +197,35 @@ r = await page.evaluate(async () => {
 });
 check(r[0] < r[1] && r[1] < r[2] && r[2] < r[3] && r[3] === r[4], `first three runs are gentler (a hit of 10 costs ${r.join(', ')} in run 1, 2, 3, 4 and 41)`);
 
+// 10. The mission with the generator: the horde goes for it, but what they drop beside it is yours.
+r = await page.evaluate(async () => {
+  const { OPS } = await import('/src/campaign.ts');
+  const g = window.game;
+  g.configureOp(OPS.find((o) => o.goal.type === 'defend'));
+  g.startOp();
+  const G = g.opS.gen;
+  const run = (s) => {
+    for (let i = 0; i < s * 60; i++) {
+      g.zombies = [];
+      g.spawnT = 9;
+      g.update(1 / 60);
+    }
+  };
+  run(0.2);
+  g.p.x = G.x + 330;
+  g.p.y = G.y + 40;
+  g.p.hp = 30;
+  g.pickups = ['xp', 'health'].map((kind) => ({ x: G.x + 60, y: G.y + 10, vx: 0, vy: 0, kind, value: 2, pulled: false }));
+  const { xp } = g;
+  run(1);
+  const waits = g.pickups.length === 2;
+  g.p.x = G.x + 80;
+  g.p.y = G.y + 10;
+  run(1);
+  return { waits, xp: g.xp - xp, hp: g.p.hp - 30, left: g.pickups.length };
+});
+check(r.waits && r.xp > 0 && r.hp > 0 && r.left === 0, `what drops beside the generator waits for you (${JSON.stringify(r)})`);
+
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
 await server.close();

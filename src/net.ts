@@ -181,8 +181,8 @@ export class Peer {
   quiet = false;
   /** By their own word they are busy: in another app, in the pause menu, or shopping while the others fight. */
   idle = false;
-  /** How long to wait for them then. */
-  patience = GONE;
+  /** When they said that they are closing the page. */
+  left = 0;
 
   // The direct link: one channel for what must arrive and one for states, of which only the newest counts.
   private pc: RTCPeerConnection | null = null;
@@ -220,6 +220,11 @@ export class Peer {
 
   get away() {
     return this.quiet || this.idle;
+  }
+
+  /** How long to wait for them. */
+  get patience() {
+    return this.left ? LEFT : GONE;
   }
 
   /** Do we hear them over the direct link? */
@@ -534,7 +539,7 @@ export class Room {
     const p = this.peers.get(from);
     if (m.t === 'ping' || !p) return;
     if (m.t === 'bye') this.drop(from);
-    else if (m.t === 'left') p.patience = LEFT;
+    else if (m.t === 'left') p.left = performance.now();
     else if (m.t === 'busy') this.mark(p, 'idle', !!m.on);
     else this.onmsg(from, m);
   }
@@ -565,7 +570,7 @@ export class Room {
     }
     if (m.k === 'gone') return this.close('You were away for too long, so the others went on without you.');
     if (m.k === 'bye') return this.drop(from);
-    if (m.k === 'left') return void (peer.patience = LEFT);
+    if (m.k === 'left') return void (peer.left = performance.now());
     // A letter to somebody else is no sign that they reach us.
     if (mail && !mine) return;
     this.hear(peer);
@@ -590,9 +595,10 @@ export class Room {
   /** A sign of life. */
   hear(p: Peer) {
     p.lastSeen = performance.now();
+    // Still there, or there again: they didn't leave after all.
+    if (p.left && p.lastSeen - p.left > QUIET) p.left = 0;
     if (!p.quiet) return;
     this.mark(p, 'quiet', false);
-    p.patience = GONE;
     p.welcomeBack();
   }
 
@@ -639,7 +645,7 @@ export class Room {
     for (const p of [...this.peers.values()]) {
       if (now - p.lastSeen > QUIET) this.mark(p, 'quiet', true);
       if (ping) p.tick(now, this.isHost);
-      if (now - p.lastSeen > p.patience) this.drop(p.id, p.patience === LEFT ? undefined : 'No word from the host for too long.');
+      if (now - p.lastSeen > p.patience) this.drop(p.id, p.left ? undefined : 'No word from the host for too long.');
     }
     this.post();
   }
