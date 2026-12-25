@@ -31,12 +31,23 @@ jobs:
       - run: npm run test:memory
       - run: npm run test:loading
       - run: npm run test:update
+      - run: npm run test:hotdrop
+      - run: npm run test:flow
+      - run: npm run test:loot
+      - run: npm run test:evolutions
       - run: npm run test:guns
+      - run: npm run test:kills
       - run: npm run test:paths
       - run: npm run test:casts
       - run: npm run test:events
+      - run: npm run test:danger
+      - run: npm run test:extract
+      - run: npm run test:hud
+      - run: npm run test:phones
+      - run: npm run test:pad
       - run: npm run test:shop
       - run: npm run test:settings
+      - run: npm run test:progress
       - run: npm run test:analytics
       - run: npm run test:coop
       - run: npm run test:link

@@ -172,6 +172,14 @@ const power = await page.evaluate(async () => {
 check(power.saving === 0, 'a phone that saves power (30 pictures a second, also in the menus) keeps its sharp picture');
 check(power.slower > 0 && power.lag > 0 && power.rough > 0, `real lag still costs sharpness (${JSON.stringify(power)})`);
 
+// ---------------------------------------------------------------- a thumb from the edge
+const edge = await page.evaluate(() => {
+  const e = new TouchEvent('touchstart', { bubbles: true, cancelable: true });
+  window.game.canvas.dispatchEvent(e);
+  return e.defaultPrevented;
+});
+check(edge, 'a thumb that comes in from the edge steers, and is not "back to the last page"');
+
 // ---------------------------------------------------------------- sound after a call
 await page.evaluate(() => window.clean());
 await page.evaluate(() => ((window.game.state = 'menu'), window.ui.show('menu')));
