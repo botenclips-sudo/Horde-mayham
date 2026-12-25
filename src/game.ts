@@ -92,6 +92,8 @@ interface Bullet {
   y: number;
   /** A fresh shot: the body it was fired from. Whoever is between that and the muzzle gets hit too. */
   from?: { x: number; y: number };
+  /** And how long ago it left the gun, within the frame it was fired in. */
+  late?: number;
   vx: number;
   vy: number;
   dmg: number;
@@ -810,6 +812,8 @@ interface TossedGun {
   bounces: number;
 }
 
+/** The most shots a second that are fired one by one: with perks a minigun wants 90, and a phone has enough to draw. */
+const MOST_SHOTS = 40;
 /** Shots the loaner minigun takes to overheat, how fast it cools off, and the sidearm draw time. */
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
@@ -1190,6 +1194,8 @@ export class Game {
   private drop: HotDrop = Game.emptyDrop();
   private ride: Ride | null = null;
   private fireCd = 0;
+  /** Parts of a round that shots worth more than one have used up (see `fire`). */
+  private spent = 0;
   private spin = 0;
   private dashT = 0;
   private dashCd = 0;
@@ -4241,10 +4247,15 @@ export class Game {
       if (was < MAG_OUT && is >= MAG_OUT) this.dropMag();
       if (w.reloadT <= 0) w.ammo = this.weaponMag(w);
     } else if (w.def.charge) this.chargeRail(w, firing, dt);
-    else if (firing && this.fireCd <= 0) {
-      if (w.ammo > 0 || this.active.ammo > 0) this.fire(w);
-      else this.startReload();
+    else if (firing) {
+      // What a frame is late counts for the next shot, and a slow phone fires two in one frame: the same gun for everyone.
+      for (let n = 0; n < 4 && this.fireCd <= 0 && w.reloadT <= 0 && this.weapons[this.wi] === w; n++) {
+        if (w.ammo > 0 || this.active.ammo > 0) this.fire(w);
+        else this.startReload();
+      }
     }
+    // Only a gun that keeps firing is owed anything.
+    this.fireCd = Math.max(0, this.fireCd);
     // Touch: top up a part-empty magazine once you've stopped shooting for a moment (no R button).
     this.idleFire = firing ? 0 : this.idleFire + dt;
     if ((inp.touchMode || pad) && this.idleFire > 0.7 && w.reloadT <= 0 && !w.loaner && w.ammo < this.weaponMag(w) && this.active.ammo <= 0) this.startReload();
@@ -4358,10 +4369,18 @@ export class Game {
   private fire(w: OwnedWeapon) {
     const p = this.p;
     const rate = this.weaponRate(w) * (w.def.spinup ? 0.25 + 0.75 * this.spin : 1);
-    this.fireCd = 1 / rate;
-    if (this.active.ammo <= 0) w.ammo--;
-    if (w.loaner === 'heat') this.drop.heat = Math.min(1, this.drop.heat + 1 / HEAT_SHOTS);
-    const dmg = this.weaponDamage(w);
+    /** Beyond the most shots a second, each one stands for more than one. */
+    const worth = Math.max(1, rate / MOST_SHOTS);
+    const late = Math.max(0, -this.fireCd);
+    this.fireCd += worth / rate;
+    if (this.active.ammo <= 0) {
+      this.spent += worth;
+      const rounds = Math.floor(this.spent + 1e-6);
+      this.spent -= rounds;
+      w.ammo = Math.max(0, w.ammo - rounds);
+    }
+    if (w.loaner === 'heat') this.drop.heat = Math.min(1, this.drop.heat + worth / HEAT_SHOTS);
+    const dmg = this.weaponDamage(w) * worth;
     const kind = w.def.kind;
     const n = kind === 'bullet' ? w.def.pellets + this.stats.extraShots : (w.def.homing ? w.def.pellets : 1) + (kind === 'rocket' || kind === 'grenade' || kind === 'tesla' ? Math.floor(this.stats.extraShots / 2) : 0);
     const { x: mx, y: my } = this.muzzle(p, p.angle, w.def.length + 4);
@@ -4409,6 +4428,7 @@ export class Game {
         x: mx,
         y: my,
         from: { x: p.x, y: p.y },
+        late,
         vx: Math.cos(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vx * 0.5 : 0),
         vy: Math.sin(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vy * 0.5 : 0),
         dmg,
@@ -6765,10 +6785,11 @@ export class Game {
       }
       this.trailFx(b);
       const { x, y } = b.from ?? b;
-      b.from = undefined;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
+      const flown = b.late ?? dt;
+      b.from = b.late = undefined;
+      b.x += b.vx * flown;
+      b.y += b.vy * flown;
+      b.life -= flown;
       // Shots end a little past the edge of the screen: kills happen where you can see them, and the
       // horde always makes it into view.
       if (!b.ghost && !b.boomerang && !b.homing && !this.onScreen(b.x, b.y, 24)) b.life = 0;

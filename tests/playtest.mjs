@@ -10,6 +10,7 @@
 //   SHOTS=dir     phone screenshots every few seconds of play and of every menu it meets
 //   JSON=file     full results, for before/after comparisons
 //   MAXWAVE=40    stop a run that gets this far
+//   FPS=60        pictures a second: 30 is a slow phone, 120 a new one
 //   MODE / MAP    play something other than what a fresh save starts with
 //   BRAINS=300    spent before the first run, to play as somebody who has been here a while
 //   BEST=15       and who has been this far: they get led waves (src/casts.ts) instead of introductions

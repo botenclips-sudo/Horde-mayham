@@ -10,6 +10,7 @@
 //   SEEDS=8          how many tries each: under 8 it is mostly luck
 //   GUNS=rifle:4     what you hold (id:level), PERKS=hollow:3,trigger:2 what you have picked. Otherwise what a run that far tends to have
 //   SKILL=average    novice | average | good
+//   FPS=60           pictures a second: 30 is a slow phone, 120 a new one
 //   MORTAL=1         casts and bosses: health runs out like it does in a run, and this counts who doesn't make it
 import { createServer } from 'vite';
 import { chromium } from 'playwright';

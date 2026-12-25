@@ -1,5 +1,6 @@
 // Does every gun hit what it is pointed at? From right on top of you to the far end of its range, in the open and
-// with the enemy squeezed between you and a wall. Auto-fire shoots, like on a phone.
+// with the enemy squeezed between you and a wall. Auto-fire shoots, like on a phone. And does every gun fire as often as
+// its card says, on a slow phone as on a new one, so that every upgrade counts?
 // Usage: npm run test:guns   (ONLY=smg,rifle for some guns)
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -74,6 +75,51 @@ for (const r of rows) {
   const bad = names.filter((n) => r.got[n] !== undefined && r.got[n] < 60);
   console.log(`${bad.length ? 'FAIL' : 'ok  '} ${r.gun.padEnd(19)}${names.map((n) => String(r.got[n] ?? '-').padStart(10)).join('')}`);
   if (bad.length) fails.push(r.gun);
+}
+// As many rounds a second as the card says, whatever the phone draws, and no step of an upgrade is for nothing.
+const rates = await page.evaluate(async (only) => {
+  const { WEAPONS } = await import('/src/data.ts');
+  const { tuneWeapon } = await import('/src/upgrades.ts');
+  const g = window.game;
+  const rounds = (def, { level = 1, trigger = 0, fps = 60 } = {}) => {
+    g.configure('endless');
+    g.setMap('lot');
+    g.newRun();
+    g.stats.fireRate = 1 + 0.2 * trigger;
+    g.weapons = [{ def, level, ammo: def.mag, reloadT: 0 }];
+    g.wi = 0;
+    g.spin = 1;
+    g.fireCd = 0;
+    const at = { x: g.p.x, y: g.p.y, vx: 0, vy: 0 };
+    const secs = Math.max(6, 60 / def.fireRate);
+    let used = 0;
+    for (let i = 0; i < secs * fps; i++) {
+      Object.assign(g.p, at);
+      g.input.touchMode = false;
+      g.input.aim = null;
+      g.input.mouse.down = true;
+      const w = g.weapons[0];
+      w.ammo = 999;
+      g.updatePlayer(1 / fps);
+      used += 999 - w.ammo;
+      g.bullets.length = g.particles.length = g.beams.length = 0;
+    }
+    return used / secs;
+  };
+  return WEAPONS.filter((w) => !w.charge && (!only || only.includes(w.id))).map((def) => {
+    const steps = [
+      [0, 1, 2, 3, 4, 5].map((n) => rounds(tuneWeapon(def, [0, n, 0, 0, 0]))),
+      [1, 2, 3, 4, 5, 6, 7, 8].map((level) => rounds(def, { level })),
+      [0, 1, 2, 3, 4, 5].map((trigger) => rounds(def, { trigger })),
+    ];
+    return { gun: def.id, says: def.fireRate, fired: [20, 30, 60, 120].map((fps) => rounds(def, { fps })), idle: steps.map((l) => l.filter((n, i) => i && n <= l[i - 1] * 1.005).length) };
+  });
+}, process.env.ONLY?.split(',') ?? null);
+for (const r of rates) {
+  const off = Math.max(...r.fired.map((n) => Math.abs(n / r.says - 1)));
+  const ok = off < 0.05 && !r.idle.some((n) => n);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${r.gun.padEnd(13)} says ${r.says} a second, fires ${r.fired.map((n) => n.toFixed(1)).join(', ')} at 20, 30, 60 and 120 pictures; steps for nothing: ${r.idle.join(', ')}`);
+  if (!ok) fails.push(`${r.gun} rate`);
 }
 // With your back in a corner and a dozen of them on you: nobody gets inside you, where the aim spins, and you shoot your way out.
 const last = await page.evaluate(async () => {
