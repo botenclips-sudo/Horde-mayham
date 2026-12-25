@@ -4391,7 +4391,7 @@ export class Game {
         pierce: kind === 'flame' || kind === 'frost' ? 99 : kind === 'rocket' ? 0 : this.stats.pierce + (w.def.pierce ?? 0),
         ricochet: kind === 'bullet' ? this.stats.ricochet + (w.def.ricochet ?? 0) : 0,
         hits: [],
-        color: payload ? '#ff8a3a' : rage ? '#ff5a4a' : w.def.id === 'prism' ? PRISM[this.prismN++ % PRISM.length] : w.def.color,
+        color: payload ? '#ff8a3a' : rage ? '#ff9a3a' : w.def.id === 'prism' ? PRISM[this.prismN++ % PRISM.length] : w.def.color,
         fx: w.def.id,
         width: payload ? 5.5 : w.def.width ?? (w.def.id === 'shotgun' ? 2.5 : w.def.id === 'minigun' ? 2.5 : w.def.id === 'sniper' ? 4 : 3),
         canExplode: kind === 'bullet' && !w.def.goo && !w.def.boomerang && !w.def.charm,
@@ -8627,7 +8627,7 @@ export class Game {
   private muzzleFx(x: number, y: number, a: number, def: WeaponDef, rage = false, from?: { x: number; y: number }) {
     const fx = fxFor(def.id);
     const lite = this.liteZombies;
-    const glow = rage ? '#ff4a3a' : fx.glow;
+    const glow = rage ? '#ff8a2a' : fx.glow;
     if (from) {
       // The soldier is drawn bigger than their hitbox: put the flash on the barrel you see.
       x = from.x + Math.cos(a) * (6 + def.length) * HERO_SCALE;
@@ -9862,7 +9862,7 @@ export class Game {
     // 'copy' wipes the last frame in the same stroke.
     l.globalCompositeOperation = 'copy';
     const env = mapLight(this.map.id);
-    const tint = this.active.freeze > 0 ? '6,18,40' : this.active.rage > 0 ? '30,6,8' : this.power.out > 0 ? '18,3,6' : (this.event?.dark ?? 0) > 0.5 ? '5,8,20' : env.night;
+    const tint = this.active.freeze > 0 ? '6,18,40' : this.power.out > 0 ? '18,3,6' : (this.event?.dark ?? 0) > 0.5 ? '5,8,20' : env.night;
     const usual = this.has('dark') ? DARK_MUTATOR : this.power.out > 0 ? 0.68 : env.dark;
     const dark = usual + (BLACKOUT - usual) * (this.event?.dark ?? 0);
     l.fillStyle = `rgba(${tint},${dark})`;
@@ -10611,7 +10611,7 @@ export class Game {
       } else if (d.kind === 'medic') for (const side of [-9, 9]) glowDot(d.x + side, d.y, 8, '#5dff7a', 0.4 + 0.25 * Math.sin(this.clock * 4));
     }
     const p = this.p;
-    if (this.active.rage > 0 && this.live) glowDot(p.x, p.y, 50, '#ff2a2a', 0.35 + 0.15 * Math.sin(this.clock * 12));
+    if (this.active.rage > 0 && this.live) glowDot(p.x, p.y, 54, '#ff8a1a', 0.35 + 0.15 * Math.sin(this.clock * 12));
     ctx.globalAlpha = 1;
     // Laser sight
     if (this.live && !this.down && this.drop.phase !== 'heli') {
@@ -10880,11 +10880,12 @@ export class Game {
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
     }
-    const tint = this.active.rage > 0 ? '255,30,30' : this.active.freeze > 0 ? '120,210,255' : this.active.cash > 0 ? '90,255,120' : '';
+    // Red is for "you are dying". What a power-up does to the screen is a rim in its own color, and only there.
+    const tint = this.active.rage > 0 ? '255,140,30' : this.active.freeze > 0 ? '120,210,255' : this.active.cash > 0 ? '90,255,120' : '';
     if (tint && this.state === 'playing') {
-      const rg = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.35, this.w / 2, this.h / 2, R * 0.75);
+      const rg = ctx.createRadialGradient(this.w / 2, this.h / 2, R * 0.38, this.w / 2, this.h / 2, R * 0.66);
       rg.addColorStop(0, `rgba(${tint},0)`);
-      rg.addColorStop(1, `rgba(${tint},0.28)`);
+      rg.addColorStop(1, `rgba(${tint},${(0.3 + 0.08 * Math.sin(this.clock * 7)).toFixed(3)})`);
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, this.w, this.h);
     }

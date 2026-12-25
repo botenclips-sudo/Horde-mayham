@@ -200,7 +200,7 @@ export type PowerKind = 'nuke' | 'rage' | 'freeze' | 'ammo' | 'cash';
 
 export const POWERUPS: Record<PowerKind, { name: string; color: string; icon: string; duration: number }> = {
   nuke: { name: 'NUKE', color: '#ffffff', icon: '☢', duration: 0 },
-  rage: { name: 'RAGE', color: '#ff3b3b', icon: '🔥', duration: 8 },
+  rage: { name: 'RAGE', color: '#ff8f2a', icon: '🔥', duration: 8 },
   freeze: { name: 'DEEP FREEZE', color: '#7fd8ff', icon: '❄', duration: 5 },
   ammo: { name: 'BOTTOMLESS', color: '#ffd23f', icon: '♾', duration: 10 },
   cash: { name: 'DOUBLE CASH', color: '#5dff7a', icon: '💵', duration: 15 },
