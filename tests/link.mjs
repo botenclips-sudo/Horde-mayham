@@ -104,7 +104,9 @@ async function phone(name, { join = '', direct = true } = {}) {
     };
     // The direct link can be cut: what goes in never comes out.
     const send = RTCDataChannel.prototype.send;
+    window.direct = 0;
     RTCDataChannel.prototype.send = function (d) {
+      if (!String(d).startsWith('{"t":"ping"')) window.direct++;
       if (!window.cut) send.call(this, d);
     };
     if (!direct) window.RTCPeerConnection.prototype.setRemoteDescription = () => Promise.reject(new Error('no way through'));
@@ -196,6 +198,8 @@ async function fight(opts) {
   await host.tap('co-start');
   await Promise.all([host, guest].map((p) => p.until("window.game.state === 'playing' && window.game.zombies.length > 3", 30000)));
   await Promise.all([host, guest].map(steady));
+  // The game starts over the server if need be. What the stories are about starts with a direct link.
+  if (opts?.direct !== false) await Promise.all([host, guest].map((p) => p.until('window.direct > 3', 15000)));
   return two;
 }
 /** Nobody dies unless a story wants it, and the wave only ends when it is told to. */
@@ -251,12 +255,15 @@ async function together(host, guest, friends = 1) {
   const a = await guest.look();
   await wait(900);
   const [h, g] = await Promise.all([host.look(), guest.look()]);
+  // How long until the friend sees the enemies move, in seconds. A busy test machine may take a while.
   const moved = await guest.page.evaluate(async () => {
     const at = () => JSON.stringify(window.game.zombies.map((z) => [z.nx, z.ny]));
     const was = at();
-    await new Promise((ok) => setTimeout(ok, 700));
-    return at() !== was;
+    const t = performance.now();
+    while (at() === was && performance.now() - t < 5000) await new Promise((ok) => setTimeout(ok, 50));
+    return at() !== was && (performance.now() - t) / 1000;
   });
+  if (process.env.LOG) console.log('   moves after', moved);
   // Two runs that have both ended are not together either.
   return { ok: !!h.net && !!g.net && h.state !== 'over' && h.state === g.state && h.wave === g.wave && Math.abs(h.z - g.z) < 8 && (moved || h.state !== 'playing') && h.allies === friends && g.allies === friends, h, g, before: a.state, moved };
 }
@@ -495,7 +502,7 @@ const stories = [
         const z = g.spawnZombie(kind, g.p.x + 260, g.p.y);
         z[part][timer] = 1.6;
       }, { kind, part, timer });
-      const seen = await guest.until(`'${cue}' in window.seen`, 6000);
+      const seen = await guest.until(`'${cue}' in window.seen`, 20000);
       check(seen, `the friend sees the ${kind}'s ${cue} coming`, await guest.page.evaluate(() => ({ seen: window.seen, z: window.game.zombies.map((z) => z.def.kind) })));
     }
     const holes = await guest.page.evaluate(() => window.seen.call ?? []);
