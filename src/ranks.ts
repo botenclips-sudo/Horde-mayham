@@ -16,6 +16,10 @@ export function scoreRows(rows: Score[], me = ''): string {
 }
 
 const waiting = '<li class="wait"></li>'.repeat(5);
+/** A board always shows its ten places, so there is something to fill. */
+const PLACES = 10;
+const free = (taken: number, first = '') =>
+  Array.from({ length: Math.max(0, PLACES - taken) }, (_, i) => `<li class="rk-free"><i>${taken + i + 1}</i><b>${i ? '' : first}</b></li>`).join('');
 
 /** Fills the tab. `open` = whether the player is still looking at it when the answer comes. */
 export function renderRanks(body: HTMLElement, open: () => boolean) {
@@ -42,11 +46,10 @@ function frame(wrap: HTMLElement, pic: string, title: string, sub: string): HTML
 function ownRuns(wrap: HTMLElement) {
   const { records } = meta.data;
   const list = frame(wrap, '🏆', 'Your best', 'On this phone');
-  list.innerHTML = records.length
-    ? records
-        .map((r, i) => `<li><i>${i + 1}</i><b>${esc(mapNick(r.map))}${r.mode === 'endless' ? '' : ` ${MODES.find((m) => m.id === r.mode)?.icon ?? ''}`}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`)
-        .join('')
-    : '<li class="rk-none"><b>No runs yet</b><span>Your ten best runs go here.</span></li>';
+  list.innerHTML =
+    records
+      .map((r, i) => `<li><i>${i + 1}</i><b>${esc(mapNick(r.map))}${r.mode === 'endless' ? '' : ` ${MODES.find((m) => m.id === r.mode)?.icon ?? ''}`}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`)
+      .join('') + free(records.length, records.length ? '' : 'Your first run goes here');
 }
 
 function board(wrap: HTMLElement, id: string, pic: string, title: string, sub: string, open: () => boolean) {
@@ -65,7 +68,7 @@ function board(wrap: HTMLElement, id: string, pic: string, title: string, sub: s
     try {
       const rows = await topScores(id, 10);
       if (!open()) return;
-      if (rows.length) list.innerHTML = scoreRows(rows, meta.data.player);
+      if (rows.length) list.innerHTML = scoreRows(rows, meta.data.player) + free(rows.length);
       else say('Nobody yet', 'Post a score after a run and this board is yours.', false);
     } catch (e) {
       if (open()) say("Can't reach the leaderboard", `Your own bests are safe on this phone (${lbHint(e)}).`, true);

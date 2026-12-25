@@ -2382,7 +2382,7 @@ function renderSettings() {
   const hand = (left: boolean): Choice => ({ label: left ? 'Left' : 'Right', hint: `Walk with the ${left ? 'right' : 'left'}`, on: settings.leftHanded === left, pick: () => setSetting('leftHanded', left) });
 
   const picture = [
-    choiceRow('Quality', [q('auto', 'Auto', 'Follows your phone'), q('high', 'High', 'Full detail'), q('low', 'Low', 'For old phones')]),
+    choiceRow('Quality', [q('auto', 'Auto', 'Adapts itself'), q('high', 'High', 'Full detail'), q('low', 'Low', 'For old phones')]),
     choiceRow('Enemies', [
       { label: 'Swarm', hint: 'Alien bugs', on: swarmOn(), pick: () => setSwarm(true) },
       { label: 'Classic', hint: 'Zombies', on: !swarmOn(), pick: () => setSwarm(false) },
