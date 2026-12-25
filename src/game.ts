@@ -3785,7 +3785,9 @@ export class Game {
     }
     if (this.hitstop > 0) {
       this.hitstop -= rawDt;
-      return;
+      if (this.hitstop >= 0) return;
+      // It ended in the middle of this picture, and the rest of it goes on.
+      rawDt = -this.hitstop;
     }
     // In co-op a slow moment on one phone would leave its soldier behind, or hold up everybody else's fight.
     this.slowT = this.net ? 0 : Math.max(0, this.slowT - rawDt);
@@ -4144,8 +4146,10 @@ export class Game {
         const want = Math.atan2(t.y - p.y, t.x - p.x);
         let diff = want - p.angle;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        p.angle += clamp(diff, -dt * 14, dt * 14);
-        firing = Math.abs(diff) < 0.3;
+        const turn = clamp(diff, -dt * 14, dt * 14);
+        p.angle += turn;
+        // What counts is where it points after the turn: a slow phone turns further in one picture.
+        firing = Math.abs(diff - turn) < 0.07;
       } else if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
     } else {
       const s = this.toScreen(p.x, p.y);
