@@ -163,14 +163,16 @@ const power = await page.evaluate(async () => {
     s.at = s.top = 4;
     for (let i = 0; i < 90; i++) s.idle(typeof menu === 'number' ? 1 / menu : menu[i % menu.length]);
     const told = [];
-    for (let t = 0; t < 8; t += 1 / fight) told.push(s.watch(1 / fight, 60));
+    const pace = [fight].flat();
+    for (let i = 0; i < 300; i++) told.push(s.watch(1 / pace[i % pace.length], 60));
     localStorage.removeItem('horde-sharpness');
     return told.filter(Boolean).length;
   };
-  return { saving: at(30, 30), slower: at(30, 18), lag: at(60, 30), rough: at([1 / 60, 1 / 30], 30) };
+  // `weak`: a phone that can't even do the menus at full speed is not one that saves power.
+  return { saving: at(30, 30), slower: at(30, 18), lag: at(60, 30), rough: at([1 / 60, 1 / 30], 30), weak: at(30, [60, 30, 30]) };
 });
 check(power.saving === 0, 'a phone that saves power (30 pictures a second, also in the menus) keeps its sharp picture');
-check(power.slower > 0 && power.lag > 0 && power.rough > 0, `real lag still costs sharpness (${JSON.stringify(power)})`);
+check(power.slower > 0 && power.lag > 0 && power.rough > 0 && power.weak > 0, `real lag still costs sharpness (${JSON.stringify(power)})`);
 
 // ---------------------------------------------------------------- a thumb from the edge
 const edge = await page.evaluate(() => {

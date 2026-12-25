@@ -37,7 +37,7 @@ export function renderRanks(body: HTMLElement, open: () => boolean) {
 function frame(wrap: HTMLElement, pic: string, title: string, sub: string): HTMLOListElement {
   const el = document.createElement('section');
   el.className = 'rk-board';
-  el.innerHTML = `<header><span class="rk-pic">${pic}</span><b>${esc(title)}</b><small>${esc(sub)}</small><i>Wave</i></header><ol class="rk-list"></ol>`;
+  el.innerHTML = `<header${sub.length > 24 ? ' class="long"' : ''}><span class="rk-pic">${pic}</span><b>${esc(title)}</b><small>${esc(sub)}</small><i>Wave</i></header><ol class="rk-list"></ol>`;
   wrap.append(el);
   return el.querySelector('ol')!;
 }

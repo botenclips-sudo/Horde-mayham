@@ -29,6 +29,7 @@ export class Sharpness {
   private smooth = 0;
   private steady = 0;
   private saving = false;
+  private quick = 0;
 
   constructor() {
     try {
@@ -61,6 +62,9 @@ export class Sharpness {
     this.avg += (dt - this.avg) * 0.05;
     if (settings.quality !== 'auto') return '';
     const plenty = this.at > PLENTY;
+    // A few quicker frames, and it was not the battery that held the menus back.
+    this.quick = Math.max(0, this.quick + (dt < 1 / 45 ? 1 : -0.25));
+    if (this.quick > 3) this.saving = false;
     // 30 a second is lag, unless this screen has no more to give.
     const lag = this.saving ? 1 / 24 : plenty ? 1 / 50 : 1 / 45;
     this.slow = this.avg > lag && (plenty || crowd > 25) ? this.slow + dt : 0;
@@ -86,7 +90,7 @@ export class Sharpness {
   /** Forgets the last fight's frame rate. */
   rest() {
     this.avg = 1 / 60;
-    this.slow = this.smooth = 0;
+    this.slow = this.smooth = this.quick = 0;
   }
 
   private praise() {

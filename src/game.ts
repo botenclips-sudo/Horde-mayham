@@ -12714,9 +12714,11 @@ export class Game {
     }
   }
 
-  /** An arrow at the screen's edge, `size` big: how high it can be seen, clear of the thumb buttons and the combo. */
+  /** An arrow at the screen's edge, `size` big: how high it can be seen, clear of the thumb buttons and all readouts. */
   private clearY(x: number, y: number, size = 20): number {
     const { l, t, b } = this.edge;
+    // Not on the wave, the boss, or what somebody is saying.
+    if (Math.abs(x - this.w / 2) < this.w * 0.28 + size) y = Math.max(y, this.hudTop + size);
     if (this.combo >= 3 && x < l + 130) y = Math.max(y, t + 90 + this.allies.length * 18 + size);
     for (const btn of this.input.buttons) {
       const near = btn.r + size;
