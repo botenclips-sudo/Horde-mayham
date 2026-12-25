@@ -45,6 +45,12 @@ function* paintOutside(p: Painter, d: Dress): Recipe {
   fade(W, 0, W + OUT, 0, W, 0, OUT, H);
 }
 
+/** A floor in the making. */
+interface Job {
+  key: string;
+  steps: Recipe;
+}
+
 export class World {
   hd = false;
   private map: MapDef | null = null;
@@ -63,7 +69,12 @@ export class World {
   private floorCv: HTMLCanvasElement | null = null;
   /** Which floor that is, and the one that is being painted. */
   private floorOf = '';
-  private job: { key: string; steps: Recipe } | null = null;
+  private job: Job | null = null;
+
+  /** Is a floor in the making? */
+  get painting() {
+    return !!this.job;
+  }
 
   /** How much of a bright light this ground takes: 1, less where it is pale. */
   get takes() {
@@ -85,6 +96,8 @@ export class World {
   floor(map: MapDef, res: number, later = false): HTMLCanvasElement | null {
     if (this.map !== map) {
       const old = this.dress?.art ?? [];
+      // The floor of the old map may still be in the making, from pictures that are gone in a moment.
+      this.job = null;
       this.map = map;
       this.dress = dressFor(map);
       drop(old.filter((n) => !this.dress?.art.includes(n)));
@@ -114,10 +127,10 @@ export class World {
         // Free the old one first: a floor is a big canvas and phones are short on memory.
         if (this.floorCv) this.floorCv.width = this.floorCv.height = 0;
         this.floorOf = '';
-        const steps = this.paintAll(map, d, res, key);
-        this.job = { key, steps };
+        const job: Job = { key, steps: this.paintAll(map, d, res, () => this.job === job, key) };
+        this.job = job;
         unbake('floor');
-        bake('floor', () => steps);
+        bake('floor', () => job.steps);
       }
       if (!later) while (!this.job.steps.next().done);
     }
@@ -125,14 +138,16 @@ export class World {
     return this.hd ? this.floorCv : null;
   }
 
-  /** Paints a map's floor and what lies around it. Gives up as soon as another one is wanted. */
-  private *paintAll(map: MapDef, d: Dress, res: number, key: string): Recipe {
+  /** Paints a map's floor and what lies around it. Gives up as soon as it is no longer `wanted`. */
+  private *paintAll(map: MapDef, d: Dress, res: number, wanted: () => boolean, key: string): Recipe {
+    // It may have waited in line for a while.
+    if (!wanted()) return;
     const [cv, p] = groundPainter(map, res);
     const [around, q] = outsidePainter(map);
     for (const steps of [this.paint(p, d), paintOutside(q, d)])
       for (const _ of steps) {
         yield;
-        if (this.job?.key === key) continue;
+        if (wanted()) continue;
         cv.width = around.width = 0;
         return;
       }

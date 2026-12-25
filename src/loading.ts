@@ -100,8 +100,10 @@ export interface Deployment {
   mission?: boolean;
   /** Is this map's floor painted already? */
   built: boolean;
-  /** Paints it (takes a moment, so it happens behind the card). */
+  /** Has it painted, behind the card (see bakery.ts). */
   build: () => void;
+  /** Is there nothing left to paint? */
+  done: () => boolean;
   /** Starts the run. */
   go: () => void;
 }
@@ -132,8 +134,8 @@ export async function deploy(d: Deployment) {
     await painted();
     d.build();
     fill(0.9);
-    // Time well spent behind the card: whatever is made now can't stutter in the first fight.
-    await bakeNow(1500);
+    // Time well spent behind the card: whatever is made now can't stutter in the first fight. The floor has to be done.
+    await bakeNow(1500, { done: d.done, limit: 9000 });
     fill(1);
     // Long enough to read the name, and for the bar to be seen full.
     await wait(Math.max(200, 1100 - (performance.now() - since)));

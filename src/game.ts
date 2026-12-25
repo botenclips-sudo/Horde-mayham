@@ -1414,6 +1414,11 @@ export class Game {
     return this.map.id === id && this.world.hd && !this.sharp.waiting;
   }
 
+  /** Is the floor of the map still being painted? */
+  get painting() {
+    return this.world.painting;
+  }
+
   /** Behind the loading card: if the last fights ran smoothly, draw the next one a step sharper. */
   sharpen() {
     if (!this.sharp.waiting) return;
@@ -1422,11 +1427,12 @@ export class Game {
   }
 
   /** Switches the arena; takes effect for the next run and the title screen. */
-  setMap(id: string) {
+  /** Switches to a map. With `later` its floor is painted in small steps instead of all at once. */
+  setMap(id: string, later = false) {
     this.map = mapById(id);
     this.paths = new Paths(this.map);
     this.bossPaths = new Paths(this.map, BOSS_BODY);
-    this.ground = this.buildGround(this.map);
+    this.ground = this.buildGround(this.map, later);
     this.resetBarrels();
   }
 

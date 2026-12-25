@@ -39,7 +39,15 @@ export const baking = () => todo() && lines[0].length > 0;
 function step() {
   const t = performance.now();
   const line = lines[0].length ? lines[0] : lines[1];
-  if (line[0].next().done) line.shift();
+  try {
+    if (line[0].next().done) line.shift();
+  } catch (e) {
+    // One set that can't be made must not hold up the others, let alone the game. It is made when it is drawn.
+    line.shift();
+    setTimeout(() => {
+      throw e;
+    });
+  }
   const took = performance.now() - t;
   cost = took > cost ? took : cost * 0.95 + took * 0.05;
 }
@@ -96,10 +104,11 @@ export function spare(ms: number) {
   while (todo() && performance.now() < end) step();
 }
 
-/** Behind a loading screen: works at full speed, but never longer than `limit` ms. */
-export async function bakeNow(limit: number) {
-  const end = performance.now() + limit;
-  while (todo() && performance.now() < end) {
+/** Behind a loading screen: works at full speed, but no longer than `limit` ms. Only `vital` work gets more time. */
+export async function bakeNow(limit: number, vital: { done: () => boolean; limit: number }) {
+  const start = performance.now();
+  const time = () => (vital.done() ? limit : vital.limit);
+  while (todo() && performance.now() - start < time()) {
     // In slices, so the loading bar keeps moving.
     spare(12);
     await new Promise((ok) => setTimeout(ok));

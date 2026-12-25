@@ -1,5 +1,6 @@
 // What loads when (src/load.ts, src/loading.ts): the title waits only for its own pictures, a run starts without the
-// sounds, the music, the perk cards and the shop's guns, and nothing breaks if those never arrive.
+// sounds, the music, the perk cards and the shop's guns, and nothing breaks if those never arrive, or if you pick another
+// map while the first one is still being painted.
 // Usage: npm run test:loading
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -15,9 +16,10 @@ const check = (ok, what, more) => {
   if (!ok) bad++;
 };
 
-/** Opens the game as a new player. `lost(name)` says which files never arrive. */
-async function open(lost = () => false) {
+/** Opens the game as a new player. `lost(name)` says which files never arrive, `init` runs in the page before the game. */
+async function open(lost = () => false, init = () => {}) {
   const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+  await page.addInitScript(init);
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
   const asked = [];
   await page.route(/\.(webp|png|mp3)(\?|$)/, async (route) => {
@@ -85,6 +87,51 @@ const SPARE = ['guns.webp', 'perks.webp', 'tools.webp', 'boom-poison.webp', 'sfx
     return { state: g.state, icons: [...document.querySelectorAll('#perk-cards .pk-art .pk-icon')].filter((e) => e.textContent.trim() || e.childElementCount).length };
   });
   check(played.icons === 3, 'without them you still play, and the cards show their small icons', played);
+  await page.close();
+}
+
+// 3. Another map is picked while the floor of the title's map is still being painted, on a phone with little time to spare.
+for (const how of ['co-op', 'PLAY']) {
+  const { page } = await open(undefined, () => {
+    window.requestIdleCallback = (f) => setTimeout(() => f({ timeRemaining: () => 3 }), 60);
+  });
+  await page.waitForFunction(() => window.game.world.job, null, { polling: 5, timeout: 40000 });
+  const seen = await page.evaluate(async (how) => {
+    const g = window.game;
+    const was = g.world.job?.key;
+    let frames = 0;
+    const update = g.update;
+    g.update = function (dt) {
+      frames++;
+      return update.call(this, dt);
+    };
+    if (how === 'PLAY') {
+      const { meta } = await import('/src/meta.ts');
+      Object.assign(meta.data, { level: 12, best: 30, map: 'graveyard' });
+      window.ui.openModes();
+      [...document.querySelectorAll('button')].find((b) => b.offsetParent && /^START/.test(b.textContent)).click();
+      for (let i = 0; i < 200 && g.state !== 'playing'; i++) await new Promise((ok) => setTimeout(ok, 50));
+    } else g.setMap('graveyard');
+    const atStart = g.world.hd;
+    for (let i = 0; i < 100 && !g.world.hd; i++) await new Promise((ok) => setTimeout(ok, 50));
+    // One set of pictures that can't be made: the rest are, and the game goes on.
+    const { bake } = await import('/src/bakery.ts');
+    let next = false;
+    bake('test: broken', function* () {
+      throw new Error('broken on purpose');
+    });
+    bake('test: next', function* () {
+      next = true;
+    });
+    await new Promise((ok) => setTimeout(ok, 700));
+    const from = frames;
+    await new Promise((ok) => setTimeout(ok, 700));
+    return { was, atStart, state: g.state, floor: g.world.floorOf, next, frames: frames - from };
+  }, how);
+  check(seen.was?.startsWith('lot') && seen.floor.startsWith('graveyard') && seen.frames > 3, `${how} on another map while the old floor is in the making: the game goes on, with the new floor`, seen);
+  if (how === 'PLAY') check(seen.state === 'playing' && seen.atStart, 'and the run starts with its floor painted', seen);
+  else check(seen.next && errors.some((e) => e.includes('broken on purpose')), 'a set of pictures that fails is reported and holds nothing up', seen);
+  errors.splice(0, errors.length, ...errors.filter((e) => !e.includes('broken on purpose')));
   await page.close();
 }
 

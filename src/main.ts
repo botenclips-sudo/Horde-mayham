@@ -696,9 +696,10 @@ function mapWork(map: string, wave: number, op: OpDef | null = null) {
     built: here && !baking(),
     build() {
       game.sharpen();
-      if (!here) game.setMap(map);
+      if (!here) game.setMap(map, true);
       game.getReady(wave, op);
     },
+    done: () => !game.painting,
   };
 }
 
@@ -2507,6 +2508,8 @@ window.addEventListener('gamepaddisconnected', () => pad.on && game.pause());
 
 let last = performance.now();
 function frame(now: number) {
+  // Asked for first: an error in one frame must not be the end of the game.
+  requestAnimationFrame(frame);
   speed.tick((now - last) / 1000, game.state === 'playing');
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -2523,7 +2526,6 @@ function frame(now: number) {
   // No fight going on: a good moment to make the pictures for the next one.
   if (!game.live) spare(6);
   else if (game.calm) spare(3);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 

@@ -69,6 +69,9 @@ export function inTurn(name: string, stage: Stage, go: () => Promise<boolean>): 
   return j;
 }
 
+/** Is this picture in already? */
+export const loaded = (url: string) => jobs.get(url)?.state === 'done';
+
 /** Lets go of a picture nobody needs for now. Asked for again it comes out of the browser's own store. */
 export function release(url: string) {
   if (jobs.get(url)?.state === 'done') jobs.delete(url);
