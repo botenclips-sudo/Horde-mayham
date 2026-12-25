@@ -542,15 +542,15 @@ const stories = [
     check(jackpot && rich && (await guest.until('!window.game.event', 2000)), 'the golden bug bursts beside the friend: they get its coins', { before, after: await guest.look() });
     await start('supply');
     await guest.until("window.game.event?.phase === 'fall'", 6000);
-    // Both hold the ring.
+    // The friend holds the ring, the host shoots from outside.
     for (const p of [host, guest])
       await p.page.evaluate(() => {
         const g = window.game;
-        const side = g.net === 'host' ? 60 : -60;
+        const side = g.net === 'host' ? 260 : -60;
         window.stand = setInterval(() => g.event?.at && Object.assign(g.p, { x: g.event.at.x + side, y: g.event.at.y }), 30);
       });
     const armed = await Promise.all([host, guest].map((p) => p.until("window.game.drop.borrowed && /HEAVY/.test(window.game.banner.sub)", 15000)));
-    check(armed.every(Boolean), 'both hold the ground around the supply drop: both get a heavy gun', { armed, host: await host.look(), guest: await guest.look() });
+    check(armed.every(Boolean), 'the friend holds the ground around the supply drop: both get a heavy gun', { armed, host: await host.look(), guest: await guest.look() });
     await Promise.all([host, guest].map((p) => p.page.evaluate(() => clearInterval(window.stand))));
     await host.until('!window.game.event', 5000);
     await clearWave(host);

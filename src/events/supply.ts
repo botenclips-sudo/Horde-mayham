@@ -135,9 +135,8 @@ export class SupplyDrop extends WaveEvent {
   private arm() {
     const { f, at } = this;
     this.empty = true;
-    // One for everybody who held the ground with you.
-    const here = f.players.filter((p) => dist(at, p) < REACH);
-    for (const p of here.length ? here : [f.closest(at)]) f.arm(p);
+    // One for each of you. Whoever kept the horde off the ring has earned it as much as who stood in it.
+    for (const p of f.players) f.arm(p);
     // The noise brings them. That is the fun part.
     f.rush(Math.round(12 + f.wave * 1.6));
     f.warn('HERE THEY COME!', '#ff6a3a');

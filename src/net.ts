@@ -672,8 +672,12 @@ export class Room {
     const x = fast ? { ...m, $f: ++this.frame } : m;
     for (const p of to) p.send(x, fast);
     if (to.every((p) => p.direct)) return;
-    // The newest state replaces the one before, but not what happened in it.
-    if (fast) this.state = this.state?.ev ? { ...x, ev: [...(this.state.ev as unknown[]), ...(x.ev as unknown[])] } : x;
+    // The newest state replaces the one before, but not what happened in it, nor who died.
+    if (fast) {
+      const was = this.state;
+      this.state = { ...x };
+      for (const k of ['ev', 'end']) if (was?.[k]) this.state[k] = [...(was[k] as unknown[]), ...(x[k] as unknown[])];
+    }
     // A moment later, with whatever else comes up until then.
     this.postman ||= window.setTimeout(() => this.post(), COLLECT[Math.min(3, this.isHost ? this.indirect().length : this.needy)]);
   }
