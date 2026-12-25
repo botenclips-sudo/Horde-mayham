@@ -31,6 +31,7 @@ import { askToInstall, canInstall, mayOffer, onInstallChange } from './install';
 import { Pad } from './pad';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
+import { speed } from './speed';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
 import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, WEAPONS, type ZombieKind } from './data';
@@ -2366,6 +2367,7 @@ $('set-reset').addEventListener('click', () => {
   setSetting('autoFire', true);
   setSetting('buttonSize', 'normal');
   setSetting('leftHanded', false);
+  setSetting('meter', false);
   sfx.setVolumes(1, 1);
   sfx.setMuted(false);
   setAimAssist(true);
@@ -2376,7 +2378,7 @@ $('set-reset').addEventListener('click', () => {
 
 function renderSettings() {
   const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
-  const flag = (k: 'shake' | 'flashes' | 'haptics' | 'autoFire') => (v: boolean) => setSetting(k, v);
+  const flag = (k: 'shake' | 'flashes' | 'haptics' | 'autoFire' | 'meter') => (v: boolean) => setSetting(k, v);
   const q = (v: Quality, label: string, hint: string): Choice => ({ label, hint, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
   const size = (v: ButtonSize, label: string): Choice => ({ label, hint: 'In the fight', on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
   const hand = (left: boolean): Choice => ({ label: left ? 'Left' : 'Right', hint: `Walk with the ${left ? 'right' : 'left'}`, on: settings.leftHanded === left, pick: () => setSetting('leftHanded', left) });
@@ -2407,6 +2409,7 @@ function renderSettings() {
     save.addEventListener('click', () => openBase('save'));
     yours.push(linkRow('Save code', 'Back up, or move to a new phone', save));
   }
+  yours.push(switchRow('Speed meter', 'FPS during a fight', settings.meter, flag('meter')));
   const mail = document.createElement('a');
   mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
   mail.target = '_blank';
@@ -2487,6 +2490,7 @@ window.addEventListener('gamepaddisconnected', () => pad.on && game.pause());
 
 let last = performance.now();
 function frame(now: number) {
+  speed.tick((now - last) / 1000, game.state === 'playing');
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   pad.poll(dt);

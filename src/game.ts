@@ -40,6 +40,7 @@ import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, dra
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { COIN_ROUND, drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
 import { Sharpness } from './sharpness';
+import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
 import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
@@ -1462,6 +1463,7 @@ export class Game {
     this.liteZombies = settings.quality === 'low';
     this.sfx.bugs = swarmOn();
     this.sharp.rest();
+    speed.reset();
     // Permanent training from the base screen.
     const t = (id: string) => meta.train(id);
     this.stats = baseStats();
@@ -12465,7 +12467,12 @@ export class Game {
     }
 
     this.drawObjectiveArrows();
-    if (this.map.powercut && this.power.out > 0) {
+    const dark = !!this.map.powercut && this.power.out > 0;
+    if (settings.meter && speed.now) {
+      ctx.textAlign = 'right';
+      label(ctx, `${speed.now} FPS · LOW ${speed.low || speed.now}`, this.w - pad, dark ? 82 : 66, 12, speed.now >= 50 ? '#a8e08a' : speed.now >= 35 ? '#ffb347' : '#ff6a5a');
+    }
+    if (dark) {
       ctx.textAlign = 'right';
       label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - pad, 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
     }

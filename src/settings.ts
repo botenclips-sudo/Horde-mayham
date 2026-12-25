@@ -24,6 +24,8 @@ export interface Settings {
   autoFire: boolean;
   /** Phone vibration on hits, kills and big moments. */
   haptics: boolean;
+  /** Shows how many pictures per second this phone manages (speed.ts). */
+  meter: boolean;
   /** Send anonymous play data (sessions, waves reached, menu taps) so the game can be improved. */
   analytics: boolean;
 }
@@ -31,7 +33,7 @@ export interface Settings {
 const KEY = 'horde-settings';
 /** Whoever asked their phone for less motion starts with soft flashes and a steady picture. */
 const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: !CALM, flashes: !CALM, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, analytics: true };
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: !CALM, flashes: !CALM, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, meter: false, analytics: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -49,6 +51,7 @@ function load(): Settings {
     if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
     if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
     if (typeof raw.haptics === 'boolean') s.haptics = raw.haptics;
+    if (typeof raw.meter === 'boolean') s.meter = raw.meter;
     if (typeof raw.analytics === 'boolean') s.analytics = raw.analytics;
   } catch {
     /* storage blocked or bad JSON: defaults */

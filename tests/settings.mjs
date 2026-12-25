@@ -58,6 +58,7 @@ if (SHOTS) await page.waitForTimeout(400), await page.screenshot({ path: `${SHOT
 const row = (name) => `.sg-row:has(.sg-name b:text-is("${name}"))`;
 const SWITCHES = { Vibration: 'haptics', 'Bright flashes': 'flashes', 'Screen shake': 'shake', 'Auto-fire': 'autoFire', 'Share play data': 'analytics' };
 for (const name of Object.keys(SWITCHES)) await page.click(row(name));
+await page.click(row('Speed meter'));
 await page.click(`${row('Quality')} button:text-is("Low")`);
 await page.click(`${row('Buttons')} button:text-is("L")`);
 await page.click(`${row('Aim with')} button:text-is("Left")`);
@@ -70,12 +71,12 @@ const now = () =>
     const { swarmOn } = await import('/src/swarmArt.ts');
     return { ...settings, swarm: swarmOn(), assist: window.game.aimAssist };
   });
-const WANT = { music: 30, sfx: 100, quality: 'low', shake: false, flashes: false, buttonSize: 'large', leftHanded: true, autoFire: false, haptics: false, analytics: false, swarm: false, assist: false };
+const WANT = { music: 30, sfx: 100, quality: 'low', shake: false, flashes: false, buttonSize: 'large', leftHanded: true, autoFire: false, haptics: false, meter: true, analytics: false, swarm: false, assist: false };
 const same = (a) => Object.entries(WANT).filter(([k, v]) => a[k] !== v).map(([k]) => `${k}: ${a[k]}`);
 let got = await now();
 check(!same(got).length, 'every switch and choice does what it says', same(got));
 const shown = await page.evaluate(() => [...document.querySelectorAll('.sg-switch')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.querySelector('b').textContent));
-check(!shown.some((n) => n in SWITCHES || n === 'Aim assist'), 'and shows it', shown);
+check(!shown.some((n) => n in SWITCHES || n === 'Aim assist') && shown.includes('Speed meter'), 'and shows it', shown);
 await page.reload();
 await page.waitForFunction(() => window.ui);
 got = await now();
@@ -85,7 +86,7 @@ check(!same(got).length, 'it is all still set the next time', same(got));
 await page.evaluate(() => document.querySelector('#settings-btn').click());
 await page.click('#set-reset');
 got = await now();
-const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, swarm: true, assist: true };
+const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, meter: false, swarm: true, assist: true };
 check(Object.entries(fresh).every(([k, v]) => got[k] === v) && got.analytics === false, 'reset puts everything back, except your choice not to share data', got);
 
 // 4. Whoever asked their phone for less motion starts without flashes and shaking.
@@ -145,7 +146,41 @@ const blast = await page.evaluate(async () => {
 });
 check(blast.on > 20 && blast.off < blast.on * 0.75, 'without bright flashes a blast lights up its surroundings much less', blast);
 
-// 6. The home screen: only for a browser that can, only for somebody who has played, and never again after a no.
+// 6. The speed meter counts pictures in a fight, never pauses, and is on the screen only when switched on.
+const meter = await page.evaluate(async () => {
+  const { speed } = await import('/src/speed.ts');
+  const { settings } = await import('/src/settings.ts');
+  const g = window.game;
+  const run = (fps, s, fighting = true) => {
+    for (let i = 0; i < fps * s; i++) speed.tick(1 / fps, fighting);
+    return [speed.now, speed.low];
+  };
+  const text = () => {
+    const seen = [];
+    const { fillText } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.fillText = function (t, ...a) {
+      seen.push(String(t));
+      return fillText.call(this, t, ...a);
+    };
+    g.render(0);
+    CanvasRenderingContext2D.prototype.fillText = fillText;
+    return seen.some((t) => /FPS/.test(t));
+  };
+  speed.reset();
+  const out = { steady: run(60, 3), slow: run(30, 1.1), again: run(60, 3), pause: run(1, 5, false), back: run(20, 0.5) };
+  settings.meter = false;
+  out.off = text();
+  settings.meter = true;
+  out.on = text();
+  settings.meter = false;
+  speed.reset();
+  return out;
+});
+const near = (a, b) => Math.abs(a - b) <= 2;
+check(near(meter.steady[1], 60) && near(meter.slow[1], 30) && near(meter.again[0], 60) && near(meter.again[1], 30) && near(meter.back[1], 30), 'the speed meter remembers the slowest moment of a fight, not the pauses', meter);
+check(meter.on && !meter.off, 'and shows only when you want it', meter);
+
+// 7. The home screen: only for a browser that can, only for somebody who has played, and never again after a no.
 const phone = await open();
 const install = await phone.evaluate(async () => {
   const { ui } = window;
