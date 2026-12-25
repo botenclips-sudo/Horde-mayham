@@ -38,6 +38,7 @@ jobs:
       - run: npm run test:guns
       - run: npm run test:kills
       - run: npm run test:paths
+      - run: npm run test:walls
       - run: npm run test:casts
       - run: npm run test:events
       - run: npm run test:danger

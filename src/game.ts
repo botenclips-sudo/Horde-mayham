@@ -4204,13 +4204,19 @@ export class Game {
       p.vx += (mv.x * speed - p.vx) * k;
       p.vy += (mv.y * speed - p.vy) * k;
     }
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    let mx = p.vx * dt;
+    let my = p.vy * dt;
     if (this.blizzard.phase === 'blow') {
-      p.x += Math.cos(this.blizzard.dir) * WIND * dt;
-      p.y += Math.sin(this.blizzard.dir) * WIND * dt;
+      mx += Math.cos(this.blizzard.dir) * WIND * dt;
+      my += Math.sin(this.blizzard.dir) * WIND * dt;
     }
-    this.collideWalls(p, PLAYER_R);
+    // Never further than your own size at once: when a picture is late, a dash goes further than a wall is thick.
+    const steps = Math.ceil(Math.hypot(mx, my) / PLAYER_R) || 1;
+    for (let i = 0; i < steps; i++) {
+      p.x += mx / steps;
+      p.y += my / steps;
+      this.collideWalls(p, PLAYER_R);
+    }
     for (const d of this.deploys) if (d.kind === 'barricade') this.pushOut(p, PLAYER_R, d);
     const block = this.event?.solid();
     if (block) this.pushOut(p, PLAYER_R, block);
@@ -5511,10 +5517,7 @@ export class Game {
       z.x += (vx + z.kx) * dt;
       z.y += (vy + z.ky) * dt;
       const phasing = intangible(z);
-      if (phasing) {
-        z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
-        z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
-      } else if (this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
+      if (!phasing && this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
         if (kind === 'roller' && z.leap?.state === 'leap') {
           // Rolled into a wall: dizzy for a moment and easy to hurt.
           z.stun = 1.6;
@@ -5539,12 +5542,9 @@ export class Game {
           if (z.dead) continue;
         }
       }
-      // A big shove can tunnel a zombie through the outer wall, where it could never be
-      // reached again; keep everyone inside the arena.
-      if (!phasing) {
-        z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
-        z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
-      }
+      // The whole body stays on the map, also of those who go through walls, and of a boss that squeezes past them.
+      z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
+      z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
       if (z.boss?.state === 'charge') {
         // Head first into a wall. What it only grazes it slides along.
         const { dx: cx, dy: cy } = z.boss;
@@ -8875,8 +8875,13 @@ export class Game {
   }
 
   private collideWalls(o: { x: number; y: number }, r: number): boolean {
-    let hit = false;
+    // The edge of the map is not a wall that anything could end up behind.
+    const { x, y } = o;
+    o.x = clamp(x, BORDER + r, WORLD_W - BORDER - r);
+    o.y = clamp(y, BORDER + r, WORLD_H - BORDER - r);
+    let hit = o.x !== x || o.y !== y;
     for (const w of this.map.walls) {
+      if (w.kind === 'border') continue;
       const cx = clamp(o.x, w.x, w.x + w.w);
       const cy = clamp(o.y, w.y, w.y + w.h);
       const dx = o.x - cx;
