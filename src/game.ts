@@ -4654,9 +4654,14 @@ export class Game {
     return z.speed ? 1 + (BOSS_RUN / z.speed - 1) * run : 1;
   }
 
+  /** One of those around you growls now and then. */
+  private mutter(dt: number) {
+    const z = this.murmur.tick(dt, this.zombies, this.p, (q) => !q.dead && !q.lurk && !offLimits(q) && q.def.kind !== 'egg');
+    if (z) this.sfxAt('mutter', z.x, z.y, 1, bySize(z.r));
+  }
+
   private updateZombies(dt: number) {
-    const growler = this.murmur.tick(dt, this.zombies, this.p, (z) => !z.dead && !z.lurk && !offLimits(z) && z.def.kind !== 'egg');
-    if (growler) this.sfxAt('mutter', growler.x, growler.y, 1, bySize(growler.r));
+    this.mutter(dt);
     const ts = this.huntTargets();
     const zs = this.zombies;
     const frozen = this.active.freeze > 0;
@@ -9037,6 +9042,7 @@ export class Game {
 
   /** Co-op guests: glide the host's zombies and pickups between snapshots. */
   private updateMirror(dt: number) {
+    this.mutter(dt);
     const k = 1 - Math.exp(-dt * 12);
     for (const z of this.zombies) {
       if (z.flash > 0) z.flash -= dt;

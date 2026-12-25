@@ -28,7 +28,7 @@ python kit.py /tmp/kit pistol boom # only some, only as wav files
 - The playable single-file version has room for 16 MB: this file counts one and a third times in there.
 
 They were judged with YAMNet, a sound classifier by Google, in the mix of the game: the guns before these recordings were
-heard as drums, doors and clapping hands, now as gunshots. A flamethrower is the one it still takes for water.
+heard as drums, doors and clapping hands, now as gunshots; the train as a synthesizer, now as a train.
 
 ## Where they come from
 

@@ -46,6 +46,38 @@ export const RECORDED: Partial<Record<SfxKind, Recipe>> = {
     s.tape('bow', t, 0.75 * v, bus, { speed: 0.75 });
     s.tape('thunk', t, 0.6 * v, bus, { speed: 1.1 });
   },
+  tesla(s, t, v, bus) {
+    s.tape('arc', t, 0.6 * v, bus);
+    s.tone(t, 0.14, 120, 118, 0.05 * v, 'square', bus); // The hum of the mains.
+  },
+  railgun(s, t, v, bus) {
+    s.tape('arc', t, 1.1 * v, bus, { speed: 0.6 });
+    shot('sniper', 1.3, 1.2)(s, t, v, bus);
+    s.tape('boom', t, 0.8 * v, bus, { speed: 1.2 });
+    s.tone(t, 0.5, 2400, 90, 0.08 * v, 'sawtooth', bus);
+    s.duckMusic(0.3, 0.2);
+  },
+  ripper(s, t, v, bus) {
+    s.tape('saw', t, 0.6 * v, bus, { speed: 0.8 });
+    s.tape('plate', t, 0.55 * v, bus, { speed: 0.8 });
+    s.tape('clang', t, 0.15 * v, bus, { speed: 1.9, choke: 'blade' });
+  },
+  glaive(s, t, v, bus) {
+    s.tape('swish', t, 0.7 * v, bus, { speed: 1.9 });
+    s.tape('bow', t, 0.6 * v, bus, { speed: 0.65 });
+  },
+  acid(s, t, v, bus) {
+    s.tape('splat', t, 0.36 * v, bus, { speed: 0.65 });
+    s.tape('gloop', t + 0.02, 0.25 * v, bus, { speed: 1.5 });
+    s.tape('steam', t + 0.02, 0.28 * v, bus, { speed: 1.25, choke: 'acid' });
+  },
+  singularity(s, t, v, bus) {
+    s.tape('thunk', t, 1.2 * v, bus, { speed: 0.6 });
+    s.tape('boom', t, 0.5 * v, bus, { speed: 1.4 });
+    s.tone(t, 0.4, 180, 50, 0.25 * v, 'sine', bus);
+  },
+  vortex: plain('void', 1.1),
+  zap: plain('arc', 0.45, 1.25),
 
   // ---- the gun in your hands
   magout: plain('magout', 0.8),
@@ -57,6 +89,13 @@ export const RECORDED: Partial<Record<SfxKind, Recipe>> = {
   step(s, t, v, bus) {
     s.tape(s.floor, t, 0.12 * v, bus);
   },
+
+  throw: plain('swish', 0.3, 1.6),
+  overheat(s, t, v, bus) {
+    s.tape('steam', t, 0.8 * v, bus, { speed: 1.1 });
+    s.tape('plate', t, 0.4 * v, bus, { speed: 0.8 });
+  },
+  heart: plain('heart', 0.9),
 
   // ---- hits and kills
   hit: plain('hit', 0.6),
@@ -100,13 +139,76 @@ export const RECORDED: Partial<Record<SfxKind, Recipe>> = {
     s.duckMusic(0.3, 0.3);
   },
   boulder(s, t, v, bus) {
-    s.tape('slam', t, 1.4 * v, bus, { speed: 1.25 });
-    s.tape('glass', t + 0.02, 0.4 * v, bus, { speed: 0.7 });
+    s.tape('boom', t, 1 * v, bus, { speed: 1.5 });
+    s.tape('slam', t, 0.8 * v, bus, { speed: 1.25 });
+    s.tape('glass', t + 0.02, 0.5 * v, bus, { speed: 0.7 });
   },
   podland(s, t, v, bus) {
     s.tape('slam', t, 1.5 * v, bus, { speed: 1.1 });
     s.tape('plate', t, 0.6 * v, bus, { speed: 0.55 });
     s.duckMusic(0.35, 0.4);
+  },
+
+  nova(s, t, v, bus) {
+    s.tape('glass', t, 0.7 * v, bus, { speed: 1.2 });
+    s.tape('steam', t, 0.5 * v, bus, { speed: 1.5 });
+    s.tape('slam', t, 0.6 * v, bus, { speed: 1.4 });
+  },
+  quake(s, t, v, bus) {
+    s.tape('nuke', t, 1.1 * v, bus, { speed: 0.6 });
+    s.tape('glass', t + 0.1, 0.3 * v, bus, { speed: 0.5 });
+    s.duckMusic(0.3, 0.8);
+  },
+
+  // ---- the city
+  vent: plain('steam', 0.55),
+  hiss: plain('steam', 0.35, 1.35),
+  sizzle(s, t, v, bus) {
+    s.tape('steam', t, 0.3 * v, bus, { speed: 1.5 });
+    s.tape('arc', t, 0.2 * v, bus, { speed: 1.5 });
+  },
+  train(s, t, v, bus) {
+    // Three wagons over the same joint.
+    for (let i = 0; i < 3; i++) s.tape('wagon', t + i * 0.55, (1 - i * 0.2) * v, bus, { speed: 0.9 });
+    s.tape('slam', t, 0.6 * v, bus, { speed: 0.7 });
+  },
+  horn: plain('train', 0.7, 1.05),
+  chute(s, t, v, bus) {
+    s.tape('swish', t, 0.8 * v, bus, { speed: 0.8 });
+    for (let i = 0; i < 4; i++) s.tape('swish', t + 0.2 + i * 0.12, (0.3 - i * 0.06) * v, bus, { speed: 2 });
+  },
+  podopen(s, t, v, bus) {
+    s.build('podopen', t, 0.6 * v, bus);
+    s.tape('steam', t, 0.6 * v, bus, { speed: 1.2 });
+    s.tape('plate', t, 0.5 * v, bus, { speed: 0.6 });
+  },
+  dig(s, t, v, bus) {
+    s.tape('slam', t, 0.6 * v, bus, { speed: 1.9 });
+    s.tape('saw', t + 0.05, 0.5 * v, bus, { speed: 0.6 });
+    s.tape('glass', t + 0.05, 0.25 * v, bus, { speed: 0.8 });
+  },
+  wind(s, t, v, bus) {
+    s.tape('gust', t, 0.8 * v, bus, { speed: 0.7 });
+    s.tape('gust', t + 1, 0.5 * v, bus, { speed: 0.85 });
+  },
+
+  // ---- slime and blades
+  spit(s, t, v, bus) {
+    s.tape('splat', t, 0.35 * v, bus, { speed: 1.6 });
+    s.tape('swish', t, 0.2 * v, bus, { speed: 1.7 });
+  },
+  gurgle: plain('gloop', 0.6, 0.75),
+  web(s, t, v, bus) {
+    s.tape('swish', t, 0.3 * v, bus, { speed: 1.9 });
+    s.tape('splat', t + 0.03, 0.3 * v, bus, { speed: 1.9 });
+  },
+  tendril(s, t, v, bus) {
+    s.tape('splat', t, 0.8 * v, bus, { speed: 0.6 });
+    s.tape('bow', t, 0.5 * v, bus, { speed: 0.7 });
+  },
+  scythe(s, t, v, bus) {
+    s.tape('swish', t, 1.1 * v, bus, { speed: 0.9 });
+    s.tape('saw', t, 0.3 * v, bus, { speed: 1.4 });
   },
 
   // ---- voices
@@ -129,6 +231,13 @@ export const RECORDED: Partial<Record<SfxKind, Recipe>> = {
   mimic(s, t, v, bus) {
     s.tape('snarl', t, 0.5 * v, bus, { speed: 0.8 });
     s.tape('slam', t, 0.4 * v, bus, { speed: 1.7 });
+  },
+  stampede(s, t, v, bus) {
+    // Feet, more and more of them, and somewhere in front the one that leads.
+    for (let i = 0; i < 26; i++) s.tape('grass', t + i * 0.055 + Math.random() * 0.04, 0.55 * Math.min(1, 0.3 + i / 14) * v, bus, { speed: 0.5 + Math.random() * 0.2 });
+    s.tape('nuke', t, 0.7 * v, bus, { speed: 0.5 });
+    s.tape('roar', t + 0.45, 0.9 * v, bus, { speed: 1.3 });
+    s.duckMusic(0.5, 1.4);
   },
   mutter(s, t, v, bus) {
     s.tape(s.bugs ? 'chitter' : 'moan', t, 0.3 * v, bus);

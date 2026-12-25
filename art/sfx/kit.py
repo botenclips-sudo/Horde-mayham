@@ -358,6 +358,76 @@ def glass(i):
     return fade(first(x, 0.5), 0.0003, 0.1)
 
 
+# ---------------------------------------------------------------- sparks, blades, steam and slime
+
+@sound('arc', 3)
+def arc(i):
+    """Current jumps the gap: a hard crack, then one with every half wave until it breaks off."""
+    r = rng(10 + i)
+    n = int(0.3 * SR)
+    fire = cc0('campfire-2')
+    x, t, k = np.zeros(n), 0.0, 0
+    while t < 0.29:
+        a, m = r.integers(0, len(fire) // 3), 2 * int(r.uniform(0.002, 0.009) * SR)
+        b = fade(fast(fire[a:a + m], 2 * r.uniform(0.8, 1.3)), 0.0001, 0.003)
+        at = int(t * SR)
+        b = b[:n - at]
+        x[at:at + len(b)] += norm(b, 1) * r.uniform(0.25, 1) * np.exp(-t / 0.16)
+        t += (r.uniform(0.9, 1.1) if k > 5 else r.uniform(0.1, 0.5)) / 120
+        k += 1
+    x = hp(x, 1500)
+    w = int(0.004 * SR)
+    hiss = hp(r.normal(size=n), 3000) * np.convolve(np.abs(x), np.ones(w) / w, 'same')
+    return fade(first(cast(2.2, (x, 1, 0), (hp(CRACK[i], 1200), 1, 0), (hiss, 0.35, 0)), 0.3), 0.0002, 0.08)
+
+
+@sound('saw', 2)
+def saw(i):
+    """A blade goes on its way, still spinning."""
+    x = first(fast(cc0('sawing-1')[int((0.15 + 0.2 * i) * SR):], 1.7), 0.5)
+    x = x * np.exp(-np.arange(len(x)) / (0.3 * SR))
+    return fade(first(cast(2.2, (x, 1, 0.01), (first(fast(cc0('drawKnife3'), 0.7), 0.4), 0.5, 0)), 0.5), 0.0004, 0.2)
+
+
+@sound('swish')
+def swish():
+    """Something large flies past."""
+    return fade(first(norm(fluid('Car Crash1')), 0.95), 0.004, 0.3)
+
+
+@sound('gloop')
+def gloop():
+    return fade(norm(fluid('bubbles')), 0.001, 0.15)
+
+
+@sound('steam')
+def steam():
+    """A valve opens."""
+    return fade(first(hp(cast(1.1, (first(fast(cc0('spray-2'), 0.9), 1.2), 1, 0), (first(fast(cc0('whoosh-1'), 0.7), 1.2), 0.3, 0)), 400), 1.2), 0.004, 0.4)
+
+
+@sound('void')
+def void():
+    """A black hole: the street breathes in, and then it is all gone."""
+    s = 0.8
+    back = first(fast(BIG, 0.6), s)[::-1]
+    pull = first(fast(cc0('whoosh-5'), 0.35), s)[::-1]
+    x = cast(1.5, (fade(back * np.linspace(0, 1, len(back)) ** 2, 0.05, 0.004), 0.8, 0), (fade(pull * np.linspace(0, 1, len(pull)) ** 1.5, 0.05, 0.004), 0.8, 0),
+             (first(fast(BIG, 0.6), 1.0), 1, s), (first(THUNDER, 1.0), 0.5, s), (first(fast(cc0('lowFrequency_explosion_000'), 0.8), 1.0), 0.3, s))
+    return fade(first(x, s + 0.8), 0.02, 0.4)
+
+
+@sound('wagon')
+def wagon():
+    """One wagon over one joint in the rails."""
+    return fade(norm(fluid('train')), 0.01, 0.1)
+
+
+@sound('heart')
+def heart():
+    return fade(norm(fluid('HeartBeat')), 0.002, 0.06)
+
+
 # ---------------------------------------------------------------- the soldier's hands
 
 @sound('magout')
@@ -474,19 +544,12 @@ def rotor():
 
 @sound('flame')
 def flame():
-    """The flamethrower: a torch that roars, flutters and spits."""
+    """The flamethrower: fire that roars and flutters, with fat spitting in it."""
     n = int(2.6 * SR)
-    r = rng(4)
-    roar = hp(lp(r.normal(size=n), 900, 1), 110) * np.interp(np.arange(n), np.linspace(0, n, 52), r.uniform(0.3, 1, 52))
-    spit = np.zeros(n)
-    for _ in range(50):
-        s = SHELL[r.integers(2)]
-        a = r.integers(0, len(s) - 1500)
-        b = fade(fast(s[a:a + int(r.uniform(0.008, 0.03) * SR)], r.uniform(0.8, 2)), 0.0005, 0.006)
-        i = r.integers(0, n - len(b))
-        spit[i:i + len(b)] += norm(b, 1) * r.uniform(0.2, 1) ** 2
-    return norm(ring(cast(1.5, (roar, 1, 0), (first(fast(cc0('thrusterFire_000'), 1.4), 2.6), 0.4, 0), (hp(first(cc0('campfire-2'), 2.6), 500), 0.5, 0),
-                          (hp(spit, 700), 0.5, 0), (hp(r.normal(size=n), 3500), 0.1, 0)), 2.0))
+    r = rng(28)
+    roar = hp(lp(r.normal(size=n), 1400, 1), 110) * np.interp(np.arange(n), np.linspace(0, n, 57), r.uniform(0.1, 1, 57))
+    spit = hp(first(fast(np.tile(cc0('frying_sizzle-1'), 4), 1.4), 2.6), 900)
+    return norm(ring(cast(1.2, (roar, 1, 0), (spit, 1, 0)), 2.0))
 
 
 # ---------------------------------------------------------------- pack
