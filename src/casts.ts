@@ -113,7 +113,7 @@ export interface Cast {
 }
 
 // prettier-ignore
-const CASTS: Cast[] = [
+export const CASTS: Cast[] = [
   { id: 'heavies', from: 4, name: 'THE HEAVIES', tip: "SLOW, BUT DON'T GET CORNERED", who: [['tank', 5], ['mutant', 4]], worth: 1.9, runners: 0.6, crowd: 0.85 },
   { id: 'fuse', from: 4, name: 'SHORT FUSE', tip: 'ONE GOES OFF, THEY ALL GO OFF', who: [['bomber', 5], ['bloater', 4]], crowd: 1.5 },
   { id: 'swarm', from: 4, name: 'THE SWARM', tip: 'NOTHING SPECIAL. JUST FAR TOO MANY', who: [['runner', 1], ['walker', 1]], runners: 1.3, crowd: 1.45 },

@@ -1,6 +1,6 @@
 // Who leads which wave (src/casts.ts): that newcomers are introduced, that the waves of a run differ, that a led
 // wave really is about its leaders, and that you are told who is coming. Which boss comes when (src/bossPlan.ts).
-// Also the blasts that set each other off.
+// Also the blasts that set each other off, and what makes a small boss small.
 // Usage: npm run test:casts. SHOTS=dir saves a picture of the break and the shop.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -324,6 +324,77 @@ const daily = await page.evaluate(async () => {
 });
 check(daily.a === daily.b, 'a beginner and a veteran get the same daily run', daily);
 check(daily.a !== daily.c, 'and tomorrow another one', daily);
+
+// 8. A small boss is a small boss in everything it does: how hard it hits, by hand and with what it throws, how far
+// it reaches and how long it rests. And the shots of one volley don't add up on whoever stands right in front.
+const small = await page.evaluate(() => {
+  const g = window.game;
+  /** You against one boss that stays where it is. */
+  const face = (kind, mini, far) => {
+    window.lead('', 24, 'lot');
+    g.entrance = null;
+    g.toSpawn = 0;
+    [g.zombies, g.spits, g.puddles, g.novas] = [[], [], [], []];
+    // Later than the first big one, which is eased too.
+    g.firstBoss = false;
+    const [x, y] = [1000, 700];
+    const z = g.spawnZombie(kind, x, y, mini ? { mini: true } : undefined);
+    z.speed = 0;
+    Object.assign(g.p, { x: x + z.r + far, y });
+    if (z.boss) z.boss.t = z.boss.summon = 1e9;
+    return z;
+  };
+  const wall = g.pointInWall;
+  g.pointInWall = () => false;
+  const hold = (z, secs, each) => {
+    const at = { zx: z.x, zy: z.y, x: g.p.x, y: g.p.y };
+    for (let t = 0; t < secs; t += 1 / 60) {
+      z.hp = z.maxHp;
+      z.attackCd = 9;
+      g.toSpawn = 1;
+      g.spawnT = 9;
+      g.zombies = [z];
+      g.puddles = [];
+      Object.assign(g.p, { x: at.x, y: at.y, vx: 0, vy: 0 });
+      Object.assign(z, { x: at.zx, y: at.zy, kx: 0, ky: 0 });
+      each?.();
+      g.update(1 / 60);
+    }
+  };
+  const lost = (z, secs, go) => {
+    g.p.hp = g.stats.maxHp = 1000;
+    g.armor = 0;
+    go(z);
+    hold(z, secs);
+    return 1000 - g.p.hp;
+  };
+  const shots = (kind, mini) => {
+    const z = face(kind, mini, 330);
+    let [n, before] = [0, 0];
+    hold(z, 40, () => {
+      g.p.hp = g.stats.maxHp;
+      const now = g.spits.length;
+      if (now > before + 3) n++;
+      before = now;
+    });
+    return n;
+  };
+  const spit = (mini, far) => lost(face('brood', mini, far), 1.4, (z) => ((z.brood.spit = 0), (z.brood.lay = 99)));
+  const slam = (mini, far) => lost(face('juggernaut', mini, far), 1.6, (z) => (z.jug.slam = 0));
+  const one = 10 * (1 + 0.04 * g.grade) * g.mercy();
+  const out = {
+    one,
+    near: spit(false, 24), away: spit(false, 300), nearMini: spit(true, 24),
+    slam: slam(false, 130), slamMini: slam(true, 90), slamMiniFar: slam(true, 150),
+    volleys: [shots('brood', false), shots('brood', true)], souls: [shots('reaper', false), shots('reaper', true)],
+  };
+  g.pointInWall = wall;
+  return out;
+});
+check(small.near > small.one * 1.2 && small.near < small.one * 2.05, 'five shots at once hurt like one and a bit, not like five', small);
+check(Math.abs(small.nearMini / small.near - 0.6) < 0.02, 'what a small boss throws is softer, like its fists', small);
+check(small.slam > 0 && small.slamMini > 0 && small.slamMiniFar === 0, 'a small Juggernaut shakes less ground', small);
+check([small.volleys, small.souls].every(([a, b]) => b > 0 && b < a * 0.9), 'small ones rest longer between two attacks', small);
 
 if (errors.length) console.log('page errors', errors.slice(0, 5));
 await browser.close();

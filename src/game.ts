@@ -69,8 +69,10 @@ const FLING_T = 0.3;
 const FLING_V = 900;
 const COMBO_TIME = 2.5;
 const FLASHLIGHT = 560;
-/** Damage multiplier for mini-boss attacks. */
+/** Small bosses hit this much softer, and take this much longer between attacks. */
 const MINI_DMG = 0.6;
+const MINI_REST = 1.3;
+const restOf = (z: Zombie) => (z.mini ? MINI_REST : 1);
 const BLACKOUT = 0.955; // the wave event: only your torch, your shots and their eyes
 const DARK_MUTATOR = 0.84; // "Lights out" stays properly dark; every other run uses the map's own level (readability.ts)
 /** The most light that explosions, muzzle flashes and the like may add up to on one spot. */
@@ -342,8 +344,8 @@ export interface OpResult {
 }
 const SWEEP_R = 215;
 const SWEEP_ARC = 1.05;
-/** The Juggernaut's ground slam. */
-const SLAM_R = 240;
+/** The Juggernaut's ground slam: a small one shakes less ground. */
+const slamReach = (z: Zombie) => (z.mini ? 180 : 240);
 /** Its warning: just long enough to run out of the circle. */
 const SLAM_T = 1.15;
 /** How fast a boss charges, and how far. The Juggernaut stops a little behind you, so its back stays in view. */
@@ -565,7 +567,11 @@ interface Spit {
   shard?: boolean;
   /** A boss's: see Game.softness. */
   soft?: number;
+  /** Let go of in one breath with others: whoever one of them has already hit. */
+  volley?: unknown[];
 }
+/** The first shot of a volley hurts in full. Right in front of a boss all of them hit, so the rest only do this much. */
+const VOLLEY_REST = 0.25;
 
 const spitDanger = (s: Spit) => (s.soul || s.web ? 'mind' : s.shard ? 'ice' : 'poison');
 /** Solid spark and glow colors for enemy shots, matching DANGER. */
@@ -2386,7 +2392,7 @@ export class Game {
         this.bossOver(z);
       }
       if (z.jug && z.jug.windup > 0) {
-        warnCircle(ctx, z.x, z.y, SLAM_R, w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, SLAM_T), d < SLAM_R));
+        warnCircle(ctx, z.x, z.y, slamReach(z), w(DANGER.impact, this.warnQ(z, 'slam', z.jug.windup, SLAM_T), d < slamReach(z)));
         this.bossOver(z);
       }
       const R = z.reap;
@@ -4910,19 +4916,20 @@ export class Game {
         } else if (R.sweep <= 0 && d < SWEEP_R - 20) {
           R.windup = 0.7;
           R.aim = Math.atan2(dy, dx);
-          R.sweep = rand(2.2, 3);
+          R.sweep = rand(2.2, 3) * restOf(z);
           this.wsfx('pounce', 0.7);
         } else if (R.blink <= 0 && d > 380) {
           this.reaperBlink(z, p);
           R.blink = rand(6, 8);
           R.sweep = Math.min(R.sweep, 0.35);
         } else if (R.orbs <= 0 && d < 750) {
-          R.orbs = rand(5, 6.5);
+          R.orbs = rand(5, 6.5) * restOf(z);
           const n = 10 + Math.min(6, Math.floor(this.grade / 20));
           const base = Math.atan2(dy, dx);
+          const volley: unknown[] = [];
           for (let i = 0; i < n; i++) {
             const a = base + (i / n) * Math.PI * 2;
-            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 2, soul: true, soft: this.softness(z) });
+            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, life: 2, soul: true, soft: this.softness(z), volley });
           }
           this.ring({ x: z.x, y: z.y, r: 0, max: 110, life: 0.45, color: 'rgba(122,255,234,' });
           this.wsfx('raise', 0.7);
@@ -5020,7 +5027,7 @@ export class Game {
           this.puddles.push({ x: z.x + rand(-10, 10), y: z.y + rand(-10, 10), r: z.r * 0.8, life: 3.5, max: 3.5, kind: 'sludge' });
         }
         if (S.mortar <= 0 && d < 900) {
-          S.mortar = rand(4.2, 5.2) * (z.mini ? 1.25 : 1);
+          S.mortar = rand(4.2, 5.2) * restOf(z);
           // One glob at each player's feet (a little ahead of them), plus strays around them.
           for (const t of ts) {
             const tx = t.x + t.vx * 0.6;
@@ -5054,7 +5061,7 @@ export class Game {
 
       if (z.titan) {
         const T = z.titan;
-        const mk = z.mini ? 1.25 : 1;
+        const mk = restOf(z);
         T.boulder -= dt;
         T.nova -= dt;
         if (T.windup > 0) {
@@ -5114,9 +5121,9 @@ export class Game {
           vx = vy = 0;
           J.windup -= dt;
           if (J.windup <= 0) this.groundSlam(z);
-        } else if (J.slam <= 0 && d < 280 && z.boss?.state === 'walk' && !((z.stun ?? 0) > 0)) {
+        } else if (J.slam <= 0 && d < slamReach(z) + 40 && z.boss?.state === 'walk' && !((z.stun ?? 0) > 0)) {
           J.windup = SLAM_T;
-          J.slam = rand(4.5, 6.5);
+          J.slam = rand(4.5, 6.5) * restOf(z);
         }
       }
 
@@ -5125,7 +5132,7 @@ export class Game {
         B.lay -= dt;
         B.spit -= dt;
         if (B.lay <= 0) {
-          B.lay = 8;
+          B.lay = 8 * restOf(z);
           const n = 3 + Math.floor(this.grade / 20);
           for (let i = 0; i < n; i++) {
             const a = z.face + Math.PI + rand(-1.4, 1.4);
@@ -5136,11 +5143,12 @@ export class Game {
           this.ring({ x: z.x, y: z.y, r: 0, max: 120, life: 0.45, color: 'rgba(255,220,120,' });
         }
         if (B.spit <= 0 && d < 560) {
-          B.spit = rand(2.2, 3);
+          B.spit = rand(2.2, 3) * restOf(z);
           const base = Math.atan2(dy, dx);
+          const volley: unknown[] = [];
           for (let i = -2; i <= 2; i++) {
             const a = base + i * 0.22;
-            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, life: 1.5, soft: this.softness(z) });
+            this.spits.push({ x: z.x + Math.cos(a) * z.r, y: z.y + Math.sin(a) * z.r, vx: Math.cos(a) * 320, vy: Math.sin(a) * 320, life: 1.5, soft: this.softness(z), volley });
           }
           this.wsfx('spit');
         }
@@ -5433,7 +5441,7 @@ export class Game {
 
   /** Juggernaut: a shockwave around it after a telegraphed wind-up. */
   private groundSlam(z: Zombie) {
-    const R = SLAM_R;
+    const R = slamReach(z);
     this.crack(z.x, z.y, R * 0.9);
     if (settings.shake) this.rig.push(Math.atan2(this.p.y - z.y, this.p.x - z.x), 9);
     this.ring({ x: z.x, y: z.y, r: 20, max: R, life: 0.5, color: 'rgba(255,140,80,' });
@@ -5639,7 +5647,7 @@ export class Game {
     Z.summon -= dt;
     Z.yank -= dt;
     Z.laser -= dt;
-    const mini = z.mini ? 1.3 : 1;
+    const mini = restOf(z);
     if (Z.laserW > 0 || Z.laserT > 0) {
       this.zeroLaser(z, dt);
       return { x: 0, y: 0 };
@@ -6768,6 +6776,8 @@ export class Game {
       const hit = ts.find((t) => Math.hypot(s.x - t.x, s.y - t.y) < PLAYER_R + 8);
       if (hit) {
         this.shotBreaks(s);
+        const share = s.volley?.includes(hit) ? VOLLEY_REST : 1;
+        s.volley?.push(hit);
         if (s.web) {
           this.hurtPlayer(4 * (1 + 0.04 * this.grade), null, hit, undefined, 'web');
           this.webPlayer(hit);
@@ -6778,7 +6788,7 @@ export class Game {
           this.chillPlayer(hit, 1.2, 0.6);
           continue;
         }
-        this.hurtPlayer(10 * (1 + 0.04 * this.grade), s, hit, undefined, 'spit');
+        this.hurtPlayer(10 * share * (1 + 0.04 * this.grade), s, hit, undefined, 'spit');
         if (!s.soul) this.puddles.push({ x: s.x, y: s.y, r: 34, life: 2.5, max: 2.5, kind: 'acid' });
         continue;
       }

@@ -94,45 +94,56 @@ const quiet = await calm.evaluate(() => [window.settings.flashes, window.setting
 check(quiet.join() === 'false,false', 'a phone set to less motion starts calm', quiet);
 await calm.close();
 
-// 5. The same blast, with and without bright flashes: how much brighter does the picture jump?
+// 5. The same blast, with and without bright flashes: how much brighter does its surroundings get?
+await page.waitForTimeout(1500);
 const blast = await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
   const { settings } = await import('/src/settings.ts');
   meta.data.totals.runs = 9;
   meta.data.tutorial = 99;
   const g = window.game;
+  g.configure('endless');
+  g.setMap('lot');
+  g.newRun();
+  window.ui.show(null);
+  g.state = 'playing';
+  g.wave = 5;
+  g.toSpawn = 40;
+  g.spawnT = 99;
+  g.zombies = [];
+  g.drop.phase = 'done';
+  g.stats.maxHp = g.p.hp = 9999;
+  g.zoom = g.zoom || 1;
+  const c = document.createElement('canvas');
+  c.width = c.height = 40;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  const main = document.querySelector('canvas#game');
+  /** How bright it is around a spot of the world. */
+  const light = (at) => {
+    g.spawnT = 99;
+    g.render(0);
+    const k = (main.width / g.w) * g.zoom;
+    const [cx, cy, r] = [main.width / 2 + (at.x - g.cam.x) * k, main.height / 2 + (at.y - g.cam.y) * k, 130 * k];
+    x.drawImage(main, cx - r, cy - r, 2 * r, 2 * r, 0, 0, 40, 40);
+    const d = x.getImageData(0, 0, 40, 40).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) n += (d[i] + d[i + 1] + d[i + 2]) / 3;
+    return n / 1600;
+  };
   const jump = (flashes) => {
     settings.flashes = flashes;
-    g.configure('endless');
-    g.setMap('lot');
-    g.newRun();
-    window.ui.show(null);
-    g.state = 'playing';
-    g.wave = 5;
-    g.toSpawn = 0;
-    g.zombies = [];
-    g.drop.phase = 'done';
-    const c = document.createElement('canvas');
-    [c.width, c.height] = [84, 39];
-    const x = c.getContext('2d', { willReadFrequently: true });
-    const light = () => {
-      g.render(0);
-      x.drawImage(document.querySelector('canvas#game'), 0, 0, 84, 39);
-      const d = x.getImageData(0, 0, 84, 39).data;
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) n += d[i] + d[i + 1] + d[i + 2];
-      return n / (d.length / 4) / 3;
-    };
-    for (let i = 0; i < 30; i++) g.update(1 / 60);
-    const before = light();
-    for (let i = 0; i < 4; i++) g.explode(g.p.x + 120 + i * 60, g.p.y - 60 + i * 30, 130, 0, 0);
-    let most = 0;
-    for (let i = 0; i < 12; i++) g.update(1 / 60), (most = Math.max(most, light() - before));
-    return most;
+    for (let i = 0; i < 90; i++) g.update(1 / 60);
+    const at = { x: g.p.x + 190, y: g.p.y };
+    const before = light(at);
+    g.explode(at.x, at.y, 0, 110, 0);
+    g.update(1 / 60);
+    return light(at) - before;
   };
-  return { on: jump(true), off: jump(false) };
+  const out = { on: [], off: [] };
+  for (let i = 0; i < 3; i++) out.on.push(jump(true)), out.off.push(jump(false));
+  return { on: Math.round(Math.min(...out.on)), off: Math.round(Math.max(...out.off)) };
 });
-check(blast.on > 4 && blast.off < blast.on * 0.75, 'without bright flashes a blast lights the screen up much less', blast);
+check(blast.on > 20 && blast.off < blast.on * 0.75, 'without bright flashes a blast lights up its surroundings much less', blast);
 
 if (errors.length) console.log('page errors', errors.slice(0, 5));
 await browser.close();

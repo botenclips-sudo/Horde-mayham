@@ -226,6 +226,7 @@
 
 .st-prism .gun-case {
   flex: 1;
+  container-type: size;
   width: auto;
   min-height: 0;
   height: auto;
@@ -238,11 +239,11 @@
   display: none;
 }
 
+/* As big as fits, whichever side runs out first. */
 .st-prism .gunpic {
-  width: 100%;
-  height: 100%;
+  width: min(100cqw, 100cqh * 520 / 240);
+  height: auto;
   max-height: none;
-  object-fit: contain;
   filter: drop-shadow(0 0 14px rgba(122, 240, 255, 0.5));
 }
 

@@ -16,7 +16,7 @@ export interface WeaponDef {
   life: number; // bullet lifetime in seconds
   price: number;
   upgradeBase: number;
-  /** What it does to a crowd and to a boss at the same level, against the Assault Rifle. Measured: tests/value.mjs. */
+  /** What it does to a crowd and to a boss at the same level, against the Assault Rifle. Measured: `npm run measure -- guns`. */
   power: [crowd: number, boss: number];
   shake: number;
   color: string;

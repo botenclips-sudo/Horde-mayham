@@ -1,5 +1,5 @@
 // Films the game at phone size in exact time: every frame is 1/60 s of game time, menus and their CSS moves
-// included, no matter how slow this machine is. A human-like bot (tests/playtest.mjs) holds the stick.
+// included, no matter how slow this machine is. A human-like bot (tests/bot.mjs) holds the stick.
 //
 // Usage: OUT=dir node tests/film.mjs
 //   SECS=60      seconds of play to film, from the title screen on
@@ -8,12 +8,13 @@
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest; MAP and MODE film a player of level 12
 //   OP=3         a story mission, as somebody who has won the ones before it
 //   WAVE=8       start there instead of wave 1, with GUNS=smg:3,shotgun (gun:level) and PERKS=hollow:3,trigger:2
-//   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody
+//   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody; BOSS=reaper for a boss wave
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
+import { botScript } from './bot.mjs';
 
 const env = process.env;
 const OUT = env.OUT || '/tmp/film';
@@ -21,14 +22,6 @@ const FPS = Number(env.FPS || 6);
 const SECS = Number(env.SECS || 60);
 const SKIP = Number(env.SKIP || 0);
 mkdirSync(OUT, { recursive: true });
-
-// The playtest's bot, minus its own frame loop.
-const src = readFileSync(new URL('./playtest.mjs', import.meta.url), 'utf8');
-const bot = src
-  .slice(src.indexOf('function botScript'), src.indexOf('const all = [];'))
-  .replace('window.requestAnimationFrame = () => 0;', '')
-  .replace(/const every = window[^\n]+\n[^\n]+\n/, '')
-  .replace('const B = (window.bot = {', 'const B = (window.bot = { open, S, rnd,');
 
 /** Our own clock: runs with real time until `__film()` is called, then only when told to. */
 function clock() {
@@ -97,7 +90,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
 await page.addInitScript(clock);
-await page.addInitScript(`(${bot})(${JSON.stringify({ seed: Number(env.SEED || 1), skill: env.SKILL || 'average' })})`);
+await page.addInitScript(botScript, { seed: Number(env.SEED || 1), skill: env.SKILL || 'average', running: true });
 await page.goto(server.resolvedUrls.local[0]);
 await page.waitForFunction(() => window.ui, null, { polling: 50 });
 await page.waitForTimeout(Number(env.SETTLE || 1500));
@@ -120,7 +113,7 @@ await page.evaluate(async () => {
     if (g.state === 'menu') return;
     if (!begun) {
       begun = true;
-      Object.assign(B, { t: 0, dir: { x: 0, y: 0 }, think: 0, seen: new WeakMap(), hitNow: 0, R: { waves: [], hits: {}, events: [], menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 } });
+      B.fresh();
     }
     if (menu && menu !== 'breather') {
       menuT += dt;
@@ -145,7 +138,7 @@ await page.evaluate(async () => {
 });
 if (env.WAVE)
   await page.evaluate(
-    async ({ wave, map, mode, guns, perks, event, cast }) => {
+    async ({ wave, map, mode, guns, perks, event, cast, boss }) => {
       const { PERKS } = await import('/src/data.ts');
       const { castById } = await import('/src/casts.ts');
       const g = window.game;
@@ -167,10 +160,11 @@ if (env.WAVE)
       g.wave = wave - 1;
       g.state = 'between';
       if (cast) g.casts.set(wave, castById(cast, wave));
+      if (boss) g.bosses.set(wave, boss);
       g.startWave();
       if (event) g.nextUp = event;
     },
-    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST },
+    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST, boss: env.BOSS },
   );
 await page.evaluate(() => {
   window.__film();

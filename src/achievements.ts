@@ -33,8 +33,9 @@ export const BADGES: BadgeDef[] = [
   { id: 'w5', icon: '🐣', name: 'Warm-Up Lap', desc: 'Reach wave 5', reward: 15, ...count(5, (c) => c.r.wave) },
   { id: 'w10', icon: '🔟', name: 'Double Digits', desc: 'Reach wave 10', reward: 30, ...count(10, (c) => c.r.wave) },
   { id: 'w20', icon: '🥈', name: 'Twenty Questions', desc: 'Reach wave 20', reward: 60, ...count(20, (c) => c.r.wave) },
-  { id: 'w30', icon: '🥇', name: 'Dirty Thirty', desc: 'Reach wave 30', reward: 100, ...count(30, (c) => c.r.wave) },
-  { id: 'w50', icon: '👑', name: 'Half Century', desc: 'Reach wave 50', reward: 200, ...count(50, (c) => c.r.wave) },
+  // Their ids are from when a strong build could go on forever.
+  { id: 'w30', icon: '🥇', name: 'Quarter Century', desc: 'Reach wave 25', reward: 100, ...count(25, (c) => c.r.wave) },
+  { id: 'w50', icon: '👑', name: 'Dirty Thirty', desc: 'Reach wave 30', reward: 200, ...count(30, (c) => c.r.wave) },
   { id: 'fast10', icon: '⏱️', name: 'Speedrunner', desc: 'Reach wave 10 in under 5 minutes', reward: 60, check: (c) => c.r.wave >= 10 && c.r.time < 300 },
   { id: 'boss', icon: '🎯', name: 'Big Game Hunter', desc: 'Kill a boss', reward: 30, ...count(1, (c) => c.r.bosses) },
   { id: 'boss3', icon: '🍖', name: 'Boss Buffet', desc: 'Kill 3 bosses in one run', reward: 80, ...count(3, (c) => c.r.bosses) },
