@@ -88,7 +88,7 @@ function clock() {
 function listen() {
   const s = window.game.sfx;
   const heard = [[performance.now(), 'setMusic', [s.cue]]];
-  for (const k of ['play', 'loop', 'setMusic', 'slowMotion', 'hush']) s[k] = (...a) => void heard.push([performance.now(), k, structuredClone(a)]);
+  for (const k of ['play', 'loop', 'setMusic', 'setPlace', 'slowMotion', 'hush']) s[k] = (...a) => void heard.push([performance.now(), k, structuredClone(a)]);
   window.__heard = heard;
 }
 
@@ -101,6 +101,8 @@ async function perform({ from, to }) {
   const s = new Sfx();
   s.muted = false;
   s.unlock(ctx);
+  s.bugs = window.game.sfx.bugs;
+  await (await import('/src/sfx/kit.ts')).loadKit();
   await s.loadMusic();
   const heard = window.__heard.map(([t, k, a]) => [Math.max(0.01, (t - from) / 1000 + LEAD), k, a, t]);
   // The song and its cues from before the first picture count, one-off sounds from then don't.

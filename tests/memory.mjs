@@ -6,6 +6,8 @@ import { chromium } from 'playwright';
 
 /** MB of canvases a phone can spare for the game. */
 const ROOM = 230;
+/** MB of picture files: one map, the soldier, the enemies' files and one boss. Two maps at once would be some 35 MB more. */
+const SHEETS = 185;
 const MAPS = ['lot', 'gas', 'subway', 'graveyard', 'refinery', 'lab', 'outpost'];
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
@@ -104,7 +106,8 @@ check(most < ROOM, `never more than ${ROOM} MB of pictures (${most.toFixed(0)})`
 const [a, b] = [1, 2].map((n) => rounds.filter((r) => r.round === n).at(-1));
 check(b.enemies < 100, `enemies stay within their budget (${b.enemies.toFixed(0)} MB)`);
 check(b.mb - b.enemies - (a.mb - a.enemies) < 4, `the second round through all maps adds nothing else (${(a.mb - a.enemies).toFixed(0)} -> ${(b.mb - b.enemies).toFixed(0)} MB)`);
-check(b.sheets - a.sheets < 2 && b.sheets - rounds[0].sheets < 12, `the art of other maps is let go (${rounds[0].sheets.toFixed(0)} -> ${a.sheets.toFixed(0)} -> ${b.sheets.toFixed(0)} MB)`);
+const files = Math.max(...rounds.map((r) => r.sheets));
+check(files < SHEETS && b.sheets - a.sheets < 2, `the art of other maps is let go (never more than ${files.toFixed(0)} MB of files; ${a.sheets.toFixed(0)} -> ${b.sheets.toFixed(0)} MB)`);
 check(!errors.length, `no page errors ${[...new Set(errors)].slice(0, 3).join(' | ')}`);
 await browser.close();
 await server.close();
