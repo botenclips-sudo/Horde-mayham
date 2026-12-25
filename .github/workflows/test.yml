@@ -29,6 +29,7 @@ jobs:
           SOAK_WAVES: 1,9,24
       - run: npm run test:memory
       - run: npm run test:loading
+      - run: npm run test:update
       - run: npm run test:guns
       - run: npm run test:paths
       - run: npm run test:casts

@@ -243,7 +243,8 @@ function syncContinue() {
   $('continue').classList.toggle('hidden', !s);
   if (!s) return;
   const mode = s.challenge ? 'Challenge' : (MODES.find((m) => m.id === s.mode)?.name ?? 'Endless');
-  $('continue-sub').textContent = `${waveName(s.mode, waveAfter(s.mode, s.wave)).toUpperCase()} · ${mapById(s.map).name.toUpperCase()}${s.mode === 'endless' && !s.challenge ? '' : ` · ${mode.toUpperCase()}`}`;
+  const where = s.mode === 'endless' && !s.challenge ? mapById(s.map).name : mode;
+  $('continue-sub').textContent = `${waveName(s.mode, waveAfter(s.mode, s.wave))} · ${where}`.toUpperCase();
 }
 function continueRun() {
   const s = readSave();
@@ -2520,5 +2521,13 @@ void openTitle(() => sfx.prepare()).then(() => {
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
   const keeper = navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready);
   keeper.catch(() => {});
-  if (!thrifty) inTurn('offline copy', LATER, async () => ((await keeper).active?.postMessage({ keep: import.meta.url }), true));
+  if (thrifty) return;
+  inTurn('offline copy', LATER, async () => {
+    const keeps = await keeper;
+    const ask = () => keeps.active?.postMessage({ keep: import.meta.url });
+    // Right after an update the old version's worker is still on duty and turns this down: the new one gets asked too.
+    navigator.serviceWorker.addEventListener('controllerchange', ask);
+    ask();
+    return true;
+  });
 });
