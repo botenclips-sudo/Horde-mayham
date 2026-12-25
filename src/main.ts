@@ -39,6 +39,7 @@ import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { Clip, ClipRecorder } from './clips';
+import { phoneBack } from './back';
 import { baking, spare } from './bakery';
 import { FIGHT, inTurn, LATER, SOON } from './load';
 import { booting, deploy, openTitle, prepare } from './loading';
@@ -1824,7 +1825,7 @@ $('ch-go').addEventListener('click', () => {
 {
   const m = location.hash.match(/c=(HM[A-Za-z0-9_-]+)/);
   if (m && acceptChallenge(m[1])) {
-    history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(history.state, '', location.pathname + location.search);
     renderModes();
     show('modes');
   }
@@ -2432,7 +2433,7 @@ setInterval(() => {
 {
   const invite = location.hash.match(/join=([A-Za-z]{4})/)?.[1].toUpperCase();
   if (invite) {
-    history.replaceState(null, '', location.pathname + location.search);
+    history.replaceState(history.state, '', location.pathname + location.search);
     openCoop(invite);
   }
   void backToSquad(invite);
@@ -2454,7 +2455,7 @@ async function claimPurchases() {
     if (q.has('canceled')) notice('Purchase cancelled. No money was taken.');
     q.delete('paid');
     q.delete('canceled');
-    history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
+    history.replaceState(history.state, '', location.pathname + (q.toString() ? `?${q}` : '') + location.hash);
   }
   void claimPurchases();
   setTimeout(() => void claimPurchases(), 6000); // the webhook can land a few seconds after the redirect
@@ -2494,9 +2495,9 @@ $('breather-shop').addEventListener('click', () => {
 });
 $('next-wave').addEventListener('click', () => {
   sfx.unlock();
+  goFullscreen();
   if (room && game.net) {
     if (missed) {
-      goFullscreen();
       enterWave(missed, true);
       return;
     }
@@ -2535,6 +2536,7 @@ for (const id of ['perks', 'shop', 'extract'])
   });
 $('resume').addEventListener('click', () => {
   sfx.unlock();
+  goFullscreen();
   if (pausedFrom) {
     if (pausedFrom === 'breather') showBreather(Math.max(2, breatherT));
     else show(pausedFrom);
@@ -2564,13 +2566,26 @@ window.addEventListener('keydown', (e) => {
   // The arrow keys walk from button to button, and Enter presses the one in the frame.
   const way = /^Arrow(Up|Down|Left|Right)$/.exec(e.key)?.[1].toLowerCase() as 'up' | undefined;
   if (e.key === 'Tab') pad.frame.show();
-  if (way && !(e.target as HTMLElement).matches('input:not([type=range])')) {
+  if (way && !e.altKey && !(e.target as HTMLElement).matches('input:not([type=range])')) {
     e.preventDefault();
     if (pad.frame.show()) pad.frame.go(way);
   }
   if (e.key !== 'Escape') return;
-  open.querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
+  stepBack();
   input.clearPressed(); // so the game does not also read this Escape as "pause" right after resuming
+});
+/** Presses the back button of whichever screen is open, or pauses the fight. False on the title: there is no way back from there. */
+function stepBack(): boolean {
+  const open = openScreen();
+  if (open?.id === 'menu') return false;
+  if (open) open.querySelector<HTMLButtonElement>('.topbar .back-btn')?.click();
+  else game.pause();
+  return true;
+}
+phoneBack(stepBack, () => notice('Press back again to leave'));
+// In full screen Android's back button only ends that. Whoever presses it in a fight wants a break.
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && input.touchMode && !openScreen()) game.pause();
 });
 $('continue').addEventListener('click', continueRun);
 $('save-exit').addEventListener('click', () => {

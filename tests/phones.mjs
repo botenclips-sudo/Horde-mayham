@@ -182,6 +182,65 @@ const edge = await page.evaluate(() => {
 });
 check(edge, 'a thumb that comes in from the edge steers, and is not "back to the last page"');
 
+// ---------------------------------------------------------------- the phone's own back button
+{
+  const { page } = await open([740, 360]);
+  // Somewhere to go back to, and out of the game.
+  await page.goto('about:blank');
+  await page.goto(url);
+  await page.waitForFunction(() => window.ui);
+  const on = () =>
+    page.url() === 'about:blank' ? 'left' : page.evaluate(() => `${[...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'))?.id ?? 'fight'}${window.same ? '' : ', loaded again'}`);
+  const press = async () => {
+    await page.goBack();
+    await page.waitForTimeout(150);
+    return on();
+  };
+  const touch = () => page.touchscreen.tap(370, 5);
+  const start = () =>
+    page.evaluate(() => {
+      window.same = true;
+      const g = window.game;
+      g.gameOver = () => {};
+      g.configure('endless');
+      g.setMap('lot');
+      g.newRun();
+      g.startWave();
+      window.ui.show(null);
+      g.state = 'playing';
+      g.input.touchMode = true;
+    });
+  await start();
+  await touch();
+  const fight = [await press(), await press()];
+  // An update loads the page again in the middle of all that.
+  await page.reload();
+  await page.waitForFunction(() => window.ui);
+  await start();
+  const after = [await press()];
+  await page.evaluate(() => ((window.game.state = 'menu'), window.ui.openBase('armory')));
+  await touch();
+  const menus = [await press(), await press()];
+  const told = await page.isVisible('#notice');
+  await touch();
+  menus.push(await press(), await press());
+  check(fight.join() === 'pause,fight' && after.join() === 'pause', `the phone's back button pauses a fight, and goes on with it (${[...fight, ...after].join(' / ')})`);
+  check(menus.join() === 'menu,menu,menu,left' && told, `in the menus it goes one screen back, and leaves the game only when pressed twice on the title (${menus.join(' / ')})`);
+  await page.close();
+}
+await page.evaluate(() => {
+  window.fight();
+  window.ui.show(null);
+});
+const full = await page.evaluate(async () => {
+  const g = window.game;
+  await document.documentElement.requestFullscreen();
+  await document.exitFullscreen();
+  await new Promise((ok) => setTimeout(ok, 100));
+  return g.state;
+});
+check(full === 'paused', `in full screen it ends that first, and the fight waits (${full})`);
+
 // ---------------------------------------------------------------- sound after a call
 await page.evaluate(() => window.clean());
 await page.evaluate(() => ((window.game.state = 'menu'), window.ui.show('menu')));
