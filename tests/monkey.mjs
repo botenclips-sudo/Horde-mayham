@@ -1,6 +1,7 @@
 // An impatient player on slow phones: taps whatever is there, at once, turns the phone, leaves the page and comes back.
 // Looks for errors, for a game that stands still, for screens without a way out, and for "NaN" or "undefined" on them.
-// Usage: npm run monkey. SECS=60 (per phone) SEED=1 PHONES=3 SLOW=3 (times slower) SHOTS=dir LOG=1
+// Usage: npm run monkey. SECS=60 (per phone) SEED=1 PHONES=3 SLOW=3 (times slower) WHO=1 (starts with the second of
+// the players below) SHOTS=dir LOG=1
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
@@ -10,6 +11,7 @@ const SECS = Number(env.SECS || 60);
 const SEED = Number(env.SEED || 1);
 const PHONES = Number(env.PHONES || 3);
 const SLOW = Number(env.SLOW || 3);
+const WHO = Number(env.WHO || 0);
 if (env.SHOTS) mkdirSync(env.SHOTS, { recursive: true });
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -76,7 +78,7 @@ function helpers() {
 
 const problems = [];
 async function phone(i) {
-  const who = PLAYERS[i % PLAYERS.length];
+  const who = PLAYERS[(i + WHO) % PLAYERS.length];
   const rnd = dice(SEED * 1000 + i * 77 + 1);
   const name = `phone ${i + 1} (${who.name}, seed ${SEED})`;
   const ctx = await browser.newContext({ viewport: { width: [740, 844, 915][i % 3], height: [360, 390, 412][i % 3] }, isMobile: true, hasTouch: true });
@@ -164,10 +166,14 @@ async function phone(i) {
     else if (n < 0.86) await page.keyboard.press(['KeyG', 'KeyR', 'Space', 'Digit1', 'Digit2', 'KeyQ', 'KeyE', 'KeyF'][Math.floor(rnd() * 8)]);
     else if (n < 0.875) {
       note('turns the phone');
-      const turned = rnd() < 0.6;
-      await page.setViewportSize(turned ? { width: size.height, height: size.width } : { width: 1180, height: 820 }).catch(() => {});
+      // The browser of this test can't change its size in full screen.
+      const turn = async (to) => {
+        await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()).catch(() => {});
+        await page.setViewportSize(to);
+      };
+      await turn(rnd() < 0.6 ? { width: size.height, height: size.width } : { width: 1180, height: 820 });
       await page.waitForTimeout(rnd() * 500);
-      await page.setViewportSize(size).catch(() => {});
+      await turn(size);
     } else if (n < 0.89) {
       note('leaves and comes back');
       await page.evaluate(async () => {
