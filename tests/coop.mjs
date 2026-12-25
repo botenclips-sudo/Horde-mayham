@@ -21,6 +21,14 @@ const code = (await host.textContent('#co-codeview')).replace(/[^A-Z0-9]/gi, '')
 await guest.click('#coop-btn'); await guest.fill('#co-name', 'Guest'); await guest.fill('#co-code', code); await guest.click('#co-join');
 await host.waitForTimeout(2500);
 await host.click('#co-start').catch((e) => errs.push('start: ' + e));
+// The host decides who comes next, a cast (direct) or a boss (relay). Settled before the fight: the first wave may be
+// over before this test has seen enough of it.
+if (relay) for (const pg of [host, guest]) await pg.evaluate(() => (window.game.wave = 4));
+await host.evaluate(async () => {
+  const { castById } = await import('/src/casts.ts');
+  const g = window.game;
+  g.casts.set(g.wave + 1, castById('new:dog,leaper', g.wave + 1));
+});
 await host.waitForTimeout(2000);
 for (let i = 0; i < 6; i++) {
   await host.evaluate(() => { const g = window.game; g.p.hp = 9999; g.input.mouse.down = true; });
@@ -41,12 +49,10 @@ for (let i = 0; i < 6; i++) {
   if (!ok) failed = true;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${relay ? 'relay ' : 'direct'} host`, JSON.stringify(h), 'guest', JSON.stringify(g));
 }
-// The host decides who comes next, a cast (direct) or a boss (relay), and the guest is told in time for the shop.
-if (relay) for (const pg of [host, guest]) await pg.evaluate(() => (window.game.wave = 4));
-await host.evaluate(async () => {
-  const { castById } = await import('/src/casts.ts');
+// The guest is told who comes next in time for the shop.
+await host.evaluate(() => {
   const g = window.game;
-  g.casts.set(g.wave + 1, castById('new:dog,leaper', g.wave + 1));
+  if (g.state !== 'playing') return;
   g.toSpawn = g.addsLeft = 0;
   g.event = null;
   for (const z of g.zombies) z.dead = true;
