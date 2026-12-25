@@ -99,17 +99,17 @@ const plan = async () => {
   check(!r.twice && !r.dry, 'never the same twice in a row, never two waves without', r);
   check(r.kinds === r.all && r.least > 0.5, 'every one gets its turn', r);
   check(r.share > 0.8 && r.share < 0.95, `${Math.round(r.share * 100)}% of the waves have one`);
-  // Co-op, story and boss rush have none.
+  // Story and boss rush have none. In co-op the host plans them for everybody.
   const none = await page.evaluate(async () => {
     const { OPS } = await import('/src/campaign.ts');
     const g = window.game;
     const out = [];
-    for (const how of ['story', 'bossrush', 'coop']) {
+    for (const how of ['story', 'bossrush', 'guest']) {
       window.fight('dark', 7);
       if (how === 'story') g.configureOp(OPS[0]);
-      else g.configure(how === 'coop' ? 'endless' : how);
+      else g.configure(how === 'guest' ? 'endless' : how);
       g.newRun();
-      if (how === 'coop') g.net = 'host';
+      if (how === 'guest') g.net = 'client';
       g.wave = 6;
       g.state = 'between';
       if (how === 'story') g.startOp();
@@ -119,7 +119,7 @@ const plan = async () => {
     }
     return out;
   });
-  check(none.every(([, on, next]) => !on && !next), 'story, boss rush and co-op have none, and the last one is gone', none);
+  check(none.every(([, on, next]) => !on && !next), 'story, boss rush and the guest of a co-op game plan none, and the last one is gone', none);
   await page.close();
 };
 
@@ -226,13 +226,15 @@ const everywhere = async (kinds) => {
 const loan = async () => {
   const page = await open();
   const r = await page.evaluate(async () => {
+    const { HEAVY, heavyGun } = await import('/src/events/supply.ts');
+    const { power } = heavyGun(() => false);
     const g = window.game;
     window.fight('dark', 7);
     g.event = null;
     const mine = g.weapons.map((w) => w.def.id).join();
     const out = [];
-    for (const [gun, shots] of [['minigun', 260], ['flamer', 300], ['rocket', 12], ['launcher', 18], ['autoshotgun', 46], ['swarm', 18], ['tesla', 46], ['cluster', 11], ['plasma', 230], ['railgun', 14]]) {
-      g.field.lend(gun, shots, 1.35);
+    for (const [gun, shots] of HEAVY) {
+      g.goHeavy({ gun, shots, power });
       g.tossed = [];
       const lent = g.weapons[0].def.id;
       let secs = 0;
@@ -253,7 +255,7 @@ const loan = async () => {
     }
     return out;
   });
-  check(r.every(([, lent, secs, tossed, back]) => lent && tossed && back && secs > 6 && secs < 24), `ten heavy guns fire until they are empty (${r.map(([g, , s]) => `${g} ${s} s`).join(', ')}), then yours is back`, r);
+  check(r.length > 5 && r.every(([, lent, secs, tossed, back]) => lent && tossed && back && secs > 6 && secs < 24), `${r.length} heavy guns fire until they are empty (${r.map(([g, , s]) => `${g} ${s} s`).join(', ')}), then yours is back`, r);
   await page.close();
 };
 

@@ -21,7 +21,7 @@ const WAIT = 26;
 /** From open to the gun in your hands. */
 const LIFT = 0.55;
 /** What can be inside, and its shots: about eleven seconds of fire each. It hits harder than one from the shop. */
-const HEAVY: [gun: string, shots: number][] = [
+export const HEAVY: [gun: string, shots: number][] = [
   ['minigun', 260], ['flamer', 300], ['rocket', 12], ['launcher', 18], ['autoshotgun', 46], ['swarm', 18], ['tesla', 46], ['cluster', 11], ['plasma', 230], ['railgun', 14],
 ];
 const POWER = 1.35;

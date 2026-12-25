@@ -116,7 +116,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       }
       if (scene === 'coop') {
         ['Maximilian', 'Rook', 'Bee'].forEach((name, i) =>
-          g.allies.push({ id: `a${i}`, slot: i + 1, name, x: g.p.x + 90 * (i - 1), y: g.p.y + 70, nx: 0, ny: 0, vx: 0, vy: 0, angle: 0, hp: 60, maxHp: 100, down: i === 1, revive: 0.4, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0 }));
+          g.allies.push(Object.assign(g.ally({ id: `a${i}`, slot: i + 1, name }, g.p.x + 90 * (i - 1), g.p.y + 70), { hp: 60, down: i === 1, revive: 0.4 })));
       }
       if (scene.startsWith('tutorial')) {
         const tip = scene.split('-')[1] ?? 'fire';

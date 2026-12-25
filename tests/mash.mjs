@@ -46,7 +46,13 @@ async function round({ seed, secs }) {
     one(all).click();
     return true;
   };
-  const pal = { x: 1200, y: 800, a: 0, hp: 100, dn: 0 };
+  const pal = { x: 1200, y: 800, a: 0, hp: 100, dn: 0, k: [1, 1, 0, 0, 0, 0, 0, 0, 1] };
+  /** What the others get to see of what a friend does: a shock ring, a grenade in the air, a black hole. */
+  const DOINGS = [
+    ({ x, y }) => ['r', x, y, 160, 0.4, 'rgba(255,230,140,'],
+    ({ x, y, a }) => ['g', x, y, Math.cos(a) * 560, Math.sin(a) * 560, 10, 260, 105, 135, Math.floor(rnd() * 16)],
+    ({ x, y }) => ['v', x, y],
+  ];
   const friend = (f) => {
     if (f % 6) return;
     if (rnd() < 0.1) pal.a = rnd() * 6.3;
@@ -54,9 +60,13 @@ async function round({ seed, secs }) {
     pal.y = Math.max(60, Math.min(1540, pal.y + Math.sin(pal.a) * 22));
     if (rnd() < 0.01) pal.dn = pal.dn ? 0 : 1;
     const say = (m) => g.netRecv('pal', JSON.parse(JSON.stringify(m)));
-    say({ t: 'p', x: pal.x, y: pal.y, a: pal.a, vx: 0, vy: 0, hp: pal.dn ? 0 : pal.hp, mh: 100, dn: pal.dn, w: one(WEAPONS).id, f: rnd() < 0.6 ? 1 : 0, d: rnd() < 0.1 ? 1 : 0 });
+    say({ t: 'p', x: pal.x, y: pal.y, a: pal.a, vx: 0, vy: 0, hp: pal.dn ? 0 : pal.hp, mh: 100, dn: pal.dn, w: one(WEAPONS).id, f: rnd() < 0.6 ? 1 : 0, d: rnd() < 0.1 ? 1 : 0, k: pal.k, ev: rnd() < 0.05 ? [one(DOINGS)(pal)] : [] });
+    if (rnd() < 0.02) pal.k = [1 + rnd() * 2, 1 + rnd(), rnd() * 200, one([0, 1]), one([0, 70]), Math.floor(rnd() * 5), one([0, 1]), Math.floor(rnd() * 5), 1 + rnd()];
     const z = one(g.zombies);
-    if (z) say({ t: 'h', h: [[z.id, rnd() * 60, rnd() * 6.3, rnd() * 200, Math.floor(rnd() * 32)], [987654, 5, 0, 0, 0]] });
+    // Every kind of hit: crit, quiet, fire, frost, mind, shield, and every way to die.
+    if (z) say({ t: 'h', h: [[z.id, rnd() * 60, rnd() * 6.3, rnd() * 700, Math.floor(rnd() * 64) | (Math.floor(rnd() * 12) << 6)], [987654, 5, 0, 0, 0]] });
+    if (rnd() < 0.01) say({ t: 'dep', k: one(['turret', 'mine', 'barricade', 'medic']), x: pal.x, y: pal.y, a: pal.a });
+    if (rnd() < 0.01) say({ t: 'bar', i: Math.floor(rnd() * 12), d: 80 });
     if (rnd() < 0.03) say({ t: 'boom', x: pal.x, y: pal.y, d: 120, r: 130, n: rnd() < 0.5 ? 1 : 0, s: rnd() < 0.2 ? 1 : 0 });
     if (rnd() < 0.02) say({ t: 'dep', k: one(Object.keys(DEPLOYS)), x: pal.x, y: pal.y, a: pal.a });
     if (rnd() < 0.02) say({ t: 'bar', i: Math.floor(rnd() * 12), d: 50 });

@@ -2399,9 +2399,8 @@ export class Game {
   }
 
   /** A heavy gun out of a supply drop, until it runs dry. */
-  private goHeavy() {
+  private goHeavy({ gun, shots, power } = heavyGun((id) => this.weapons.some((w) => w.def.id === id))) {
     this.returnBorrowed();
-    const { gun, shots, power } = heavyGun((id) => this.weapons.some((w) => w.def.id === id));
     const def = WEAPON_BY_ID.get(gun)!;
     const w = this.lend({ ...def, mag: shots, damage: def.damage * power, ...(def.spinup ? { spinup: 0.3, moveSlow: 0.85 } : {}) }, 'shots');
     w.level = 1 + Math.floor(this.wave / 5);
@@ -9191,7 +9190,7 @@ export class Game {
       if (z) setTimers(z, row);
     }
     // Whatever the host no longer has just died. How, and which way it fell, comes along with it.
-    const ends = new Map((s.end as Row[]).map(([id, how, angle]) => [id, { how: DEATHS[how - 1], angle: angle / 100 }]));
+    const ends = new Map(((s.end as Row[]) ?? []).map(([id, how, angle]) => [id, { how: DEATHS[how - 1], angle: angle / 100 }]));
     for (const z of old.values()) {
       const end = ends.get(z.id);
       z.how = end?.how ?? z.how;
@@ -9325,7 +9324,7 @@ export class Game {
         a.firing = !!m.f;
         a.dashing = !!m.d;
         a.boons = boonsOf(m.k as number[]);
-        for (const doing of m.ev as Doing[]) this.show(doing, from);
+        for (const doing of (m.ev as Doing[]) ?? []) this.show(doing, from);
         if (a.grace <= 0) {
           const was = a.down;
           a.down = !!m.dn;
