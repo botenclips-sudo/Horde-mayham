@@ -76,6 +76,14 @@ export function linkRow(title: string, hint: string, el: HTMLElement): HTMLEleme
   return row;
 }
 
+/** Something to know, with nothing to press. */
+export function noteRow(title: string, hint: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'sg-row sg-note';
+  row.innerHTML = label(title, hint);
+  return row;
+}
+
 export function card(title: string, rows: HTMLElement[], cls = ''): HTMLElement {
   const s = document.createElement('section');
   s.className = `sg-card ${cls}`;

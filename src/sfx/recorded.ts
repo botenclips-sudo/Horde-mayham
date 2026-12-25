@@ -76,6 +76,11 @@ export const RECORDED: Partial<Record<SfxKind, Recipe>> = {
     s.tape('boom', t, 0.5 * v, bus, { speed: 1.4 });
     s.tone(t, 0.4, 180, 50, 0.25 * v, 'sine', bus);
   },
+  plasma(s, t, v, bus) {
+    s.build('plasma', t, 1.4 * v, bus);
+    if (Math.random() < 0.4) s.tape('arc', t, 0.28 * v, bus, { speed: 1.4 });
+  },
+  mindray: (s, t, v, bus) => s.build('mindray', t, 1.8 * v, bus),
   vortex: plain('void', 1.1),
   zap: plain('arc', 0.45, 1.25),
 

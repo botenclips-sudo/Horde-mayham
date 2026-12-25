@@ -27,6 +27,7 @@ import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from '.
 import { FIRST_BOSS, PERK_SLOTS } from './pacing';
 import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { clickWithAnyFinger, Input } from './input';
+import { askToInstall, canInstall, mayOffer, onInstallChange } from './install';
 import { Pad } from './pad';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
 import { ButtonSize, Quality, setSetting, settings } from './settings';
@@ -49,7 +50,7 @@ import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, type GearItem, RARITY_COLOR } from './gear';
 import { gearPic, playCrate, renderGear, stopCrate } from './gearPage';
 import { renderSave } from './savePage';
-import { card, type Choice, choiceRow, linkRow, sliderRow, switchRow } from './settingsPage';
+import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } from './settingsPage';
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
@@ -860,6 +861,8 @@ function refreshMenu() {
   for (const el of document.querySelectorAll<HTMLElement>('#menu .adv')) el.classList.toggle('hidden', !adv);
   // A dot on the Missions button when today's missions are untouched.
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
+  // The home screen is for people who have played it and came back to the title.
+  $('install-btn').classList.toggle('hidden', d.totals.runs < 1 || !mayOffer());
 }
 
 /** A suit color for the white jacket in the title picture: same hue, never so dark that the padding drowns. */
@@ -2330,6 +2333,12 @@ function openSettings(from: string) {
   $('settings').scrollTop = 0;
 }
 $('settings-btn').addEventListener('click', () => openSettings('menu'));
+const install = async () => track('install', (await askToInstall()) ? 'yes' : 'no');
+$('install-btn').addEventListener('click', () => void install());
+onInstallChange(() => {
+  refreshMenu();
+  if (!$('settings').classList.contains('hidden')) renderSettings();
+});
 $('settings2').addEventListener('click', () => openSettings('pause'));
 $('settings-back').addEventListener('click', () => show(settingsFrom));
 $('licences').addEventListener('toggle', async (e) => {
@@ -2378,6 +2387,13 @@ function renderSettings() {
   else picture.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
 
   const yours: HTMLElement[] = [];
+  const way = settingsFrom === 'menu' ? canInstall() : null;
+  if (way === 'ask') {
+    const b = document.createElement('button');
+    b.textContent = 'Install';
+    b.addEventListener('click', () => void install());
+    yours.push(linkRow('As an app', 'Full screen, offline', b));
+  } else if (way === 'hand') yours.push(noteRow('As an app', 'In Safari tap Share, then Add to Home Screen'));
   if (ClipRecorder.supported()) yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
   if (settingsFrom === 'menu') {
     const save = document.createElement('button');

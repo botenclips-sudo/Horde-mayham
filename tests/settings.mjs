@@ -145,6 +145,45 @@ const blast = await page.evaluate(async () => {
 });
 check(blast.on > 20 && blast.off < blast.on * 0.75, 'without bright flashes a blast lights up its surroundings much less', blast);
 
+// 6. The home screen: only for a browser that can, only for somebody who has played, and never again after a no.
+const phone = await open();
+const install = await phone.evaluate(async () => {
+  const { ui } = window;
+  const { meta } = await import('/src/meta.ts');
+  const button = document.querySelector('#install-btn');
+  const shown = () => (ui.show('menu'), button.checkVisibility());
+  const row = () => (window.settingsBtn(), [...document.querySelectorAll('.sg-link')].some((b) => b.textContent === 'Install'));
+  let asked = 0;
+  const offer = (outcome) => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    e.prompt = async () => void asked++;
+    e.userChoice = Promise.resolve({ outcome });
+    dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const out = { before: shown() || row() };
+  out.quiet = offer('dismissed');
+  out.rookie = shown();
+  meta.data.totals.runs = 1;
+  out.played = (offer('dismissed'), shown());
+  const [a, b] = [button.getBoundingClientRect(), document.querySelector('.tt-logo').getBoundingClientRect()];
+  out.clear = a.left > b.right && a.height >= 43.5;
+  out.settings = row();
+  ui.show('menu');
+  button.click();
+  await new Promise((ok) => setTimeout(ok, 50));
+  out.no = [shown(), row(), asked];
+  out.later = [(offer('accepted'), shown()), row()];
+  document.querySelectorAll('.sg-link').forEach((l) => l.textContent === 'Install' && l.click());
+  await new Promise((ok) => setTimeout(ok, 50));
+  out.yes = [shown(), row(), asked];
+  return out;
+});
+check(!install.before && install.quiet && !install.rookie, 'no word about installing before somebody has played', install);
+check(install.played && install.clear && install.settings, 'then the title and the settings offer it', install);
+check(String(install.no) === 'false,false,1' && String(install.later) === 'false,true', 'after a no only the settings still do', install);
+check(String(install.yes) === 'false,false,2', 'and nobody does once it is installed', install);
+
 if (errors.length) console.log('page errors', errors.slice(0, 5));
 await browser.close();
 await server.close();

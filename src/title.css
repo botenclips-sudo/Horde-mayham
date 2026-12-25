@@ -357,6 +357,28 @@ h1.tt-logo {
   font: 700 calc(16 * var(--u)) / 1 var(--body);
 }
 
+/* "Put it on your home screen": an arrow into a tray, in a row of its own so that nothing has to move for it. */
+.title .tt-install {
+  position: absolute;
+  top: calc(100% + 7 * var(--u));
+  right: 0;
+  padding: 0 calc(13 * var(--u)) 0 calc(10 * var(--u));
+  font: 600 calc(16 * var(--u)) var(--body);
+  color: var(--accent);
+}
+
+.title .tt-install.hidden {
+  display: none;
+}
+
+.title .tt-install::before {
+  content: '';
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M7 0h3v6h4l-5.5 6L3 6h4zM0 10h2.4v4.4h12.2V10H17v7H0z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 /* ---------------------------------------------------------------- HQ */
 
 .tt-left {
