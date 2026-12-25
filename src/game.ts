@@ -1,5 +1,6 @@
 import { place, under } from './affine';
 import { Sfx, SfxKind } from './audio';
+import { bySize, Murmur, throatOf } from './sfx/horde';
 import { crackFloor, cueCall, cueSouls, cueSpit, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
@@ -376,7 +377,7 @@ interface Particle {
   /** Drawn as a motion streak this many seconds of travel long (sparks). */
   streak?: number;
   /** A spent casing: tumbles, then stays on the floor. */
-  casing?: { w: number; h: number; a: number; spin: number; rim?: string };
+  casing?: { w: number; h: number; a: number; spin: number; rim?: string; lands: [SfxKind, vol: number, pitch: number] };
   /** Something wet. Everything else that is solid is a splinter. */
   drop?: boolean;
 }
@@ -712,6 +713,10 @@ interface TossedGun {
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
+/** What a reload sounds like: the share of it at which the hand is there (HANDS in soldier.ts), and how far into the sound its loudest moment is. */
+const RELOAD: [SfxKind, at: number, lead: number][] = [['magout', 0.13, 0], ['magin', 0.715, 0.12], ['cock', 0.93, 0.28]];
+/** The parts of a long gun are heavier. */
+const gunPitch = (def: WeaponDef) => clamp(1.3 - def.length / 110, 0.85, 1.12);
 /** How far from your middle a zombie's edge stops: near enough to claw at you, but not on top of you. */
 const ARM = 10;
 /** With hardly anyone on your screen, whoever is still out of sight runs in at least this fast. */
@@ -1210,6 +1215,7 @@ export class Game {
   calm = false;
   /** Bone armor that was shot off enemies. */
   /** Armor, shell and legs that came off. */
+  private murmur = new Murmur();
   private shed = new Shed({
     solid: (x, y) => this.pointInWall(x, y),
     drip: (x, y, blood) => this.spawnParticle(x, y, rand(-14, 14), rand(-14, 14), rand(0.15, 0.35), rand(1.5, 3), blood, 3, true, false, 0, true),
@@ -1994,7 +2000,7 @@ export class Game {
   private waveIntro(boss: ZombieKind | '', mini = false) {
     if (boss) {
       if (!this.bossEnters(mini ? 'MINI-BOSS' : 'BOSS')) this.showBanner(`WAVE ${this.wave}`, mini ? `MINI-BOSS: ${BOSS_NAMES[boss]}` : `${BOSS_NAMES[boss]} IS COMING`, BOSS_COLORS[boss]!);
-      this.sfx.play('boss');
+      this.sfx.play('boss', 1, 0, 0, throatOf(boss));
     } else {
       const cast = this.castOf(this.wave);
       const voice = cast && voiceOf(cast);
@@ -2029,7 +2035,7 @@ export class Game {
     this.input.clearPressed();
     z.face = Math.atan2(this.p.y - z.y, this.p.x - z.x);
     if (E.tick(dt, this.bossKit, this.liteZombies)) {
-      this.sfx.play('roar');
+      this.sfx.play('roar', 1, 0, 0, throatOf(z.def.kind));
       this.sfx.play('slam');
       this.haptics.play('boss');
       if (settings.shake) this.rig.push(Math.PI / 2, 9);
@@ -2303,7 +2309,7 @@ export class Game {
     this.haptics.play('bigKill');
     // Patient Zero roars on its own when it evolves.
     if (z.zero) return;
-    this.sfxAt('roar', z.x, z.y, 0.8);
+    this.sfxAt('roar', z.x, z.y, 0.8, throatOf(z.def.kind));
     // A held breath. In co-op the host's clock is everybody's, so there it stays as it was.
     if (!this.net) this.slowT = Math.max(this.slowT, 0.4);
   }
@@ -2622,7 +2628,8 @@ export class Game {
     s.state = 'dead';
     for (let i = 0; i < 14; i++) this.spawnBlood(s.x, s.y, rand(0, Math.PI * 2), '#a0201a', 1);
     this.showShout('SURVIVOR LOST', '#e0483e');
-    this.sfx.play('death');
+    this.sfx.play('splat');
+    this.sfx.play('hurt');
   }
 
   private rescueSurvivor() {
@@ -3108,7 +3115,7 @@ export class Game {
     if (g.type === 'boss') {
       const gate = this.farthestGate();
       this.spawnZombie(g.kind, gate.x, gate.y + (gate.y < WORLD_H / 2 ? 60 : -60));
-      this.sfx.play('boss');
+      this.sfx.play('boss', 1, 0, 0, throatOf(g.kind));
     }
     if (this.map.powercut) this.power.t = 46;
     if (g.type !== 'boss' || !this.bossEnters('FINAL BOSS')) this.showBanner(op.name.toUpperCase(), this.opGoalLine(), '#ffd23f');
@@ -3336,11 +3343,11 @@ export class Game {
   }
 
   /** A sound placed in the world: panned by where it is on screen, quieter the further it is from you. */
-  private sfxAt(kind: SfxKind, x: number, y: number, vol = 1) {
+  private sfxAt(kind: SfxKind, x: number, y: number, vol = 1, pitch = 1) {
     const halfW = this.w / 2 / (this.zoom || 1) || 400;
     const pan = clamp((x - this.cam.x) / halfW, -1, 1) * 0.7;
     const d = Math.hypot(x - this.p.x, y - this.p.y);
-    this.sfx.play(kind, vol * clamp(1.15 - d / 1100, 0.3, 1), pan);
+    this.sfx.play(kind, vol * clamp(1.15 - d / 1100, 0.3, 1), pan, 0, pitch);
   }
 
   private ring(r: Ring) {
@@ -3715,6 +3722,7 @@ export class Game {
   private updateMusic() {
     this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0);
     this.sfx.hush(this.state === 'paused');
+    this.sfx.setPlace(this.state === 'menu' || this.state === 'over' ? '' : this.map.id, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase]);
     if (this.state === 'paused') return;
     const cue = this.musicCue();
     const key = [cue.mood, cue.place, cue.boss, cue.phase, cue.heat, cue.streak].join();
@@ -3820,7 +3828,7 @@ export class Game {
     this.spin = 0;
     this.charge = 0;
     this.fireCd = Math.max(this.fireCd, 0.15);
-    this.sfx.play('reload');
+    this.sfx.play('cock', 1, 0, 0, gunPitch(this.weapons[i].def));
   }
 
   /** How far a reload has come, 0 to 1. */
@@ -3836,7 +3844,18 @@ export class Game {
     }
     if (w.reloadT > 0 || w.ammo >= this.weaponMag(w)) return;
     w.reloadT = w.def.reload * this.stats.reload;
-    this.sfx.play('reload');
+  }
+
+  /** Magazine out, magazine in, ready to fire: each is heard when the hand does it. */
+  private reloadSounds({ def }: OwnedWeapon, was: number, is: number) {
+    const total = def.reload * this.stats.reload;
+    for (const [kind, at, lead] of RELOAD) {
+      const k = Math.max(0.001, at - lead / total);
+      if (was >= k || is < k) continue;
+      const energy = kind === 'cock' && fxFor(def.id).flash === 'energy';
+      if (energy) this.sfx.play('charge', 0.5, 0, 0, 1.5);
+      else this.sfx.play(kind === 'cock' && def.id === 'shotgun' ? 'rack' : kind, 1, 0, 0, gunPitch(def));
+    }
   }
 
   private throwGrenade() {
@@ -3969,7 +3988,7 @@ export class Game {
       const was = this.swapT;
       this.swapT = Math.max(0, this.swapT - dt);
       // The sidearm racks as it comes up.
-      if (was > SWAP_T * 0.35 && this.swapT <= SWAP_T * 0.35) this.sfx.play('reload');
+      if (was > SWAP_T * 0.35 && this.swapT <= SWAP_T * 0.35) this.sfx.play('cock', 1, 0, 0, gunPitch(w.def));
     }
     if (w.def.spinup) {
       this.spin = clamp(this.spin + (firing && w.reloadT <= 0 ? dt / w.def.spinup : -dt * 2), 0, 1);
@@ -3978,7 +3997,9 @@ export class Game {
     if (w.reloadT > 0) {
       const was = this.reloaded(w);
       w.reloadT -= dt;
-      if (was < MAG_OUT && this.reloaded(w) >= MAG_OUT) this.dropMag();
+      const is = this.reloaded(w);
+      this.reloadSounds(w, was, is);
+      if (was < MAG_OUT && is >= MAG_OUT) this.dropMag();
       if (w.reloadT <= 0) w.ammo = this.weaponMag(w);
     } else if (w.def.charge) this.chargeRail(w, firing, dt);
     else if (firing && this.fireCd <= 0) {
@@ -4183,6 +4204,8 @@ export class Game {
     p.vx -= Math.cos(p.angle) * 40 * w.def.shake;
     p.vy -= Math.sin(p.angle) * 40 * w.def.shake;
     this.sfx.play(w.def.id as SfxKind);
+    const cycle = fxFor(w.def.id).ejectT;
+    if (cycle && w.ammo > 0) this.sfx.play(w.def.id === 'shotgun' ? 'rack' : 'cock', 0.8, 0, cycle, gunPitch(w.def));
     if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
   }
 
@@ -4632,6 +4655,8 @@ export class Game {
   }
 
   private updateZombies(dt: number) {
+    const growler = this.murmur.tick(dt, this.zombies, this.p, (z) => !z.dead && !z.lurk && !offLimits(z) && z.def.kind !== 'egg');
+    if (growler) this.sfxAt('mutter', growler.x, growler.y, 1, bySize(growler.r));
     const ts = this.huntTargets();
     const zs = this.zombies;
     const frozen = this.active.freeze > 0;
@@ -7354,7 +7379,7 @@ export class Game {
     if (quiet) return;
     if (!this.killer && z.hp > 0) this.haptics.play('hit');
     if (!z.rigOn) for (let i = 0; i < (crit ? 5 : 2); i++) this.spawnBlood(z.x, z.y, angle + rand(-0.6, 0.6), bloodOf(z.def.kind));
-    this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y);
+    this.sfxAt(crit ? 'crit' : 'hit', z.x, z.y, 1, Math.sqrt(bySize(z.r)));
   }
 
   /** One number per zombie that counts up while you keep hitting it, in the color of what is hurting it. */
@@ -7563,7 +7588,7 @@ export class Game {
         // Too big to just drop: it comes apart first, and this runs again when it blows.
         z.gone = true;
         this.finales.push({ f: new Finale(kind, z.rig, z.r * swarmVis(kind), z.x, z.y, z.r, angle, BOSS_COLORS[kind]!, RIG_GOO[kind] ?? '#c8ff5a'), z, angle });
-        this.sfxAt('roar', z.x, z.y);
+        this.sfxAt('roar', z.x, z.y, 1, throatOf(kind));
         return;
       }
       this.explodeFx(z.x, z.y, 160, false);
@@ -7672,7 +7697,7 @@ export class Game {
       gibs(16, 160, 620);
       gore([], 3);
     }
-    this.sfxAt('death', z.x, z.y, boss ? 2 : 1);
+    this.sfxAt('death', z.x, z.y, boss ? 2 : 1, bySize(z.r));
   }
 
   /** Turns the dead zombie's own sprite into the thing that burns, breaks or flies. */
@@ -7830,7 +7855,7 @@ export class Game {
     const far = clamp(1 - (Math.hypot(this.p.x - x, this.p.y - y) - 300) / 900, 0.15, 1);
     if (radius >= BIG_BLAST && far > 0.35) this.bigBlast(x, y, clamp((radius - BIG_BLAST) / 140, 0.15, 1) * far);
     if (radius >= 130 && far > 0.5) this.hitstop = Math.max(this.hitstop, 0.04);
-    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5);
+    this.sfx.play(toxic ? 'splat' : 'explode', (toxic ? 1 : Math.min(1, radius / 130)) * Math.max(0.35, far), clamp((x - this.cam.x) / (this.w / 2 / (this.zoom || 1) || 400), -1, 1) * 0.5, 0, clamp((110 / radius) ** 0.35, 0.72, 1.25));
   }
 
   /** A soft burnt patch with streaks splayed out. */
@@ -8240,6 +8265,8 @@ export class Game {
       q.life -= dt;
       if (q.life <= 0) {
         if (q.casing) {
+          const [kind, vol, pitch] = q.casing.lands;
+          this.sfxAt(kind, q.x, q.y, vol, pitch);
           // Only some stay, dulled, so a long fight doesn't turn the floor into confetti.
           if (Math.random() < 0.3) {
             this.dctx.globalAlpha = 0.45;
@@ -8388,7 +8415,7 @@ export class Game {
     this.particles.push({
       x: from.x + Math.cos(a) * 14, y: from.y + Math.sin(a) * 14, vx: Math.cos(side) * sp - Math.cos(a) * 40, vy: Math.sin(side) * sp - Math.sin(a) * 40,
       life, max: life, size: 1, grow: 0, color: shell ? '#d8352c' : '#e6b84e', drag: 5, decal: false, glow: false,
-      casing: { w: (shell ? 8 : 5) * size, h: (shell ? 4 : 2) * size, a: rand(0, 6), spin: rand(12, 30) * (Math.random() < 0.5 ? -1 : 1) },
+      casing: { w: (shell ? 8 : 5) * size, h: (shell ? 4 : 2) * size, a: rand(0, 6), spin: rand(12, 30) * (Math.random() < 0.5 ? -1 : 1), lands: shell ? ['casing', 0.6, 0.5] : ['casing', 1, def.id === 'sniper' ? 0.78 : 1] },
     });
   }
 
@@ -8402,7 +8429,7 @@ export class Game {
     this.particles.push({
       x: x + c * at - s * off, y: y + s * at + c * off, vx: s * sp + this.p.vx * 0.5, vy: -c * sp + this.p.vy * 0.5,
       life: 0.5, max: 0.5, size: 1, grow: 0, color: '#23272d', drag: 4, decal: false, glow: false,
-      casing: { w: 12, h: 5.5, a, spin: rand(4, 9) * (Math.random() < 0.5 ? -1 : 1), rim: '#59626d' },
+      casing: { w: 12, h: 5.5, a, spin: rand(4, 9) * (Math.random() < 0.5 ? -1 : 1), rim: '#59626d', lands: ['empty', 0.5, 0.7] },
     });
   }
 
@@ -11908,7 +11935,9 @@ export class Game {
   private bodyOf(who: number, x: number, y: number, aim: number): Body {
     let b = this.bodies.get(who);
     if (!b) this.bodies.set(who, (b = newBody(x, y, aim)));
+    const foot = Math.floor(b.walked * 2 + 0.5);
     walk(b, x, y, aim, this.clock);
+    if (who < 0 && this.live && Math.floor(b.walked * 2 + 0.5) !== foot) this.sfx.play('step', 0.6 + 0.4 * b.run);
     return b;
   }
 

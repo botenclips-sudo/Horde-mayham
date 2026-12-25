@@ -1,6 +1,10 @@
-// Synthesized sound effects, and the way from everything that sounds to the speakers. The soundtrack is in music/.
+// The sound effects, and the way from everything that sounds to the speakers. The soundtrack is in music/.
 //
-// Signal flow (every effect is built from oscillators and one shared noise buffer):
+// Shots, blasts, voices, gore and metal are recordings (sfx/recorded.ts says what each one is made of). The rest is
+// built in here from oscillators and one shared noise buffer, and so is a stand-in for every recording, which plays
+// until they have arrived.
+//
+// Signal flow:
 //   per-sound out -> [panner] -> sfx bus ------------------\
 //   low thumps    -> punch bus (saturated, so phone speakers  -> glue comp -> makeup -> master -> limiter -> speakers
 //                    that can't play sub bass still hear it) /                        /
@@ -12,6 +16,9 @@
 // Every play gets a little random pitch and level so rapid fire never sounds like a stuck sample.
 import { Band, bandReady, loadBand } from './music/band';
 import { Conductor, type Cue } from './music/conductor';
+import { Ambience, floorOf } from './sfx/ambience';
+import { kitReady, type Recording, takeOf } from './sfx/kit';
+import { RECORDED, RECORDED_LOOPS } from './sfx/recorded';
 
 export type SfxKind =
   | 'heatwarn'
@@ -30,7 +37,13 @@ export type SfxKind =
   | 'coin'
   | 'gem'
   | 'hurt'
-  | 'reload'
+  | 'magout'
+  | 'magin'
+  | 'cock'
+  | 'rack'
+  | 'casing'
+  | 'mutter'
+  | 'step'
   | 'explode'
   | 'wave'
   | 'perk'
@@ -134,15 +147,15 @@ const wrap = (n: number) => ((((n + 6) % 12) + 12) % 12) - 6;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** Kinds that always play even when the voice cap is hit (rare, important events). */
-const PRIORITY = new Set<SfxKind>(['boss', 'roar', 'hurt', 'heart', 'xplevel', 'evolve', 'pick', 'clear', 'wave', 'nuke', 'overheat', 'heatwarn', 'levelup', 'perk', 'buy', 'ui', 'tick', 'power', 'empty', 'reload', 'gold', 'jackpot', 'podopen', 'relay', 'stampede']);
+const PRIORITY = new Set<SfxKind>(['boss', 'roar', 'hurt', 'heart', 'xplevel', 'evolve', 'pick', 'clear', 'wave', 'nuke', 'overheat', 'heatwarn', 'levelup', 'perk', 'buy', 'ui', 'tick', 'power', 'empty', 'magout', 'magin', 'cock', 'rack', 'gold', 'jackpot', 'podopen', 'relay', 'stampede']);
 /** Minimum gap between two plays of the same kind (seconds). */
 const GAP: Partial<Record<SfxKind, number>> = {
-  hit: 0.03, crit: 0.05, hurt: 0.16, coin: 0.04, gem: 0.028, death: 0.03, clank: 0.05, shatter: 0.04, plasma: 0.045, tendril: 0.06, plate: 0.05, splat: 0.05, explode: 0.04, goldhit: 0.05,
+  hit: 0.03, crit: 0.05, hurt: 0.16, coin: 0.04, gem: 0.028, death: 0.03, clank: 0.05, shatter: 0.04, plasma: 0.045, tendril: 0.06, plate: 0.05, splat: 0.05, explode: 0.04, goldhit: 0.05, casing: 0.09,
 };
 /** How much random pitch each kind gets (fraction). */
 const JITTER: Partial<Record<SfxKind, number>> = {
   hit: 0.14, crit: 0.06, death: 0.12, splat: 0.12, pistol: 0.05, smg: 0.06, rifle: 0.04, minigun: 0.07, shotgun: 0.04, autoshotgun: 0.05, plasma: 0.08, coin: 0.03, plate: 0.08, clank: 0.08, spit: 0.1, explode: 0.06, prism: 0.04,
-  ui: 0.04, dash: 0.08, thud: 0.1, hurt: 0.06, gurgle: 0.1, pounce: 0.08, scream: 0.05, tesla: 0.06, zap: 0.08, goldhit: 0.06, relay: 0.08, quake: 0.08,
+  ui: 0.04, dash: 0.08, thud: 0.1, hurt: 0.06, gurgle: 0.1, pounce: 0.08, scream: 0.05, tesla: 0.06, zap: 0.08, goldhit: 0.06, relay: 0.08, quake: 0.08, casing: 0.1, mutter: 0.08, roar: 0.04, step: 0.08,
 };
 /** Reverb send per kind: big things get room, rapid fire stays dry so it doesn't wash out. */
 const VERB: Partial<Record<SfxKind, number>> = {
@@ -155,6 +168,10 @@ const MASTER = 0.9;
 const SFX_LEVEL = 0.56;
 const MUSIC_LEVEL = 0.3;
 const VOICE_CAP = 90;
+/** How fast a shot dies away under the next one (seconds). */
+const CHOKE = 0.04;
+/** How loud the things are that happen somewhere out there. */
+const FAR = 0.16;
 /** The music filter wide open, behind a door (a perk or the pause menu in the middle of a fight), and shut for slow motion (Hz). */
 const OPEN = 18000;
 const BEHIND = 900;
@@ -184,11 +201,14 @@ export class Sfx {
   private cue: Cue = { mood: 'menu', place: 'lot', phase: 0, heat: 0, streak: 0 };
   private slow = false;
   private hushed = false;
+  private ambience: Ambience | null = null;
   private musicFilter: BiquadFilterNode | null = null;
   private grit: GainNode | null = null;
   /** Counts shots, so an automatic's shots alternate instead of repeating. */
   private shots = 0;
-  private loops: Partial<Record<LoopKind, { gain: GainNode; seen: number; extra?: (lvl: number, t: number) => void }>> = {};
+  private loops: Partial<Record<LoopKind, { gain: GainNode; seen: number; taped?: boolean; extra?: (lvl: number, t: number) => void }>> = {};
+  /** The shot of every gun that is still ringing: the next one of that gun cuts it short. */
+  private ringing: Record<string, { src: AudioBufferSourceNode; gain: AudioParam; end: number }> = {};
   private voices = 0;
   /** Pitch multiplier of the sound being built right now (random per play). */
   private pm = 1;
@@ -197,6 +217,8 @@ export class Sfx {
   muted = false;
   /** Zombie deaths sound like crunching bugs when the Swarm look is on. */
   bugs = false;
+  /** What the soldier walks on. */
+  floor = floorOf('');
   /** Bus levels from the Settings screen, 0..1 (1 = the default mix). */
   private musicVol = 1;
   private sfxVol = 1;
@@ -308,6 +330,11 @@ export class Sfx {
     this.musicFilter.type = 'lowpass';
     this.musicFilter.frequency.value = OPEN;
     this.musicBus.connect(this.musicFilter).connect(this.musicDuck).connect(this.master);
+    this.ambience = new Ambience(ctx, this.sfxBus, noise, (name, v, pan) => {
+      if (!kitReady() || this.muted) return;
+      this.pm = rnd(0.93, 1.07);
+      this.tape(name, ctx.currentTime, v * FAR, this.out(pan, 0.2));
+    });
     this.strikeUp();
   }
 
@@ -401,7 +428,7 @@ export class Sfx {
   }
 
   /** Dips the music for a moment so a big sound reads clearly. */
-  private duckMusic(depth: number, hold: number) {
+  duckMusic(depth: number, hold: number) {
     const g = this.musicDuck?.gain;
     if (!g || !this.ctx) return;
     const t = this.ctx.currentTime;
@@ -453,6 +480,12 @@ export class Sfx {
     this.conductor?.follow(cue);
   }
 
+  /** The place whose wind, machines and crickets are heard ('' = none), and how hard a storm blows there (0..1). */
+  setPlace(place: string, storm = 0) {
+    this.floor = floorOf(place);
+    this.ambience?.be(place, storm);
+  }
+
   /** Nobody is looking: not a sound until they are back. */
   sleep(on: boolean) {
     if (!(this.ctx instanceof AudioContext) || !this.beat) return;
@@ -468,6 +501,7 @@ export class Sfx {
       const l = this.loops[k]!;
       if (now - l.seen > 0.12) l.gain.gain.setTargetAtTime(0, now, 0.08);
     }
+    this.ambience?.tick();
     this.conductor?.play(now + AHEAD);
   }
 
@@ -483,16 +517,35 @@ export class Sfx {
   loop(kind: LoopKind, level: number) {
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.muted) return;
-    let l = this.loops[kind];
-    if (!l) {
-      if (level <= 0.01) return;
-      l = this.loops[kind] = this.makeLoop(kind);
-    }
     const now = ctx.currentTime;
+    let l = this.loops[kind];
+    const tape = kitReady() ? RECORDED_LOOPS[kind] : undefined;
+    if (!l || (tape && !l.taped)) {
+      if (level <= 0.01) return;
+      l?.gain.gain.setTargetAtTime(0, now, 0.08); // the recording has arrived: its stand-in is done
+      l = this.loops[kind] = tape ? this.tapeLoop(...tape) : this.makeLoop(kind);
+    }
     l.seen = now;
     const v = Math.max(0, Math.min(1, level));
     l.gain.gain.setTargetAtTime(v, now, 0.06);
     l.extra?.(v, now);
+  }
+
+  private tapeLoop(name: Recording, level: number) {
+    const ctx = this.ctx!;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const even = ctx.createGain();
+    const { buf, start, length, level: own } = takeOf(name);
+    even.gain.value = level * own;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = start;
+    src.loopEnd = start + length;
+    src.connect(even).connect(gain).connect(this.sfxBus!);
+    src.start(ctx.currentTime, start + Math.random() * length);
+    return { gain, seen: ctx.currentTime, taped: true, extra: undefined };
   }
 
   private makeLoop(kind: LoopKind) {
@@ -645,10 +698,9 @@ export class Sfx {
 
   /**
    * Plays a one-shot sound. `pan` is -1 (left) .. 1 (right); the game passes it for things happening
-   * off to one side of the screen.
+   * off to one side of the screen. `wait`: seconds until it sounds. `pitch`: lower is bigger.
    */
-  /** `wait`: seconds until it sounds. */
-  play(kind: SfxKind, volume = 1, pan = 0, wait = 0) {
+  play(kind: SfxKind, volume = 1, pan = 0, wait = 0, pitch = 1) {
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || this.muted || volume <= 0) return;
     const now = ctx.currentTime + wait;
@@ -657,10 +709,33 @@ export class Sfx {
     if (this.voices > VOICE_CAP && !PRIORITY.has(kind)) return;
     this.last[kind] = now;
     const j = JITTER[kind] ?? 0.02;
-    this.pm = 1 + rnd(-j, j);
+    this.pm = pitch * (1 + rnd(-j, j));
     const v = volume * rnd(0.9, 1.05);
     const bus = this.out(pan, VERB[kind] ?? 0.05);
-    this.build(kind, now, v, bus);
+    const recipe = kitReady() ? RECORDED[kind] : undefined;
+    if (recipe) recipe(this, now, v, bus);
+    else this.build(kind, now, v, bus);
+  }
+
+  /** Plays a take of a recording. With `choke`, whatever still rings under that name makes way for it. */
+  tape(name: Recording, t: number, v: number, bus: AudioNode, o: { speed?: number; choke?: string } = {}) {
+    const ctx = this.ctx!;
+    const { buf, start, length, level } = takeOf(name);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const speed = (o.speed ?? 1) * this.pm;
+    src.playbackRate.value = speed;
+    const g = ctx.createGain();
+    g.gain.value = v * level;
+    src.connect(g).connect(bus);
+    const end = t + length / speed;
+    this.voice(src, t, length / speed, start);
+    if (!o.choke) return;
+    const old = this.ringing[o.choke];
+    const gone = t + CHOKE * 6;
+    if (old && old.end > gone) old.src.stop(gone);
+    if (old && old.end > t) old.gain.setTargetAtTime(0, t, CHOKE);
+    this.ringing[o.choke] = { src, gain: g.gain, end };
   }
 
   /** One sound's output: optional stereo position and a send to the room. */
@@ -680,7 +755,7 @@ export class Sfx {
     return g;
   }
 
-  // ------------------------------------------------------------------ building blocks
+  // ------------------------------------------------------------------ building blocks (sfx/recorded.ts uses some too)
 
   /**
    * A gunshot: crack (the edge of it), body (the bang), weight (a driven growl around `low` Hz, which is what
@@ -701,13 +776,13 @@ export class Sfx {
   }
 
   /** The shove of a shot: a falling growl and a burst of low noise, driven until it is solid. */
-  private weight(t: number, dur: number, low: number, v: number) {
+  weight(t: number, dur: number, low: number, v: number) {
     this.tone(t, dur, low * 2.6, low * 0.8, 0.5 * v, 'sawtooth', this.grit!);
     this.noise(t, dur * 1.2, low * 7, 0.7 * v, 'lowpass', this.grit!, { f1: low * 1.5 });
   }
 
   /** A low hit that phone speakers can still play (routed through the saturated punch bus). */
-  private thump(t: number, dur: number, f0: number, f1: number, vol: number) {
+  thump(t: number, dur: number, f0: number, f1: number, vol: number) {
     this.tone(t, dur, f0, f1, vol, 'sine', this.punch!);
   }
 
@@ -718,7 +793,7 @@ export class Sfx {
   }
 
   /** A bell-like ping (two inharmonic partials), for gems and pickups. */
-  private bell(t: number, f: number, dur: number, v: number, bus: AudioNode) {
+  bell(t: number, f: number, dur: number, v: number, bus: AudioNode) {
     this.tone(t, dur, f, f, v, 'sine', bus, 0.003);
     this.tone(t, dur * 0.6, f * 2.76, f * 2.76, v * 0.35, 'sine', bus, 0.002);
     this.tone(t, dur * 0.3, f * 5.4, f * 5.4, v * 0.12, 'sine', bus, 0.001);
@@ -758,7 +833,8 @@ export class Sfx {
 
   // ------------------------------------------------------------------ the sounds
 
-  private build(kind: SfxKind, now: number, v: number, bus: AudioNode) {
+  /** The synthesized version of a sound. */
+  build(kind: SfxKind, now: number, v: number, bus: AudioNode) {
     switch (kind) {
       // ---- guns
       case 'pistol':
@@ -778,11 +854,6 @@ export class Sfx {
       case 'shotgun':
         this.gun(now, v * 1.1, bus, { crack: 1.2, body: 800, bodyDur: 0.17, low: 78, weight: 1.2, lowDur: 0.24, punch: 1.1, punchDur: 0.28, tail: 0.4, tailDur: 0.6, echo: 0.9 });
         this.noise(now, 0.12, 2400, 0.35 * v, 'bandpass', bus, { q: 0.6 }); // pellet spray
-        // Rack the pump.
-        this.clack(now + 0.32, 1500, 1.1 * v, bus);
-        this.weight(now + 0.33, 0.03, 210, 0.16 * v);
-        this.clack(now + 0.44, 1200, 1.2 * v, bus);
-        this.weight(now + 0.45, 0.04, 160, 0.22 * v);
         this.duckMusic(0.25, 0.12);
         break;
       case 'autoshotgun':
@@ -793,10 +864,6 @@ export class Sfx {
       case 'sniper':
         this.noise(now, 0.02, 6000, 0.9 * v, 'highpass', bus);
         this.gun(now, v * 1.2, bus, { crack: 1.5, body: 1000, bodyDur: 0.14, low: 66, weight: 1.3, lowDur: 0.32, punch: 1.1, punchDur: 0.35, tail: 0.45, tailDur: 1, echo: 1.3 });
-        // Bolt cycle.
-        this.clack(now + 0.45, 1500, 0.9 * v, bus);
-        this.weight(now + 0.61, 0.04, 170, 0.2 * v);
-        this.clack(now + 0.6, 1100, 1 * v, bus);
         this.duckMusic(0.4, 0.2);
         break;
       case 'prism':
@@ -1001,12 +1068,32 @@ export class Sfx {
         this.thump(now, 0.12, 80, 45, 0.7);
         this.thump(now + 0.16, 0.1, 70, 40, 0.5);
         break;
-      case 'reload':
-        // Mag out, mag in, slide.
-        this.clack(now, 1400, 1.4, bus);
-        this.clack(now + 0.13, 2100, 1.8, bus);
-        this.thump(now + 0.13, 0.05, 220, 120, 0.2);
-        this.noise(now + 0.22, 0.06, 3200, 0.3, 'bandpass', bus, { q: 3, f1: 2000 });
+      case 'magout':
+        this.clack(now, 1400, 1.4 * v, bus);
+        break;
+      case 'magin':
+        this.clack(now + 0.12, 2100, 1.8 * v, bus);
+        this.thump(now + 0.12, 0.05, 220, 120, 0.2 * v);
+        break;
+      case 'cock':
+        this.clack(now + 0.12, 1500, 0.9 * v, bus);
+        this.weight(now + 0.27, 0.04, 170, 0.2 * v);
+        this.clack(now + 0.27, 1100, v, bus);
+        break;
+      case 'rack':
+        this.clack(now, 1500, 1.1 * v, bus);
+        this.weight(now, 0.03, 210, 0.16 * v);
+        this.clack(now + 0.12, 1200, 1.2 * v, bus);
+        this.weight(now + 0.13, 0.04, 160, 0.22 * v);
+        break;
+      case 'casing':
+        [0, 0.08, 0.13].forEach((d, i) => this.bell(now + d, 3200, 0.05, (0.06 - i * 0.018) * v, bus));
+        break;
+      case 'step':
+        this.noise(now, 0.05, 700, 0.12 * v, 'lowpass', bus);
+        break;
+      case 'mutter':
+        this.growl(now, rnd(0.3, 0.5), rnd(110, 160), rnd(70, 90), 0.2 * v, bus, this.bugs ? [900, 1700] : [500, 900]);
         break;
       case 'empty':
         this.clack(now, 3200, 1.1, bus);
@@ -1409,7 +1496,7 @@ export class Sfx {
     src.stop(t + dur);
   }
 
-  private tone(t: number, dur: number, f0: number, f1: number, vol: number, type: OscillatorType, bus: AudioNode, atk = 0.002) {
+  tone(t: number, dur: number, f0: number, f1: number, vol: number, type: OscillatorType, bus: AudioNode, atk = 0.002) {
     const ctx = this.ctx!;
     const pm = this.pm;
     const o = ctx.createOscillator();
@@ -1427,7 +1514,7 @@ export class Sfx {
     this.voice(o, t, dur + 0.02);
   }
 
-  private noise(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode, opt: { q?: number; f1?: number; atk?: number } = {}) {
+  noise(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode, opt: { q?: number; f1?: number; atk?: number } = {}) {
     const ctx = this.ctx!;
     const pm = this.pm;
     const s = ctx.createBufferSource();

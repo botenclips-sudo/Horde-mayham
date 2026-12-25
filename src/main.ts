@@ -15,6 +15,7 @@ import { esc } from './html';
 import { cards, clock, count, type Gain, gains, levelBar, markStars, markWave, playResults, sceneCovers, setResults, setScene, tiles } from './results';
 import { TitleArt } from './title';
 import { Sfx } from './audio';
+import { loadKit } from './sfx/kit';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
@@ -2484,7 +2485,7 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 void openTitle(() => sfx.prepare()).then(() => {
-  void sfx.loadMusic();
+  void loadKit().then(() => sfx.loadMusic());
   // For the tests: here once the loading screen is out of the way.
   if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.

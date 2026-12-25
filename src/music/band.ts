@@ -1,37 +1,22 @@
 // The instruments of the soundtrack. All of their notes lie in one sound file (made by art/music/band.py); every note
 // here is a piece of it, played faster or slower to the right pitch and sent through the channel of its instrument.
 import url from '../assets/music/band.mp3?url';
+import { openReel, type Reel } from '../reel';
 import { BANK } from './bank';
 
-/** Enough for everything a phone can play, in a third less memory than the usual 48000. */
-const RATE = 32000;
-
-interface Bank {
-  buf: AudioBuffer;
-  /** Where the opening click is: browsers put different bits of silence in front of an mp3. */
-  zero: number;
-}
-
-let loading: Promise<Bank | null> | null = null;
-let bank: Bank | null = null;
+let loading: Promise<boolean> | null = null;
+let bank: Reel | null = null;
 
 /** Fetches and unpacks the instruments, once. Resolves to false where that fails: then there is no music. */
 export function loadBand(): Promise<boolean> {
-  loading ??= (async () => {
-    try {
-      const Ctx = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
-      const data = url.startsWith('data:') ? Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0)).buffer : await (await fetch(url)).arrayBuffer();
-      const buf = await new Ctx(1, 1, RATE).decodeAudioData(data);
-      const d = buf.getChannelData(0);
-      let at = 0;
-      while (at < d.length && Math.abs(d[at]) < 0.25) at++;
-      return { buf, zero: at / buf.sampleRate };
-    } catch {
+  loading ??= openReel(url).then(
+    (r) => !!(bank = r),
+    () => {
       loading = null;
-      return null;
-    }
-  })();
-  return loading.then((b) => ((bank = b), !!b));
+      return false;
+    },
+  );
+  return loading;
 }
 
 export const bandReady = () => !!bank;
