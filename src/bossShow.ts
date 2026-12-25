@@ -107,24 +107,22 @@ export class Entrance {
     const { z } = this;
     const q = clamp01((this.t - GO) / COME);
     kit.light(z.x, z.y, z.r * 6, 0.12, '#5a5048');
-    if (q > 0 && !this.landed) this.coming(q, kit, lite);
+    if (q > 0 && q < 1) this.coming(q, this.pose()!, kit, lite);
     if (this.landed || this.since < 0) return false;
     this.landed = true;
     this.landing(kit, lite);
     return true;
   }
 
-  private coming(q: number, kit: Kit, lite: boolean) {
+  private coming(q: number, p: Pose, kit: Kit, lite: boolean) {
     const { kind, x, y, r } = this.z;
     const a = rand(0, TAU);
     const n = lite ? 1 : 2;
     if (kind === 'brood') for (let i = 0; i < n; i++) kit.chunk(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, a, rand(120, 320), rand(5, 11), i % 2 ? '#6a5236' : '#3a2c1e');
     else if (kind === 'reaper') for (let i = 0; i < n; i++) kit.spark(x + Math.cos(a) * r * 3.4, y + Math.sin(a) * r * 3.4, a + Math.PI + 0.7, 420, 0.4, 2.4, i ? '#e8fffb' : '#7affea');
     else if (kind === 'sludge') kit.puff(x + Math.cos(a) * r * q * 1.3, y + Math.sin(a) * r * q * 1.3, 0, rand(-60, -20), 0.4, rand(8, 16), 'rgba(160,220,40,0.7)', 14);
-    else if (kind === 'juggernaut') {
-      const p = this.pose()!;
-      kit.puff(x + p.dx + rand(-r, r) * 0.7, y + p.dy + rand(-r, r) * 0.7, 0, 0, 0.6, 22, 'rgba(120,104,90,0.5)', 26);
-    } else if (kind === 'titan') kit.spark(x + Math.cos(a) * r * 2.6, y + Math.sin(a) * r * 2.6, a + Math.PI, 260, 0.35, 2.6, '#dff6ff');
+    else if (kind === 'juggernaut') kit.puff(x + p.dx + rand(-r, r) * 0.7, y + p.dy + rand(-r, r) * 0.7, 0, 0, 0.6, 22, 'rgba(120,104,90,0.5)', 26);
+    else if (kind === 'titan') kit.spark(x + Math.cos(a) * r * 2.6, y + Math.sin(a) * r * 2.6, a + Math.PI, 260, 0.35, 2.6, '#dff6ff');
   }
 
   private landing(kit: Kit, lite: boolean) {

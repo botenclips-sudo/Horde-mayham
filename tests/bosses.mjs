@@ -261,26 +261,33 @@ const show = await page.evaluate(async (kinds) => {
     out[kind] = { began, held, over, marks, parts, slow, loot, left: g.finales.length };
     g.bossOf = bossOf;
   }
-  // A button press cuts the entrance short, and co-op never stops for one.
-  g.bossOf = () => 'boss';
-  g.newRun();
-  g.wave = 9;
-  g.startWave();
-  step(40);
-  g.input.pressed.add('dash');
-  step(1);
+  // A button press cuts the entrance short, whoever it is and whenever it comes, and co-op never stops for one.
   let left = 0;
-  while (g.entrance && left < 400) {
-    step(1);
-    left++;
-  }
+  let cut = '';
+  for (const kind of kinds)
+    for (const at of [31, 45, 58, 62, 90])
+      try {
+        g.bossOf = () => kind;
+        g.met.clear();
+        g.newRun();
+        g.wave = 9;
+        g.startWave();
+        for (let i = 0; i < at; i++) g.update(1 / 60);
+        g.input.pressed.add('dash');
+        let n = 0;
+        while (g.entrance && n++ < 400) g.update(1 / 60);
+        left = Math.max(left, n);
+      } catch (e) {
+        cut ||= `${kind} after ${at} frames: ${e.message}`;
+        g.entrance = null;
+      }
   g.net = 'host';
   g.wave = 9;
   g.startWave();
   const coop = !g.entrance && g.banner.t > 0;
   g.net = null;
   delete g.bossOf;
-  return { out, left, coop };
+  return { out, left, cut, coop };
 }, kinds);
 for (const kind of kinds) {
   const s = show.out[kind];
@@ -289,7 +296,7 @@ for (const kind of kinds) {
   check(s.parts === 1 && s.slow && s.left === 0, `${kind}: comes apart in slow motion and is cleaned up`);
   check(s.loot[0] > 20 && s.loot[1] < 1 && s.loot[2] > 60, `${kind}: its loot bursts out when it blows (${s.loot.map(Math.round)})`);
 }
-check(show.left < 40, `a button skips the entrance (${show.left} frames left)`);
+check(show.left < 40 && !show.cut, `a button skips every entrance at any moment (${show.cut || `${show.left} frames left`})`);
 check(show.coop, 'co-op keeps running and shows the banner');
 check(errors.length === 0, `no JS errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();
