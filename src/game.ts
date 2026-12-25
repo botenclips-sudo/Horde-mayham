@@ -491,6 +491,9 @@ export const SUITS = [
   ['#5e3a70', '#432a50', '#9064aa'],
 ];
 
+/** The same as light as names have to be over a dark floor. */
+const SUIT_NAMES = ['#c3ecab', '#a6cbff', '#ffd18a', '#e2b8ff'];
+
 /** Another player in a co-op run. The host aims the horde at them; everyone draws them. */
 export interface Ally {
   id: string;
@@ -513,6 +516,28 @@ export interface Ally {
   fireT: number;
   /** Host: ignore "I'm down" from this guest for a moment after reviving them (it's stale). */
   grace: number;
+  /** They told us that they are busy with something else: another app, the pause menu, the shop of a wave that began without them. */
+  idle: boolean;
+  /** Nothing from them for a moment: their phone sleeps, or the network is gone. */
+  quiet: boolean;
+  /** Since when they are away, one way or the other (Game.clock). */
+  since: number;
+}
+
+/** Not playing right now. The horde leaves them alone, and nobody waits for them. */
+const away = (a: Ally) => a.idle || a.quiet;
+
+type Mate = { id: string; name: string; slot: number };
+
+/** What somebody has to know who comes into a co-op run that is going on. */
+export interface Briefing {
+  /** The last wave that was cleared. */
+  cleared: number;
+  /** The one that is on right now, as it was announced, or who leads the next one. */
+  on: NetMsg | null;
+  next: string;
+  /** What a newcomer gets to keep up with the others. */
+  cash: number;
 }
 
 interface PowerDrop {
@@ -1264,6 +1289,14 @@ export class Game {
   down = false;
   reviveProg = 0;
   hostPaused = false;
+  /** Guests: nothing from the host for a moment. */
+  hostQuiet = false;
+  /** Guests: what the host knows about it: are we busy with something else? */
+  private idle: boolean | null = null;
+  /** Guests: comes in late, beside a friend. */
+  private landing = false;
+  /** Host: how the wave that is on was announced. */
+  private announced: NetMsg | null = null;
   private invT = 0;
   private firing = false;
   /** Seconds since the trigger was last held (touch auto-reload). */
@@ -1274,6 +1307,7 @@ export class Game {
   private killer = '';
   private netT = 0;
   private netHits: number[][] = [];
+  private hitT = 0;
   private netEv: (string | number)[][] = [];
 
   constructor(
@@ -1571,7 +1605,8 @@ export class Game {
     this.down = false;
     this.reviveProg = 0;
     this.invT = 0;
-    this.hostPaused = false;
+    this.hostPaused = this.hostQuiet = this.landing = false;
+    this.idle = null;
     this.netHits = [];
     this.netEv = [];
     for (const a of this.allies) {
@@ -1830,6 +1865,11 @@ export class Game {
     this.mutators = new Set(s.muts);
     this.modeLabel = s.label;
     this.newRun();
+    this.restore(s);
+  }
+
+  /** Gives you everything back that you had in this run. */
+  restore(s: RunSave) {
     this.stats = { ...baseStats(), ...s.stats };
     this.perkCounts = new Map(s.perks);
     this.gear = s.gear;
@@ -1906,7 +1946,7 @@ export class Game {
     const cast = this.castOf(this.wave);
     this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1));
     // More players, more zombies.
-    if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.allies.length));
+    if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.mates));
     this.beginWave();
     const kind = this.bossOf(this.wave);
     if (kind) {
@@ -1919,7 +1959,7 @@ export class Game {
     // Solo survival runs open with the Hot Drop; its banner shows on touchdown.
     if (this.wave === 1 && this.hotDropOn()) this.startHotDrop();
     else this.waveIntro(kind, miniBoss);
-    if (this.net === 'host') this.netSend?.(null, { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0, c: cast?.id ?? '' });
+    if (this.net === 'host') this.netSend?.(null, (this.announced = { t: 'wave', w: this.wave, b: kind, m: miniBoss ? 1 : 0, c: cast?.id ?? '' }));
     this.hooks.onWaveStart?.(this.wave);
     const ch = this.challenge;
     if (ch && this.wave > ch.wave && this.wave - (this.rush ? 10 : 1) <= ch.wave) {
@@ -3530,6 +3570,8 @@ export class Game {
   resume() {
     this.state = 'playing';
     if (!this.net) this.backT = BACK_T;
+    // For a guest the fight never stopped.
+    else if (this.net === 'client') this.invT = Math.max(this.invT, 1.5);
   }
 
   /** Stops the fight, or the break after it, and opens the pause menu. */
@@ -3558,7 +3600,8 @@ export class Game {
     }
     const calm = this.state === 'between';
     const client = this.net === 'client';
-    if (client && this.hostPaused) {
+    if (client && (this.hostPaused || this.hostQuiet)) {
+      if (this.input.consume('p') || this.input.consume('escape') || this.input.consume('pause')) this.pause();
       this.input.clearPressed();
       return;
     }
@@ -3678,7 +3721,7 @@ export class Game {
         // Everyone gets the full clear bonus on top of their share of the floor cash.
         const share = left / (1 + this.allies.length) + this.clearBonus();
         this.gainCash(share);
-        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.bossOf(this.nextWave()) || (this.castOf(this.nextWave())?.id ?? '') });
+        if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.leader() });
         // A medkit you didn't need yet stays for one more wave.
         this.pickups = this.pickups.filter((pk) => pk.kind === 'health' && !pk.old);
         for (const pk of this.pickups) pk.old = true;
@@ -3695,10 +3738,13 @@ export class Game {
     return Math.round((30 + 15 * this.wave) * (this.hitThisWave ? 1 : 1.5));
   }
 
-  /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
-  private waveCleared() {
-    if (!this.hitThisWave) this.report.flawlessWaves++;
-    this.gainBrains(1 + Math.floor(this.grade / 3));
+  /** Who leads the next wave, for told(). */
+  private leader() {
+    return this.bossOf(this.nextWave()) || (this.castOf(this.nextWave())?.id ?? '');
+  }
+
+  /** The fight is over: nothing stays in the air or on the floor that could hurt anybody. */
+  private sweep() {
     if (this.down) this.getUp(0.3);
     this.bullets = [];
     this.spits = [];
@@ -3714,6 +3760,13 @@ export class Game {
     this.grenades = [];
     this.combo = 0;
     this.comboT = 0;
+  }
+
+  /** Between-waves bookkeeping, run by the host and (on the host's word) by each guest. */
+  private waveCleared() {
+    if (!this.hitThisWave) this.report.flawlessWaves++;
+    this.gainBrains(1 + Math.floor(this.grade / 3));
+    this.sweep();
     if (this.drop.borrowed) this.toast(`🔫 The ${this.weapons[0].def.name.replace('Borrowed ', '')} was a loan. Back to your own gun`);
     this.returnBorrowed();
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
@@ -4333,7 +4386,7 @@ export class Game {
     const bossUp = this.zombies.some((z) => !z.dead && isBoss(z));
     // How many should be after you right now.
     const cast = this.castOf(this.wave);
-    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : (cast?.crowd ?? 1))) * surge(this.runTime) * (1 + 0.35 * this.allies.length);
+    let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : (cast?.crowd ?? 1))) * surge(this.runTime) * (1 + 0.35 * this.mates);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
     const cap = Math.min(want, 95);
@@ -4601,7 +4654,7 @@ export class Game {
   private targets(): { x: number; y: number; vx: number; vy: number }[] {
     const ts: { x: number; y: number; vx: number; vy: number }[] = [];
     if (!this.down) ts.push(this.p);
-    for (const a of this.allies) if (!a.down) ts.push(a);
+    for (const a of this.allies) if (!a.down && !away(a)) ts.push(a);
     if (!ts.length) ts.push(this.p);
     // Story mode: the horde goes for the generator too.
     if (this.opS.gen && this.opS.gen.hp > 0) ts.push(this.opS.gen);
@@ -6289,7 +6342,7 @@ export class Game {
     }
     if (who !== this.p) {
       const a = who as Ally;
-      if (a.down || amount <= 0) return;
+      if (a.down || away(a) || amount <= 0) return;
       this.netSend?.(a.id, { t: 'hurt', a: Math.round(amount * 10) / 10, x: from ? Math.round(from.x) : null, y: from ? Math.round(from.y) : null, kx: knock ? Math.round(knock.x) : 0, ky: knock ? Math.round(knock.y) : 0 });
       return;
     }
@@ -6410,7 +6463,7 @@ export class Game {
       this.hooks.onReviveOffer();
       return;
     }
-    if (this.net && (this.net === 'client' || this.allies.some((a) => !a.down))) {
+    if (this.net && (this.net === 'client' || !this.helpless)) {
       // Co-op: go down and wait for a teammate. The host calls it when the whole squad is down.
       this.p.hp = 0;
       this.down = true;
@@ -8629,17 +8682,78 @@ export class Game {
   // ---------------------------------------------------------------- co-op
 
   /** Sets up the squad for a co-op run. `players` includes you. */
-  setSquad(role: 'host' | 'client', myId: string, players: { id: string; name: string; slot: number }[]) {
+  setSquad(role: 'host' | 'client', myId: string, players: Mate[]) {
     this.net = role;
     this.myId = myId;
     this.slot = players.find((p) => p.id === myId)?.slot ?? 0;
-    this.allies = players
-      .filter((p) => p.id !== myId)
-      .map((p) => {
-        const x = WORLD_W / 2 + ([-40, 40, 0, 0][p.slot] ?? 0);
-        const y = WORLD_H / 2 + ([0, 0, -40, 40][p.slot] ?? 0);
-        return { id: p.id, name: p.name, slot: p.slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0 };
-      });
+    this.allies = players.filter((p) => p.id !== myId).map((p) => this.ally(p, WORLD_W / 2 + ([-40, 40, 0, 0][p.slot] ?? 0), WORLD_H / 2 + ([0, 0, -40, 40][p.slot] ?? 0)));
+  }
+
+  private ally({ id, name, slot }: Mate, x: number, y: number): Ally {
+    return { id, name, slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0, idle: false, quiet: false, since: 0 };
+  }
+
+  /** Somebody came or left in the middle of a run. */
+  syncSquad(players: Mate[]) {
+    for (const p of players) {
+      if (p.id === this.myId || this.allies.some((a) => a.id === p.id)) continue;
+      // Not on the field yet: they pick their things first.
+      const a = this.ally(p, -900, -900);
+      a.idle = true;
+      a.since = this.clock;
+      this.allies.push(a);
+      this.toast(`${p.name} joined the squad`);
+    }
+    for (const a of this.allies) if (!players.some((p) => p.id === a.id)) this.toast(`${a.name} left the game`);
+    this.allies = this.allies.filter((a) => players.some((p) => p.id === a.id));
+  }
+
+  /** Co-op host: what a friend has to know who comes in now. */
+  briefing(): Briefing {
+    const on = this.state !== 'between' && this.announced;
+    return { cleared: on ? this.wave - 1 : this.wave, on: on || null, next: this.leader(), cash: Math.round(this.earned * 0.7) };
+  }
+
+  /** Co-op guests: into a run that is going on, or back to its last break because the host had to start again from there. */
+  comeIn(n: Briefing) {
+    this.sweep();
+    this.zombies = [];
+    this.wave = n.cleared;
+    this.told(this.nextWave(), String(n.on ? n.on.b || n.on.c || '' : n.next));
+    this.state = 'between';
+    this.hostPaused = false;
+    this.input.reset();
+    this.getReady(this.nextWave());
+  }
+
+  /** What a newcomer gets to keep up with the others. */
+  welcome(cash: number) {
+    this.gainCash(cash);
+  }
+
+  /** Co-op guests who come in late land beside a friend, as soon as we know where that is. */
+  landLate() {
+    this.landing = true;
+  }
+
+  private landBeside() {
+    const a = this.allies.find((x) => !x.down && !away(x)) ?? this.allies[0];
+    if (!a) return;
+    this.landing = false;
+    for (let i = 0; i < 24; i++) {
+      const t = i * 2.4;
+      const x = a.nx + Math.cos(t) * (56 + i * 4);
+      const y = a.ny + Math.sin(t) * (56 + i * 4);
+      const inside = x > BORDER + 40 && y > BORDER + 40 && x < WORLD_W - BORDER - 40 && y < WORLD_H - BORDER - 40;
+      if (!inside || this.pointInWall(x, y)) continue;
+      this.p.x = x;
+      this.p.y = y;
+      this.collideWalls(this.p, PLAYER_R);
+      break;
+    }
+    this.cam = { x: this.p.x, y: this.p.y };
+    this.ring({ x: this.p.x, y: this.p.y, r: 10, max: 120, life: 0.5, color: 'rgba(170,215,255,' });
+    this.invT = Math.max(this.invT, 2);
   }
 
   /** Back to solo play. */
@@ -8650,22 +8764,58 @@ export class Game {
     this.allies = [];
     this.netSend = null;
     this.down = false;
-    this.hostPaused = false;
+    this.hostPaused = this.hostQuiet = false;
   }
 
-  /** A guest left mid-run (host only). */
-  dropAlly(id: string) {
+  /** How many friends are playing along right now. */
+  private get mates() {
+    return this.allies.filter((a) => !away(a)).length;
+  }
+
+  /** Nobody left who could help you up. A friend who is away gets a moment to come back. */
+  private get helpless() {
+    return this.allies.every((a) => a.down || this.awayFor(a) > 10);
+  }
+
+  /** How long this friend has been away, in seconds. */
+  awayFor(a: Ally) {
+    return away(a) ? this.clock - a.since : 0;
+  }
+
+  private setAway(id: string, why: 'idle' | 'quiet', on: boolean) {
     const a = this.allies.find((x) => x.id === id);
     if (!a) return;
-    this.allies = this.allies.filter((x) => x !== a);
-    this.toast(`${a.name} left the game`);
-    this.netEvent('h', `${a.name.toUpperCase()} LEFT`, '#c9d1b8');
+    if (!away(a)) a.since = this.clock;
+    a[why] = on;
+  }
+
+  /** Nothing from this player for a moment, or here they are again. */
+  setQuiet(id: string, quiet: boolean) {
+    if (this.net !== 'client') return this.setAway(id, 'quiet', quiet);
+    this.hostQuiet = quiet;
+    // What hit you while nobody could tell you about it doesn't count.
+    if (!quiet) this.invT = Math.max(this.invT, 1.5);
+  }
+
+  /** Co-op guests: tells the host that you are busy with something else, or back, so that the horde leaves you alone. */
+  setIdle(on: boolean) {
+    if (this.net !== 'client' || on === this.idle) return;
+    this.idle = on;
+    this.netSend?.(null, { t: 'away', on });
+  }
+
+  /** The others get the latest right now: this phone may be asleep in a moment. */
+  netNow() {
+    this.netT = this.hitT = 0;
+    this.netTick(0);
   }
 
   /** Sends what the others need to know, at a steady rate. Called every frame by main.ts. */
   netTick(dt: number) {
     if (!this.net || !this.netSend) return;
-    if (this.netHits.length) {
+    this.hitT -= dt;
+    if (this.netHits.length && this.hitT <= 0) {
+      this.hitT = STATE_EVERY;
       this.netSend(null, { t: 'h', h: this.netHits });
       this.netHits = [];
     }
@@ -8679,7 +8829,7 @@ export class Game {
     } else {
       this.netT = STATE_EVERY;
       const p = this.p;
-      const firing = this.firing && this.state === 'playing' && !this.hostPaused;
+      const firing = this.firing && this.state === 'playing' && !this.hostPaused && !this.hostQuiet;
       this.netSend(null, { t: 'p', x: r(p.x), y: r(p.y), a: r(p.angle * 100) / 100, vx: r(p.vx), vy: r(p.vy), hp: r(p.hp), mh: r(this.stats.maxHp), dn: this.down ? 1 : 0, w: this.weapons[this.wi].def.id, f: firing ? 1 : 0, d: this.dashT > 0 ? 1 : 0 }, true);
     }
   }
@@ -8710,7 +8860,7 @@ export class Game {
         z.zero ? r(z.zero.yankT * 100) : 0,
       ]);
     const me = [this.myId, r(p.x), r(p.y), r(p.angle * 100), r(p.hp), r(this.stats.maxHp), this.down ? 1 : 0, this.weapons[this.wi].def.id, this.firing && this.state === 'playing' ? 1 : 0, r(this.reviveProg * 100), this.dashT > 0 ? 1 : 0];
-    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : 0, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0])];
+    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : away(a) ? 2 : 0, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0])];
     return {
       t: 's',
       w: this.wave,
@@ -8848,12 +8998,14 @@ export class Game {
       a.angle = ang / 100;
       a.hp = hp;
       a.maxHp = maxHp;
-      a.down = !!down;
+      a.down = down === 1;
+      a.idle = down === 2;
       a.weapon = weapon;
       a.firing = !!firing;
       a.revive = revive / 100;
       a.dashing = !!dashing;
     }
+    if (this.landing) this.landBeside();
     const kinds: Pickup['kind'][] = ['cash', 'health', 'crate'];
     this.pickups = (s.pk as Row[]).map(([x, y, vx, vy, k]) => ({ x, y, vx, vy, kind: kinds[k], value: 0, pulled: true }));
     this.powers = (s.pw as Row[]).map(([x, y, k, life]) => ({ x, y, kind: POWER_KINDS[k], life: life / 10 }));
@@ -8932,6 +9084,7 @@ export class Game {
       if (m.t === 'p') {
         a.nx = num('x');
         a.ny = num('y');
+        if (Math.hypot(a.x - a.nx, a.y - a.ny) > 300) [a.x, a.y] = [a.nx, a.ny];
         a.vx = num('vx');
         a.vy = num('vy');
         a.angle = num('a');
@@ -8949,7 +9102,8 @@ export class Game {
             this.netEvent('down', a.id);
           }
         }
-      } else if (m.t === 'h' && this.state === 'playing') {
+      } else if (m.t === 'away') this.setAway(from, 'idle', !!m.on);
+      else if (m.t === 'h' && this.state === 'playing') {
         const byId = new Map(this.zombies.map((z) => [z.id, z]));
         this.killer = from;
         for (const [id, dmg, ang, knock, f] of m.h as number[][]) {
@@ -9078,7 +9232,7 @@ export class Game {
       a.x += (a.nx - a.x) * k;
       a.y += (a.ny - a.y) * k;
       if (a.grace > 0) a.grace -= dt;
-      if (!a.firing || a.down) {
+      if (!a.firing || a.down || away(a)) {
         a.fireT = Math.max(0, a.fireT - dt);
         continue;
       }
@@ -9144,7 +9298,7 @@ export class Game {
     const all: { id: string; x: number; y: number; down: boolean; ally: Ally | null }[] = [{ id: this.myId, x: this.p.x, y: this.p.y, down: this.down, ally: null }, ...this.allies.map((a) => ({ id: a.id, x: a.x, y: a.y, down: a.down, ally: a }))];
     for (const d of all) {
       if (!d.down) continue;
-      const helper = all.find((o) => !o.down && Math.hypot(o.x - d.x, o.y - d.y) < REVIVE_RANGE);
+      const helper = all.find((o) => !o.down && !(o.ally && away(o.ally)) && Math.hypot(o.x - d.x, o.y - d.y) < REVIVE_RANGE);
       let prog = d.ally ? d.ally.revive : this.reviveProg;
       prog = helper ? prog + dt / REVIVE_TIME : Math.max(0, prog - dt / REVIVE_TIME);
       if (prog >= 1 && helper) {
@@ -9165,7 +9319,7 @@ export class Game {
       else this.reviveProg = prog;
     }
     // Everyone down: that's the run.
-    if (this.down && this.allies.every((a) => a.down)) this.endRun();
+    if (this.down && this.helpless) this.endRun();
   }
 
   // ---------------------------------------------------------------- render
@@ -12022,26 +12176,31 @@ export class Game {
         ...IDLE, gun: def.id, length: def.length, kick: beat * beat * fx.recoil.back, flash: fx.flash === 'none' ? 0 : beat * 0.7, glow: fx.glow, lite: this.liteZombies,
         extra: def.id === 'minigun' ? () => this.drawSpin(def, a.firing ? 1 : 0, 0) : undefined,
       };
+      if (away(a)) this.ctx.globalAlpha = 0.45;
       this.putSoldier(a.x, a.y, this.bodyOf(a.slot, a.x, a.y, a.angle), this.clothesOf(a.slot), act, a.down, a.revive, SUITS[a.slot] ?? SUITS[0]);
+      this.ctx.globalAlpha = 1;
     }
   }
 
-  /** Names and health bars over teammates, drawn above the darkness. */
+  /** Names and health bars over teammates, drawn above the darkness, equally big on every screen. */
   private drawAllyTags() {
     const ctx = this.ctx;
+    const u = 1 / this.zoom;
     ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
     for (const a of this.allies) {
-      ctx.font = `700 11px ${TEXT}`;
-      ctx.fillStyle = '#000';
-      ctx.fillText(a.name, a.x + 1, a.y - 33);
-      ctx.fillStyle = a.down ? '#ff5a4a' : SUITS[a.slot][2];
-      ctx.fillText(a.down ? `${a.name} · DOWN` : a.name, a.x, a.y - 34);
-      if (a.down) continue;
+      const y = a.y - 30;
+      const gone = away(a);
+      const text = a.down ? `${a.name} · DOWN` : gone ? `${a.name} · AWAY` : a.name;
+      ctx.font = `700 ${13 * u}px ${TEXT}`;
+      ctx.lineWidth = 3.5 * u;
+      ctx.strokeStyle = 'rgba(5,8,12,0.85)';
+      ctx.strokeText(text, a.x, y - 8 * u);
+      ctx.fillStyle = a.down ? '#ff7a68' : gone ? '#b9c4cc' : (SUIT_NAMES[a.slot] ?? '#ffffff');
+      ctx.fillText(text, a.x, y - 8 * u);
+      if (a.down || gone) continue;
       const f = clamp(a.hp / a.maxHp, 0, 1);
-      ctx.fillStyle = 'rgba(0,0,0,0.6)';
-      ctx.fillRect(a.x - 16, a.y - 29, 32, 4);
-      ctx.fillStyle = f > 0.3 ? '#4fbf4a' : '#e0483e';
-      ctx.fillRect(a.x - 16, a.y - 29, 32 * f, 4);
+      lifeBar(ctx, a.x, y - 3 * u, 40, f, trailing(`tag ${a.id}`, f, this.clock), f > 0.3 ? '#6fd05a' : '#f0503f');
     }
   }
 
@@ -12161,7 +12320,7 @@ export class Game {
       const suit = SUITS[a.slot][2];
       mateBadge(ctx, pad + 6, y, 9, suit);
       bar(ctx, pad + 19, y - 2.5, 44, 5, f, a.down ? '#5dff7a' : f > 0.3 ? '#8fd64f' : '#e0483e', a.down ? 0 : trailing(a.id, f, this.clock));
-      label(ctx, a.down ? `${a.name} DOWN` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : '#eef0e6', MONO, 90);
+      label(ctx, a.down ? `${a.name} DOWN` : away(a) ? `${a.name} AWAY` : a.name, pad + 70, y, 12, a.down ? '#ff6a5a' : away(a) ? '#aab4ba' : '#eef0e6', MONO, 90);
       y += 18;
       // Off-screen arrow
       const sp = this.toScreen(a.x, a.y);
@@ -12186,10 +12345,11 @@ export class Game {
       ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
       bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
     }
-    if (this.hostPaused) {
-      ctx.font = `28px ${FONT}`;
-      ctx.fillStyle = '#ffd23f';
-      ctx.fillText('HOST PAUSED', this.w / 2, this.h * 0.45);
+    if (this.hostPaused || this.hostQuiet) {
+      const y = this.h * 0.42;
+      dim(ctx, this.w / 2, y, 460, 110);
+      label(ctx, this.hostPaused ? 'HOST PAUSED' : 'NO CONNECTION', this.w / 2, y, 28, '#ffd23f', FONT);
+      label(ctx, this.hostPaused ? 'It goes on when they are back' : 'Trying to reach your friend…', this.w / 2, y + 22, 14, '#ffffff', `600 ${TEXT}`);
     }
   }
 

@@ -25,7 +25,7 @@ import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
 import { FIRST_BOSS, PERK_SLOTS } from './pacing';
-import { Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
+import { Briefing, Game, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
 import { clickWithAnyFinger, Input } from './input';
 import { askToInstall, canInstall, mayOffer, onInstallChange } from './install';
 import { Pad } from './pad';
@@ -56,7 +56,7 @@ import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } 
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
-import { MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
+import { Call, CALLED_OFF, MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
 import { BUILT } from './version';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
@@ -122,7 +122,10 @@ const game = new Game(canvas, input, sfx, {
       if (opened) game.award({ on: 'plate', icon: '☠️', what: 'Unlocked', name: `Danger ${opened}`, gain: `+${opened * DANGER_PAY * 100}% 🧠`, color: '#ff7a5a' });
     }
     clips.pause(true);
-    if (game.flowRun) afterClear();
+    if (game.net) {
+      owed++;
+      pickOwed();
+    } else if (game.flowRun) afterClear();
     else showPerks();
   },
   // Dying gets a moment to sink in; after the flight home the screen is dark already.
@@ -360,6 +363,8 @@ function hideBreather() {
 }
 
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
+  // In a break, or in the middle of a wave (a Hot Drop rescue, a level)?
+  const calm = after === showShop || !!game.net;
   $('perks-title').textContent = title;
   const roll = game.rollPerks(3);
   // Every perk already maxed: nothing to pick, carry straight on.
@@ -369,7 +374,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     return;
   }
   const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, hint: evoHint(perk) }));
-  const hero = () => (after === showShop ? null : game.heroAt());
+  const hero = () => (calm ? null : game.heroAt());
   dealPerks($('perk-cards'), offers, hero, (perk) => {
     perkPending = false;
     track('perk', perk.rarity === 'evolution' ? 'evolution' : 'pick', perk.id);
@@ -388,7 +393,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     sfx.play('ui');
     showPerks(title, after);
   };
-  perkPending = after === showShop; // a Hot Drop rescue pick is mid-wave, not a wave-clear pick
+  perkPending = calm;
   show('perks');
 }
 
@@ -480,7 +485,7 @@ function showShop() {
     title.innerHTML = `<span class="foe-row"></span><b>${esc(boss || cast!.name)}</b><i>${esc(what)} is next</i>`;
     title.firstElementChild!.append(...faces.map((k) => foeTile(k)));
   } else title.innerHTML = '<b>SUPPLY</b> // Field armory';
-  if (!game.net) $('next-wave').textContent = kind ? 'FIGHT' : 'NEXT WAVE';
+  $('next-wave').textContent = missed ? 'JUMP IN' : kind ? 'FIGHT' : 'NEXT WAVE';
   const wrap = $('shop-items');
   wrap.innerHTML = '';
   const items = game.shopItems();
@@ -1827,11 +1832,21 @@ $('ch-go').addEventListener('click', () => {
 
 // ------------------------------------------------------------------ online co-op
 
+type Mate = { id: string; name: string; slot: number };
 let room: Room | null = null;
-let squad: { id: string; name: string; slot: number }[] = [];
+let squad: Mate[] = [];
 let coopMap = 'lot';
 const ready = new Set<string>();
-let hostReady = false;
+/** You have picked your things and want the next wave. */
+let imReady = false;
+/** Guests: the wave that the others began without you. You get in once you have picked your things. */
+let missed: NetMsg | null = null;
+/** Perks you still have to pick. */
+let owed = 0;
+/** Set while you knock on a friend's door: gives up. */
+const knocking: Call = {};
+const lobbyText = (r: Room) => (r.isHost ? 'Send your friends the code, then start when everyone is in.' : 'You are in. Waiting for the host to start…');
+const inSquadRun = () => !!game.net && ['playing', 'paused', 'between'].includes(game.state);
 
 function openCoop(code = '') {
   sfx.unlock();
@@ -1883,7 +1898,7 @@ function renderCoop() {
   $('co-pick').classList.toggle('hidden', !!r);
   $('co-room').classList.toggle('hidden', !r);
   $('co-who').classList.toggle('hidden', !!r);
-  $('co-back').querySelector('.back-label')!.textContent = r ? 'LEAVE' : 'BACK';
+  $('co-back').querySelector('.back-label')!.textContent = r ? 'LEAVE' : knocking.off ? 'CANCEL' : 'BACK';
   $('co-start').classList.toggle('hidden', !r?.isHost);
   if (!r) return;
   $('co-codeview').textContent = r.code;
@@ -1899,8 +1914,7 @@ function renderCoop() {
     name.textContent = p.name;
     li.append(face, name);
     const tag = document.createElement('span');
-    const link = r.isHost && p.id !== r.me ? r.linkOf(p.id) : '';
-    tag.textContent = [p.slot === 0 ? 'host' : '', p.id === r.me ? 'you' : '', link === 'relay' ? 'slow link' : ''].filter(Boolean).join(' · ');
+    tag.textContent = [p.slot === 0 ? 'host' : '', p.id === r.me ? 'you' : '', r.linkOf(p.id)].filter(Boolean).join(' · ');
     li.appendChild(tag);
     list.appendChild(li);
   }
@@ -1911,6 +1925,8 @@ function renderCoop() {
     list.appendChild(li);
   }
   const map = mapById(coopMap);
+  // Its pictures come in while you wait for each other.
+  prepare(map.id);
   stagePic(map.id, false, $('co-pics'));
   $('co-map').textContent = map.name;
   $('co-info').innerHTML = `<p>${esc(map.desc)}</p>${r.isHost ? '' : '<p><b class="gold">The host picks the map and starts the game.</b></p>'}`;
@@ -1940,14 +1956,17 @@ function wireRoom(r: Room) {
   room = r;
   r.onmsg = onRoomMsg;
   r.onpeers = hostPeersChanged;
+  r.onback = (id) => r.isHost && bringIn(id);
   r.onmismatch = (name, older) =>
     older ? setCoopMsg(`${name} has an older version. They have to close the game and open it again.`) : setCoopMsg(`${name} has a newer version than yours.`, true);
+  r.onquiet = (id, quiet) => game.setQuiet(id, quiet);
+  r.online = (up) => setCoopMsg(up ? lobbyText(r) : 'No connection right now. Trying again…');
   r.onclose = (why) => {
     if (room !== r) return;
     room = null;
     squad = [];
-    const midRun = game.net && (game.state === 'playing' || game.state === 'paused' || game.state === 'between');
-    if (midRun) {
+    forgetSquad();
+    if (inSquadRun()) {
       game.toast(why || 'Disconnected');
       game.endRun();
     } else if (game.state === 'over') coopOverButtons();
@@ -1963,106 +1982,329 @@ function leaveCoop() {
   const r = room;
   room = null;
   squad = [];
+  forgetSquad();
   r?.close();
   game.leaveSquad();
+  newBreak();
+}
+
+/** Nobody is ready yet. */
+function newBreak() {
   ready.clear();
-  hostReady = false;
+  imReady = false;
+  missed = null;
+  $<HTMLButtonElement>('next-wave').disabled = false;
+  $('wait-msg').textContent = '';
 }
 
 function hostPeersChanged() {
   const r = room;
   if (!r?.isHost) return;
   const ids = [...r.peers.keys()];
-  for (const p of squad) if (p.id !== r.me && !ids.includes(p.id) && game.net) game.dropAlly(p.id);
   squad = squad.filter((p) => p.id === r.me || ids.includes(p.id));
-  for (const id of ids) {
-    if (squad.some((p) => p.id === id)) continue;
+  const fresh = ids.filter((id) => !squad.some((p) => p.id === id));
+  for (const id of fresh) {
     const used = new Set(squad.map((p) => p.slot));
     squad.push({ id, name: r.peers.get(id)!.name, slot: [1, 2, 3].find((s) => !used.has(s)) ?? 1 });
   }
-  r.broadcast({ t: 'lobby', pl: squad, map: coopMap });
+  syncRun();
+  tellSquad();
+  fresh.forEach(bringIn);
   if (!$('coop').classList.contains('hidden')) renderCoop();
   tryNextWave();
   if (game.state === 'over') coopOverButtons();
+  rememberSquad();
+}
+
+/** Somebody came into the run that is going on, or left it. */
+function syncRun() {
+  if (!inSquadRun()) return;
+  game.syncSquad(squad);
+  game.modeLabel = `CO-OP · ${squad.length} PLAYERS`;
+}
+
+/** Host: who is in the room, and where it goes. */
+function tellSquad(only?: string) {
+  const m = { t: 'lobby', pl: squad, map: coopMap, run: inSquadRun() };
+  if (only) room?.send(only, m);
+  else room?.broadcast(m);
+}
+
+/** Host: somebody comes into the run that is going on, for the first time or back after their phone closed the game. */
+function bringIn(id: string) {
+  if (inSquadRun()) room?.send(id, { t: 'start', pl: squad, map: coopMap, news: game.briefing() });
+  else tellSquad(id);
 }
 
 function onRoomMsg(from: string, m: NetMsg) {
   const r = room;
   if (!r) return;
-  if (!r.isHost && (m.t === 'lobby' || m.t === 'start')) {
-    squad = (m.pl as typeof squad) ?? [];
-    coopMap = String(m.map ?? 'lot');
-    if (m.t === 'start') beginCoopRun();
-    else if (!$('coop').classList.contains('hidden')) renderCoop();
-    return;
-  }
-  if (r.isHost && m.t === 'ready') {
+  if (r.isHost) {
+    if (m.t !== 'ready') return game.netRecv(from, m);
     ready.add(from);
-    tryNextWave();
+    return tryNextWave();
+  }
+  if (m.t === 'lobby' || m.t === 'start') {
+    squad = (m.pl as Mate[]) ?? [];
+    coopMap = String(m.map ?? 'lot');
+    const news = m.news as Briefing | undefined;
+    if (m.t === 'start') {
+      if (news && inSquadRun()) startOver(news);
+      else beginCoopRun({ news });
+    } else if (inSquadRun()) {
+      // The host's phone closed the game, and it doesn't remember our run.
+      if (m.run) syncRun();
+      else game.endRun();
+    } else if (!$('coop').classList.contains('hidden')) renderCoop();
     return;
   }
-  game.netRecv(from, m);
-  if (m.t === 'wave' && !r.isHost) {
-    $<HTMLButtonElement>('next-wave').disabled = false;
-    $('wait-msg').textContent = '';
-    show(null);
-    clips.pause(false);
+  // The others go on without you, because you were away or are still loading. The horde leaves you alone until you are in.
+  if (m.t === 'wave' && game.state === 'between' && !imReady) {
+    missed = m;
+    $('wait-msg').textContent = 'The wave is on. Jump in when you are ready.';
+    if (!$('shop').classList.contains('hidden')) showShop();
+    return;
   }
+  // They finished it too: in and out again, for your share of it.
+  if (missed && (m.t === 'clear' || m.t === 'over')) enterWave(missed);
+  if (m.t === 'wave') enterWave(m);
+  else game.netRecv(from, m);
+}
+
+/** Guests: into the wave. `late`: it is on already, so you land beside a friend. */
+function enterWave(wave: NetMsg, late = false) {
+  newBreak();
+  game.netRecv('', wave);
+  if (late) game.landLate();
+  show(null);
+  clips.pause(false);
+  rememberSquad();
+}
+
+/** The perks you may pick, one after the other, then the shop. */
+function pickOwed() {
+  if (owed <= 0) return showShop();
+  showPerks(owed > 1 ? `${owed} perks to pick` : undefined, () => {
+    owed--;
+    pickOwed();
+  });
+}
+
+/** Host: who hasn't picked their things yet. Whoever is away gets a moment to come back, and jumps in later if it takes longer. */
+function waitingFor() {
+  const names = game.allies.filter((a) => !ready.has(a.id) && game.awayFor(a) < 8).map((a) => a.name + (game.awayFor(a) ? ' (away)' : ''));
+  return names.length ? `Waiting for ${names.join(', ')}…` : '';
 }
 
 function tryNextWave() {
-  if (!room?.isHost || !hostReady || game.state !== 'between') return;
-  const waiting = game.allies.filter((a) => !ready.has(a.id));
-  if (waiting.length) {
-    $('wait-msg').textContent = `Waiting for ${waiting.map((a) => a.name).join(', ')}…`;
-    return;
-  }
-  ready.clear();
-  hostReady = false;
-  $<HTMLButtonElement>('next-wave').disabled = false;
-  $('wait-msg').textContent = '';
+  if (!room?.isHost || !imReady || game.state !== 'between' || document.hidden) return;
+  const waiting = waitingFor();
+  $('wait-msg').textContent = waiting;
+  if (!waiting) hostWave();
+}
+
+function hostWave() {
+  rememberSquad();
+  newBreak();
   show(null);
   game.startWave();
   clips.pause(false);
+}
+
+/** The host leaves you alone while you are in another app, in the pause menu or behind the others. */
+const tellIdle = () => game.setIdle(document.hidden || game.state === 'paused' || !!missed);
+
+/** Another app came to the front, or the game is back. */
+function squadVisible() {
+  const r = room;
+  if (!r) return;
+  tellIdle();
+  if (document.hidden) {
+    // Now, because this phone may be asleep in a moment.
+    rememberSquad();
+    game.netNow();
+    r.post();
+    return;
+  }
+  r.wake();
+  // A wave that began in the meantime waits behind the pause menu.
+  if (game.net && game.state === 'playing') game.pause();
+  tryNextWave();
+}
+window.addEventListener('online', () => room?.wake());
+window.addEventListener('pagehide', () => {
+  rememberSquad();
+  room?.leaving();
+});
+
+/** Phones dim and lock when nobody touches them: while you wait for friends, choose a perk or play with a controller. */
+let awake: WakeLockSentinel | 'asking' | null = null;
+async function keepAwake() {
+  const want = !document.hidden && (!!room || !!knocking.off || game.state === 'playing' || game.state === 'between');
+  if (!want) {
+    if (awake && awake !== 'asking') void awake.release();
+    return;
+  }
+  if (awake || !navigator.wakeLock) return;
+  awake = 'asking';
+  const lock = await navigator.wakeLock.request('screen').catch(() => null);
+  awake = lock;
+  // Gone by itself when another app comes to the front.
+  lock?.addEventListener('release', () => (awake = null));
+}
+
+// ---- Phones close a game that is out of sight, and co-op begins with leaving it: the code has to get to the friends.
+// So the phone keeps a note of the room and of your run, and takes you back when the page opens again.
+
+interface SquadNote {
+  at: number;
+  code: string;
+  me: string;
+  host: boolean;
+  squad: Mate[];
+  map: string;
+  run: RunSave | null;
+}
+const NOTE_KEY = 'horde-squad';
+const NOTE_LASTS = 600000;
+let noted: RunSave | null = null;
+/** What you had in the run that you are on your way back to. */
+let backWith: RunSave | null = null;
+/** Only one tab keeps the note: two tabs of one browser are two players. */
+const keepsNote = new Promise<boolean>((ok) => {
+  if (!navigator.locks) return ok(true);
+  // The page that was here before may take a moment to let go of it.
+  navigator.locks.request('horde-squad', { signal: AbortSignal.timeout(2500) }, () => new Promise<never>(() => ok(true))).catch(() => ok(false));
+});
+
+function rememberSquad() {
+  const r = room;
+  if (!r) return;
+  // A host goes on from the last break: the rest of the wave is gone with the page.
+  if (!inSquadRun()) noted = null;
+  else if (!r.isHost || game.state === 'between') noted = game.runSave(perkPending);
+  const note: SquadNote = { at: Date.now(), code: r.code, me: r.me, host: r.isHost, squad, map: coopMap, run: noted };
+  void keepsNote.then((mine) => {
+    if (!mine || room !== r) return;
+    try {
+      localStorage.setItem(NOTE_KEY, JSON.stringify(note));
+    } catch {
+      /* storage blocked: then there is no way back */
+    }
+  });
+}
+
+function forgetSquad() {
+  void keepsNote.then((mine) => {
+    if (!mine) return;
+    try {
+      localStorage.removeItem(NOTE_KEY);
+    } catch {
+      /* storage blocked */
+    }
+  });
+}
+
+/** `invite`: the code in the link that opened the page. */
+async function backToSquad(invite = '') {
+  if (!(await keepsNote) || room || knocking.off) return;
+  let was: SquadNote | null = null;
+  try {
+    was = JSON.parse(localStorage.getItem(NOTE_KEY) ?? 'null');
+  } catch {
+    /* storage blocked, or not a note */
+  }
+  if (!was || Date.now() - was.at > NOTE_LASTS || (invite && invite !== was.code)) return;
+  openCoop(was.code);
+  if (was.host) await openRoom(was);
+  else await joinRoom(was.code, was);
 }
 
 /** Host: everyone in the room starts a run together. */
 function coopStart() {
   const r = room;
   if (!r?.isHost || !r.peers.size) return;
-  r.open = false;
   r.broadcast({ t: 'start', pl: squad, map: coopMap });
-  beginCoopRun();
+  beginCoopRun({});
 }
 
-function beginCoopRun() {
+/**
+ * Everybody lands behind the loading card, and the first wave starts when all are there. With `news` you come into a run
+ * that is going on. `run`: what you had in it before your phone closed the game.
+ */
+function beginCoopRun({ news, run = news && backWith }: { news?: Briefing; run?: RunSave | null }) {
   const r = room;
   if (!r) return;
+  backWith = null;
   abandonSave();
   sfx.unlock();
   goFullscreen();
-  game.setSquad(r.isHost ? 'host' : 'client', r.me, squad);
-  game.netSend = (to, m, fast) => {
-    if (!room) return;
-    if (to) room.send(to, m, fast);
-    else room.broadcast(m, fast);
-  };
   challenge = null;
   game.mode = 'coop';
   game.challenge = null;
   game.mutators = new Set();
-  game.setMap(coopMap);
+  game.setMap(coopMap, true);
   game.modeLabel = `CO-OP · ${squad.length} PLAYERS`;
   runBadges = [];
-  ready.clear();
-  hostReady = false;
-  $<HTMLButtonElement>('next-wave').disabled = false;
-  $('wait-msg').textContent = '';
+  newBreak();
+  owed = 0;
+  game.setSquad(r.isHost ? 'host' : 'client', r.me, squad);
+  game.netSend = (to, m, fast) => {
+    if (to) room?.send(to, m, fast);
+    else room?.broadcast(m, fast);
+  };
   game.newRun();
+  game.state = 'between';
+  if (run) game.restore(run);
+  // Somebody may be in another app at this moment.
+  for (const p of r.peers.values()) if (p.quiet) game.setQuiet(p.id, true);
   show(null);
-  if (r.isHost) game.startWave();
-  else game.state = 'playing';
-  clips.start();
+  if (news) {
+    game.comeIn(news);
+    missed = news.on;
+    if (missed) $('wait-msg').textContent = 'The wave is on. Jump in when you are ready.';
+    if (!run) game.welcome(news.cash);
+  }
+  // Newcomers pick a perk for each wave they missed.
+  if (run) owed = run.perkPending ? 1 : 0;
+  else if (news) owed = Math.min(5, news.cleared);
+  const late = !!(news || run);
+  if (late) pickOwed();
+  tellIdle();
+  rememberSquad();
+  let landed = 0;
+  void deploy({
+    map: coopMap,
+    mode: `Co-op · ${squad.length} players`,
+    ...mapWork(coopMap, game.wave + 1),
+    squad: late
+      ? undefined
+      : {
+          ready() {
+            landed = performance.now();
+            if (r.isHost) return;
+            imReady = true;
+            r.broadcast({ t: 'ready' });
+          },
+          missing: () => (room !== r || game.state !== 'between' || missed ? '' : !r.isHost ? 'Waiting for the others…' : performance.now() - landed > 12000 ? '' : waitingFor()),
+        },
+    go() {
+      if (room !== r || !inSquadRun()) return;
+      clips.start();
+      if (late) clips.pause(true);
+      else if (r.isHost) hostWave();
+      else if (missed) enterWave(missed, true);
+    },
+  });
+}
+
+/** Guests: the host's phone had closed the game. It goes on from the last break, and you keep what you have. */
+function startOver(news: Briefing) {
+  newBreak();
+  game.comeIn(news);
+  game.toast('The host is back. The wave starts over.');
+  clips.pause(true);
+  pickOwed();
 }
 
 function coopOverButtons() {
@@ -2076,51 +2318,72 @@ function coopOverButtons() {
   } else again.textContent = 'BACK TO MENU';
 }
 
+const coopBusy = (on: boolean) => ['co-host', 'co-join'].forEach((id) => ($<HTMLButtonElement>(id).disabled = on));
 $('coop-btn').addEventListener('click', () => openCoop());
-$('co-host').addEventListener('click', async () => {
-  const name = coopName();
-  setCoopMsg('Opening a room…');
-  $<HTMLButtonElement>('co-host').disabled = true;
-  try {
-    const r = await Room.host(name);
-    wireRoom(r);
-    squad = [{ id: r.me, name, slot: 0 }];
-    coopMap = meta.data.level >= mapById(meta.data.map).unlock ? meta.data.map : 'lot';
-    setCoopMsg('Send your friends the code, then start when everyone is in.');
-  } catch {
-    setCoopMsg("Couldn't reach the co-op server. Check your connection and try again.");
-  }
-  $<HTMLButtonElement>('co-host').disabled = false;
-  renderCoop();
+$('co-host').addEventListener('click', () => void openRoom());
+$('co-join').addEventListener('click', () => {
+  // This tap may turn the phone and hide the address bar. When the host starts, nobody taps here.
+  goFullscreen();
+  void joinRoom($<HTMLInputElement>('co-code').value.trim().toUpperCase());
 });
-$('co-join').addEventListener('click', async () => {
-  const code = $<HTMLInputElement>('co-code').value.trim().toUpperCase();
-  if (!/^[A-Z]{4}$/.test(code)) {
-    setCoopMsg('Room codes are 4 letters.');
-    return;
-  }
+
+/** `was`: the room this phone had before it closed the game. */
+async function openRoom(was?: SquadNote) {
   const name = coopName();
-  setCoopMsg('Joining…');
-  $<HTMLButtonElement>('co-join').disabled = true;
+  setCoopMsg(was ? 'Opening your room again…' : 'Opening a room…');
+  coopBusy(true);
   try {
-    const r = await Room.join(code, name);
+    const opening = Room.host(name, knocking, was && { code: was.code, me: was.me, guests: was.squad.filter((p) => p.id !== was.me) });
+    renderCoop();
+    const r = await opening;
+    wireRoom(r);
+    squad = was?.squad ?? [{ id: r.me, name, slot: 0 }];
+    coopMap = was?.map ?? (meta.data.level >= mapById(meta.data.map).unlock ? meta.data.map : 'lot');
+    setCoopMsg(lobbyText(r));
+    rememberSquad();
+    if (was?.run) beginCoopRun({ run: was.run });
+  } catch (e) {
+    coopFailed(e as Error);
+  }
+  coopBusy(false);
+  renderCoop();
+}
+
+function coopFailed({ message }: Error, code = '') {
+  if (message === TOO_OLD) return setCoopMsg('That game has a newer version than yours.', true, code);
+  forgetSquad();
+  if (message === CALLED_OFF) setCoopMsg('');
+  else setCoopMsg(/^(No game|That game)/.test(message) ? message : "Couldn't reach the co-op server. Check your connection and try again.");
+}
+
+/** `was`: who you were in that room before this phone closed the game. */
+async function joinRoom(code: string, was?: SquadNote) {
+  if (!/^[A-Z]{4}$/.test(code)) return setCoopMsg('Room codes are 4 letters.');
+  setCoopMsg(was ? 'Getting you back to your squad…' : 'Joining…');
+  coopBusy(true);
+  try {
+    const slow = was ? 'No answer from your squad yet. Still trying…' : 'No answer yet. Is the code right, and does your friend have the game open? Still trying…';
+    const joining = Room.join(code, coopName(), knocking, () => setCoopMsg(slow), was?.me);
+    renderCoop();
+    const r = await joining;
     wireRoom(r);
     squad = [];
-    setCoopMsg('You are in. Waiting for the host to start…');
+    backWith = was?.run ?? null;
+    setCoopMsg(lobbyText(r));
+    rememberSquad();
   } catch (e) {
-    const msg = (e as Error).message;
-    if (msg === TOO_OLD) setCoopMsg('That game has a newer version than yours.', true, code);
-    else setCoopMsg(/^(No game|That game)/.test(msg) ? msg : "Couldn't reach the co-op server. Check your connection and try again.");
+    coopFailed(e as Error, code);
   }
-  $<HTMLButtonElement>('co-join').disabled = false;
+  coopBusy(false);
   renderCoop();
-});
+}
 $('co-code').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') $('co-join').click();
 });
 $('co-start').addEventListener('click', coopStart);
 $('co-back').addEventListener('click', () => {
-  if (room) {
+  if (knocking.off) knocking.off();
+  else if (room) {
     leaveCoop();
     setCoopMsg('');
     renderCoop();
@@ -2145,17 +2408,21 @@ $('co-share').addEventListener('click', async () => {
     setCoopMsg(`Tell your friends the code: ${room.code}`);
   }
 });
-// The lobby shows who is on a slow (relayed) link; refresh it while it's open.
+// Who has a slow link, and who has been away for so long that the wave starts without them.
 setInterval(() => {
   if (room && !$('coop').classList.contains('hidden')) renderCoop();
+  if (room && game.state === 'between') rememberSquad();
+  tryNextWave();
+  void keepAwake();
 }, 1500);
 // Opened from an invite link: go straight to the co-op screen with the code filled in.
 {
-  const m = location.hash.match(/join=([A-Za-z]{4})/);
-  if (m) {
+  const invite = location.hash.match(/join=([A-Za-z]{4})/)?.[1].toUpperCase();
+  if (invite) {
     history.replaceState(null, '', location.pathname + location.search);
-    openCoop(m[1].toUpperCase());
+    openCoop(invite);
   }
+  void backToSquad(invite);
 }
 
 // Back from Stripe Checkout (or just opening the game): add any diamonds the server says are paid for.
@@ -2215,12 +2482,16 @@ $('breather-shop').addEventListener('click', () => {
 $('next-wave').addEventListener('click', () => {
   sfx.unlock();
   if (room && game.net) {
+    if (missed) {
+      goFullscreen();
+      enterWave(missed, true);
+      return;
+    }
     // Co-op: the next wave starts once the whole squad is ready.
     $<HTMLButtonElement>('next-wave').disabled = true;
-    if (room.isHost) {
-      hostReady = true;
-      tryNextWave();
-    } else {
+    imReady = true;
+    if (room.isHost) tryNextWave();
+    else {
       room.broadcast({ t: 'ready' });
       $('wait-msg').textContent = 'Waiting for the squad…';
     }
@@ -2329,6 +2600,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (document.hidden && game.wave > 0 && (game.state === 'playing' || game.state === 'paused' || game.state === 'between')) trackValue(game.wave, 'run', 'left app', game.mode);
   if (document.hidden) game.pause();
+  squadVisible();
   sfx.sleep(document.hidden);
 });
 // Touch aim assist, remembered per device.
@@ -2517,6 +2789,7 @@ function frame(now: number) {
   const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
   game.update(dt);
   tickBreather(dt);
+  if (room) tellIdle();
   game.netTick(dt);
   // The title picture and the results screen hide the game: don't draw what nobody sees.
   if (!covered) {

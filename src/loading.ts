@@ -104,6 +104,8 @@ export interface Deployment {
   build: () => void;
   /** Is there nothing left to paint? */
   done: () => boolean;
+  /** Co-op: nobody starts before the others are here. `ready` says that this phone is, `missing` who isn't yet. */
+  squad?: { ready: () => void; missing: () => string };
   /** Starts the run. */
   go: () => void;
 }
@@ -117,7 +119,7 @@ export const booting = () => !!document.getElementById('boot');
 export async function deploy(d: Deployment) {
   if (busy) return;
   const urls = runPictures(d.map);
-  if (d.built && share(urls) === 1) return d.go();
+  if (d.built && share(urls) === 1 && !d.squad) return d.go();
   busy = true;
   const card = $('deploy');
   const bar = card.querySelector<HTMLElement>('.dp-bar i')!;
@@ -139,6 +141,8 @@ export async function deploy(d: Deployment) {
     fill(1);
     // Long enough to read the name, and for the bar to be seen full.
     await wait(Math.max(200, 1100 - (performance.now() - since)));
+    d.squad?.ready();
+    for (let who; (who = d.squad?.missing()); await wait(100)) $('dp-tip').textContent = who;
     d.go();
   } finally {
     busy = false;
