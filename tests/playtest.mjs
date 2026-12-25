@@ -141,13 +141,13 @@ if (STORY) {
     }
   for (const [k, o] of Object.entries(sum)) console.log(`boss ${k.padEnd(10)} ${String(o.n).padStart(3)} runs, ${f1(o.t / o.n)} s each, on screen ${Math.round((o.seen / o.t) * 100)}% of the time`);
 }
-console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths');
+console.log('\nwave  runs  secs  quiet  dmg taken  lowest hp  on screen (avg, peak, alive)  level-ups  kills off screen  deaths  slow-mo  shouts/min  loot on floor  slowest loot');
 const maxW = Math.max(...flat.map((r) => r.wave));
 for (let w = 1; w <= Math.min(maxW, 30); w++) {
   const ws = flat.flatMap((r) => r.waves.filter((x) => x.wave === w));
   if (!ws.length) continue;
   const deaths = flat.filter((r) => r.end === 'died' && r.wave === w).length;
-  console.log(String(w).padStart(4), String(ws.length).padStart(5), f1(mean(ws.map((x) => x.t))).padStart(6), f1(mean(ws.map((x) => x.quiet))).padStart(5), f1(mean(ws.map((x) => x.dmg))).padStart(8), `${Math.round(mean(ws.map((x) => x.minHp)) * 100)}%`.padStart(9), f1(mean(ws.map((x) => x.sum / x.t))).padStart(12), f1(mean(ws.map((x) => x.peak))).padStart(6), f1(mean(ws.map((x) => x.alive / x.t))).padStart(6), f1(mean(ws.map((x) => x.lv))).padStart(12), `${Math.round((mean(ws.map((x) => x.off)) / Math.max(1, mean(ws.map((x) => x.kills)))) * 100)}%`.padStart(14), String(deaths).padStart(12));
+  console.log(String(w).padStart(4), String(ws.length).padStart(5), f1(mean(ws.map((x) => x.t))).padStart(6), f1(mean(ws.map((x) => x.quiet))).padStart(5), f1(mean(ws.map((x) => x.dmg))).padStart(8), `${Math.round(mean(ws.map((x) => x.minHp)) * 100)}%`.padStart(9), f1(mean(ws.map((x) => x.sum / x.t))).padStart(12), f1(mean(ws.map((x) => x.peak))).padStart(6), f1(mean(ws.map((x) => x.alive / x.t))).padStart(6), f1(mean(ws.map((x) => x.lv))).padStart(12), `${Math.round((mean(ws.map((x) => x.off)) / Math.max(1, mean(ws.map((x) => x.kills)))) * 100)}%`.padStart(14), String(deaths).padStart(12), `${Math.round((mean(ws.map((x) => x.slow)) / mean(ws.map((x) => x.t))) * 100)}%`.padStart(8), f1((mean(ws.map((x) => x.shouts)) / mean(ws.map((x) => x.t))) * 60).padStart(11), f1(mean(ws.map((x) => x.loot / x.t))).padStart(14), `${f1(Math.max(...ws.map((x) => x.chase)))} s`.padStart(13));
 }
 for (const r of flat) for (const w of r.waves) if (w.stuck) console.log('LONG WAVE', w.wave, JSON.stringify(w.stuck));
 const hits = {};

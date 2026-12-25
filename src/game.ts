@@ -38,7 +38,7 @@ import type { NetMsg } from './net';
 import { type Goal, type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
-import { COIN_ROUND, drawLoot, drawLootShadow, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
+import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
@@ -463,14 +463,16 @@ interface FloatText {
   pool?: boolean;
 }
 
-interface Pickup {
+/** Whoever is out there: you, a friend, or the generator. */
+interface Someone {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  kind: 'cash' | 'health' | 'crate' | 'xp';
-  value: number; // for crates: loot luck; for xp gems: run XP
-  pulled: boolean;
+  hp: number;
+}
+
+interface Pickup extends Drop {
   /** Still under a boss that is coming apart, and how long it flies free once that has blown. */
   held?: boolean;
   fly?: number;
@@ -842,6 +844,8 @@ const BOSS_RUN = 190;
 const hardlyAnyone = (wave: number) => 3.5 + 0.6 * wave;
 /** The beat after the last kill of a wave. */
 const CLEAR_T = 1.2;
+/** A medkit further than an arm's length away stays there until you miss this much health. */
+const SCRATCH = 10;
 /** What to press on a keyboard. */
 const KEYS: Record<string, string> = { dash: 'SPACE', nade: 'G', deploy: 'F' };
 /** This close, an enemy is more urgent than anything you are after. */
@@ -1194,6 +1198,7 @@ export class Game {
   private how: Death | undefined;
   private texts: FloatText[] = [];
   private pickups: Pickup[] = [];
+  private heapT = 0;
   private powers: PowerDrop[] = [];
   private active: Record<PowerKind, number> = { nuke: 0, rage: 0, freeze: 0, ammo: 0, cash: 0 };
   private rings: Ring[] = [];
@@ -4779,8 +4784,8 @@ export class Game {
   }
 
   /** Everyone the horde can go for: the host and any co-op guests still on their feet. */
-  private playing(): { x: number; y: number; vx: number; vy: number }[] {
-    const ts: { x: number; y: number; vx: number; vy: number }[] = this.allies.filter((a) => !a.down && !absent(a));
+  private playing(): Someone[] {
+    const ts: Someone[] = this.allies.filter((a) => !a.down && !absent(a));
     if (!this.down || !ts.length) ts.unshift(this.p);
     return ts;
   }
@@ -8181,8 +8186,17 @@ export class Game {
     if (this.flashes.length < 14) this.addFlash(this.p.x + rand(-13, 13), this.p.y + rand(-13, 13), rand(0, 1.5), 'glint', color, 0.5, 0.16);
   }
 
+  /** How much a medkit would give somebody. */
+  private missing(p: Someone) {
+    return (p === this.p ? this.stats.maxHp : (p as Ally).maxHp) - p.hp;
+  }
+
   private updatePickups(dt: number) {
     const ts = this.playing();
+    if ((this.heapT -= dt) <= 0) {
+      this.heapT = 0.25;
+      heapUp(this.pickups);
+    }
     const keep: Pickup[] = [];
     for (const pk of this.pickups) {
       if (this.covered(pk)) {
@@ -8197,34 +8211,40 @@ export class Game {
         pk.vx = Math.cos(a) * s;
         pk.vy = Math.sin(a) * s;
         pk.held = pk.pulled = false;
+        pk.air = 0;
         pk.fly = 0.26;
       }
       if (pk.fly && (pk.fly = Math.max(0, pk.fly - dt)) === 0 && this.clearT >= 0 && pk.kind !== 'health') pk.pulled = true;
-      // Floats to whoever is closest; with the magnet perk it comes from further away.
-      const p = ts.length > 1 ? this.nearest(ts, pk.x, pk.y) : ts[0];
-      const magnet = 110 * (p === this.p || !this.net ? this.stats.magnet : (p as Ally).boons.magnet);
-      const dx = p.x - pk.x;
-      const dy = p.y - pk.y;
+      pk.age = (pk.age ?? 0) + dt;
+      // Floats to whoever is closest; with the magnet perk it comes from further away. A medkit waits for somebody who needs it.
+      const care = pk.kind === 'health' ? ts.filter((t) => this.missing(t) >= 1) : ts;
+      const p = pk.into ?? (care.length > 1 ? this.nearest(care, pk.x, pk.y) : care[0]);
+      const dx = (p?.x ?? 0) - pk.x;
+      const dy = (p?.y ?? 0) - pk.y;
       const d = Math.hypot(dx, dy) || 1;
-      // XP gems reach a little further than cash: walking near the fight should be enough.
-      const reach = pk.kind === 'xp' ? 1.4 : 1;
-      if (!pk.fly && (pk.pulled || d < magnet * reach)) {
-        pk.pulled = true;
-        const s = 700;
-        pk.vx += (dx / d) * s * dt * 6;
-        pk.vy += (dy / d) * s * dt * 6;
-        const v = Math.hypot(pk.vx, pk.vy);
-        if (v > s) {
-          pk.vx = (pk.vx / v) * s;
-          pk.vy = (pk.vy / v) * s;
-        }
-      } else {
+      if (p && !pk.fly && !pk.pulled) {
+        const magnet = 110 * (p === this.p || !this.net ? this.stats.magnet : ((p as Ally).boons?.magnet ?? 1));
+        // XP gems reach a little further than cash: walking near the fight should be enough.
+        const reach = pk.kind === 'xp' ? 1.4 : 1;
+        // Nor does a medkit come running for a scratch.
+        pk.pulled = !!pk.into || (d < magnet * reach && (pk.kind !== 'health' || this.missing(p as Someone) >= SCRATCH));
+      }
+      let closer = 0;
+      if (p && pk.pulled) closer = chase(pk, dx, dy, d, dt);
+      else {
+        pk.pulled = false;
+        pk.air = 0;
         pk.vx *= Math.exp(-dt * 5);
         pk.vy *= Math.exp(-dt * 5);
       }
       pk.x += pk.vx * dt;
       pk.y += pk.vy * dt;
-      if (d < PLAYER_R + 8) {
+      if (pk.into) {
+        if (!pk.into.gone && d - closer > 5) keep.push(pk);
+        continue;
+      }
+      if (p && d - Math.max(0, closer) < PLAYER_R + 8) {
+        pk.gone = true;
         if (pk.kind === 'cash') {
           this.shareCash(pk.value);
           this.sfx.play('coin');
@@ -9069,7 +9089,7 @@ export class Game {
       pz: this.state === 'paused' ? 1 : 0,
       z: zs,
       pl,
-      pk: this.pickups.map((k) => [r(k.x), r(k.y), r(k.vx), r(k.vy), k.kind === 'cash' ? 0 : k.kind === 'health' ? 1 : 2]),
+      pk: this.pickups.map((k) => [r(k.x), r(k.y), r(k.vx), r(k.vy), (k.kind === 'cash' ? 0 : k.kind === 'health' ? 1 : 2) + 3 * Math.min(9, (k.n ?? 1) - 1)]),
       pw: this.powers.map((w) => [r(w.x), r(w.y), POWER_KINDS.indexOf(w.kind), r(w.life * 10)]),
       sp: this.spits.map((q) => [r(q.x), r(q.y), r(q.vx), r(q.vy), r(q.life * 100), (q.soul ? 1 : 0) | (q.web ? 2 : 0) | (q.shard ? 4 : 0)]),
       pd: this.puddles.map((q) => [r(q.x), r(q.y), r(q.r), r(q.life * 100), r(q.max * 100), PUDDLE_KINDS.indexOf(q.kind)]),
@@ -9232,7 +9252,7 @@ export class Game {
     }
     if (this.landing) this.landBeside();
     const kinds: Pickup['kind'][] = ['cash', 'health', 'crate'];
-    this.pickups = (s.pk as Row[]).map(([x, y, vx, vy, k]) => ({ x, y, vx, vy, kind: kinds[k], value: 0, pulled: true }));
+    this.pickups = (s.pk as Row[]).map(([x, y, vx, vy, k]) => ({ x, y, vx, vy, kind: kinds[k % 3], n: 1 + Math.floor(k / 3), value: 0, pulled: true }));
     this.powers = (s.pw as Row[]).map(([x, y, k, life]) => ({ x, y, kind: POWER_KINDS[k], life: life / 10 }));
     this.spits = (s.sp as Row[]).map(([x, y, vx, vy, life, f]) => ({ x, y, vx, vy, life: life / 100, soul: !!(f & 1), web: !!(f & 2), shard: !!(f & 4) }));
     this.puddles = (s.pd as Row[]).map(([x, y, r, life, max, k]) => ({ x, y, r, life: life / 100, max: max / 100, kind: PUDDLE_KINDS[k] ?? 'acid' }));
@@ -9469,10 +9489,14 @@ export class Game {
       z.phase += Math.hypot(z.x - ox, z.y - oy) * 0.08;
       if (z.zero && z.zero.laserT > 0) z.zero.laserA += z.zero.laserDir * dt * LASER_V;
     }
-    for (const pk of this.pickups) {
+    const ts = this.playing();
+    this.pickups = this.pickups.filter((pk) => {
       pk.x += pk.vx * dt;
       pk.y += pk.vy * dt;
-    }
+      // What has reached somebody is in their pocket, even if the host has not said so yet.
+      const v = Math.hypot(pk.vx, pk.vy);
+      return v < 300 || !ts.some((p) => Math.hypot(p.x - pk.x, p.y - pk.y) < PLAYER_R + 8 + v * dt * 0.5);
+    });
     for (const pw of this.powers) pw.life -= dt;
     this.event?.glide(dt);
     if (this.event?.hum) this.sfx.loop(...this.event.hum);
@@ -11514,19 +11538,23 @@ export class Game {
     for (const pass of [0, 1])
       this.pickups.forEach((pk, i) => {
         if (!this.sees(pk.x, pk.y, 45)) return;
-        const { name, h, seed } = this.lootLook(pk, i);
-        if (pass) drawLoot(ctx, name, pk.x, pk.y, h, this.clock, seed);
-        else drawLootShadow(ctx, name, pk.x, pk.y, h);
+        const { name, h, seed, scale } = this.lootLook(pk, i);
+        const put = (x: number, y: number, turn: number) => (pass ? drawLoot(ctx, name, x, y, h, this.clock, turn, scale) : drawLootShadow(ctx, name, x, y, h, scale));
+        // A heap of coins is a heap of coins, a heap of crystals one big crystal.
+        if (name === 'coin' && (pk.n ?? 1) > 1) eachCoin(pk.n!, (dx, dy, k) => put(pk.x + dx, pk.y + dy, (seed + k * 0.29) % 1));
+        else put(pk.x, pk.y, seed);
       });
   }
 
   /** What a pickup looks like right now. Guests get a new list with every message, so theirs don't bounce. */
-  private lootLook(pk: Pickup, i: number): { name: Loot; h: number; seed: number } {
+  private lootLook(pk: Pickup, i: number): { name: Loot; h: number; seed: number; scale: number } {
     const guest = this.net === 'client';
     pk.born ??= guest ? -9 : this.clock;
     pk.seed ??= guest ? (i * 0.37) % 1 : Math.random();
-    const name = pk.kind === 'cash' ? 'coin' : pk.kind === 'xp' ? (pk.value >= 3 ? 'gem_big' : 'gem') : pk.kind === 'crate' ? 'crate' : 'medkit';
-    return { name, seed: pk.seed, h: pk.pulled && !guest ? 9 : lootHeight(this.clock - pk.born, pk.seed) };
+    // What slides into a heap has given away its value already.
+    const big = pk.kind === 'xp' && (pk.value >= 3 || (pk.n ?? 1) >= 3);
+    const name = pk.kind === 'cash' ? 'coin' : pk.kind === 'xp' ? (big ? 'gem_big' : 'gem') : pk.kind === 'crate' ? 'crate' : 'medkit';
+    return { name, seed: pk.seed, scale: big ? Math.min(1.45, 1 + 0.13 * Math.sqrt(Math.max(0, pk.value - 3))) : 1, h: pk.pulled && !guest ? 9 : lootHeight(this.clock - pk.born, pk.seed) };
   }
 
   /** The light around everything worth picking up. */

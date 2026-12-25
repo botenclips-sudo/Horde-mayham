@@ -172,7 +172,7 @@ export function botScript({ seed, skill, running }) {
         }
         if (!B.waveStart || B.waveStart.wave !== g.wave) {
           B.closeWave();
-          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0 };
+          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0 };
         }
         B.step();
       }
@@ -207,7 +207,8 @@ export function botScript({ seed, skill, running }) {
         B.waveStart.dmg += drained;
       }
       B.t += DT;
-      // The camera normally follows in render(), which the bot skips.
+      // Dying bosses and the camera go on in render(), which the bot skips.
+      if (g.state !== 'paused') g.updateFinales(DT);
       if (g.drop.phase === 'heli') g.cam = { ...g.heliCam() };
       else {
         const k = 1 - Math.exp(-DT * 6);
@@ -217,6 +218,14 @@ export function botScript({ seed, skill, running }) {
       const w = B.waveStart;
       B.R.played += DT;
       w.t += DT;
+      if (g.slowT > 0) w.slow += DT;
+      if (g.shout !== B.shout) {
+        B.shout = g.shout;
+        if (!g.shout.warn && g.shout.t > 0) w.shouts++;
+      }
+      // Loot on the floor, and the longest anything needed from "comes to you" to "is yours".
+      w.loot += g.pickups.length * DT;
+      for (const k of g.pickups) if (k.pulled) w.chase = Math.max(w.chase, (k.__t = (k.__t ?? 0) + DT));
       // A wave this long means somebody can't be reached: note who and where.
       if (w.t > 200 && !w.stuck)
         w.stuck = { map: g.map.id, me: [g.p.x | 0, g.p.y | 0], gun: g.weapons[g.wi].def.id, toSpawn: g.toSpawn, quietT: Math.round(g.quietT), left: g.zombies.filter((z) => !z.dead).slice(0, 5).map((z) => `${z.def.kind}@${z.x | 0},${z.y | 0} hp ${Math.round(z.hp)}/${Math.round(z.maxHp)} sp ${Math.round(z.speed)}${z.lurk ? ' lurking' : ''}${z.charm > 0 ? ' charmed' : ''}`) };
@@ -302,7 +311,11 @@ export function botScript({ seed, skill, running }) {
         const d = Math.hypot(o.x - p.x, o.y - p.y) * w;
         if (d < best && d < 700) (best = d), (goal = o);
       };
-      for (const k of g.pickups) want(k, k.kind === 'health' ? (p.hp < g.stats.maxHp * 0.6 ? 0.3 : 3) : k.kind === 'crate' ? 0.4 : k.kind === 'xp' ? 0.9 : 1.3);
+      for (const k of g.pickups) {
+        // A medkit stays where it is until you need it.
+        if (k.into || (k.kind === 'health' && p.hp > g.stats.maxHp - 10)) continue;
+        want(k, k.kind === 'health' ? (p.hp < g.stats.maxHp * 0.6 ? 0.3 : 3) : k.kind === 'crate' ? 0.4 : k.kind === 'xp' ? 0.9 : 1.3);
+      }
       for (const k of g.powers) want(k, 0.5);
       const surv = g.drop.survivor;
       if (surv && surv.state === 'run') goal = surv;
@@ -528,7 +541,7 @@ export function botScript({ seed, skill, running }) {
       g.drop.phase = 'done';
       for (const w of g.weapons) w.ammo = g.weaponMag(w);
       B.fresh();
-      B.waveStart = { wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: 0, live: 0 };
+      B.waveStart = { wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: 0, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0 };
       let [t, dealt, hurt, worst, down, crowd] = [0, 0, 0, 0, 0, 0];
       const last = [];
       const by = {};
