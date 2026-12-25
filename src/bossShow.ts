@@ -76,6 +76,8 @@ export interface Arriving {
 export class Entrance {
   t = 0;
   landed = false;
+  /** Seconds from its first moment until it hits the floor. */
+  readonly land = GO + COME;
   private readonly hold: number;
   /** Away from the player: where it comes in from. */
   private readonly away: number;
@@ -83,10 +85,6 @@ export class Entrance {
   constructor(readonly z: Arriving, private from: { x: number; y: number }, readonly mini: boolean, readonly head: string, readonly name: string, readonly color: string, quick: boolean) {
     this.hold = quick ? 0.55 : 1.15;
     this.away = Math.atan2(z.y - from.y, z.x - from.x);
-  }
-
-  private get land() {
-    return GO + COME;
   }
 
   get done() {

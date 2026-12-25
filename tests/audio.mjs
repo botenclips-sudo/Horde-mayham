@@ -1,6 +1,8 @@
 // Sound test: renders every sound effect offline and checks it is audible, never clips, and has no NaN.
 // Also checks heavy rapid fire stays under the voice cap and the loops start and stop.
-// Usage: npm run test:audio. TABLE=1 prints the loudness of every sound (for balancing the mix).
+// Then the soundtrack: the sheet music has no holes, every song plays clean and as loud as the others, and the band
+// follows the fight.
+// Usage: npm run test:audio. TABLE=1 prints the loudness of every sound and song (for balancing the mix).
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
@@ -70,9 +72,9 @@ const res = await page.evaluate(async (kinds) => {
     const s = new Sfx();
     s.muted = false;
     s.unlock(ctx);
-    s.setMusic('off');
-    ctx.suspend(WARM).then(() => {
-      fn(s, ctx);
+    s.setMusic({ mood: 'off', place: 'lot', phase: 0, heat: 0, streak: 0 });
+    ctx.suspend(WARM).then(async () => {
+      await fn(s, ctx);
       ctx.resume();
     });
     return { buf: await ctx.startRendering(), s };
@@ -103,28 +105,61 @@ const res = await page.evaluate(async (kinds) => {
     const { buf } = await render(1, (s) => s.loop(l, 1));
     loops[l] = measure(buf).loud;
   }
-  // Music: each cue has to change what you hear. Loudness above 350 Hz over a few bars, and in the first moments.
-  const music = async (mood, cues, slow) => {
+  // ---- the soundtrack
+  const { loadBand } = await import('/src/music/band.ts');
+  const { SONGS, BEATS, FILLS, BOSS_SONG } = await import('/src/music/songs.ts');
+  const { barsOf } = await import('/src/music/conductor.ts');
+  const band = await loadBand();
+  // The sheet music: sixteen signs to a bar, tunes that fill their part, parts that exist.
+  const slips = [];
+  for (const [name, beat] of [...Object.entries(BEATS), ...FILLS.map((f, i) => [`fill ${i}`, f])]) for (const [drum, line] of Object.entries(beat)) if (!/^[Xxo.]{16}$/.test(line)) slips.push(`beat ${name}, ${drum}`);
+  for (const [id, song] of Object.entries(SONGS)) {
+    for (const form of Object.values(song.forms)) for (const p of form.split(' ')) if (!song.parts[p]) slips.push(`${id} has no part ${p}`);
+    for (const [p, part] of Object.entries(song.parts)) {
+      const bars = part.chords.split(' ').length;
+      for (const c of part.chords.split(' ')) if (!/^[mM5s]-?\d+$/.test(c)) slips.push(`${id} ${p}: chord ${c}`);
+      for (const line of ['gtr', 'bass', 'arp']) {
+        if (!part[line] || part[line] === 'gtr') continue;
+        const own = part[line].replace(/^#/, '').split(' ').map((w) => w.replace('^', ''));
+        if (own.some((w) => w.length !== 16) || bars % own.length) slips.push(`${id} ${p}: ${line}`);
+      }
+      if (part.tune && part.tune.split(' ').reduce((n, w) => n + Number(w.split(':')[1]), 0) !== bars * 16) slips.push(`${id} ${p}: tune`);
+      if (barsOf(part).some((b) => [...b.gtr, ...b.bass].some((h) => h && !Number.isFinite(h.n)))) slips.push(`${id} ${p}: notes`);
+    }
+  }
+  // Each cue has to change what you hear. Loudness above 350 Hz over a few bars, and in the first moments.
+  const music = async (cue, then, secs = 4) => {
     let voices = 0;
-    const { buf } = await render(4, (s, ctx) => {
-      s.setMusic(mood, 0.5, cues);
-      if (slow) s.slowMotion(true);
-      for (let t = 0.08; t < 3.9; t += 0.08)
+    const { buf } = await render(secs, async (s, ctx) => {
+      await s.loadMusic();
+      s.setMusic({ mood: 'fight', place: 'lot', phase: 0, heat: 0.5, streak: 0, ...cue });
+      then?.(s);
+      for (let t = 0.08; t < secs - 0.1; t += 0.08)
         ctx.suspend(WARM + t).then(() => {
           s.schedule();
-          voices = Math.max(voices, s.voices);
+          voices = Math.max(voices, s.voices + s.conductor.notes);
           ctx.resume();
         });
+      s.schedule();
     });
     const x = hp(buf.getChannelData(0).subarray((WARM + 1) * SR));
     return { ...measure(buf), body: Math.sqrt(x.reduce((a, v) => a + v * v, 0) / x.length), voices };
   };
   const streaks = [];
-  for (const streak of [0, 1, 2, 3, 4]) streaks.push(await music('fight', { streak }));
+  for (const streak of [0, 1, 2, 3, 4]) streaks.push(await music({ streak }));
   const gears = [];
-  for (const phase of [-1, 0, 1, 2]) gears.push(await music('boss', { phase }));
-  const slowed = await music('boss', { phase: 2 }, true);
-  return { out, fire: { ...fireM, maxVoices }, loops, streaks, gears, slowed };
+  for (const phase of [-1, 0, 1, 2]) gears.push(await music({ mood: 'boss', boss: 'boss', phase }));
+  const slowed = await music({ mood: 'boss', boss: 'boss', phase: 2 }, (s) => s.slowMotion(true));
+  const hushed = await music({}, (s) => s.hush(true));
+  const stopped = await music({}, (s) => s.setMusic({ mood: 'off', place: 'lot', phase: 0, heat: 0, streak: 0 }));
+  const songs = {};
+  for (const place of Object.keys(SONGS).filter((id) => SONGS[id].forms.fight && id !== 'title')) {
+    songs[`${place}, a wave`] = await music({ place }, null, 6);
+    songs[`${place}, the break`] = await music({ mood: 'calm', place }, null, 6);
+  }
+  for (const boss of ['juggernaut', 'reaper']) for (const phase of [0, 1, 2]) songs[`boss (${BOSS_SONG[boss]}), gear ${phase}`] = await music({ mood: 'boss', boss, phase }, null, 6);
+  for (const mood of ['menu', 'win', 'lose']) songs[mood] = await music({ mood }, null, 6);
+  return { out, fire: { ...fireM, maxVoices }, loops, band, slips, streaks, gears, slowed, hushed, stopped, songs };
 }, KINDS);
 
 await browser.close();
@@ -145,14 +180,25 @@ console.log(`ok   ${res.out.length} sounds rendered`);
 check(!res.fire.bad && res.fire.peak <= 1.0, `rapid fire: no clipping (peak ${db(res.fire.peak)} dB)`);
 check(res.fire.maxVoices < 140, `rapid fire: voices stay bounded (${res.fire.maxVoices})`);
 console.log(`ok   rapid fire peak ${db(res.fire.peak)} dB, loudest ${db(res.fire.loud)} dB, max voices ${res.fire.maxVoices}`);
-for (const [what, m] of [...res.streaks.map((m, i) => [`streak ${i}`, m]), ...res.gears.map((m, i) => [`boss gear ${i}`, m])]) {
+check(res.band, 'the instruments load');
+check(!res.slips.length, `the sheet music has no holes ${res.slips.join(' | ')}`);
+for (const [what, m] of [...res.streaks.map((m, i) => [`streak ${i}`, m]), ...res.gears.map((m, i) => [`boss gear ${i - 1}`, m]), ...Object.entries(res.songs)]) {
   check(!m.bad && m.peak <= 1.0, `music, ${what}: clean (peak ${db(m.peak)} dB)`);
   check(m.voices < 60, `music, ${what}: leaves voices for the fight (${m.voices})`);
   if (process.env.TABLE) console.log(`     ${what}: ${db(m.body)} dB on a phone, ${m.voices} voices`);
 }
-check(res.streaks[4].body > res.streaks[0].body * 1.4, 'music grows with a killing streak');
-check(res.gears[1].body > res.gears[0].body * 1.25, 'the beat waits until the boss has arrived');
-check(res.slowed.body < res.gears[3].body * 0.7, `music sinks in slow motion (${db(res.slowed.body)} dB)`);
+const { streaks, gears } = res;
+check(streaks[4].body > streaks[0].body * 1.15, `music grows with a killing streak (${streaks.map((m) => db(m.body)).join(' ')} dB)`);
+check(gears[1].body > gears[0].body * 2, `the beat waits until the boss has arrived (${gears.map((m) => db(m.body)).join(' ')} dB)`);
+check(res.slowed.body < gears[3].body * 0.5, `music sinks in slow motion (${db(res.slowed.body)} dB)`);
+check(res.hushed.body < streaks[0].body * 0.6, `music steps back behind a menu (${db(res.hushed.body)} dB)`);
+check(res.stopped.body < 0.002, `music stops when told to (${db(res.stopped.body)} dB)`);
+const waves = Object.entries(res.songs).filter(([k]) => /wave|gear/.test(k));
+const breaks = Object.entries(res.songs).filter(([k]) => /break/.test(k));
+const spread = (l) => Math.max(...l.map(([, m]) => m.body)) / Math.min(...l.map(([, m]) => m.body));
+check(spread(waves) < 2.2, `no fight song drowns another (${db(spread(waves))} dB apart)`);
+check(spread(breaks) < 2.5, `nor one break another (${db(spread(breaks))} dB apart)`);
+check(Math.min(...waves.map(([, m]) => m.body)) > Math.min(...breaks.map(([, m]) => m.body)) * 1.3, 'breaks are quieter than waves');
 const loud = (k) => res.out.find((r) => r.k === k).loud;
 check(loud('shotgun') > loud('smg') * 1.5 && loud('sniper') > loud('pistol'), 'big guns land harder than small ones');
 for (const [l, v] of Object.entries(res.loops)) check(v > 0.01, `loop ${l} audible (${db(v)} dB)`);

@@ -1,14 +1,17 @@
-// Synthesized sound effects and a procedural soundtrack, so the game needs no audio files.
+// Synthesized sound effects, and the way from everything that sounds to the speakers. The soundtrack is in music/.
 //
-// Signal flow (everything is built from oscillators and one shared noise buffer):
+// Signal flow (every effect is built from oscillators and one shared noise buffer):
 //   per-sound out -> [panner] -> sfx bus ------------------\
-//   low thumps    -> punch bus (saturated, so phone speakers  -> master -> glue comp -> makeup -> limiter -> speakers
-//                    that can't play sub bass still hear it) /
+//   low thumps    -> punch bus (saturated, so phone speakers  -> glue comp -> makeup -> master -> limiter -> speakers
+//                    that can't play sub bass still hear it) /                        /
 //   gun weight    -> grit bus (driven hard: the growl and shove of a shot, in the range a phone can play) /
-//   send          -> room reverb -----------------------------/
-//   music         -> music bus -> slow-motion filter -> duck (dips under big moments) /
+//   send          -> room reverb -----------------------------/                       /
+//   music         -> music bus -> filter (menus, slow motion) -> duck (dips under big moments)
+//                    (past the glue: gunfire that a phone can't even play used to press the music down)
 //
 // Every play gets a little random pitch and level so rapid fire never sounds like a stuck sample.
+import { Band, bandReady, loadBand } from './music/band';
+import { Conductor, type Cue } from './music/conductor';
 
 export type SfxKind =
   | 'heatwarn'
@@ -120,41 +123,14 @@ export type SfxKind =
   | 'quake'
   | 'stampede';
 
-/** What the music should react to besides the mood. */
-export interface MusicCues {
-  /** How far a killing streak has got: 0 none, then one more layer at each step up to 4. */
-  streak?: number;
-  /** A boss fight's gear, 0 to 2, or -1 while it is still walking in. */
-  phase?: number;
-}
-
 /** Sustained sounds the game keeps alive by calling loop() every frame (they fade out when it stops). */
 export type LoopKind = 'rotor' | 'spin' | 'flame' | 'frost' | 'rumble';
 
-export type MusicMood = 'menu' | 'calm' | 'fight' | 'boss' | 'off';
-
-// E minor-ish riffs, one note per 8th. 0 = rest.
-const BASS_FIGHT = [40, 40, 52, 40, 43, 40, 47, 45, 40, 40, 52, 40, 50, 48, 47, 43];
-const BASS_BOSS = [38, 38, 50, 38, 41, 38, 44, 43, 38, 38, 50, 38, 46, 45, 44, 41];
-const LEADS = [
-  [64, 0, 67, 0, 71, 0, 69, 67, 64, 0, 62, 0, 64, 0, 0, 0],
-  [71, 0, 69, 0, 67, 0, 64, 0, 67, 69, 71, 0, 74, 0, 71, 0],
-  [64, 64, 0, 67, 0, 64, 0, 62, 0, 59, 0, 62, 64, 0, 0, 0],
-];
-// 16ths that run under a killing streak, and the chugging guitar rhythm on top of it.
-const ARP = [64, 71, 67, 76, 71, 64, 74, 67, 64, 71, 67, 79, 76, 74, 71, 67];
-const CHUG = [1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0];
-// A boss fight's three gears: tempo, and which 8ths the kick and the snare land on.
-const BOSS_GEARS = [
-  { bpm: 144, kick: [0, 3, 6, 10, 14], snare: [8] }, // a slow, heavy stomp
-  { bpm: 156, kick: [0, 2, 4, 6, 8, 10, 12, 14], snare: [4, 12] },
-  { bpm: 170, kick: [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 14, 15], snare: [4, 12] },
-];
-// Bar-by-bar root movement (i, i, VI, VII) so the loop stops sounding like one bar on repeat.
-const PROGRESSION = [0, 0, -4, -2];
 // Gem pickups climb this ladder while you keep collecting (major pentatonic, semitones).
 const GEM_LADDER = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
+/** Half steps the short way round: -6 to 5. */
+const wrap = (n: number) => ((((n + 6) % 12) + 12) % 12) - 6;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 /** Kinds that always play even when the voice cap is hit (rare, important events). */
@@ -176,12 +152,15 @@ const VERB: Partial<Record<SfxKind, number>> = {
   gold: 0.5, goldhit: 0.2, jackpot: 0.5, chute: 0.3, podland: 0.4, podopen: 0.4, relay: 0.6, quake: 0.4, stampede: 0.5,
 };
 const MASTER = 0.9;
-const SFX_LEVEL = 0.62;
+const SFX_LEVEL = 0.56;
 const MUSIC_LEVEL = 0.3;
 const VOICE_CAP = 90;
-/** The music filter wide open, and shut down for slow motion (Hz). */
+/** The music filter wide open, behind a door (a perk or the pause menu in the middle of a fight), and shut for slow motion (Hz). */
 const OPEN = 18000;
+const BEHIND = 900;
 const UNDERWATER = 300;
+/** How far ahead the music is laid out (seconds): long enough for a frame that hangs, short enough to answer at once. */
+const AHEAD = 0.2;
 
 export class Sfx {
   private ctx: BaseAudioContext | null = null;
@@ -200,31 +179,19 @@ export class Sfx {
   private limiter: DynamicsCompressorNode | null = null;
   private tap: MediaStreamAudioDestinationNode | null = null;
   private last: Partial<Record<SfxKind, number>> = {};
-  private mood: MusicMood = 'menu';
-  private intensity = 0;
-  private step = 0;
-  private bar = 0;
-  private nextStepTime = 0;
-  /** Streak layers: how many are wanted, how many are playing, and how loud while they fade out. */
-  private streak = 0;
-  private heard = 0;
-  private fade = 1;
-  private phase = 0;
-  /** A crash on the next downbeat: something just got bigger. */
-  private crashNext = false;
+  /** The soundtrack. It joins in when its instruments have arrived. */
+  private conductor: Conductor | null = null;
+  private cue: Cue = { mood: 'menu', place: 'lot', phase: 0, heat: 0, streak: 0 };
   private slow = false;
-  private slowFilter: BiquadFilterNode | null = null;
+  private hushed = false;
+  private musicFilter: BiquadFilterNode | null = null;
   private grit: GainNode | null = null;
-  private musicGrit: GainNode | null = null;
   /** Counts shots, so an automatic's shots alternate instead of repeating. */
   private shots = 0;
-  private drone: { osc: OscillatorNode[]; gain: GainNode } | null = null;
   private loops: Partial<Record<LoopKind, { gain: GainNode; seen: number; extra?: (lvl: number, t: number) => void }>> = {};
   private voices = 0;
   /** Pitch multiplier of the sound being built right now (random per play). */
   private pm = 1;
-  /** True while building a sound effect (so low sine thumps go to the punch bus). */
-  private inSfx = false;
   private gemStep = 0;
   private gemT = -1;
   muted = false;
@@ -293,7 +260,7 @@ export class Sfx {
     this.parts = null;
     this.ctx = ctx;
     this.noiseBuf = noise;
-    // Glue compressor, then makeup gain into a hard-ish limiter: loud on phone speakers, never clips.
+    // Glue compressor for the effects, then makeup gain into a hard-ish limiter: loud on phone speakers, never clips.
     const glue = ctx.createDynamicsCompressor();
     glue.threshold.value = -20;
     glue.knee.value = 8;
@@ -301,21 +268,20 @@ export class Sfx {
     glue.attack.value = 0.004;
     glue.release.value = 0.18;
     const makeup = ctx.createGain();
-    makeup.gain.value = 1.35;
+    makeup.gain.value = 1.17;
     const lim = ctx.createDynamicsCompressor();
     lim.threshold.value = -3.5;
     lim.knee.value = 0;
     lim.ratio.value = 20;
     lim.attack.value = 0.001;
     lim.release.value = 0.09;
-    glue.connect(makeup).connect(lim).connect(ctx.destination);
     this.limiter = lim;
     this.master = ctx.createGain();
     this.master.gain.value = this.muted ? 0 : MASTER;
-    this.master.connect(glue);
+    this.master.connect(lim).connect(ctx.destination);
     this.sfxBus = ctx.createGain();
     this.sfxBus.gain.value = SFX_LEVEL * this.sfxVol;
-    this.sfxBus.connect(this.master);
+    this.sfxBus.connect(glue).connect(makeup).connect(this.master);
     // Punch bus: saturating low thumps adds harmonics a phone speaker can actually play.
     const sat = ctx.createWaveShaper();
     sat.curve = Sfx.curve(3.2);
@@ -336,15 +302,13 @@ export class Sfx {
     verbHp.frequency.value = 220;
     this.verbIn.connect(verbHp).connect(verb).connect(verbOut).connect(this.sfxBus);
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = MUSIC_LEVEL * this.musicVol;
+    this.musicBus.gain.value = this.musicLevel();
     this.musicDuck = ctx.createGain();
-    this.slowFilter = ctx.createBiquadFilter();
-    this.slowFilter.type = 'lowpass';
-    this.slowFilter.frequency.value = OPEN;
-    this.musicBus.connect(this.slowFilter).connect(this.musicDuck).connect(this.master);
-    this.musicGrit = this.drive(7, 3200, 0.3, this.musicBus);
-    this.startDrone();
-    this.nextStepTime = ctx.currentTime + 0.1;
+    this.musicFilter = ctx.createBiquadFilter();
+    this.musicFilter.type = 'lowpass';
+    this.musicFilter.frequency.value = OPEN;
+    this.musicBus.connect(this.musicFilter).connect(this.musicDuck).connect(this.master);
+    this.strikeUp();
   }
 
   /** An overdriven input: anything sent in comes out dense and loud, without the fizz on top. */
@@ -422,7 +386,7 @@ export class Sfx {
     this.sfxVol = sfx;
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.musicBus?.gain.setTargetAtTime(MUSIC_LEVEL * music, t, 0.05);
+    this.musicBus?.gain.setTargetAtTime(this.musicLevel(), t, 0.05);
     this.sfxBus?.gain.setTargetAtTime(SFX_LEVEL * sfx, t, 0.05);
   }
 
@@ -450,65 +414,49 @@ export class Sfx {
   slowMotion(on: boolean) {
     if (on === this.slow) return;
     this.slow = on;
-    if (this.ctx) this.slowFilter?.frequency.setTargetAtTime(on ? UNDERWATER : OPEN, this.ctx.currentTime, on ? 0.05 : 0.18);
+    this.conductor?.setSlow(on);
+    this.veil(on ? 0.05 : 0.18);
   }
 
-  setMusic(mood: MusicMood, intensity = 0, cues: MusicCues = {}) {
-    this.streak = cues.streak ?? 0;
-    const phase = mood === 'boss' ? cues.phase ?? 0 : 0;
-    // The beat drops when the boss has arrived, and again each time it changes.
-    if (mood === 'boss' && this.mood === 'boss' && phase > this.phase) this.drop(this.phase < 0 ? 0 : 0.5);
-    this.phase = phase;
-    this.mood = mood;
-    this.intensity = intensity;
-    if (this.drone && this.ctx) {
-      const v = mood === 'off' ? 0 : mood === 'menu' ? 0.2 : mood === 'boss' ? 0.2 : 0.11;
-      this.drone.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.6);
-      const base = mood === 'boss' ? midi(26) : midi(28);
-      this.drone.osc[0].frequency.setTargetAtTime(base, this.ctx.currentTime, 0.5);
-      this.drone.osc[1].frequency.setTargetAtTime(base * 1.007, this.ctx.currentTime, 0.5);
-      this.drone.osc[2].frequency.setTargetAtTime(base * 1.498, this.ctx.currentTime, 0.5);
-    }
+  /** The fight stands still behind a menu: its song plays on, as if through a door. */
+  hush(on: boolean) {
+    if (on === this.hushed) return;
+    this.hushed = on;
+    this.veil(on ? 0.08 : 0.12);
   }
 
-  /** Holds its breath for a moment, then starts a fresh bar on a crash. */
-  private drop(wait: number) {
+  private veil(fade: number) {
     if (!this.ctx) return;
-    this.step = 0;
-    this.bar = 0;
-    this.crashNext = true;
-    this.nextStepTime = this.ctx.currentTime + 0.05 + wait;
-    if (wait) this.noiseBurst(this.ctx.currentTime, wait, 5000, 0.35, 'bandpass', this.musicBus!, wait * 0.95);
+    const t = this.ctx.currentTime;
+    this.musicFilter?.frequency.setTargetAtTime(this.slow ? UNDERWATER : this.hushed ? BEHIND : OPEN, t, fade);
+    this.musicBus?.gain.setTargetAtTime(this.musicLevel(), t, fade);
   }
 
-  private startDrone() {
-    const ctx = this.ctx!;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    const filt = ctx.createBiquadFilter();
-    filt.type = 'lowpass';
-    filt.frequency.value = 420;
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    lfo.frequency.value = 0.08;
-    lfoGain.gain.value = 220;
-    lfo.connect(lfoGain).connect(filt.frequency);
-    lfo.start();
-    // Root, a detuned root and a quiet fifth: wide and a bit audible on small speakers.
-    const osc = [ctx.createOscillator(), ctx.createOscillator(), ctx.createOscillator()];
-    osc.forEach((o, i) => {
-      o.type = 'sawtooth';
-      o.frequency.value = midi(28) * (i === 2 ? 1.498 : 1);
-      if (i === 2) {
-        const q = ctx.createGain();
-        q.gain.value = 0.35;
-        o.connect(q).connect(filt);
-      } else o.connect(filt);
-      o.start();
-    });
-    filt.connect(gain).connect(this.musicBus!);
-    this.drone = { osc, gain };
-    this.setMusic(this.mood, this.intensity, { streak: this.streak, phase: this.phase });
+  private musicLevel() {
+    return MUSIC_LEVEL * this.musicVol * (this.hushed ? 0.7 : 1);
+  }
+
+  /** Fetches the instruments of the soundtrack (1 MB); until they are here the game plays without music. */
+  async loadMusic() {
+    if (await loadBand()) this.strikeUp();
+  }
+
+  private strikeUp() {
+    if (!this.ctx || !this.musicBus || this.conductor || !bandReady()) return;
+    this.conductor = new Conductor(this.ctx, new Band(this.ctx, this.musicBus));
+    this.conductor.follow(this.cue);
+  }
+
+  /** What the music should go with from now on. */
+  setMusic(cue: Cue) {
+    this.cue = cue;
+    this.conductor?.follow(cue);
+  }
+
+  /** Nobody is looking: not a sound until they are back. */
+  sleep(on: boolean) {
+    if (!(this.ctx instanceof AudioContext) || !this.beat) return;
+    void (on ? this.ctx.suspend() : this.ctx.resume());
   }
 
   private schedule() {
@@ -520,175 +468,12 @@ export class Sfx {
       const l = this.loops[k]!;
       if (now - l.seen > 0.12) l.gain.gain.setTargetAtTime(0, now, 0.08);
     }
-    if (now > this.nextStepTime + 1) this.nextStepTime = now + 0.05;
-    while (this.nextStepTime < now + 0.12) {
-      const bpm = (this.mood === 'boss' ? BOSS_GEARS[Math.max(0, this.phase)].bpm : this.mood === 'fight' ? 128 + this.intensity * 14 + this.heard * 3 : 110) * (this.slow ? 0.5 : 1);
-      const len = 60 / bpm / 2;
-      this.playStep(this.step, this.nextStepTime, len);
-      this.nextStepTime += len;
-      this.step = (this.step + 1) % 16;
-      if (this.step === 0) this.bar++;
-    }
+    this.conductor?.play(now + AHEAD);
   }
 
-  /** One 8th note, `len` seconds long. */
-  private playStep(s: number, t: number, len: number) {
-    const mood = this.mood;
-    if (mood === 'off' || mood === 'menu') {
-      if (mood === 'menu' && s % 8 === 0) this.kick(t, 0.32);
-      return;
-    }
-    if (mood === 'calm') {
-      if (s % 4 === 0) this.kick(t, 0.5);
-      if (s % 2 === 0) this.bass(t, midi(BASS_FIGHT[s] - 12 + PROGRESSION[this.bar % 4]), 0.18);
-      return;
-    }
-    if (mood === 'boss') this.bossStep(s, t, len);
-    else this.fightStep(s, t);
-    if (this.phase >= 0) this.streakStep(s, t, len);
-  }
-
-  private fightStep(s: number, t: number) {
-    const hot = this.intensity > 0.45;
-    const root = PROGRESSION[this.bar % 4];
-    if (s % 4 === 0) this.kick(t, 0.8);
-    if (hot && s % 4 === 2 && Math.random() < 0.5) this.kick(t, 0.45);
-    if (s === 4 || s === 12) this.snare(t, 1);
-    // A little fill into every fourth bar.
-    if (this.bar % 4 === 3 && s >= 13) this.snare(t, 0.35 + (s - 13) * 0.15);
-    if (s % 2 === 1 || hot) this.hat(t, s % 2 ? 0.12 : 0.06);
-    this.bass(t, midi(BASS_FIGHT[s] - 12 + root), 0.28);
-    const lead = LEADS[Math.floor(this.bar / 2) % LEADS.length];
-    if (hot && lead[s]) this.lead(t, midi(lead[s] + root));
-  }
-
-  /** The boss theme: a stomp, then a charge, then a stampede. */
-  private bossStep(s: number, t: number, len: number) {
-    if (this.phase < 0) {
-      // Walking in: just a heartbeat in the dark.
-      if (s % 8 === 0 || s % 8 === 2) this.tom(t, 75, s % 8 ? 0.6 : 0.9);
-      return;
-    }
-    const gear = BOSS_GEARS[this.phase];
-    const root = PROGRESSION[this.bar % 4];
-    if (this.crashNext) {
-      this.crashNext = false;
-      this.crash(t, 0.5);
-      this.tom(t, 60, 1.1);
-    }
-    if (gear.kick.includes(s)) this.kick(t, s % 4 ? 0.6 : 0.9);
-    if (gear.snare.includes(s)) this.snare(t, 1.35);
-    if (this.phase === 0) {
-      if (s >= 12) this.tom(t, 150 - (s - 12) * 20, 0.45);
-      if (s % 4 === 2) this.hat(t, 0.1);
-    } else this.hat(t, s % 2 ? 0.13 : 0.07);
-    this.bass(t, midi(BASS_BOSS[s] - 12 + root), 0.3);
-    if (CHUG[s]) this.chug(t, 38 + root, len * (this.phase ? 0.8 : 1.5), 0.3 + this.phase * 0.06);
-    // From the second gear on, two notes that rub against each other, like an alarm.
-    if (this.phase >= 1 && this.bar % 2 === 1 && s % 4 < 2) this.lead(t, midi((s % 2 ? 75 : 74) + root), 2.2);
-    if (this.phase === 2) {
-      for (const k of [0, 0.5]) this.pluck(t + k * len, midi((k ? 63 : 62) + root + (s % 4 === 3 ? 12 : 0)), 0.12);
-      if (s === 0 && this.bar % 2 === 0) this.crash(t, 0.3);
-    } else {
-      const lead = LEADS[Math.floor(this.bar / 2) % LEADS.length];
-      if (lead[s] && !(this.phase && this.bar % 2)) this.lead(t, midi(lead[s] + root - 2));
-    }
-  }
-
-  /** What a killing streak stacks on top, one layer per step: shaker, running notes, guitar, then everything. */
-  private streakStep(s: number, t: number, len: number) {
-    if (this.streak > this.heard) {
-      // Up a step: comes in on the beat, with a crash that grows.
-      if (s % 4) return this.streakLayers(s, t, len);
-      this.heard = this.streak;
-      this.crash(t, 0.1 + this.heard * 0.045);
-      this.fade = 1;
-    } else if (this.streak === this.heard) this.fade = Math.min(1, this.fade + 0.25);
-    else if ((this.fade -= 0.1) <= 0) {
-      this.heard = this.streak;
-      this.fade = 1;
-    }
-    this.streakLayers(s, t, len);
-  }
-
-  private streakLayers(s: number, t: number, len: number) {
-    const n = this.heard;
-    const v = this.fade;
-    if (!n) return;
-    const boss = this.mood === 'boss';
-    const root = PROGRESSION[this.bar % 4] - (boss ? 2 : 0);
-    this.hat(t + len / 2, 0.08 * v);
-    if (s % 4 === 2) this.noiseBurst(t, 0.1, 6500, 0.08 * v, 'highpass', this.musicBus!);
-    if (n >= 2 && !(boss && this.phase === 2)) for (const k of [0, 1]) this.pluck(t + (k * len) / 2, midi(ARP[(s * 2 + k) % 16] + root), (0.1 + n * 0.012) * v);
-    // The boss theme has its own guitar.
-    if (n >= 3 && !boss && CHUG[s]) this.chug(t, 40 + root, len * 0.9, 0.36 * v);
-    if (n >= 3 && s % 4 === 2) this.kick(t, 0.5 * v);
-    if (n >= 4) {
-      const lead = LEADS[this.bar % LEADS.length];
-      if (lead[s]) this.lead(t, midi(lead[s] + 12 + root), 1.6 * v);
-      if (s === 0) this.crash(t, 0.13 * v);
-    }
-  }
-
-  private kick(t: number, v: number) {
-    const bus = this.musicBus!;
-    this.tone(t, 0.25, 150, 40, v, 'sine', bus);
-    // The click and an octave-up body are what a phone speaker actually plays.
-    this.tone(t, 0.06, 300, 90, v * 0.35, 'triangle', bus);
-    this.noiseBurst(t, 0.012, 3000, v * 0.25, 'highpass', bus);
-  }
-
-  private snare(t: number, v: number) {
-    this.noiseBurst(t, 0.16, 1800, 0.35 * v, 'bandpass', this.musicBus!);
-    this.tone(t, 0.08, 220, 160, 0.15 * v, 'triangle', this.musicBus!);
-  }
-
-  private hat(t: number, v: number) {
-    this.noiseBurst(t, 0.04, 7000, v, 'highpass', this.musicBus!);
-  }
-
-  private bass(t: number, f: number, v: number) {
-    const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    const filt = ctx.createBiquadFilter();
-    const g = ctx.createGain();
-    o.type = 'sawtooth';
-    o.frequency.value = f;
-    filt.type = 'lowpass';
-    filt.Q.value = 6;
-    filt.frequency.setValueAtTime(1000, t);
-    filt.frequency.exponentialRampToValueAtTime(160, t + 0.18);
-    g.gain.setValueAtTime(v, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-    o.connect(filt).connect(g).connect(this.musicBus!);
-    o.start(t);
-    o.stop(t + 0.25);
-  }
-
-  private lead(t: number, f: number, v = 1) {
-    this.tone(t, 0.2, f, f, 0.05 * v, 'square', this.musicBus!);
-    this.tone(t, 0.2, f * 1.006, f * 1.006, 0.03 * v, 'sawtooth', this.musicBus!);
-  }
-
-  /** A short synth note for fast runs. */
-  private pluck(t: number, f: number, v: number) {
-    this.tone(t, 0.11, f, f, v, 'sawtooth', this.musicBus!);
-    this.tone(t, 0.07, f * 2, f * 2, v * 0.3, 'square', this.musicBus!);
-  }
-
-  /** A palm-muted power chord: root, fifth and octave into the overdrive. */
-  private chug(t: number, note: number, dur: number, v: number) {
-    for (const [n, k] of [[0, 1], [7, 0.8], [12, 0.6]]) this.tone(t, dur, midi(note + n), midi(note + n), v * k, 'sawtooth', this.musicGrit!, 0.004);
-  }
-
-  private tom(t: number, f: number, v: number) {
-    this.tone(t, 0.3, f * 1.7, f, v, 'sine', this.musicBus!);
-    this.tone(t, 0.12, f * 3.4, f * 2, v * 0.4, 'triangle', this.musicBus!);
-  }
-
-  private crash(t: number, v: number) {
-    this.noiseBurst(t, 0.9, 5200, v, 'highpass', this.musicBus!);
-    this.noiseBurst(t, 0.5, 3000, v * 0.5, 'bandpass', this.musicBus!);
+  /** From the key a jingle is written in to one that suits the song playing: the major that shares its notes. */
+  private lift(from: number) {
+    return this.conductor ? wrap(this.conductor.key + 3 - from) : 0;
   }
 
   /**
@@ -875,13 +660,7 @@ export class Sfx {
     this.pm = 1 + rnd(-j, j);
     const v = volume * rnd(0.9, 1.05);
     const bus = this.out(pan, VERB[kind] ?? 0.05);
-    this.inSfx = true;
-    try {
-      this.build(kind, now, v, bus);
-    } finally {
-      this.inSfx = false;
-      this.pm = 1;
-    }
+    this.build(kind, now, v, bus);
   }
 
   /** One sound's output: optional stereo position and a send to the room. */
@@ -1122,7 +901,7 @@ export class Sfx {
         const n = GEM_LADDER[Math.min(this.gemStep, GEM_LADDER.length - 1)];
         this.gemStep++;
         this.pm = 1;
-        this.bell(now, midi(81 + n), 0.12, 0.09 * Math.min(1, v), bus);
+        this.bell(now, midi(81 + n + this.lift(9)), 0.12, 0.09 * Math.min(1, v), bus);
         break;
       }
       case 'pickup':
@@ -1135,21 +914,24 @@ export class Sfx {
       case 'xplevel': {
         // Level up mid-run: whoosh up, a bright run of notes, then a chord that rings.
         this.noise(now, 0.35, 500, 0.25, 'bandpass', bus, { f1: 5000, q: 1.2, atk: 0.25 });
-        [72, 76, 79, 84].forEach((n, i) => this.tone(now + 0.12 + i * 0.055, 0.16, midi(n), midi(n), 0.11, 'square', bus, 0.003));
-        this.chord(now + 0.34, [72, 76, 79, 84], 0.9, 0.06, bus);
-        this.bell(now + 0.34, midi(96), 0.5, 0.05, bus);
+        const up = this.lift(0);
+        [72, 76, 79, 84].forEach((n, i) => this.tone(now + 0.12 + i * 0.055, 0.16, midi(n + up), midi(n + up), 0.11, 'square', bus, 0.003));
+        this.chord(now + 0.34, [72 + up, 76 + up, 79 + up, 84 + up], 0.9, 0.06, bus);
+        this.bell(now + 0.34, midi(96 + up), 0.5, 0.05, bus);
         this.thump(now + 0.34, 0.18, 180, 80, 0.35);
         this.duckMusic(0.55, 0.8);
         break;
       }
-      case 'pick':
+      case 'pick': {
         // Perk chosen: a confident two-note confirm and a swish.
+        const up = this.lift(0);
         this.noise(now, 0.18, 1200, 0.3, 'bandpass', bus, { f1: 4000, q: 1 });
-        this.tone(now, 0.1, midi(79), midi(79), 0.18, 'triangle', bus);
-        this.tone(now + 0.07, 0.28, midi(84), midi(84), 0.2, 'triangle', bus);
-        this.tone(now + 0.07, 0.28, midi(91), midi(91), 0.05, 'sine', bus);
+        this.tone(now, 0.1, midi(79 + up), midi(79 + up), 0.18, 'triangle', bus);
+        this.tone(now + 0.07, 0.28, midi(84 + up), midi(84 + up), 0.2, 'triangle', bus);
+        this.tone(now + 0.07, 0.28, midi(91 + up), midi(91 + up), 0.05, 'sine', bus);
         this.thump(now + 0.07, 0.1, 160, 80, 0.25);
         break;
+      }
       case 'evolve': {
         // A weapon evolves: a rising swell, a boom, and a big shimmering chord.
         this.noise(now, 0.6, 300, 0.35, 'bandpass', bus, { f1: 6000, q: 1.5, atk: 0.55 });
@@ -1157,39 +939,42 @@ export class Sfx {
         const hit = now + 0.6;
         this.thump(hit, 0.6, 120, 35, 1);
         this.noise(hit, 0.5, 900, 0.45, 'lowpass', bus, { f1: 200 });
-        this.chord(hit, [52, 59, 64, 68, 71, 76], 1.6, 0.045, bus, 'sawtooth');
-        this.chord(hit, [76, 83, 88], 1.8, 0.04, bus, 'triangle');
-        [88, 91, 95, 100].forEach((n, i) => this.bell(hit + 0.1 + i * 0.08, midi(n), 0.5, 0.035, bus));
+        const up = this.lift(4);
+        this.chord(hit, [52, 59, 64, 68, 71, 76].map((n) => n + up), 1.6, 0.045, bus, 'sawtooth');
+        this.chord(hit, [76, 83, 88].map((n) => n + up), 1.8, 0.04, bus, 'triangle');
+        [88, 92, 95, 100].forEach((n, i) => this.bell(hit + 0.1 + i * 0.08, midi(n + up), 0.5, 0.035, bus));
         this.duckMusic(0.8, 2);
         break;
       }
-      case 'clear':
+      case 'clear': {
         // Wave cleared: a short brassy fanfare.
-        [67, 72, 76].forEach((n, i) => this.tone(now + i * 0.09, 0.14, midi(n), midi(n), 0.08, 'sawtooth', bus, 0.01));
-        this.chord(now + 0.27, [67, 72, 76, 79], 0.8, 0.045, bus, 'sawtooth');
+        const up = this.lift(0);
+        [67, 72, 76].forEach((n, i) => this.tone(now + i * 0.09, 0.14, midi(n + up), midi(n + up), 0.08, 'sawtooth', bus, 0.01));
+        this.chord(now + 0.27, [67, 72, 76, 79].map((n) => n + up), 0.8, 0.045, bus, 'sawtooth');
         this.thump(now + 0.27, 0.2, 160, 60, 0.4);
         this.duckMusic(0.5, 0.9);
         break;
+      }
       case 'tick':
         this.tone(now, 0.05, 1050, 1000, 0.1 * v, 'sine', bus, 0.001);
         this.noise(now, 0.015, 4000, 0.08 * v, 'highpass', bus);
         break;
       case 'perk':
-        [523, 659, 784, 1046].forEach((f, i) => this.tone(now + i * 0.07, 0.16, f, f, 0.12, 'triangle', bus, 0.004));
-        this.bell(now + 0.28, 2093, 0.3, 0.04, bus);
+        [72, 76, 79, 84].map((n) => midi(n + this.lift(0))).forEach((f, i) => this.tone(now + i * 0.07, 0.16, f, f, 0.12, 'triangle', bus, 0.004));
+        this.bell(now + 0.28, midi(96 + this.lift(0)), 0.3, 0.04, bus);
         break;
       case 'power':
-        [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone(now + i * 0.05, 0.14, f, f, 0.11, 'square', bus, 0.003));
+        [67, 72, 76, 79, 84, 88].map((n) => midi(n + this.lift(0))).forEach((f, i) => this.tone(now + i * 0.05, 0.14, f, f, 0.11, 'square', bus, 0.003));
         this.thump(now, 0.12, 180, 80, 0.3);
         this.duckMusic(0.4, 0.5);
         break;
       case 'combo':
-        [659, 784, 988].forEach((f, i) => this.tone(now + i * 0.06, 0.1, f, f * 1.01, 0.16, 'sawtooth', bus, 0.003));
+        [76, 79, 83].map((n) => midi(n + this.lift(7))).forEach((f, i) => this.tone(now + i * 0.06, 0.1, f, f * 1.01, 0.16, 'sawtooth', bus, 0.003));
         break;
       case 'levelup':
         // Account / shop "big unlock": a triumphant run.
-        [523, 659, 784, 1046, 1318].forEach((f, i) => this.tone(now + i * 0.08, 0.24, f, f, 0.12, 'triangle', bus, 0.004));
-        this.chord(now + 0.4, [72, 76, 79], 0.6, 0.04, bus);
+        [72, 76, 79, 84, 88].map((n) => midi(n + this.lift(0))).forEach((f, i) => this.tone(now + i * 0.08, 0.24, f, f, 0.12, 'triangle', bus, 0.004));
+        this.chord(now + 0.4, [72, 76, 79].map((n) => n + this.lift(0)), 0.6, 0.04, bus);
         break;
 
       // ---- interface
@@ -1282,13 +1067,15 @@ export class Sfx {
         this.thump(now, 0.8, 70, 35, 0.4);
         this.duckMusic(0.6, 1.2);
         break;
-      case 'wave':
-        // War horn: brassy, swelling, with a little vibrato.
-        this.horn(now, 110, 0.6, 0.3, bus);
-        this.horn(now + 0.35, 82.4, 1.0, 0.3, bus);
+      case 'wave': {
+        // War horn: brassy, swelling, with a little vibrato. Its last note is the key of the song.
+        const key = this.conductor ? wrap(this.conductor.key - 4) : 0;
+        this.horn(now, midi(45 + key), 0.6, 0.3, bus);
+        this.horn(now + 0.35, midi(40 + key), 1.0, 0.3, bus);
         this.thump(now, 0.3, 120, 50, 0.4);
         this.duckMusic(0.5, 1.2);
         break;
+      }
       case 'horn':
         this.horn(now, 220, 1.1, 0.22, bus);
         this.horn(now, 277, 1.1, 0.18, bus);
@@ -1512,7 +1299,7 @@ export class Sfx {
       // ---- wave events
       case 'gold':
         // Something shiny just walked in: a glittering run up.
-        [83, 88, 92, 95, 100].forEach((n, i) => this.bell(now + i * 0.07, midi(n), 0.5, 0.09 * v, bus));
+        [83, 88, 92, 95, 100].forEach((n, i) => this.bell(now + i * 0.07, midi(n + this.lift(4)), 0.5, 0.09 * v, bus));
         this.noise(now, 0.6, 7000, 0.08 * v, 'highpass', bus, { atk: 0.3 });
         this.duckMusic(0.4, 0.7);
         break;
@@ -1525,10 +1312,10 @@ export class Sfx {
         // It bursts: a boom, coins raining down a scale and a chord that rings.
         this.thump(now, 0.35, 150, 50, 0.7 * v);
         this.noise(now, 0.25, 2500, 0.4 * v, 'bandpass', bus, { f1: 700 });
-        const up = [76, 79, 83, 88, 91, 95, 100, 103];
-        up.forEach((n, i) => this.bell(now + 0.05 + i * 0.05, midi(n), 0.35, 0.09 * v, bus));
+        const up = this.lift(4);
+        [76, 80, 83, 88, 92, 95, 100, 104].forEach((n, i) => this.bell(now + 0.05 + i * 0.05, midi(n + up), 0.35, 0.09 * v, bus));
         for (let i = 0; i < 12; i++) this.bell(now + 0.45 + i * 0.055 + rnd(0, 0.03), rnd(2200, 4200), 0.1, 0.05 * v, bus);
-        this.chord(now + 0.45, [76, 80, 83, 88], 1.1, 0.07 * v, bus);
+        this.chord(now + 0.45, [76, 80, 83, 88].map((n) => n + up), 1.1, 0.07 * v, bus);
         this.duckMusic(0.6, 1.1);
         break;
       }
@@ -1556,7 +1343,7 @@ export class Sfx {
         this.thump(now + 0.16, 0.2, 130, 60, 0.6 * v);
         this.noise(now + 0.16, 0.7, 5200, 0.3 * v, 'bandpass', bus, { f1: 1400, q: 0.8 });
         this.tone(now + 0.18, 0.4, 180, 420, 0.08 * v, 'sawtooth', bus, 0.05);
-        this.chord(now + 0.5, [71, 76, 80, 83], 0.7, 0.07 * v, bus);
+        this.chord(now + 0.5, [71, 76, 80, 83].map((n) => n + this.lift(4)), 0.7, 0.07 * v, bus);
         this.duckMusic(0.45, 0.8);
         break;
       case 'relay':
@@ -1624,7 +1411,7 @@ export class Sfx {
 
   private tone(t: number, dur: number, f0: number, f1: number, vol: number, type: OscillatorType, bus: AudioNode, atk = 0.002) {
     const ctx = this.ctx!;
-    const pm = this.inSfx ? this.pm : 1;
+    const pm = this.pm;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     o.type = type;
@@ -1635,14 +1422,14 @@ export class Sfx {
     g.gain.linearRampToValueAtTime(vol, t + Math.min(atk, dur * 0.5));
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     // Sub-bass sines in effects go to the punch bus so phones can hear them.
-    const dest = this.inSfx && type === 'sine' && f0 < 200 && bus !== this.punch ? this.punch! : bus;
+    const dest = type === 'sine' && f0 < 200 && bus !== this.punch ? this.punch! : bus;
     o.connect(g).connect(dest);
     this.voice(o, t, dur + 0.02);
   }
 
   private noise(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode, opt: { q?: number; f1?: number; atk?: number } = {}) {
     const ctx = this.ctx!;
-    const pm = this.inSfx ? this.pm : 1;
+    const pm = this.pm;
     const s = ctx.createBufferSource();
     s.buffer = this.noiseBuf;
     const f = ctx.createBiquadFilter();
@@ -1657,10 +1444,5 @@ export class Sfx {
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     s.connect(f).connect(g).connect(bus);
     this.voice(s, t, dur + 0.02, Math.random() * 2.5);
-  }
-
-  /** Music-side noise hit (no per-play jitter). */
-  private noiseBurst(t: number, dur: number, freq: number, vol: number, type: BiquadFilterType, bus: AudioNode, atk?: number) {
-    this.noise(t, dur, freq, vol, type, bus, { atk });
   }
 }

@@ -11,9 +11,11 @@
 //   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody; BOSS=reaper for a boss wave
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
+//   TITLE=8      stay this long on the title screen first (1 second otherwise)
+//   SOUND=1      also writes sound.wav, everything you would hear from the first picture to the last
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { botScript } from './bot.mjs';
 
 const env = process.env;
@@ -80,6 +82,67 @@ function clock() {
       else a.currentTime = t;
     }
   };
+}
+
+/** Writes down what the game asks of its sound, instead of playing it. */
+function listen() {
+  const s = window.game.sfx;
+  const heard = [[performance.now(), 'setMusic', [s.cue]]];
+  for (const k of ['play', 'loop', 'setMusic', 'slowMotion', 'hush']) s[k] = (...a) => void heard.push([performance.now(), k, structuredClone(a)]);
+  window.__heard = heard;
+}
+
+/** Plays all of that again, exact to the frame, and returns it as a WAV file in base64. */
+async function perform({ from, to }) {
+  const { Sfx } = await import('/src/audio.ts');
+  const RATE = 44100;
+  const LEAD = 0.5;
+  const ctx = new OfflineAudioContext(2, Math.ceil(RATE * ((to - from) / 1000 + LEAD)), RATE);
+  const s = new Sfx();
+  s.muted = false;
+  s.unlock(ctx);
+  await s.loadMusic();
+  const heard = window.__heard.map(([t, k, a]) => [Math.max(0.01, (t - from) / 1000 + LEAD), k, a, t]);
+  // The song and its cues from before the first picture count, one-off sounds from then don't.
+  const first = heard.filter(([, k, , t]) => t < from && k !== 'play' && k !== 'loop');
+  const rest = heard.filter(([, , , t]) => t >= from);
+  for (const [, k, a] of first) s[k](...a);
+  let i = 0;
+  const end = ctx.length / RATE - 0.01;
+  for (let t = 1 / 60; t < end; t += 1 / 60)
+    void ctx.suspend(t).then(() => {
+      while (i < rest.length && rest[i][0] <= t + 0.004) {
+        const [, k, a] = rest[i++];
+        s[k](...a);
+      }
+      s.schedule();
+      ctx.resume();
+    });
+  const buf = await ctx.startRendering();
+  const skip = Math.round(LEAD * RATE);
+  const n = buf.length - skip;
+  const wav = new DataView(new ArrayBuffer(44 + n * 4));
+  const word = (at, w) => [...w].forEach((c, k) => wav.setUint8(at + k, c.charCodeAt(0)));
+  word(0, 'RIFF');
+  wav.setUint32(4, 36 + n * 4, true);
+  word(8, 'WAVEfmt ');
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 2, true);
+  wav.setUint32(24, RATE, true);
+  wav.setUint32(28, RATE * 4, true);
+  wav.setUint16(32, 4, true);
+  wav.setUint16(34, 16, true);
+  word(36, 'data');
+  wav.setUint32(40, n * 4, true);
+  for (const c of [0, 1]) {
+    const d = buf.getChannelData(c);
+    for (let k = 0; k < n; k++) wav.setInt16(44 + k * 4 + c * 2, Math.max(-1, Math.min(1, d[skip + k])) * 32767, true);
+  }
+  const bytes = new Uint8Array(wav.buffer);
+  let text = '';
+  for (let k = 0; k < bytes.length; k += 0x8000) text += String.fromCharCode(...bytes.subarray(k, k + 0x8000));
+  return btoa(text);
 }
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -178,18 +241,27 @@ await page.evaluate(() => {
     };
   }
 });
+if (env.SOUND) await page.evaluate(listen);
 const every = Math.round(60 / FPS);
 let n = 0;
+let from = null;
+let to = 0;
+const picture = async () => {
+  await page.screenshot({ path: `${OUT}/f${String(n++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 82 });
+  if (!env.SOUND) return;
+  to = await page.evaluate(() => performance.now());
+  from ??= to;
+};
 const wait = Number(env.MENU || 1.4);
 let overFor = 0;
 let begun = -1;
 let ended = 0;
 if (env.AFTER) await page.evaluate(() => (window.game.hooks.onWaveEvent = (kind, how) => (window.__how = `${kind} ${how}`)));
 if (!env.WAVE) {
-  // The title screen for a second, then the buttons a player would press.
-  for (let i = 0; i < 60; i++) {
+  // The title screen first, then the buttons a player would press.
+  for (let i = 0; i < Number(env.TITLE || 1) * 60; i++) {
     await page.evaluate(() => window.__tick(1000 / 60));
-    if (i % every === 0) await page.screenshot({ path: `${OUT}/f${String(n++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 82 });
+    if (i % every === 0) await picture();
   }
   if (env.OP)
     await page.evaluate(async (n) => {
@@ -229,11 +301,12 @@ for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
     else if (begun >= 0 && i - ended > Number(env.AFTER) * 60) break;
     if (begun < 0) continue;
   }
-  if (i >= SKIP * 60) await page.screenshot({ path: `${OUT}/f${String(n++).padStart(5, '0')}.jpg`, type: 'jpeg', quality: 82 });
+  if (i >= SKIP * 60) await picture();
   // A few seconds of the end screen are enough.
   if (over && (overFor += every / 60) > 6) break;
 }
 if (env.AFTER) console.log(await page.evaluate(() => window.__how));
+if (env.SOUND && n) writeFileSync(`${OUT}/sound.wav`, Buffer.from(await page.evaluate(perform, { from, to: to + 1000 / FPS }), 'base64'));
 console.log(`${n} pictures in ${OUT}, wave ${await page.evaluate(() => window.game.wave)}`);
 console.log(JSON.stringify(await page.evaluate(() => window.__log)));
 console.log(errors.length ? 'ERRORS ' + errors.slice(0, 3).join(' | ') : 'no page errors');

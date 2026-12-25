@@ -1,8 +1,9 @@
 import { place, under } from './affine';
-import { MusicMood, Sfx, SfxKind } from './audio';
+import { Sfx, SfxKind } from './audio';
 import { crackFloor, cueCall, cueSouls, cueSpit, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
 import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
+import type { Cue } from './music/conductor';
 import { danger } from './danger';
 import { Challenge, dailySetup, meta, RunReport, today } from './meta';
 import { BossPlan } from './bossPlan';
@@ -1005,6 +1006,8 @@ const LIVE_PARTS = new Set<string>(['shield', 'soldier', 'psyker', 'sludger']);
 
 export class Game {
   state: State = 'menu';
+  /** How the run ended: you got out, or finished the mission. */
+  private won = false;
   private ctx: CanvasRenderingContext2D;
   private w = 0;
   private h = 0;
@@ -1187,8 +1190,9 @@ export class Game {
   private pathT = 0;
   /** Seconds since the last kill; drives the straggler rescue. */
   private quietT = 0;
-  private moodKey = '';
-  private moodPhase = 0;
+  /** What the band was told last. */
+  private cueKey = '';
+  private bossGear = 0;
   private report: RunReport = Game.emptyReport();
   private reviveLeft = 0;
   /** The one paid/ad revive per run has been offered. */
@@ -1748,6 +1752,7 @@ export class Game {
   private goHome() {
     this.report.brains = Math.round(this.report.brains * this.haulMult());
     this.report.extracted = true;
+    this.won = true;
     this.state = 'over';
     this.input.reset();
     this.returnBorrowed();
@@ -3285,6 +3290,7 @@ export class Game {
   /** Hands the op's result to the menus. Losing by death goes through endRun instead. */
   private finishOp(won: boolean) {
     if (this.state === 'over') return;
+    this.won = won;
     this.state = 'over';
     this.input.reset();
     const r: OpResult = { op: this.op!, won, time: this.opS.t, hits: this.report.hitsTaken, hpFrac: clamp(this.p.hp / this.stats.maxHp, 0, 1), summary: this.summary() };
@@ -3701,32 +3707,40 @@ export class Game {
     this.hooks.onWaveCleared(this.wave);
   }
 
+  /** Tells the band what is going on. A perk or the pause menu in the middle of a fight only closes a door on it. */
   private updateMusic() {
-    let mood: MusicMood = 'menu';
-    let level = 0;
-    let phase = 0;
-    let streak = 0;
-    if (this.state === 'playing') {
-      const boss = this.zombies.find(isBoss);
-      if (this.entrance && !this.entrance.landed) phase = -1;
-      // Most bosses have one mark, so their last fifth counts as the last gear.
-      else if (boss) phase = boss.hp < boss.maxHp * 0.2 ? 2 : Math.min(2, boss.stage ?? 0);
-      // Its last gear plays on, slowed down, until the boss has come apart.
-      else if (this.finales.length) phase = this.moodPhase;
-      if (boss || this.finales.length) mood = 'boss';
-      else {
-        mood = 'fight';
-        level = Math.min(2, Math.floor(this.zombies.length / 15));
-      }
-      streak = Math.min(4, COMBO_TIERS.filter(([at]) => this.combo >= at).length);
-    } else if (this.state === 'between' || this.state === 'paused') mood = 'calm';
     this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0);
-    const key = `${mood} ${level} ${phase} ${streak}`;
-    if (key !== this.moodKey) {
-      this.moodKey = key;
-      this.moodPhase = phase;
-      this.sfx.setMusic(mood, level / 2, { streak, phase });
-    }
+    this.sfx.hush(this.state === 'paused');
+    if (this.state === 'paused') return;
+    const cue = this.musicCue();
+    const key = [cue.mood, cue.place, cue.boss, cue.phase, cue.heat, cue.streak].join();
+    if (key === this.cueKey) return;
+    this.cueKey = key;
+    this.bossGear = cue.phase;
+    this.sfx.setMusic(cue);
+  }
+
+  private musicCue(): Cue {
+    const cue: Cue = { mood: 'menu', place: this.map.id, phase: 0, heat: 0, streak: 0 };
+    if (this.state === 'over') cue.mood = this.won ? 'win' : 'lose';
+    else if (this.state === 'between') cue.mood = 'calm';
+    if (this.state !== 'playing') return cue;
+    cue.mood = 'fight';
+    if (this.drop.phase === 'heli') return { ...cue, phase: -1, soon: this.drop.dur };
+    cue.streak = Math.min(4, COMBO_TIERS.filter(([at]) => this.combo >= at).length);
+    const boss = this.zombies.find(isBoss);
+    const dying = this.finales.find(({ f }) => f.fuse > 0);
+    if (boss || dying) {
+      cue.mood = 'boss';
+      cue.boss = (boss ?? dying!.z).def.kind;
+      if (this.entrance && !this.entrance.landed) Object.assign(cue, { phase: -1, soon: this.entrance.land - this.entrance.t });
+      // Most bosses have one mark, so their last fifth counts as the last gear.
+      else if (boss) cue.phase = boss.hp < boss.maxHp * 0.2 ? 2 : Math.min(2, boss.stage ?? 0);
+      // Its last gear plays on, slowed down, until the boss blows up.
+      else cue.phase = this.bossGear;
+    } else if (this.clearT >= 0) return { ...cue, mood: 'calm', streak: 0 };
+    else cue.heat = Math.min(1, Math.floor(this.zombies.length / 15) / 2);
+    return cue;
   }
 
   /** Title screen: zombies shamble around the dark lot under a sweeping searchlight. */
@@ -6395,6 +6409,7 @@ export class Game {
     if (this.net === 'host') this.netSend?.(null, { t: 'over' });
     this.p.hp = 0;
     this.down = false;
+    this.won = false;
     this.state = 'over';
     this.flare('#a00000', 0.5);
     for (let i = 0; i < 40; i++) this.spawnBlood(this.p.x, this.p.y, rand(0, Math.PI * 2), '#a0201a', 1.5);

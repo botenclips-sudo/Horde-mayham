@@ -2301,6 +2301,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (document.hidden && game.wave > 0 && (game.state === 'playing' || game.state === 'paused' || game.state === 'between')) trackValue(game.wave, 'run', 'left app', game.mode);
   if (document.hidden) game.pause();
+  sfx.sleep(document.hidden);
 });
 // Touch aim assist, remembered per device.
 try {
@@ -2330,6 +2331,15 @@ function openSettings(from: string) {
 $('settings-btn').addEventListener('click', () => openSettings('menu'));
 $('settings2').addEventListener('click', () => openSettings('pause'));
 $('settings-back').addEventListener('click', () => show(settingsFrom));
+$('licences').addEventListener('toggle', async (e) => {
+  const box = e.target as HTMLDetailsElement;
+  if (box.childElementCount > 1) return;
+  for (const [what, text] of (await import('./licences')).LICENCES) {
+    const p = document.createElement('pre');
+    p.append(Object.assign(document.createElement('b'), { textContent: what }), `\n\n${text}`);
+    box.append(p);
+  }
+});
 $('set-reset').addEventListener('click', () => {
   setSetting('music', 100);
   setSetting('sfx', 100);
@@ -2474,6 +2484,7 @@ function frame(now: number) {
 requestAnimationFrame(frame);
 
 void openTitle(() => sfx.prepare()).then(() => {
+  void sfx.loadMusic();
   // For the tests: here once the loading screen is out of the way.
   if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.

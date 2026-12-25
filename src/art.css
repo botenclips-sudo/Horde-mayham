@@ -149,3 +149,15 @@ x-icon {
 .credits a {
   color: inherit;
 }
+
+details.credits summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+details.credits pre {
+  margin: 0 0 14px;
+  font: inherit;
+  white-space: pre-line;
+}

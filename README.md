@@ -8,6 +8,7 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 - **33 enemies**, seven of them bosses with several stages. From wave 4 on many waves are led by somebody: a pack of leapers, a wall of shields, a choir. You are told who is coming, so you can shop for it.
 - **Surprises inside a wave**: a fleeing treasure bug, a supply drop, a nest, a blackout, a stampede, a bounty.
 - **24 guns** with an upgrade tree, 22 perks, and 8 evolutions that need the right two perks.
+- **A soundtrack that follows the fight**: twelve songs, one for every map, played live by a band that knows about killing streaks, slow motion and the stages of a boss.
 - **Six ways to play**: Endless, Story (8 missions), the Daily Run (the same for everyone, new every day), Boss Rush, Hardcore, and online co-op for up to four.
 - Between runs you keep **brains** 🧠 for guns and training, XP levels that unlock maps and modes, gear from boss crates, daily missions and 47 badges. A run can be saved between waves and continued later.
 - Every boss kill and last stand can be saved as a video clip, and "Challenge a friend" makes a link with the same map, mode and mutators and your wave as the target.
@@ -57,4 +58,4 @@ Every file in `src/` starts with a line that says what it is for. The big pictur
 
 ## License
 
-All rights reserved. The source is public to read, not to reuse; see [LICENSE](LICENSE).
+All rights reserved. The source is public to read, not to reuse; see [LICENSE](LICENSE). Fonts, icon shapes and the recorded instruments of the soundtrack keep licences of their own: they are listed in the game under Settings and in `src/licences.ts`.
