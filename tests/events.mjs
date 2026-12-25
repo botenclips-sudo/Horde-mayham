@@ -183,8 +183,8 @@ const ignore = async (kind, wave, map) => {
     return { over, near, who: e.who?.def.kind, state: g.state, wave: g.wave, errant: g.zombies.filter((z) => z.role || z.will).length };
   }, [kind, wave, map]);
   check(r.over < 55 && r.state === 'between', `${kind}: ignored, it is over after ${r.over.toFixed(1)} s and the wave can end`, r);
-  // The Widow shoots her webs from a distance.
-  if (kind === 'bounty') check(r.near < (r.who === 'webber' ? 300 : 160), `bounty: it comes for you by itself (${r.who}, ${Math.round(r.near)} away)`, r);
+  // The Widow stops where her webs reach you: 330 away.
+  if (kind === 'bounty') check(r.near < (r.who === 'webber' ? 335 : 160), `bounty: it comes for you by itself (${r.who}, ${Math.round(r.near)} away)`, r);
   await page.close();
 };
 
