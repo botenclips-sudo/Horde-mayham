@@ -269,6 +269,9 @@ const intangible = (z: Zombie) => z.ghostT > 0 || z.dig?.state === 'under' || !!
 /** Not something your guns should hit: intangible, or turned to your side. */
 const offLimits = (z: Zombie) => intangible(z) || z.charm > 0;
 
+/** The line under a big banner. */
+const BANNER_SUB = '#ffcdbd';
+
 /** Patient Zero's tendrils: a red line on the floor, then spikes burst out along it. */
 interface Spike {
   x1: number;
@@ -1164,7 +1167,7 @@ export class Game {
   private droneT: number[] = [];
   /** Where each drone looks, for show. */
   private droneLook: number[] = [];
-  private banner = { text: '', sub: '', t: 0, color: '#fff', subColor: '#e0483e' };
+  private banner = { text: '', sub: '', t: 0, color: '#fff', subColor: BANNER_SUB };
   private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
   /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
   private hudTop = 32;
@@ -3324,7 +3327,7 @@ export class Game {
   }
 
   /** share: on the co-op host, show it to the whole squad too. */
-  private showBanner(text: string, sub: string, color: string, share = false, subColor = '#e0483e') {
+  private showBanner(text: string, sub: string, color: string, share = false, subColor = BANNER_SUB) {
     this.banner = { text, sub, t: 2.4, color, subColor };
     if (share) this.netEvent('b', text, sub, color);
   }
@@ -12605,7 +12608,12 @@ export class Game {
         ctx.translate(mid, top + 8 + size / 2);
         ctx.scale(scale, scale);
         label(ctx, banner.text, 0, 0, size, banner.color, FONT, maxW);
-        if (banner.sub) label(ctx, banner.sub, 0, size / 2 + 11, 14, banner.subColor, FONT, maxW);
+        if (banner.sub) {
+          // It says what to do, so it has to be readable on any floor.
+          const y = size / 2 + 11;
+          dim(ctx, 0, y, Math.min(maxW, labelWidth(ctx, banner.sub, 14, FONT)) * 1.4, 36);
+          label(ctx, banner.sub, 0, y, 14, banner.subColor, FONT, maxW);
+        }
         ctx.restore();
       } else if (shout.t > 0) {
         const age = 1.6 - shout.t;
