@@ -927,6 +927,15 @@ export interface RunSave {
   xw?: number;
 }
 
+/** The modes where brains are only safe on the chopper. */
+export const carriesHaul = (mode: string, challenge: Challenge | null) => (mode === 'endless' || mode === 'hardcore') && !challenge;
+/** No chopper: half of the brains stay behind. */
+export function halveHaul(r: RunReport) {
+  if (r.brains <= 0 || r.haulLost) return;
+  r.haulLost = Math.ceil(r.brains / 2);
+  r.brains -= r.haulLost;
+}
+
 export interface Hooks {
   /** A wave just began (solo, or co-op host). For analytics. */
   onWaveStart?: (wave: number) => void;
@@ -939,7 +948,9 @@ export interface Hooks {
   onLag?: () => boolean;
   /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
   onReviveOffer?: () => void;
-  /** Story mode: an op was won or lost. */
+  /** Story mode: an op was won. The picture stays for a moment before it ends. */
+  onOpWon?: (r: OpResult) => void;
+  /** Story mode: an op ended, won or lost. */
   onOpEnd?: (r: OpResult) => void;
   /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
   onRescue?: () => void;
@@ -1366,6 +1377,8 @@ export class Game {
   private bolts: Bolt[] = [];
   private trains: Train[] = [];
   mode = 'endless';
+  /** The day the run was started on: a daily run may well go on past midnight. */
+  day = today();
   mutators = new Set<string>();
   private trainWarned = false;
   modeLabel = '';
@@ -1516,7 +1529,8 @@ export class Game {
       this.mutators = new Set(challenge.muts);
       this.setMap(challenge.map);
     } else if (mode === 'daily') {
-      const d = dailySetup();
+      this.day = today();
+      const d = dailySetup(this.day);
       this.mutators = new Set(d.mutators);
       this.setMap(d.map);
     } else {
@@ -1590,9 +1604,10 @@ export class Game {
   }
 
   newRun() {
+    if (this.mode !== 'daily') this.day = today();
     this.callOffEvent();
     // The Daily Run throws the same dice for everyone.
-    const dice = (what: string) => (this.mode === 'daily' ? diceOf(`${today()} ${what}`) : Math.random);
+    const dice = (what: string) => (this.mode === 'daily' ? diceOf(`${this.day} ${what}`) : Math.random);
     this.planner = new Planner(dice('surprises'));
     this.casting = new Casting(dice('line-ups'));
     this.casts.clear();
@@ -1855,7 +1870,7 @@ export class Game {
    */
   extractable() {
     const champion = this.rush && (this.wave > ROUND * 10 || (this.wave === ROUND * 10 && this.state === 'between'));
-    return this.flowRun && (this.mode === 'endless' || this.mode === 'hardcore' || champion) && !this.challenge;
+    return this.flowRun && (carriesHaul(this.mode, this.challenge) || (champion && !this.challenge));
   }
   /** Haul multiplier if you extract now. */
   haulMult() {
@@ -1882,11 +1897,8 @@ export class Game {
     return this.extractable() && this.wave % 5 === 0 && this.chopperAt !== this.wave;
   }
   /** Leaving without the chopper (quit): half the haul stays behind, like dying. */
-  forfeitHaul() {
-    if (!this.extractable() || this.report.brains <= 0 || this.report.haulLost) return;
-    const lost = Math.ceil(this.report.brains / 2);
-    this.report.brains -= lost;
-    this.report.haulLost = lost;
+  forfeitHaul(r = this.report) {
+    if (this.extractable()) halveHaul(r);
   }
   /** Get on the chopper: up the rope and home. The run ends as a win when it has left (or on a tap). */
   extract() {
@@ -1948,8 +1960,11 @@ export class Game {
   }
 
   /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  get savable() {
+    return !this.net && !this.op && this.mode !== 'daily';
+  }
   canSave() {
-    return !this.net && !this.op && this.mode !== 'daily' && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
+    return this.savable && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
   }
 
   /** The run as it stands right now (call between waves). */
@@ -3501,6 +3516,7 @@ export class Game {
     this.sfx.play('levelup');
     this.haptics.play('reward');
     this.hooks.onHighlight?.(`${this.op!.name} complete`);
+    this.hooks.onOpWon?.(this.opResult(true));
   }
 
   /** Hands the op's result to the menus. Losing by death goes through endRun instead. */
@@ -3509,13 +3525,12 @@ export class Game {
     this.won = won;
     this.state = 'over';
     this.input.reset();
-    const r: OpResult = { op: this.op!, won, time: this.opS.t, hits: this.report.hitsTaken, hpFrac: clamp(this.p.hp / this.stats.maxHp, 0, 1), summary: this.summary() };
-    this.hooks.onOpEnd?.(r);
+    this.hooks.onOpEnd?.(this.opResult(won));
   }
 
-  /** Story mode: the op's live numbers, for the result screen if you die. */
-  opProgress() {
-    return { t: this.opS.t, n: this.opS.n };
+  /** Story mode: how the mission has gone so far. */
+  opResult(won: boolean): OpResult {
+    return { op: this.op!, won, time: this.opS.t, hits: this.report.hitsTaken, hpFrac: clamp(this.p.hp / this.stats.maxHp, 0, 1), summary: this.summary() };
   }
 
   /** A short line at the top of the screen (badges, clips). */
@@ -6704,6 +6719,8 @@ export class Game {
   reviveNow() {
     if (!this.awaitingRevive) return;
     this.awaitingRevive = false;
+    // Starting this wave over, after a crash, does not bring the offer back.
+    if (this.waveSave) this.waveSave.reviveOffered = true;
     this.resume();
     this.input.reset();
     this.standUp('REVIVED');

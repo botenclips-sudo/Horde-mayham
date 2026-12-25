@@ -387,10 +387,25 @@ const stories = [
   // 8. The friend closes the game for good: the host plays on alone, after a moment in which it could have been a reload.
   async () => {
     const { host, guest } = await fight();
+    const purse = () => guest.page.evaluate(async () => (({ totals: { runs }, brains }) => ({ runs, brains }))((await import('/src/meta.ts')).meta.data));
+    const had = await purse();
+    await guest.page.evaluate(() => (window.game.report.brains = 40));
+    await wait(3500); // what you have is noted every three seconds
     await guest.page.goto('about:blank');
     const gone = await host.until('window.game.allies.length === 0', 30000);
     const h = await host.look();
     check(gone && h.state === 'playing', 'the friend closes the game for good: the host plays on', h);
+    await guest.ctx.addInitScript(() => {
+      const note = JSON.parse(localStorage.getItem('horde-squad') ?? 'null');
+      if (note) localStorage.setItem('horde-squad', JSON.stringify({ ...note, at: note.at - 900000 }));
+    });
+    await guest.open();
+    await wait(1500);
+    const has = await purse();
+    check(has.runs === had.runs + 1 && has.brains >= had.brains + 40, 'a quarter of an hour later there is no way back, but what they earned is theirs', { had, has });
+    await guest.page.reload();
+    await wait(4000);
+    check((await purse()).runs === has.runs, 'once', await purse());
     await close(host, guest);
   },
   // 9. The friend's phone closes the game in the middle of a fight. They open it again.
