@@ -160,6 +160,7 @@ const parts = {
       await playing(page, mode);
       await page.evaluate(() => (window.game.endRun(), 0));
       await page.waitForFunction(() => !document.getElementById('over').classList.contains('hidden'), null, { polling: 100 });
+      await page.waitForTimeout(450); // nobody is done with the results in the moment they come up (tests/taps.mjs)
       await page.click('#over-back');
       check(await shown(page, 'continue'), `it still waits after a ${mode === 'daily' ? 'daily run' : 'mission'}`);
     }
@@ -168,7 +169,7 @@ const parts = {
     await page.click('#play');
     await page.click('.ms-mode:has-text("Endless")');
     await page.click('#start');
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(600);
     const text = await page.textContent('#notice');
     check((await shown(page, 'notice')) && (await shown(page, 'modes')) && /wave 7.*keep 30 of its 60/i.test(text), `one tap on START asks first ("${text}")`);
     await page.click('#start');
@@ -211,6 +212,7 @@ const parts = {
     // Revived, and then the phone closed it: the wave starts over, and so does not the offer.
     const back = await open(await phone());
     await back.evaluate(() => (window.veteran({ reviveTokens: 1 }), window.fight('endless'), (window.game.p.hp = 0), window.game.gameOver()));
+    await back.waitForTimeout(450); // a tap in the moment you go down was meant for the fight (tests/taps.mjs)
     await back.click('#rv-token');
     await again(back);
     const up = await back.evaluate(() => ({ goes: !document.getElementById('continue').classList.contains('hidden'), tokens: window.meta.data.reviveTokens, offered: JSON.parse(localStorage.getItem('horde-run-save') ?? '{}').reviveOffered }));

@@ -183,6 +183,9 @@ await frames(4);
 await shot('break');
 const wave = await page.evaluate(() => window.game.wave);
 await tap(A);
+check((await page.evaluate(() => window.game.wave)) === wave, 'A in the moment the break begins was meant for the fight');
+await page.waitForTimeout(420);
+await tap(A);
 await frames(4);
 check((await page.evaluate(() => window.game.wave)) === wave + 1, 'A on GO starts the next wave');
 

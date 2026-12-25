@@ -4,6 +4,7 @@
  * the right stick scrolls.
  */
 import type { Input, Vec } from './input';
+import { justOpened, meant } from './taps';
 
 /** The buttons of a standard controller by number, and what is printed on them. */
 const NAMES = {
@@ -108,6 +109,8 @@ export class Pad {
     const down = gp.buttons.map((b) => b.pressed || b.value > 0.4);
     const first = !this.used || this.used.index !== gp.index;
     const hit = (i: number) => !first && down[i] && !this.was[i];
+    // What you press in the moment something comes up over the fight was meant for the fight.
+    const soon = justOpened();
     const was = this.used;
     this.used = gp;
     if (!was || first) this.world.changed(true);
@@ -119,10 +122,10 @@ export class Pad {
     const menu = this.world.menu();
     input.touchMode = false;
     input.pad = { move: menu ? still : left, aim: menu ? still : right, fire: !menu && !!down[RT], key: this.key };
-    if (menu) this.steer(menu, dt, left, right, down, hit);
+    if (menu) this.steer(menu, dt, left, right, down, soon ? () => false : hit);
     else {
       this.held = '';
-      const bar = this.world.bar();
+      const bar = soon ? null : this.world.bar();
       if (bar && hit(A)) bar.querySelector<HTMLElement>('.go')?.click();
       else if (bar && hit(X)) bar.querySelector<HTMLElement>('button:not(.go)')?.click();
       else for (const i of Object.keys(FIGHT)) if (hit(Number(i))) input.press(FIGHT[Number(i)]);
@@ -287,8 +290,9 @@ export class MenuFrame {
 
   press() {
     if (!this.at) return;
-    if (this.at.matches('input:not([type=range])')) this.at.focus();
-    else this.at.click();
+    if (this.at.matches('input:not([type=range])')) return this.at.focus();
+    const { x, y } = this.at.getBoundingClientRect();
+    if (meant(this.at, performance.now(), x, y)) this.at.click();
   }
 
   scroll(by: number) {

@@ -161,6 +161,7 @@ await drag(1, 105, 262);
 await clearWave();
 await until('between');
 s = await state();
+await page.waitForTimeout(450); // a tap in the moment the break begins was meant for the fight (tests/taps.mjs)
 const t = Date.now();
 await tap('#breather-go');
 check((await until('playing', 2500)) && s.wave === 4, `the other finger presses GO (${Date.now() - t} ms)`);
@@ -177,7 +178,7 @@ await page.evaluate(() => window.game.pause());
 q = await quits();
 check(!q.asks, 'next time it asks again');
 await tap('#quit');
-await page.waitForTimeout(80);
+await page.waitForTimeout(500); // time to read the question
 await tap('#quit');
 q = await quits();
 check(q.state === 'menu' && q.wave === 0, `the second tap ends the run (${JSON.stringify(q)})`);

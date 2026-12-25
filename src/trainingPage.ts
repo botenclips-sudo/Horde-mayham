@@ -52,6 +52,7 @@ export function renderTraining(body: HTMLElement, paid: () => void) {
     const el = document.createElement('button');
     el.className = `tr-card${max ? ' max' : ''}${bought === t.id ? ' new' : ''}`;
     el.style.setProperty('--c', light);
+    el.dataset.again = t.id;
     el.disabled = max || meta.data.brains < cost;
     const pips = Array.from({ length: t.max }, (_, i) => `<i class="${i < lv ? 'on' : ''}${bought === t.id && i === lv - 1 ? ' new' : ''}"></i>`).join('');
     el.innerHTML =

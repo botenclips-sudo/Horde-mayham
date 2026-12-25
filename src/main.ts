@@ -29,6 +29,7 @@ import { Briefing, carriesHaul, Game, halveHaul, OpResult, RunSave, RunSummary, 
 import { type DueRun, dueRun, keepDue, keepSaved, leaveRun, savedRun, takeRun, whenNobodyPlays } from './runs';
 import { readNews } from './kept';
 import { clickWithAnyFinger, Input } from './input';
+import { guardTaps, opens, TOO_SOON } from './taps';
 import { askToInstall, canInstall, mayOffer, onInstallChange } from './install';
 import { Pad } from './pad';
 import { SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, TRACK_MAX, TRACKS, tuneWeapon } from './upgrades';
@@ -50,7 +51,7 @@ import { mapNick, mapPic, mapPicture } from './mapPics';
 import { hudPicEl, type HudPic } from './hudArt';
 import { watchIcons } from './icons';
 import { renderPause } from './pausePage';
-import { dealPerks, perkKey, perkPic, wantPerks } from './perkCards';
+import { dealPerks, justDealt, perkKey, perkPic, wantPerks } from './perkCards';
 import { PERK_LIGHT } from './perkAtlas';
 import { gearDef, type GearItem, RARITY_COLOR } from './gear';
 import { gearPic, playCrate, renderGear, stopCrate } from './gearPage';
@@ -82,6 +83,8 @@ const titleArt = new TitleArt($('menu'));
 const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
 function show(id: string | null) {
   if (id) track('screen', id);
+  // Pausing is your own doing. The others can come up under a finger that was meant for the fight.
+  if (id && id !== 'pause' && screens.every((s) => $(s).classList.contains('hidden'))) opens();
   hideBreather();
   // One dark screen after another: only what is on it moves (see tactical.css).
   document.body.classList.toggle('swap', screens.some((s) => s !== 'menu' && s !== id && !$(s).classList.contains('hidden')));
@@ -269,11 +272,13 @@ function payUnseen(r: DueRun) {
  * Starting a run ends the one that waits to be continued. That takes two taps, like quitting does: the first one says
  * what it costs.
  */
-let endAsked = 0;
+let endAsked = -1e9;
 function askEnd() {
   const s = savedRun();
-  if (!s || performance.now() < endAsked) return false;
-  endAsked = performance.now() + 6000;
+  const since = performance.now() - endAsked;
+  if (!s || (since > TOO_SOON && since < 6000)) return false;
+  if (since < 6000) return true;
+  endAsked = performance.now();
   const { brains } = s.report;
   if (carriesHaul(s.mode, s.challenge)) halveHaul(s.report);
   const left = s.report.brains;
@@ -306,6 +311,7 @@ function syncSaveButton() {
 }
 /** Quit ends the run for good, so it takes two taps: the first one says what it costs. */
 let quitAsked = 0;
+let quitAt = -1e9;
 function askQuit(on: boolean) {
   clearTimeout(quitAsked);
   const b = $('quit');
@@ -313,6 +319,7 @@ function askQuit(on: boolean) {
   b.textContent = on ? 'Tap again to quit' : game.op ? 'Leave mission' : 'Quit run';
   syncSaveButton();
   if (!on) return;
+  quitAt = performance.now();
   const haul = game.haul();
   $('save-note').textContent = game.op
     ? 'The mission ends here, without a reward.'
@@ -412,6 +419,7 @@ function showBreather(left = BREATHER_S) {
   const shop = game.wavesToShop();
   const el = $('breather');
   el.classList.remove('hidden');
+  opens();
   el.classList.toggle('boss', !!boss);
   el.classList.toggle('led', !!faces.length);
   // Who is coming, when there is something to say about them.
@@ -470,7 +478,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
   rr.classList.toggle('hidden', game.rerolls <= 0);
   rr.textContent = `🎲 REROLL (${game.rerolls})`;
   rr.onclick = () => {
-    if (game.rerolls <= 0) return;
+    if (game.rerolls <= 0 || justDealt()) return;
     game.rerolls--;
     track('perk', 'reroll');
     sfx.play('ui');
@@ -530,6 +538,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.className = 'shop-item';
     b.dataset.id = item.id;
     b.disabled = !item.enabled;
+    if (!item.id.startsWith('buy:')) b.dataset.again = item.id;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
     const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${supplyPic(item.id)}</div>`;
     b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
@@ -1317,7 +1326,9 @@ function renderUpgrades(body: HTMLElement, id: string) {
         bought = i;
         sfx.play('buy');
       };
-      el.append(btn('Upgrade', meta.trackCost(id, i), buy));
+      const b = btn('Upgrade', meta.trackCost(id, i), buy);
+      b.dataset.again = `${id} ${t.id}`;
+      el.append(b);
     }
     page.append(el);
   });
@@ -2733,6 +2744,7 @@ $('save-exit').addEventListener('click', () => {
 });
 $('quit').addEventListener('click', () => {
   if (!$('quit').classList.contains('sure')) return askQuit(true);
+  if (performance.now() - quitAt < TOO_SOON) return;
   if (game.wave > 0) trackValue(game.wave, 'run', 'quit', game.mode);
   clips.stop();
   // Quitting still banks XP, brains and mission progress (but walking out without the chopper costs half the haul).
@@ -2911,6 +2923,7 @@ document.addEventListener('pointerdown', (e) => {
   if (b && !b.disabled) navigator.vibrate?.(8);
 });
 clickWithAnyFinger();
+guardTaps();
 // Any first touch anywhere unlocks audio on mobile browsers. An iPhone only listens when the finger leaves the glass.
 window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 for (const e of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(e, () => sfx.wake(), { capture: true, passive: true });
