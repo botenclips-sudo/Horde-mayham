@@ -2503,15 +2503,28 @@ export class Game {
         this.zoomKick = Math.max(this.zoomKick, 0.14);
         if (this.net !== 'client' && !this.opS.done) this.bossDown(z);
       } else if (cue === 'rest') {
-        this.dctx.save();
-        this.dctx.scale(0.5, 0.5);
-        this.dctx.filter = 'brightness(0.55)';
-        f.stamp(this.dctx);
-        this.dctx.restore();
+        this.layToRest(f);
         return false;
       }
       return true;
     });
+  }
+
+  /** The pieces of a boss become part of the floor, darker than anything alive. */
+  private layToRest(f: Finale) {
+    // The floor keeps its marks at half size.
+    const k = this.decals.width / WORLD_W;
+    const R = 520;
+    const c = document.createElement('canvas');
+    c.width = c.height = Math.ceil(R * 2 * k);
+    const g = c.getContext('2d')!;
+    g.scale(k, k);
+    g.translate(R - f.x, R - f.y);
+    f.stamp(g);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillRect(f.x - R, f.y - R, R * 2, R * 2);
+    this.dctx.drawImage(c, (f.x - R) / 2, (f.y - R) / 2, R, R);
   }
 
   /** Every boss goes its own way: slime, frost and souls, and fire for the rest. */

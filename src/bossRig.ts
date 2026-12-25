@@ -13,6 +13,7 @@
  */
 import { apply, clamp, I, type M, mul, under, wrap } from './affine';
 import { bake, type Recipe, unbake } from './bakery';
+import { drawFiltered } from './filter';
 import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
@@ -188,8 +189,7 @@ function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint
     const rim = rimmed(src, undefined, undefined, 0.45);
     out = canvas(aw, ah);
     const g = out.getContext('2d')!;
-    if ('filter' in g) g.filter = LIFT;
-    g.drawImage(rim, 0, 0);
+    drawFiltered(g, LIFT, rim, 0, 0);
   }
   a.cache.set(key, out);
   return out;
@@ -715,10 +715,9 @@ export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: numb
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
     g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + size / 2, m[5] * k + size / 2);
     // The big eye has a pupil to look at you with: its own light would wash it out.
-    const eye = ins.part === 'bigeye' && 'filter' in g;
-    if (eye) g.filter = 'brightness(0.35)';
+    if (ins.part === 'bigeye') g.globalAlpha = 0.35;
     g.drawImage(a.glow, p.a[0] / 2, p.a[1] / 2, p.a[2] / 2, p.a[3] / 2, p.r[0], p.r[1], p.r[2], p.r[3]);
-    if (eye) g.filter = 'none';
+    g.globalAlpha = 1;
     if (!cracks || !p.w) continue;
     g.globalCompositeOperation = 'lighter';
     g.globalAlpha = cracks.alpha;

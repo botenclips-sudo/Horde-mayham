@@ -13,6 +13,7 @@
 import { bake, type Recipe, unbake } from './bakery';
 import { type Bit, drawBit } from './bugBits';
 import { ZOMBIES, type ZombieKind } from './data';
+import { drawFiltered, glow } from './filter';
 import { LATER, picture, RUN, type Stage } from './load';
 import { SWARM_EYES, SWARM_FRAMES, SWARM_META, SWARM_WOUNDS } from './swarmMeta';
 import { outline, rimOf, threatOf } from './readability';
@@ -340,9 +341,7 @@ export function rimmed(src: HTMLCanvasElement, rgb = '196,214,255', blur = Math.
     m.height = src.height;
     m.getContext('2d')!.putImageData(d, 0, 0);
     g.globalAlpha = strength;
-    if ('filter' in g) g.filter = `blur(${blur}px)`;
-    g.drawImage(m, 0, 0);
-    g.filter = 'none';
+    glow(g, m, rgb, blur);
     g.globalAlpha = 1;
   } catch {
     /* tainted or no pixel access: skip the rim */
@@ -393,11 +392,9 @@ export function swarmFrame(kind: string, f: number, variant: number, tint: Tint,
     const k = out.width / SWARM_META[kind][0];
     paintWounds(out, kind, kind.length * 3 + kind.charCodeAt(0), (SWARM_WOUNDS[kind] ?? []).map(([x, y, size]) => [out.width / 2 + x * k, out.width / 2 + y * k, size * k]), h);
   } else {
-    if ('filter' in g) g.filter = LOOKS[v];
-    g.drawImage(base, 0, 0);
+    drawFiltered(g, LOOKS[v], base, 0, 0);
     // Specials keep a hard outline even on low graphics, where the glow pass is skipped. Drawn after
     // the look filter, which would shift the danger color.
-    if ('filter' in g) g.filter = 'none';
     if (threatOf(kind)) g.drawImage(rimFrame(kind, f), 0, 0);
   }
   return keep(kind, slot, out);

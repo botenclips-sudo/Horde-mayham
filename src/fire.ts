@@ -7,6 +7,7 @@ import boomUrl from './assets/boom-fire.webp?url';
 import fireUrl from './assets/fire.webp?url';
 import { mul, place, under } from './affine';
 import { bake, type Recipe } from './bakery';
+import { drawFiltered } from './filter';
 import { picture, RUN } from './load';
 
 type Ctx = CanvasRenderingContext2D;
@@ -75,10 +76,9 @@ const puff = (f: number, frost: boolean) =>
     // Frost is the smoke of the fireball, blown cold.
     const n = frost ? Math.min(FRAMES - 2, f + 4) : f;
     c.imageSmoothingQuality = 'high';
-    if (frost && 'filter' in c) c.filter = 'grayscale(1) brightness(1.5)';
-    c.drawImage(ball, (n % 4) * px + 1, Math.floor(n / 4) * px + 1, px - 2, px - 2, 0, 0, PUFF, PUFF);
-    if (!frost) return;
-    c.filter = 'none';
+    const at = [(n % 4) * px + 1, Math.floor(n / 4) * px + 1, px - 2, px - 2, 0, 0, PUFF, PUFF] as const;
+    if (!frost) return c.drawImage(ball, ...at);
+    drawFiltered(c, 'grayscale(1) brightness(1.5)', ball, ...at);
     c.globalCompositeOperation = 'source-atop';
     c.globalAlpha = 0.62;
     c.fillStyle = f < 3 ? '#e8faff' : '#8fd4ff';
