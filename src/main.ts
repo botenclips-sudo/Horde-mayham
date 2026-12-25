@@ -1861,7 +1861,7 @@ function openCoop(code = '') {
   setCoopMsg('');
   if (!$('co-squad').childElementCount) {
     $('co-squad').append(...SUITS.map((s) => titleArt.portrait(jacketLight(s[2]))));
-    $('co-squad').insertAdjacentHTML('beforeend', '<p><b>Four soldiers, one horde</b>Everyone brings their own guns, training and gear. Friends can pick you up.</p>');
+    $('co-squad').insertAdjacentHTML('beforeend', '<p><b>Four soldiers, one horde</b>Everyone brings their own guns and gear. Coins, bosses and crates count for all of you, and friends can pick you up.</p>');
   }
   renderCoop();
   show('coop');

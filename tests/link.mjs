@@ -219,6 +219,21 @@ const clearWave = (host) =>
     g.event = null;
     for (const z of [...g.zombies]) if (!z.dead) g.damageZombie(z, 1e9, 0, false, 0, true);
   });
+/** Nobody on the field but these, [x, y, kind] around the friend, and the host is far away. They stand still and can't die. */
+const stage = (host, spots) =>
+  host.page.evaluate((spots) => {
+    const g = window.game;
+    window.finish = false;
+    g.toSpawn = g.addsLeft = 0;
+    g.spawnT = 1e9;
+    g.event = null;
+    g.nextUp = '';
+    g.pickups = [];
+    for (const z of g.zombies) z.dead = true;
+    const a = g.allies[0];
+    Object.assign(g.p, { x: a.x > 1200 ? a.x - 900 : a.x + 900, y: a.y });
+    window.them = spots.map(([x, y, kind = 'walker']) => Object.assign(g.spawnZombie(kind, a.x + x, a.y + y), { speed: 0, hp: 1e6, maxHp: 1e6, elite: undefined }));
+  }, spots);
 /** Everybody picks their perks and wants the next wave. */
 const onward = (...phones) =>
   Promise.all(
@@ -541,6 +556,145 @@ const stories = [
     await clearWave(host);
     const [h, g] = await Promise.all([host, guest].map(async (p) => (await p.until("window.game.state === 'between'")) && !(await p.page.evaluate(() => !!window.game.drop.borrowed || !!window.game.event))));
     check(h && g, 'which goes back when the wave is over', { h, g });
+    await close(host, guest);
+  },
+  // 15. A friend's perks do what the host's do, and what the squad earns together is everybody's.
+  async () => {
+    const { host, guest } = await fight();
+    const take = (...ids) =>
+      guest.page.evaluate(async (ids) => {
+        const { PERKS } = await import('/src/data.ts');
+        for (const id of ids) window.game.pickPerk(PERKS.find((p) => p.id === id));
+      }, ids);
+    const only = (...spots) => stage(host, spots);
+    const fire = (on) => guest.page.evaluate((on) => Object.assign(window.game.weapons[window.game.wi], on ? { ammo: 999, reloadT: 0 } : { ammo: 0, reloadT: 999 }), on);
+    const broken = [];
+    const works = async (what, ms = 4000) => (await host.until(what, ms)) || broken.push(what);
+    await fire(true);
+    await only([130, 0]);
+    await wait(800);
+    if (await host.page.evaluate(() => window.them[0].slow > 0)) broken.push('slow without the perk');
+    await take('frost');
+    await works('window.them[0].slow > 0');
+    await take('pyre');
+    await only([110, 0], [150, 20]);
+    await host.page.evaluate(() => (window.them[0].hp = 1));
+    await works('window.them[0].dead && window.them[1].burn > 0');
+    await fire(false);
+    await take('blades', 'icehalo');
+    await only([92, 0], [-92, 0]);
+    await works('window.them.some((z) => z.chill > 0 || z.frozenT > 0)');
+    await works('window.game.allies[0].boons.blades === 1 && window.game.allies[0].boons.halo === 1');
+    await take('blastdash');
+    await only([60, 60]);
+    await guest.until('window.game.zombies.length === 1');
+    await guest.page.evaluate(() => window.game.dashBlast());
+    await works('window.them[0].hp <= 1e6 - 30 && window.game.rings.length > 0', 1500);
+    await take('greed', 'magnet', 'magnet');
+    await works('window.game.allies[0].boons.pay >= 1.35');
+    await host.page.evaluate(() => {
+      const g = window.game;
+      window.coin = { x: g.allies[0].x + 230, y: g.allies[0].y, vx: 0, vy: 0, kind: 'cash', value: 100, pulled: false };
+      g.pickups = [window.coin];
+      window.had = g.cash;
+    });
+    const had = (await guest.look()).cash;
+    await works('window.coin.pulled && !window.game.pickups.includes(window.coin) && window.game.cash === window.had + 50');
+    if (!(await guest.until(`window.game.cash >= ${had + 50}`, 2000))) broken.push('half of the coin');
+    check(!broken.length, "every perk that reaches beyond the friend's own phone works, and coins are shared", broken);
+    // A boss, and the crate it leaves.
+    const was = await guest.page.evaluate(() => [window.game.report.bosses, window.game.loot.length]);
+    await host.page.evaluate(() => {
+      const g = window.game;
+      g.damageZombie(g.spawnZombie('brood', g.p.x + 200, g.p.y), 1e9, 0, false, 0, true);
+      g.pickups.push({ x: g.p.x, y: g.p.y, vx: 0, vy: 0, kind: 'crate', value: 1, pulled: true });
+    });
+    const paid = await guest.until(`window.game.report.bosses === ${was[0] + 1} && window.game.loot.length > ${was[1]}`, 5000);
+    check(paid, 'the host brings down a boss: it counts for both, and there is something in the crate for both', { was, now: await guest.page.evaluate(() => [window.game.report.bosses, window.game.loot.length]) });
+    await close(host, guest);
+  },
+  // 16. Kills nobody pulls a trigger for: whoever started the fire gets them, on both phones.
+  async () => {
+    const { host, guest } = await fight();
+    const broken = [];
+    const count = (page) => page.evaluate(() => [window.game.kills, window.game.report.barrelKills, window.game.report.turned]);
+    /** What the friend does, and what it brings them. The host gets nothing for it. */
+    const theirs = async (what, spots, act, got, ms = 6000) => {
+      await stage(host, spots);
+      await guest.until(`window.game.zombies.length === ${spots.length}`);
+      const was = await Promise.all([count(host.page), count(guest.page)]);
+      await act();
+      const i = got === 'kill' ? 0 : got === 'barrel' ? 1 : 2;
+      const done = await guest.until(`[window.game.kills, window.game.report.barrelKills, window.game.report.turned][${i}] > ${was[1][i]}`, ms);
+      const now = await count(host.page);
+      if (!done || now.join() !== was[0].join()) broken.push([what, was, now, await count(guest.page)]);
+    };
+    const gun = (id) =>
+      guest.page.evaluate(async (id) => {
+        const { WEAPONS } = await import('/src/data.ts');
+        const g = window.game;
+        const def = WEAPONS.find((w) => w.id === id);
+        g.weapons = [{ ...g.weapons[0], def, ammo: id ? def.mag : 0, reloadT: 0 }];
+        g.wi = 0;
+      }, id);
+    const rest = () => guest.page.evaluate(() => Object.assign(window.game.weapons[window.game.wi], { ammo: 0, reloadT: 999 }));
+    // Nobody shoots by themselves here.
+    await rest();
+    const weak = (n) => host.page.evaluate((n) => window.them.forEach((z) => (z.hp = n)), n);
+    await theirs('fire', [[130, 0]], async () => {
+      await gun('flamer');
+      if (!(await host.until('window.them[0].burn > 1'))) broken.push('nothing burns');
+      await rest();
+      await wait(700);
+      await weak(3);
+    }, 'kill');
+    await theirs('a barrel', [], async () => {
+      await host.page.evaluate(() => {
+        const g = window.game;
+        const b = g.barrels.find((b) => !b.dead && !b.big);
+        window.them = [Object.assign(g.spawnZombie('walker', b.x + 50, b.y), { speed: 0, hp: 5, elite: undefined })];
+        window.barrel = g.barrels.indexOf(b);
+      });
+      const i = await host.page.evaluate(() => window.barrel);
+      await guest.page.evaluate((i) => {
+        const g = window.game;
+        const boom = g.explodeFx;
+        g.explodeFx = (...a) => ((window.booms = (window.booms ?? 0) + 1), boom.apply(g, a));
+        g.hurtBarrel(g.barrels[i], 999, g.barrels[i].x, g.barrels[i].y);
+      }, i);
+      if (!(await guest.until('window.booms > 0', 2000))) broken.push('the friend never sees the barrel go up');
+    }, 'barrel');
+    await theirs('a turret', [[190, 0]], async () => {
+      await weak(20);
+      await guest.page.evaluate(() => ((window.game.kit = ['turret']), window.game.deploy()));
+    }, 'kill');
+    await theirs('the Mind Ray', [[130, 0], [220, 40]], async () => gun('mindray'), 'turned');
+    check(!broken.length, 'fire, barrels, turrets and the Mind Ray of a friend count for the friend', broken);
+    // The riot shield: enough shots and it breaks, whoever fires them.
+    await rest();
+    await stage(host, [[150, 0, 'shield']]);
+    await host.page.evaluate(() => Object.assign(window.them[0], { guard: 40, face: Math.PI }));
+    await guest.until('window.game.zombies.length === 1 && window.game.zombies[0].guard === 1');
+    await gun('rifle');
+    const cracked = (await host.until('window.them[0].guard === 0', 6000)) && (await guest.until('window.game.zombies[0]?.guard === 0', 3000));
+    check(cracked, 'a friend can shoot a riot shield to pieces');
+    // What the host blows up dies like that on the friend's phone too.
+    await rest();
+    await stage(host, [[150, 0]]);
+    await guest.until(`window.game.zombies.some((z) => z.id === ${await host.page.evaluate(() => window.them[0].id)})`);
+    await guest.page.evaluate(() => {
+      const g = window.game;
+      const last = g.deathFx;
+      g.deathFx = (z, a) => (window.end = [z.how, a]) && last.call(g, z, a);
+    });
+    await host.page.evaluate(() => {
+      const z = window.them[0];
+      z.hp = 5;
+      window.game.explode(z.x - 30, z.y - 30, 50, 90, 0);
+    });
+    await guest.until('window.end', 3000);
+    const end = await guest.page.evaluate(() => window.end);
+    check(end?.[0] === 'blast' && Math.abs(end[1] - Math.PI / 4) < 0.05, "a zombie dies on the friend's phone the way it died on the host's", end);
     await close(host, guest);
   },
 ];

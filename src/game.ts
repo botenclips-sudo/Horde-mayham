@@ -123,6 +123,8 @@ interface Bullet {
   charm?: boolean;
   /** The gun that fired it (picks its tracer and impact look, see vfx.ts). */
   fx?: string;
+  /** From a friend's turret. */
+  by?: string;
 }
 
 /** Patient Zero's three forms and the attack timers for each. */
@@ -218,6 +220,8 @@ interface Zombie {
   stun?: number; // roller: dizzy after rolling into a wall (takes extra damage)
   pin?: number; // harpooned: seconds left in which a wall slam hurts
   pinDmg?: number;
+  /** Co-op: who hit it last ('' = you). When a fire, a wall or a train finishes it, the kill is theirs. */
+  by?: string;
   gen?: number; // Mitosis blob: 0 = full size, splits twice
   /** It belongs to the wave event (see src/events): whose it is, where that sends it, and that it dug itself in. */
   role?: EventKind;
@@ -489,6 +493,8 @@ interface Deployable {
   life: number; // seconds left (Infinity for barricades and mines)
   angle: number;
   r: number;
+  /** The friend who put it down. */
+  by?: string;
   // Only for show: seconds since it was put down, where a turret's gun points, its recoil and its shot count.
   age?: number;
   look?: number;
@@ -551,10 +557,40 @@ export interface Ally {
   landed: boolean;
   /** Since when they are one or the other (Game.clock). */
   since: number;
+  boons: Boons;
+  /** Looks only: when one of their drones shoots next, how many shots that makes, and where each one points. */
+  droneT: number;
+  droneN: number;
+  droneLook: number[];
 }
+
+/**
+ * What a player's perks do outside of their own phone: how hard their turrets and fires hit, how much a kill of theirs
+ * pays, from how far coins come to them, what their hits and kills leave behind, and what circles around them.
+ */
+const BOONS = ['power', 'pay', 'magnet', 'frost', 'pyre', 'blades', 'halo', 'drones', 'droneRate'] as const;
+type Boons = Record<(typeof BOONS)[number], number>;
+/** How fast saw blades turn, in radians a second, and how far out. The Ice Halo swings them wider. */
+const BLADE_SPIN = 3.4;
+const bladeRadius = (halo: number) => (halo ? 92 : 78);
+const boonRow = (boons: Boons) => BOONS.map((name) => Math.round(boons[name] * 100) / 100);
+const boonsOf = (row: number[]) => Object.fromEntries(BOONS.map((name, i) => [name, Number(row?.[i]) || 0])) as Boons;
 
 /** Not playing right now. The horde leaves them alone, and nobody waits for them. */
 const absent = (a: Ally) => a.away || !a.landed;
+
+/** Ways to die as numbers, for the messages between phones. 0 = nothing special. */
+const DEATHS: Death[] = ['drop', 'throw', 'burn', 'freeze', 'blast', 'shred', 'slice', 'shock', 'acid', 'melt', 'void'];
+const deathNo = (how?: Death) => (how ? DEATHS.indexOf(how) + 1 : 0);
+/** What a guest did that the others should see: what it is, then its numbers. */
+type Doing = (string | number)[];
+/** A grenade on its way, as numbers and back. */
+const grenadeRow = (g: Grenade) => [g.x, g.y, g.vx, g.vy, g.z, g.vz, g.fuse * 100, g.radius ?? 135, (g.vortex ? 1 : 0) | (g.cluster ? 2 : 0) | (g.bomblet ? 4 : 0) | (g.impact ? 8 : 0)].map(Math.round);
+const grenadeOf = ([x, y, vx, vy, z, vz, fuse, radius, f]: number[]): Grenade => ({ x, y, vx, vy, z, vz, fuse: fuse / 100, radius, vortex: !!(f & 1), cluster: !!(f & 2), bomblet: !!(f & 4), impact: !!(f & 8), remote: true });
+/** How long a black hole of the Singularity lasts. */
+const HOLE_T = 1.5;
+/** Flag of a hit that only landed on a riot shield. */
+const ON_GUARD = 32;
 
 type Mate = { id: string; name: string; slot: number };
 
@@ -612,8 +648,10 @@ interface Grenade {
   /** Cluster Bomb: bursts into bomblets. */
   cluster?: boolean;
   bomblet?: boolean;
-  /** Co-op guests: the host's grenade, shown in flight only. */
+  /** Somebody else's, shown in flight only. */
   remote?: boolean;
+  /** Whose it is, '' = the host's. */
+  by?: string;
 }
 
 interface Spit {
@@ -678,8 +716,9 @@ interface Vortex {
   max: number;
   dmg: number;
   tick: number;
-  /** Co-op guests: the host's black hole, drawn for show. */
+  /** Somebody else's, drawn for show. */
   remote?: boolean;
+  by?: string;
 }
 
 /** The Sludge King's lobbed globs: a landing mark first, then a splash. */
@@ -739,6 +778,7 @@ interface Barrel {
   fuse: number;
   dead: boolean;
   big: boolean; // gas pump: bigger and a much bigger blast
+  by?: string; // who set it off
 }
 
 interface OwnedWeapon {
@@ -1330,12 +1370,20 @@ export class Game {
   private idleFire = 0;
   /** Width of the weapon plate in the HUD, which doubles as the swap / reload tap zone. */
   private plateW = 0;
-  /** The guest whose shot is being applied right now (host only). */
+  /** The guest whose shot, turret or fire is being worked out right now (host only). */
   private killer = '';
+  /** The guest who has already seen the next explosion: it was their rocket. */
+  private seenBy = '';
   private netT = 0;
   private netHits: number[][] = [];
   private hitT = 0;
   private netEv: Told[][] = [];
+  /** Co-op host: who died since the last snapshot, how, and which way they fell. */
+  private netEnds: number[][] = [];
+  /** Co-op host: what every friend has earned since they last heard of it. */
+  private due = 0;
+  /** Co-op guests: what you did that the others would like to see: rings of your perks, grenades, black holes. */
+  private doings: Doing[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1635,6 +1683,9 @@ export class Game {
     this.hostPaused = this.hostAway = this.landing = false;
     this.netHits = [];
     this.netEv = [];
+    this.netEnds = [];
+    this.doings = [];
+    this.due = 0;
     for (const a of this.allies) {
       a.down = false;
       a.revive = 0;
@@ -2331,7 +2382,7 @@ export class Game {
         if (g.net) g.netSend?.(null, { t: 'brains', v: n, x: Math.round(x), y: Math.round(y) });
       },
       power: (x, y) => void g.powers.push({ x, y, kind: POWER_KINDS[Math.floor(Math.random() * POWER_KINDS.length)], life: 14 }),
-      hit: (z, dmg, angle, knock) => g.damageZombie(z as Zombie, dmg, angle, false, knock, true),
+      hit: (z, dmg, angle, knock) => g.as(g.whose(z as Zombie), () => g.damageZombie(z as Zombie, dmg, angle, false, knock, true)),
       hurt: (who, amount, from, knock) => g.hurtPlayer(amount, from, who, knock),
       highlight: (text) => g.hooks.onHighlight?.(text),
     };
@@ -3457,9 +3508,29 @@ export class Game {
     this.sfx.play(kind, vol * clamp(1.15 - d / 1100, 0.3, 1), pan, 0, pitch);
   }
 
-  private ring(r: Ring) {
+  private ring(r: Ring, whose = '') {
     this.rings.push(r);
-    this.netEvent('r', Math.round(r.x), Math.round(r.y), Math.round(r.r), Math.round(r.max), r.life, r.color);
+    this.netEvent('r', Math.round(r.x), Math.round(r.y), Math.round(r.r), Math.round(r.max), r.life, r.color, whose);
+  }
+
+  /** Around you, from a perk of yours: friends see it, also from a guest. */
+  private ownRing(r: Ring) {
+    this.ring(r, this.myId);
+    if (this.net === 'client') this.doings.push(['r', Math.round(r.x), Math.round(r.y), Math.round(r.max), r.life, r.color]);
+  }
+
+  /** Up in the air, for everybody to see. */
+  private toss(g: Grenade, into = this.grenades) {
+    into.push(g);
+    if (this.net === 'client') this.doings.push(['g', ...grenadeRow(g)]);
+  }
+
+  /** What a friend did, for the eye only. Their hits and blasts come by themselves. */
+  private show([what, ...a]: Doing, by: string) {
+    const n = a as number[];
+    if (what === 'r') this.ring({ x: n[0], y: n[1], r: 0, max: n[2], life: n[3], color: String(a[4]) }, by);
+    else if (what === 'g') this.grenades.push({ ...grenadeOf(n), by });
+    else if (what === 'v') this.vortexes.push({ x: n[0], y: n[1], t: HOLE_T, max: HOLE_T, dmg: 0, tick: 0, remote: true, by });
   }
 
   private bolt(b: Bolt) {
@@ -3771,12 +3842,13 @@ export class Game {
         let left = 0;
         for (const pk of this.pickups) {
           if (pk.kind === 'cash') left += pk.value;
-          else if (pk.kind === 'crate') this.openCrate(pk);
+          else if (pk.kind === 'crate') this.openCrates(pk);
           else if (pk.kind === 'xp') this.gainXp(pk.value);
         }
         // Everyone gets the full clear bonus on top of their share of the floor cash.
         const share = left / (1 + this.allies.length) + this.clearBonus();
         this.gainCash(share);
+        this.payOut();
         if (this.net === 'host') this.netSend?.(null, { t: 'clear', w: this.wave, c: Math.round(share), n: this.leader() });
         // A medkit you didn't need yet stays for one more wave.
         this.pickups = this.pickups.filter((pk) => pk.kind === 'health' && !pk.old);
@@ -3987,7 +4059,7 @@ export class Game {
     this.grenadeCount--;
     this.coach?.learned('nade');
     const a = this.p.angle;
-    this.grenades.push({ x: this.p.x + Math.cos(a) * 20, y: this.p.y + Math.sin(a) * 20, vx: Math.cos(a) * 560 + this.p.vx * 0.5, vy: Math.sin(a) * 560 + this.p.vy * 0.5, z: 10, vz: 260, fuse: 1.05 });
+    this.toss({ x: this.p.x + Math.cos(a) * 20, y: this.p.y + Math.sin(a) * 20, vx: Math.cos(a) * 560 + this.p.vx * 0.5, vy: Math.sin(a) * 560 + this.p.vy * 0.5, z: 10, vz: 260, fuse: 1.05 });
     this.sfx.play('throw');
     this.tossAt = this.clock;
   }
@@ -4272,7 +4344,7 @@ export class Game {
       for (let i = 0; i < n; i++) {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
         // A black hole goes over the heads of whoever is on top of you, and pulls them off.
-        this.grenades.push({ x: mx, y: my, from: w.def.vortex ? undefined : { x: p.x, y: p.y }, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
+        this.toss({ x: mx, y: my, from: w.def.vortex ? undefined : { x: p.x, y: p.y }, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
       }
       this.muzzleFx(mx, my, p.angle, w.def, rage, p);
       this.sfx.play(w.def.vortex ? 'singularity' : w.def.cluster ? 'cluster' : 'launcher');
@@ -4736,7 +4808,11 @@ export class Game {
 
   /** Damage soaked by a shield brute's riot shield; it shatters when it runs out. */
   private hitGuard(z: Zombie, dmg: number) {
-    if (this.net === 'client' || !z.guard) return;
+    if (!z.guard) return;
+    if (this.net === 'client') {
+      this.netHits.push([z.id, Math.round(dmg * 10) / 10, 0, 0, ON_GUARD]);
+      return;
+    }
     z.guard -= dmg;
     if (z.guard > 0) return;
     z.guard = 0;
@@ -4810,12 +4886,12 @@ export class Game {
       }
       if (z.burn > 0) {
         z.burn -= dt;
-        z.hp -= 12 * this.stats.damage * dt;
+        z.hp -= 12 * this.boonsFor(z.by).power * dt;
         if (Math.random() < dt * 14) this.spawnParticle(z.x + rand(-z.r, z.r) * 0.6, z.y + rand(-z.r, z.r) * 0.6, rand(-20, 20), rand(-60, -20), rand(0.3, 0.5), fireReady() ? rand(1.2, 2.6) : rand(4, 8), Math.random() < 0.5 ? '#ff8a2b' : '#ffd23f', 2, false, true, fireReady() ? 0 : -8);
         if (Math.random() < dt * 4) this.addLight(z.x, z.y, 90, 0.2, '#ff7a20');
         if (z.hp <= 0) {
           z.how = 'burn';
-          this.killZombie(z, z.face + Math.PI);
+          this.as(this.whose(z), () => this.killZombie(z, z.face + Math.PI));
           continue;
         }
       }
@@ -4959,7 +5035,7 @@ export class Game {
         vx = vy = 0;
         z.fuse -= dt;
         if (z.fuse <= 0) {
-          this.killZombie(z, z.face);
+          this.as(this.whose(z), () => this.killZombie(z, z.face));
           continue;
         }
       }
@@ -4972,7 +5048,7 @@ export class Game {
           z.fuse -= dt;
           if (Math.random() < 0.6) this.spawnParticle(z.x + Math.cos(z.face) * z.r * 0.6, z.y + Math.sin(z.face) * z.r * 0.6, rand(-40, 40), rand(-80, -20), 0.25, 3, '#ffd23f', 3, false, true);
           if (z.fuse <= 0) {
-            this.killZombie(z, z.face);
+            this.as(this.whose(z), () => this.killZombie(z, z.face));
             continue;
           }
         } else if (d < 130) {
@@ -5392,7 +5468,7 @@ export class Game {
           this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
           this.wsfx('crack');
           this.cause = 'pin';
-          this.damageZombie(z, dmg, z.face + Math.PI, false, 0);
+          this.as(this.whose(z), () => this.damageZombie(z, dmg, z.face + Math.PI, false, 0));
           this.cause = '';
           if (z.dead) continue;
         }
@@ -5660,7 +5736,7 @@ export class Game {
     if (z.charm <= 0) {
       z.charm = 0;
       for (let i = 0; i < 10; i++) this.spawnParticle(z.x, z.y, rand(-90, 90), rand(-90, 90), 0.4, 4, '#c77dff', 3, false, true);
-      this.killZombie(z, z.face + Math.PI);
+      this.as(z.by, () => this.killZombie(z, z.face + Math.PI));
       return;
     }
     if (z.attackCd > 0) z.attackCd -= dt;
@@ -5680,11 +5756,10 @@ export class Game {
       }
       z.prey = prey?.id;
     }
-    // No one to fight: tag along with you.
-    const tx = prey ? prey.x : this.p.x;
-    const ty = prey ? prey.y : this.p.y;
-    const dx = tx - z.x;
-    const dy = ty - z.y;
+    // No one to fight: it tags along with whoever turned it.
+    const to = prey ?? this.allies.find((a) => a.id === z.by) ?? this.p;
+    const dx = to.x - z.x;
+    const dy = to.y - z.y;
     const d = Math.hypot(dx, dy) || 1;
     const reach = prey ? z.r + prey.r + 4 : 90;
     const sp = d > reach ? z.speed * 1.25 : 0;
@@ -5699,8 +5774,9 @@ export class Game {
     z.phase += Math.hypot(z.x - ox, z.y - oy) * 0.08;
     if (prey && d <= reach + 2 && z.attackCd <= 0) {
       z.attackCd = 0.6;
-      this.damageZombie(prey, z.dmg * 3 + 12 * this.stats.damage, z.face, false, 160);
-      this.spawnBlood(prey.x, prey.y, z.face, bloodOf(prey.def.kind));
+      const foe = prey;
+      this.as(z.by, () => this.damageZombie(foe, z.dmg * 3 + 12 * this.killerBoons.power, z.face, false, 160));
+      this.spawnBlood(foe.x, foe.y, z.face, bloodOf(foe.def.kind));
     }
     if (Math.random() < dt * 6) this.spawnParticle(z.x + rand(-6, 6), z.y - z.r, 0, -40, 0.4, 3, '#c77dff', 1, false, true);
   }
@@ -5732,9 +5808,9 @@ export class Game {
     if (p.hp <= 0) this.gameOver();
   }
 
-  /** Standing in your own Acid Cannon goo (stops mutants healing). */
+  /** Standing in Acid Cannon goo, yours or a friend's (stops mutants healing). */
   private inGoo(z: Zombie) {
-    for (const g of this.goos) if (!g.ghost && Math.hypot(z.x - g.x, z.y - g.y) < g.r + z.r * 0.5) return true;
+    for (const g of this.goos) if (Math.hypot(z.x - g.x, z.y - g.y) < g.r + z.r * 0.5) return true;
     return false;
   }
 
@@ -5750,6 +5826,7 @@ export class Game {
     if (z.psi < need) return;
     z.psi = 0;
     z.charm = 7;
+    z.by = this.killer;
     z.latch = 0;
     z.fuse = 0;
     z.zapT = 0;
@@ -5759,7 +5836,8 @@ export class Game {
     if (z.yank) z.yank.windup = 0;
     if (z.dig) z.dig.state = 'walk';
     z.ghostT = 0;
-    this.report.turned++;
+    if (this.killer) this.netSend?.(this.killer, { t: 'turned' });
+    else this.report.turned++;
     this.ring({ x: z.x, y: z.y, r: 0, max: z.r * 3, life: 0.4, color: 'rgba(199,125,255,' });
     this.addText(z.x, z.y - z.r - 10, 'TURNED!', '#c77dff', 14);
     this.sfx.play('charm');
@@ -5964,7 +6042,7 @@ export class Game {
       this.damageZombie(z, dmg * Math.pow(0.92, i) * (crit ? this.stats.critMult : 1), a, crit, 260);
     });
     this.how = undefined;
-    for (const b of this.barrels) if (!b.dead && b.fuse <= 0 && segDist(b.x, b.y, x, y, x2, y2) < 20) b.fuse = 0.05;
+    for (const b of this.barrels) if (!b.dead && b.fuse <= 0 && segDist(b.x, b.y, x, y, x2, y2) < 20) this.hurtBarrel(b, 999, b.x, b.y);
     this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
     this.railFx(x, y, a, len);
     this.addLight(x2, y2, 200, 0.12, '#7ae8ff');
@@ -6111,16 +6189,17 @@ export class Game {
           continue;
         }
         const at = (o: { x: number; y: number }) => (c.axis === 'x' ? o.x : o.y);
+        const away = c.axis === 'x' ? (c.dir > 0 ? 0 : Math.PI) : (c.dir * Math.PI) / 2;
         for (const z of this.zombies) {
           if (z.dead || offLimits(z) || z.latch || Math.abs(at(z) - c.pos) > 10 + z.r * 0.5) continue;
           if (isBoss(z)) {
             if (c.hit.includes(z)) continue;
             c.hit.push(z);
-            this.damageZombie(z, z.maxHp * 0.06, c.axis === 'x' ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? Math.PI / 2 : -Math.PI / 2, false, 0);
+            this.as(this.whose(z), () => this.damageZombie(z, z.maxHp * 0.06, away, false, 0));
             continue;
           }
           this.cause = 'laser';
-          this.killZombie(z, c.axis === 'x' ? (c.dir > 0 ? 0 : Math.PI) : c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+          this.as(this.whose(z), () => this.killZombie(z, away));
           this.cause = '';
         }
         for (const t of this.targets()) {
@@ -6448,7 +6527,7 @@ export class Game {
     if (this.stats.nova > 0 && this.novaCd <= 0) {
       this.novaCd = 3;
       const radius = 130 + 40 * this.stats.nova;
-      this.ring({ x: this.p.x, y: this.p.y, r: 0, max: radius, life: 0.4, color: 'rgba(120,200,255,' });
+      this.ownRing({ x: this.p.x, y: this.p.y, r: 0, max: radius, life: 0.4, color: 'rgba(120,200,255,' });
       this.addLight(this.p.x, this.p.y, radius * 1.5, 0.3, '#78c8ff');
       for (const z of this.zombies) {
         const d = Math.hypot(z.x - this.p.x, z.y - this.p.y);
@@ -6495,9 +6574,8 @@ export class Game {
     const thunder = this.stats.dashNova >= 2;
     const radius = thunder ? 190 : 120;
     const dmg = (thunder ? 60 + 20 * this.stats.nova : 30) * this.stats.damage;
-    this.ring({ x: p.x, y: p.y, r: 0, max: radius, life: 0.35, color: thunder ? 'rgba(255,240,120,' : 'rgba(120,200,255,' });
+    this.ownRing({ x: p.x, y: p.y, r: 0, max: radius, life: 0.35, color: thunder ? 'rgba(255,240,120,' : 'rgba(120,200,255,' });
     this.addLight(p.x, p.y, radius * 1.4, 0.25, thunder ? '#fff07a' : '#78c8ff');
-    if (this.net === 'client') return;
     for (const z of this.zombies) {
       if (z.dead) continue;
       const d = Math.hypot(z.x - p.x, z.y - p.y);
@@ -6660,7 +6738,7 @@ export class Game {
         b.x = x + (b.x - x) * k;
         b.y = y + (b.y - y) * k;
       }
-      const met = b.ghost ? this.ghostHits(b, x, y) : this.shotHits(b, x, y);
+      const met = this.as(b.by, () => (b.ghost ? this.ghostHits(b, x, y) : this.shotHits(b, x, y)));
       if (met === 'gone' || (met === 'on' && free < 1 && !this.meetsWall(b))) continue;
       out.push(b);
     }
@@ -6820,7 +6898,12 @@ export class Game {
     b.hp -= dmg;
     if (this.net === 'client') this.netSend?.(null, { t: 'bar', i: this.barrels.indexOf(b), d: Math.round(dmg) });
     this.spawnParticle(x, y, rand(-80, 80), rand(-80, 80), 0.15, 2, '#ffd27a', 6, false, true);
-    if (b.hp <= 0) b.fuse = 0.05;
+    if (b.hp <= 0) this.setOff(b, 0.05);
+  }
+
+  private setOff(b: Barrel, fuse: number) {
+    b.fuse = fuse;
+    b.by = this.killer;
   }
 
   /** What a shot leaves behind as it flies: embers, frost glints, acid drips, saw sparks, psychic swirls. */
@@ -6900,7 +6983,8 @@ export class Game {
       if (boom) {
         if (g.remote) continue;
         if (g.vortex) {
-          this.vortexes.push({ x: g.x, y: g.y, t: 1.5, max: 1.5, dmg: g.dmg ?? 170, tick: 0 });
+          this.vortexes.push({ x: g.x, y: g.y, t: HOLE_T, max: HOLE_T, dmg: g.dmg ?? 170, tick: 0 });
+          if (this.net === 'client') this.doings.push(['v', Math.round(g.x), Math.round(g.y)]);
           this.sfx.play('vortex');
           continue;
         }
@@ -6913,7 +6997,7 @@ export class Game {
           for (let i = 0; i < 6; i++) {
             const a = (i / 6) * Math.PI * 2 + rand(-0.3, 0.3);
             const sp = rand(170, 300);
-            keep.push({ x: g.x, y: g.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, z: 6, vz: rand(180, 260), fuse: rand(0.35, 0.6), dmg: (g.dmg ?? 85) * 0.45, radius: 72, bomblet: true });
+            this.toss({ x: g.x, y: g.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, z: 6, vz: rand(180, 260), fuse: rand(0.35, 0.6), dmg: (g.dmg ?? 85) * 0.45, radius: 72, bomblet: true }, keep);
           }
           this.sfx.play('cluster', 0.6);
         }
@@ -7001,10 +7085,10 @@ export class Game {
         b.dead = true;
         if (b.big) {
           // Fuel pump: a fireball that clears the whole forecourt.
-          this.explode(b.x, b.y, 450 * this.stats.damage, 230, 30, true);
+          this.as(b.by, () => this.explode(b.x, b.y, 450 * this.killerBoons.power, 230, 30, true));
           this.flare('#ffb050', 0.35, b);
           this.slowT = Math.max(this.slowT, 0.4);
-        } else this.explode(b.x, b.y, 240 * this.stats.damage, 150, 20, true);
+        } else this.as(b.by, () => this.explode(b.x, b.y, 240 * this.killerBoons.power, 150, 20, true));
       }
     }
   }
@@ -7161,11 +7245,11 @@ export class Game {
           if (isBoss(z)) {
             if (v.hit.includes(z)) continue;
             v.hit.push(z);
-            this.damageZombie(z, z.maxHp * 0.04, rand(0, Math.PI * 2), false, 0);
+            this.as(this.whose(z), () => this.damageZombie(z, z.maxHp * 0.04, rand(0, Math.PI * 2), false, 0));
             continue;
           }
           this.cause = 'vent';
-          this.damageZombie(z, (260 + 12 * this.grade) * dt, rand(0, Math.PI * 2), false, 0, true);
+          this.as(this.whose(z), () => this.damageZombie(z, (260 + 12 * this.grade) * dt, rand(0, Math.PI * 2), false, 0, true));
           z.burn = Math.max(z.burn, 0.5);
           this.cause = '';
         }
@@ -7221,10 +7305,10 @@ export class Game {
           if (isBoss(z)) {
             if (tr.hitBoss.includes(z.id)) continue;
             tr.hitBoss.push(z.id);
-            this.damageZombie(z, z.maxHp * 0.12, tr.dir > 0 ? 0 : Math.PI, false, 0);
+            this.as(this.whose(z), () => this.damageZombie(z, z.maxHp * 0.12, tr.dir > 0 ? 0 : Math.PI, false, 0));
           } else {
             this.cause = 'train';
-            this.killZombie(z, tr.dir > 0 ? rand(-0.5, 0.5) : Math.PI + rand(-0.5, 0.5));
+            this.as(this.whose(z), () => this.killZombie(z, tr.dir > 0 ? rand(-0.5, 0.5) : Math.PI + rand(-0.5, 0.5)));
             this.cause = '';
           }
         }
@@ -7450,6 +7534,7 @@ export class Game {
       this.netHit(z, dmg, angle, crit, knock, quiet, fx);
       return;
     }
+    z.by = this.killer;
     if (z.lurk) this.wakeMimic(z);
     // Mother Brood is shielded by her eggs.
     if (z.def.kind === 'brood' && this.countKind('egg') > 0) dmg *= 0.25;
@@ -7488,7 +7573,7 @@ export class Game {
     const k = knock / z.def.mass;
     z.kx += Math.cos(angle) * k;
     z.ky += Math.sin(angle) * k;
-    if (this.stats.frost > 0 && z.def.kind !== 'electric') z.slow = 1.5;
+    if (this.killerBoons.frost > 0 && z.def.kind !== 'electric') z.slow = 1.5;
     this.hitLook(z, dmg, angle, crit, quiet, fx);
     if (z.role && z.role === this.event?.kind) this.event.onHit(z, dmg);
     if (z.hp <= 0) this.killZombie(z, angle);
@@ -7559,15 +7644,19 @@ export class Game {
   private killZombie(z: Zombie, angle: number) {
     if (z.dead) return;
     z.dead = true;
+    if (this.net === 'host') this.netEnds.push([z.id, deathNo(z.how), Math.round(angle * 100)]);
     this.quietT = 0;
     const kind = z.def.kind;
     const boss = isBoss(z);
-    // A guest's kill: their game keeps score, combos and brains for it.
-    if (this.killer) this.netSend?.(this.killer, { t: 'kill', k: kind, e: z.elite ? 1 : 0, x: Math.round(z.x), y: Math.round(z.y), n: this.nadeBlast ? 1 : 0, c: this.cause });
-    else this.creditKill(kind, !!z.elite, z.x, z.y, z.r);
-    if (this.stats.pyre > 0 && !this.killer) {
-      this.ring({ x: z.x, y: z.y, r: 0, max: this.stats.pyre, life: 0.3, color: 'rgba(255,140,40,' });
-      for (const o of this.zombies) if (!o.dead && o !== z && Math.hypot(o.x - z.x, o.y - z.y) < this.stats.pyre + o.r) o.burn = Math.max(o.burn, 2.5);
+    // Everyone's own game keeps score, combos and brains for their kills. A boss is everybody's.
+    const news = { t: 'kill', k: kind, e: z.elite ? 1 : 0, x: Math.round(z.x), y: Math.round(z.y), n: this.nadeBlast ? 1 : 0, c: this.cause };
+    if (boss) this.tellAll(news);
+    else if (this.killer) this.netSend?.(this.killer, news);
+    if (boss || !this.killer) this.creditKill(kind, !!z.elite, z.x, z.y, z.r);
+    const { pay, pyre } = this.killerBoons;
+    if (pyre > 0) {
+      this.ring({ x: z.x, y: z.y, r: 0, max: pyre, life: 0.3, color: 'rgba(255,140,40,' });
+      for (const o of this.zombies) if (!o.dead && o !== z && Math.hypot(o.x - z.x, o.y - z.y) < pyre + o.r) o.burn = Math.max(o.burn, 2.5);
     }
     if (!boss && kind !== 'egg' && !z.mini) {
       this.corpses.push({ x: z.x, y: z.y });
@@ -7593,10 +7682,9 @@ export class Game {
     const E = this.event;
     if (z.role && z.role === E?.kind) E.onKill(z);
 
-    const mult = (1 + Math.min(this.combo, 100) * 0.01) * (this.active.cash > 0 ? 2 : 1);
     // Kills count double in the dark: as XP, or in co-op as coins.
     const boost = E?.xpBoost ?? 1;
-    const value = z.def.cash * (boss ? 1 : KILL_CASH) * this.stats.cash * (1 + 0.06 * (this.wave - 1)) * mult * (this.levels ? 1 : boost);
+    const value = z.def.cash * (boss ? 1 : KILL_CASH) * pay * (1 + 0.06 * (this.wave - 1)) * (this.active.cash > 0 ? 2 : 1) * (this.levels ? 1 : boost);
     // There is no shop on a mission, so no coins either.
     const coins = this.op ? 0 : boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
@@ -7896,7 +7984,8 @@ export class Game {
   private explode(x: number, y: number, dmg: number, radius: number, playerDmg: number, barrel = false, style: 'fire' | 'toxic' = 'fire') {
     const toxic = style === 'toxic';
     this.explodeFx(x, y, radius, toxic);
-    this.netEvent('x', Math.round(x), Math.round(y), Math.round(radius), toxic ? 1 : 0, barrel ? 1 : 0, this.killer);
+    this.netEvent('x', Math.round(x), Math.round(y), Math.round(radius), toxic ? 1 : 0, barrel ? 1 : 0, this.seenBy);
+    this.seenBy = '';
     const client = this.net === 'client';
     if (toxic && !client) this.puddles.push({ x, y, r: radius * 0.6, life: 4, max: 4, kind: 'toxic' });
     if (playerDmg > 0) {
@@ -7941,7 +8030,7 @@ export class Game {
   private lightBarrels(x: number, y: number, radius: number) {
     for (const b of this.barrels) {
       if (b.dead || b.fuse > 0) continue;
-      if (Math.hypot(b.x - x, b.y - y) < radius + 10) b.fuse = rand(0.08, 0.2);
+      if (Math.hypot(b.x - x, b.y - y) < radius + 10) this.setOff(b, rand(0.08, 0.2));
     }
   }
 
@@ -8023,30 +8112,26 @@ export class Game {
       this.bigBlast(this.p.x, this.p.y - 1, 1);
       for (const z of this.zombies) {
         if (z.dead || this.net === 'client') continue;
-        if (isBoss(z)) this.damageZombie(z, z.maxHp * 0.2, 0, false, 0);
-        else {
+        this.as(this.whose(z), () => {
+          if (isBoss(z)) return this.damageZombie(z, z.maxHp * 0.2, 0, false, 0);
           z.how = 'blast';
           this.killZombie(z, Math.atan2(z.y - this.p.y, z.x - this.p.x));
-        }
+        });
       }
       return;
     }
     this.active[kind] = def.duration * (1 + this.gear.power);
   }
 
-  /** Saw blade orbit (Ice Halo swings them wider). */
-  private bladeRadius() {
-    return this.stats.bladeFrost ? 92 : 78;
-  }
 
   private updateOrbitals(dt: number) {
     const p = this.p;
     const n = this.stats.blades;
     if (n > 0) {
-      this.bladeAngle += dt * 3.4;
+      this.bladeAngle += dt * BLADE_SPIN;
       for (let i = 0; i < n; i++) {
         const a = this.bladeAngle + (i * Math.PI * 2) / n;
-        const br = this.bladeRadius();
+        const br = bladeRadius(this.stats.bladeFrost);
         const bx = p.x + Math.cos(a) * br;
         const by = p.y + Math.sin(a) * br;
         for (const z of this.zombies) {
@@ -8055,7 +8140,7 @@ export class Game {
             z.bladeCd = 0.3;
             if (this.stats.bladeFrost && this.net !== 'client') this.chill(z);
             this.how = 'slice';
-            this.damageZombie(z, 28 * this.stats.damage * (this.stats.bladeFrost ? 1.5 : 1), Math.atan2(z.y - p.y, z.x - p.x), false, 220);
+            this.damageZombie(z, 28 * this.stats.damage * (this.stats.bladeFrost ? 1.5 : 1), Math.atan2(z.y - p.y, z.x - p.x), false, 220, false, this.stats.bladeFrost ? 8 : 0);
             this.how = undefined;
           }
         }
@@ -8067,22 +8152,29 @@ export class Game {
       // Nothing to shoot for a while: it looks where you look.
       if (this.droneT[i] < -0.4) this.droneLook[i] = swing(this.droneLook[i] ?? p.angle, p.angle, dt * 5);
       if (this.droneT[i] > 0) continue;
-      const d = this.dronePos(i);
-      const t = this.nearestZombie(d.x, d.y, 480);
-      if (!t) continue;
+      const a = this.droneShot(this.p, i, this.stats.drones, 16 * this.stats.damage);
+      if (a === null) continue;
       this.droneT[i] = 0.5 / this.stats.droneRate;
-      const a = Math.atan2(t.y - d.y, t.x - d.x);
       this.droneLook[i] = a;
-      this.bullets.push({ kind: 'bullet', x: d.x, y: d.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, dmg: 16 * this.stats.damage, life: 0.6, max: 0.6, pierce: 0, ricochet: 0, hits: [], color: '#7ef0ff', width: 2, canExplode: false });
-      this.addLight(d.x, d.y, 80, 0.06, '#7ef0ff');
-      this.addFlash(d.x + Math.cos(a) * 13, d.y + Math.sin(a) * 13, a, 'star', '#7ef0ff', 0.32, 0.06);
-      this.sfx.play('smg', 0.4);
     }
   }
 
-  private dronePos(i: number) {
-    const a = this.runTime * 1.6 + (i * Math.PI * 2) / Math.max(1, this.stats.drones);
-    return { x: this.p.x + Math.cos(a) * 44, y: this.p.y + Math.sin(a) * 44 - 6 };
+  /** One of the `n` drones around somebody shoots at the closest zombie. Returns the direction. A friend's only looks like it. */
+  private droneShot(who: { x: number; y: number }, i: number, n: number, dmg: number, ghost = false) {
+    const d = this.dronePos(who, i, n);
+    const t = this.nearestZombie(d.x, d.y, 480);
+    if (!t) return null;
+    const a = Math.atan2(t.y - d.y, t.x - d.x);
+    this.bullets.push({ kind: 'bullet', x: d.x, y: d.y, vx: Math.cos(a) * 900, vy: Math.sin(a) * 900, dmg, life: 0.6, max: 0.6, pierce: 0, ricochet: 0, hits: [], color: '#7ef0ff', width: 2, canExplode: false, ghost });
+    this.addLight(d.x, d.y, 80, 0.06, '#7ef0ff');
+    this.addFlash(d.x + Math.cos(a) * 13, d.y + Math.sin(a) * 13, a, 'star', '#7ef0ff', 0.32, 0.06);
+    this.sfx.play('smg', ghost ? 0.15 : 0.4);
+    return a;
+  }
+
+  private dronePos(who: { x: number; y: number }, i: number, n: number) {
+    const a = this.runTime * 1.6 + (i * Math.PI * 2) / Math.max(1, n);
+    return { x: who.x + Math.cos(a) * 44, y: who.y + Math.sin(a) * 44 - 6 };
   }
 
   /** Something landed in your pocket. */
@@ -8092,7 +8184,6 @@ export class Game {
 
   private updatePickups(dt: number) {
     const ts = this.targets();
-    const range = 110 * this.stats.magnet;
     const keep: Pickup[] = [];
     for (const pk of this.pickups) {
       if (this.covered(pk)) {
@@ -8110,14 +8201,15 @@ export class Game {
         pk.fly = 0.26;
       }
       if (pk.fly && (pk.fly = Math.max(0, pk.fly - dt)) === 0 && this.clearT >= 0 && pk.kind !== 'health') pk.pulled = true;
-      // Floats to whoever is closest; your own magnet perk reaches further for you.
+      // Floats to whoever is closest; with the magnet perk it comes from further away.
       const p = ts.length > 1 ? this.nearest(ts, pk.x, pk.y) : ts[0];
+      const magnet = 110 * (p === this.p || !this.net ? this.stats.magnet : (p as Ally).boons.magnet);
       const dx = p.x - pk.x;
       const dy = p.y - pk.y;
       const d = Math.hypot(dx, dy) || 1;
       // XP gems reach a little further than cash: walking near the fight should be enough.
       const reach = pk.kind === 'xp' ? 1.4 : 1;
-      if (!pk.fly && (pk.pulled || d < (p === this.p ? range : 110) * reach)) {
+      if (!pk.fly && (pk.pulled || d < magnet * reach)) {
         pk.pulled = true;
         const s = 700;
         pk.vx += (dx / d) * s * dt * 6;
@@ -8134,16 +8226,13 @@ export class Game {
       pk.x += pk.vx * dt;
       pk.y += pk.vy * dt;
       if (d < PLAYER_R + 8) {
-        if (p !== this.p) {
-          const id = (p as Ally).id;
-          this.netSend?.(id, pk.kind === 'cash' ? { t: 'cash', v: Math.round(pk.value * 10) / 10 } : pk.kind === 'crate' ? { t: 'crate', l: pk.value } : { t: 'heal', v: pk.value });
-        } else if (pk.kind === 'cash') {
-          this.gainCash(pk.value);
+        if (pk.kind === 'cash') {
+          this.shareCash(pk.value);
           this.sfx.play('coin');
-          this.lootSpark('#ffd86a');
-        } else if (pk.kind === 'crate') {
-          this.openCrate(pk);
-        } else if (pk.kind === 'xp') {
+          if (p === this.p) this.lootSpark('#ffd86a');
+        } else if (pk.kind === 'crate') this.openCrates(pk);
+        else if (p !== this.p) this.netSend?.((p as Ally).id, { t: 'heal', v: pk.value });
+        else if (pk.kind === 'xp') {
           this.gainXp(pk.value);
           this.sfx.play('gem');
           this.lootSpark('#7ad8ff');
@@ -8168,6 +8257,12 @@ export class Game {
     this.p.hp = Math.min(this.stats.maxHp, this.p.hp + v);
     this.addText(this.p.x, this.p.y - 26, `+${Math.round(v)}`, '#5dff7a', 15);
     this.sfx.play('buy');
+  }
+
+  /** There is something in it for everybody. */
+  private openCrates(pk: Pickup) {
+    this.openCrate(pk);
+    this.tellAll({ t: 'crate', l: pk.value });
   }
 
   private openCrate(pk: Pickup) {
@@ -8195,14 +8290,14 @@ export class Game {
   }
 
   /** Puts a deployable down in front of someone (you, or a co-op guest on the host). */
-  private placeDeploy(kind: DeployKind, p: { x: number; y: number; angle: number }) {
+  private placeDeploy(kind: DeployKind, p: { x: number; y: number; angle: number }, by = '') {
     const before = this.deploys.length;
     const at = (dist: number) => {
       const o = { x: p.x + Math.cos(p.angle) * dist, y: p.y + Math.sin(p.angle) * dist };
       this.collideWalls(o, 24);
       return o;
     };
-    const base = { hp: 1, maxHp: 1, t: 0, life: Infinity, angle: p.angle };
+    const base = { hp: 1, maxHp: 1, t: 0, life: Infinity, angle: p.angle, by };
     if (kind === 'mine') {
       // Three mines in a little arc.
       for (let i = -1; i <= 1; i++) {
@@ -8258,14 +8353,14 @@ export class Game {
           const a = want + rand(-0.05, 0.05);
           const mx = d.x + Math.cos(a) * 22;
           const my = d.y + Math.sin(a) * 22;
-          this.bullets.push({ kind: 'bullet', x: mx, y: my, from: { x: d.x, y: d.y }, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.stats.damage * (1 + 0.05 * this.grade), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false });
+          this.bullets.push({ kind: 'bullet', x: mx, y: my, from: { x: d.x, y: d.y }, vx: Math.cos(a) * 1000, vy: Math.sin(a) * 1000, dmg: 15 * this.boonsFor(d.by).power * (1 + 0.05 * this.grade), life: 0.5, max: 0.5, pierce: 0, ricochet: 0, hits: [], color: '#ffe08a', width: 2.5, canExplode: false, by: d.by });
           this.addLight(mx, my, 90, 0.05, '#ffd080');
           this.sfx.play('smg', 0.35);
         }
       } else if (d.kind === 'mine' && d.t <= 0) {
         if (this.zombies.some((z) => !z.dead && z.def.kind !== 'egg' && Math.hypot(z.x - d.x, z.y - d.y) < z.r + 18)) {
           d.hp = 0;
-          this.explode(d.x, d.y, 220 * this.stats.damage * (1 + 0.04 * this.grade), 120, 0);
+          this.as(d.by, () => this.explode(d.x, d.y, 220 * this.killerBoons.power * (1 + 0.04 * this.grade), 120, 0));
         }
       } else if (d.kind === 'medic') {
         if (Math.hypot(p.x - d.x, p.y - d.y) < 90 && p.hp < this.stats.maxHp && !this.down) {
@@ -8753,7 +8848,7 @@ export class Game {
   }
 
   private ally({ id, name, slot }: Mate, x: number, y: number): Ally {
-    return { id, name, slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0, away: false, landed: true, since: 0 };
+    return { id, name, slot, x, y, nx: x, ny: y, vx: 0, vy: 0, angle: -Math.PI / 2, hp: 100, maxHp: 100, down: false, revive: 0, weapon: 'pistol', firing: false, dashing: false, fireT: 0, grace: 0, away: false, landed: true, since: 0, boons: boonsOf([1, 1]), droneT: 0, droneN: 0, droneLook: [] };
   }
 
   /** Somebody came or left in the middle of a run. */
@@ -8835,6 +8930,52 @@ export class Game {
     return this.allies.filter((a) => !absent(a)).length;
   }
 
+  private get boons(): Boons {
+    const { damage, cash, magnet, frost, pyre, blades, bladeFrost, drones, droneRate } = this.stats;
+    return { power: damage, pay: cash * (1 + Math.min(this.combo, 100) * 0.01), magnet, frost, pyre, blades, halo: bladeFrost, drones, droneRate };
+  }
+
+  private boonsFor(who = '') {
+    return (who && this.allies.find((a) => a.id === who)?.boons) || this.boons;
+  }
+
+  /** The one behind the hit or the kill that is being worked out: you, or on the host maybe a friend. */
+  private get killerBoons() {
+    return this.boonsFor(this.killer);
+  }
+
+  /** Host: what happens in here is the doing of this player ('' = yours), so the kills are theirs too. */
+  private as<T>(who: string | undefined, act: () => T) {
+    const was = this.killer;
+    this.killer = who ?? '';
+    const done = act();
+    this.killer = was;
+    return done;
+  }
+
+  /** Whose kill it is when nobody pulls the trigger: a fire, a wall, a train. Who hit it last, or who is closest. */
+  private whose(z: Zombie) {
+    if (!this.allies.length) return '';
+    return z.by ?? (this.nearest(this.targets(), z.x, z.y) as Partial<Ally>).id ?? '';
+  }
+
+  /** Co-op host: everyone who has been on the field gets this message, also those who are busy right now. */
+  private tellAll(m: NetMsg) {
+    for (const a of this.allies) if (a.landed) this.netSend?.(a.id, m);
+  }
+
+  /** Coins belong to the whole squad, whoever picks them up. */
+  private shareCash(v: number) {
+    const each = v / (1 + this.mates);
+    this.gainCash(each);
+    this.due += each;
+  }
+
+  private payOut() {
+    if (this.due > 0) for (const a of this.allies) if (!absent(a)) this.netSend?.(a.id, { t: 'cash', v: Math.round(this.due * 10) / 10 });
+    this.due = 0;
+  }
+
   /** Nobody left who could help you up. A friend who is away gets a moment to come back. */
   private get helpless() {
     return this.allies.every((a) => a.down || this.awayFor(a) > 10);
@@ -8881,11 +9022,14 @@ export class Game {
       this.netT = SNAP_EVERY;
       this.netSend(null, this.buildSnap(), true);
       this.netEv = [];
+      this.netEnds = [];
+      this.payOut();
     } else {
       this.netT = STATE_EVERY;
       const p = this.p;
       const firing = this.firing && this.state === 'playing' && !this.hostPaused && !this.hostAway;
-      this.netSend(null, { t: 'p', x: r(p.x), y: r(p.y), a: r(p.angle * 100) / 100, vx: r(p.vx), vy: r(p.vy), hp: r(p.hp), mh: r(this.stats.maxHp), dn: this.down ? 1 : 0, w: this.weapons[this.wi].def.id, f: firing ? 1 : 0, d: this.dashT > 0 ? 1 : 0 }, true);
+      this.netSend(null, { t: 'p', x: r(p.x), y: r(p.y), a: r(p.angle * 100) / 100, vx: r(p.vx), vy: r(p.vy), hp: r(p.hp), mh: r(this.stats.maxHp), dn: this.down ? 1 : 0, w: this.weapons[this.wi].def.id, f: firing ? 1 : 0, d: this.dashT > 0 ? 1 : 0, k: boonRow(this.boons), ev: this.doings }, true);
+      this.doings = [];
     }
   }
 
@@ -8915,8 +9059,8 @@ export class Game {
         z.zero ? (z.zero.laserW > 0 ? 1 : z.zero.laserT > 0 ? 2 : 0) * z.zero.laserDir : 0,
         z.zero ? r(z.zero.yankT * 100) : 0,
       ]);
-    const me = [this.myId, r(p.x), r(p.y), r(p.angle * 100), r(p.hp), r(this.stats.maxHp), this.down ? 1 : 0, this.weapons[this.wi].def.id, this.firing && this.state === 'playing' ? 1 : 0, r(this.reviveProg * 100), this.dashT > 0 ? 1 : 0];
-    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : a.away ? 2 : a.landed ? 0 : 3, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0])];
+    const me = [this.myId, r(p.x), r(p.y), r(p.angle * 100), r(p.hp), r(this.stats.maxHp), this.down ? 1 : 0, this.weapons[this.wi].def.id, this.firing && this.state === 'playing' ? 1 : 0, r(this.reviveProg * 100), this.dashT > 0 ? 1 : 0, boonRow(this.boons)];
+    const pl = [me, ...this.allies.map((a) => [a.id, r(a.x), r(a.y), r(a.angle * 100), r(a.hp), r(a.maxHp), a.down ? 1 : a.away ? 2 : a.landed ? 0 : 3, a.weapon, a.firing ? 1 : 0, r(a.revive * 100), a.dashing ? 1 : 0, boonRow(a.boons)])];
     return {
       t: 's',
       w: this.wave,
@@ -8933,16 +9077,17 @@ export class Game {
       nv: this.novas.map((n) => [r(n.x), r(n.y), r(n.r), r(n.max)]),
       bz: [['calm', 'warn', 'blow'].indexOf(this.blizzard.phase), r(this.blizzard.dir * 100)],
       vt: this.vents.map((v) => ['idle', 'warn', 'blast'].indexOf(v.phase)),
-      vx: this.vortexes.map((v) => [r(v.x), r(v.y), r(v.t * 100)]),
+      vx: this.vortexes.map((v) => [r(v.x), r(v.y), r(v.t * 100), v.by ?? '']),
       dp: this.deploys.map((d) => [DEPLOY_KINDS.indexOf(d.kind), r(d.x), r(d.y), r(d.angle * 100), r(d.hp), r(d.maxHp), d.life === Infinity ? -1 : r(d.life * 10), d.r, d.t > 0 ? 1 : 0]),
       tr: this.trains.map((t) => [['idle', 'warn', 'go'].indexOf(t.phase), r(t.x)]),
       br: this.barrels.map((b) => (b.dead ? 1 : 0)).join(''),
-      gr: this.grenades.map((g) => [r(g.x), r(g.y), r(g.vx), r(g.vy), r(g.z), r(g.vz), r(g.fuse * 100), g.radius ?? 135, (g.vortex ? 1 : 0) | (g.cluster ? 2 : 0) | (g.bomblet ? 4 : 0)]),
+      gr: this.grenades.map((g) => [...grenadeRow(g), g.by ?? '']),
       sk: this.spikes.map((q) => [r(q.x1), r(q.y1), r(q.x2), r(q.y2), r(q.t * 100)]),
       cs: this.consoles.map((c) => [['idle', 'warn', 'sweep'].indexOf(c.phase), r(c.pos), c.dir, r(c.cd * 10), r(c.hold * 100), r(c.t * 100)]),
       pc: r(this.power.out * 10),
       up: this.event && packEvent(this.event),
       ev: this.netEv,
+      end: this.netEnds,
     };
   }
 
@@ -9045,16 +9190,21 @@ export class Game {
       const z = next.find((x) => x.id === id);
       if (z) setTimers(z, row);
     }
-    // Whatever the host no longer has just died.
-    for (const z of old.values()) this.deathFx(z, z.face + Math.PI);
+    // Whatever the host no longer has just died. How, and which way it fell, comes along with it.
+    const ends = new Map((s.end as Row[]).map(([id, how, angle]) => [id, { how: DEATHS[how - 1], angle: angle / 100 }]));
+    for (const z of old.values()) {
+      const end = ends.get(z.id);
+      z.how = end?.how ?? z.how;
+      this.deathFx(z, end?.angle ?? z.face + Math.PI);
+    }
     this.zombies = next;
     this.toSpawn = Math.max(0, (s.left as number) - next.length);
     const up = s.up as { kind: EventKind } | null;
     if (up && !this.event) loadPieces();
     this.event = up && mirrorEvent(up, this.field, this.event, (id) => next.find((z) => z.id === id));
 
-    for (const e of s.pl as (string | number)[][]) {
-      const [id, x, y, ang, hp, maxHp, down, weapon, firing, revive, dashing] = e as [string, number, number, number, number, number, number, string, number, number, number];
+    for (const e of s.pl as [string, number, number, number, number, number, number, string, number, number, number, number[]][]) {
+      const [id, x, y, ang, hp, maxHp, down, weapon, firing, revive, dashing, boons] = e;
       if (id === this.myId) {
         this.reviveProg = revive / 100;
         continue;
@@ -9077,6 +9227,7 @@ export class Game {
       a.firing = !!firing;
       a.revive = revive / 100;
       a.dashing = !!dashing;
+      a.boons = boonsOf(boons);
     }
     if (this.landing) this.landBeside();
     const kinds: Pickup['kind'][] = ['cash', 'health', 'crate'];
@@ -9095,7 +9246,9 @@ export class Game {
       const v = this.vents[i];
       if (v) v.phase = (['idle', 'warn', 'blast'] as const)[ph] ?? 'idle';
     });
-    this.vortexes = [...this.vortexes.filter((v) => !v.remote), ...((s.vx as Row[]) ?? []).map(([x, y, t]) => ({ x, y, t: t / 100, max: 1.5, dmg: 0, tick: 0, remote: true }))];
+    // Yours fly and suck on this phone already.
+    const others = (row: unknown[]) => row[row.length - 1] !== this.myId;
+    this.vortexes = [...this.vortexes.filter((v) => !v.remote), ...(s.vx as Row[]).filter(others).map(([x, y, t]) => ({ x, y, t: t / 100, max: HOLE_T, dmg: 0, tick: 0, remote: true }))];
     this.deploys = (s.dp as Row[]).map(([k, x, y, a, hp, maxHp, life, r, arming]) => {
       const { age, look, kick, shots } = this.deploys.find((d) => d.x === x && d.y === y) ?? {};
       return { kind: DEPLOY_KINDS[k], x, y, angle: a / 100, hp, maxHp, life: life < 0 ? Infinity : life / 10, r, t: arming ? 1 : 0, age, look, kick, shots };
@@ -9110,7 +9263,7 @@ export class Game {
     this.barrels.forEach((b, i) => {
       if (br[i] === '1' && !b.dead) b.dead = true;
     });
-    this.grenades = [...this.grenades.filter((g) => !g.remote), ...(s.gr as Row[]).map(([x, y, vx, vy, z, vz, fuse, radius, vort]) => ({ x, y, vx, vy, z, vz, fuse: fuse / 100, radius, vortex: !!(vort & 1), cluster: !!(vort & 2), bomblet: !!(vort & 4), remote: true }))];
+    this.grenades = [...this.grenades.filter((g) => !g.remote), ...(s.gr as Row[]).filter(others).map(grenadeOf)];
     if (s.sk) {
       // Keep the local hit lists so a spike can't hurt the same guest twice.
       this.spikes = (s.sk as Row[]).map(([x1, y1, x2, y2, t]) => ({ x1, y1, x2, y2, t: t / 100, hit: [], soft: 1 }));
@@ -9140,6 +9293,7 @@ export class Game {
     } else if (k === 'x') {
       if (a[5] !== this.myId) this.explodeFx(n[0], n[1], n[2], !!n[3]);
     } else if (k === 'a') this.sfx.play(a[0] as SfxKind, n[1]);
+    else if (k === 'r' && a[6] && a[6] === this.myId) return;
     else if (k === 'r') this.rings.push({ x: n[0], y: n[1], r: n[2], max: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'z') this.bolts.push({ x1: n[0], y1: n[1], x2: n[2], y2: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'b') this.showBanner(String(a[0]), String(a[1]), String(a[2]), false, String(a[3]));
@@ -9170,6 +9324,8 @@ export class Game {
         a.weapon = String(m.w);
         a.firing = !!m.f;
         a.dashing = !!m.d;
+        a.boons = boonsOf(m.k as number[]);
+        for (const doing of m.ev as Doing[]) this.show(doing, from);
         if (a.grace <= 0) {
           const was = a.down;
           a.down = !!m.dn;
@@ -9185,15 +9341,22 @@ export class Game {
         for (const [id, dmg, ang, knock, f] of m.h as number[][]) {
           const z = byId.get(id);
           if (!z || z.dead) continue;
+          if (f & ON_GUARD) {
+            this.hitGuard(z, dmg);
+            continue;
+          }
           if (f & 4) z.burn = 2.5;
           if (f & 8) this.chill(z);
           if (f & 16) this.addPsi(z);
+          this.how = DEATHS[(f >> 6) - 1];
           this.damageZombie(z, dmg, ang, !!(f & 1), knock, !!(f & 2), f & 12);
         }
         this.killer = '';
+        this.how = undefined;
       } else if (m.t === 'boom' && this.state === 'playing') {
         this.killer = from;
         this.nadeBlast = !!m.n;
+        this.seenBy = from;
         this.explode(num('x'), num('y'), num('d'), num('r'), 0, false, m.s ? 'toxic' : 'fire');
         this.nadeBlast = false;
         this.killer = '';
@@ -9201,11 +9364,11 @@ export class Game {
         const b = this.barrels[num('i')];
         if (b && !b.dead && b.fuse <= 0) {
           b.hp -= num('d');
-          if (b.hp <= 0) b.fuse = 0.05;
+          if (b.hp <= 0) this.as(from, () => this.setOff(b, 0.05));
         }
       } else if (m.t === 'dep' && this.state === 'playing') {
         const k = String(m.k) as DeployKind;
-        if (DEPLOY_KINDS.includes(k)) this.placeDeploy(k, { x: num('x'), y: num('y'), angle: num('a') });
+        if (DEPLOY_KINDS.includes(k)) this.placeDeploy(k, { x: num('x'), y: num('y'), angle: num('a') }, from);
       }
       return;
     }
@@ -9246,6 +9409,9 @@ export class Game {
       case 'heal':
         if (!this.down) this.heal(num('v'));
         break;
+      case 'turned':
+        this.report.turned++;
+        break;
       case 'crate':
         this.openCrate({ x: this.p.x, y: this.p.y, vx: 0, vy: 0, kind: 'crate', value: num('l'), pulled: false });
         break;
@@ -9284,7 +9450,7 @@ export class Game {
   private netHit(z: Zombie, dmg: number, angle: number, crit: boolean, knock: number, quiet: boolean, fx: number) {
     z.hp -= dmg;
     this.hitLook(z, dmg, angle, crit, quiet, fx);
-    this.netHits.push([z.id, Math.round(dmg * 10) / 10, Math.round(angle * 100) / 100, Math.round(knock), (crit ? 1 : 0) | (quiet ? 2 : 0) | fx]);
+    this.netHits.push([z.id, Math.round(dmg * 10) / 10, Math.round(angle * 100) / 100, Math.round(knock), (crit ? 1 : 0) | (quiet ? 2 : 0) | fx | (deathNo(this.how) << 6)]);
   }
 
   /** Co-op guests: glide the host's zombies and pickups between snapshots. */
@@ -9317,6 +9483,12 @@ export class Game {
       a.x += (a.nx - a.x) * k;
       a.y += (a.ny - a.y) * k;
       if (a.grace > 0) a.grace -= dt;
+      const { drones, droneRate } = a.boons;
+      if (drones && !a.down && !absent(a) && (a.droneT -= dt) <= 0) {
+        const i = ++a.droneN % drones;
+        a.droneLook[i] = this.droneShot(a, i, drones, 0, true) ?? a.angle;
+        a.droneT = 0.5 / (drones * (droneRate || 1));
+      }
       if (!a.firing || a.down || absent(a)) {
         a.fireT = Math.max(0, a.fireT - dt);
         continue;
@@ -9352,6 +9524,7 @@ export class Game {
       const x2 = mx + Math.cos(a.angle) * len;
       const y2 = my + Math.sin(a.angle) * len;
       this.beams.push(def.beam ? { x1: mx, y1: my, x2, y2, life: 0.075, max: 0.075, color: def.color, width: 5, plasma: 0.2 } : { x1: mx, y1: my, x2, y2, life: 0.35, max: 0.35, color: def.color, width: 9 });
+      if (def.charge) this.railFx(mx, my, a.angle, len);
       this.addLight(mx, my, def.beam ? 120 : 220, 0.08, def.color);
       this.sfx.play(def.id as SfxKind, 0.3);
       return;
@@ -12231,7 +12404,7 @@ export class Game {
     if (!this.down && this.ropeHeight() === 0) this.drawRing();
     if (heat > 0.65) this.addLight(p.x + Math.cos(p.angle) * w.def.length * 0.8, p.y + Math.sin(p.angle) * w.def.length * 0.8, 30 + 57 * (heat - 0.3), 0.03, '#ff5a2a');
     this.putSoldier(p.x, p.y, body, this.clothesOf(-1), act, this.down, this.reviveProg, (this.skin ?? SUITS[this.slot]) as string[]);
-    if (!this.down) this.drawOrbitals();
+    if (!this.down) this.drawOrbitals(p, this.boons, this.bladeAngle, (i) => this.droneLook[i] ?? p.angle);
   }
 
   /** Find yourself in the middle of a horde at a glance. After a dash the ring is dim and fills up again: full means ready. */
@@ -12264,6 +12437,7 @@ export class Game {
       if (absent(a)) this.ctx.globalAlpha = 0.45;
       this.putSoldier(a.x, a.y, this.bodyOf(a.slot, a.x, a.y, a.angle), this.clothesOf(a.slot), act, a.down, a.revive, SUITS[a.slot] ?? SUITS[0]);
       this.ctx.globalAlpha = 1;
+      if (!a.down && !absent(a)) this.drawOrbitals(a, a.boons, this.clock * BLADE_SPIN, (i) => a.droneLook[i] ?? a.angle);
     }
   }
 
@@ -12360,12 +12534,12 @@ export class Game {
     blob(1, 0, 10, 10, head);
   }
 
-  private drawOrbitals() {
+  /** What circles around somebody. `spin`: how far their blades have turned, `look`: where each drone points. */
+  private drawOrbitals(p: { x: number; y: number }, { blades: n, halo, drones }: Boons, spin: number, look: (i: number) => number) {
+    if (!n && !drones) return;
     const ctx = this.ctx;
-    const p = this.p;
-    const n = this.stats.blades;
-    const R = this.bladeRadius();
-    const ice = this.stats.bladeFrost > 0;
+    const R = bladeRadius(halo);
+    const ice = halo > 0;
     if (n) {
       // The streak each blade cuts through the air, fading out behind it.
       this.unturn();
@@ -12376,7 +12550,7 @@ export class Game {
         ctx.globalAlpha = 0.13 - k * 0.03;
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
-          const a = this.bladeAngle + (i * Math.PI * 2) / n - k * 0.17;
+          const a = spin + (i * Math.PI * 2) / n - k * 0.17;
           ctx.moveTo(p.x + Math.cos(a - 0.17) * R, p.y + Math.sin(a - 0.17) * R);
           ctx.arc(p.x, p.y, R, a - 0.17, a);
         }
@@ -12384,12 +12558,12 @@ export class Game {
       }
     }
     for (let i = 0; i < n; i++) {
-      const a = this.bladeAngle + (i * Math.PI * 2) / n;
+      const a = spin + (i * Math.PI * 2) / n;
       this.putTool(ice ? 'saw_ice' : 'saw', p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, this.clock * 20, 9);
     }
-    for (let i = 0; i < this.stats.drones; i++) {
-      const d = this.dronePos(i);
-      this.putTool(Math.floor(this.clock * 30 + i) % 2 ? 'drone_a' : 'drone_b', d.x, d.y + Math.sin(this.clock * 3 + i * 2) * 1.5, this.droneLook[i] ?? p.angle, 24, 0.9);
+    for (let i = 0; i < drones; i++) {
+      const d = this.dronePos(p, i, drones);
+      this.putTool(Math.floor(this.clock * 30 + i) % 2 ? 'drone_a' : 'drone_b', d.x, d.y + Math.sin(this.clock * 3 + i * 2) * 1.5, look(i), 24, 0.9);
     }
     this.unturn();
     ctx.globalAlpha = 1;
