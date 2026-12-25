@@ -13,8 +13,7 @@ import { mapById } from './maps';
 import { soldierSheets } from './soldier';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
-import { toolSheet } from './toolArt';
-import { boomSheets } from './boom';
+import { fireball } from './boom';
 import { fireSheet } from './fire';
 import { lightSheet } from './fx';
 import { pictures } from './world/assets';
@@ -35,16 +34,18 @@ const runPictures = (map: string) => [
   ...pictures(dressFor(mapById(map))?.art ?? []),
   ...soldierSheets,
   gunSheet,
-  toolSheet,
-  ...boomSheets,
+  fireball,
   fireSheet,
   lightSheet,
   chopperSheet,
   ...(swarmOn() ? swarmPictures(FIRST) : []),
 ];
 
-/** Fills the bar while the title's pictures and the fonts come in, then uncovers the title. */
-export async function openTitle() {
+/**
+ * Fills the bar while the title's pictures and the fonts come in, then uncovers the title. `sound` builds one more
+ * piece of the sound, and says if there is more.
+ */
+export async function openTitle(sound: () => boolean) {
   const box = $('boot');
   const urls = [...titlePictures, iconSheet];
   // The page moved the bar to a third by itself while the code was loading.
@@ -55,7 +56,14 @@ export async function openTitle() {
   ]);
   await painted();
   uncover(box);
-  setTimeout(openBakery, 800);
+  void warmUp(sound);
+}
+
+/** The title stands still and nobody has tapped yet: gets ready what the tap on START needs. */
+async function warmUp(sound: () => boolean) {
+  await wait(700);
+  while (sound()) await wait(50);
+  openBakery();
 }
 
 /** The loading screen's logo moves to its place on the title, and the title puts itself together around it. */
@@ -88,21 +96,30 @@ export interface Deployment {
   map: string;
   /** Small line above the map's name. */
   mode: string;
+  /** A story mission: no tips about coins and waves. */
+  mission?: boolean;
   /** Is this map's floor painted already? */
   built: boolean;
-  /** Paints it (takes a moment, so it happens behind the card). */
+  /** Has it painted, behind the card (see bakery.ts). */
   build: () => void;
+  /** Is there nothing left to paint? */
+  done: () => boolean;
+  /** Co-op: nobody starts before the others are here. `ready` says that this phone is, `missing` who isn't yet. */
+  squad?: { ready: () => void; missing: () => string };
   /** Starts the run. */
   go: () => void;
 }
 
 let busy = false;
 
+/** Is the first loading screen still up? */
+export const booting = () => !!document.getElementById('boot');
+
 /** Starts a run: at once if its map is ready, otherwise behind a card with the map's picture. */
 export async function deploy(d: Deployment) {
   if (busy) return;
   const urls = runPictures(d.map);
-  if (d.built && share(urls) === 1) return d.go();
+  if (d.built && share(urls) === 1 && !d.squad) return d.go();
   busy = true;
   const card = $('deploy');
   const bar = card.querySelector<HTMLElement>('.dp-bar i')!;
@@ -110,7 +127,7 @@ export async function deploy(d: Deployment) {
   card.querySelector<HTMLElement>('.dp-pic')!.style.backgroundImage = `url("${mapPicture(d.map)}")`;
   $('dp-mode').textContent = d.mode;
   $('dp-map').textContent = mapById(d.map).name;
-  $('dp-tip').textContent = loadingTip(d.map);
+  $('dp-tip').textContent = loadingTip(d.map, d.mission);
   fill(0);
   card.classList.remove('hidden', 'done');
   const since = performance.now();
@@ -119,11 +136,13 @@ export async function deploy(d: Deployment) {
     await painted();
     d.build();
     fill(0.9);
-    // Time well spent behind the card: whatever is made now can't stutter in the first fight.
-    await bakeNow(1500);
+    // Time well spent behind the card: whatever is made now can't stutter in the first fight. The floor has to be done.
+    await bakeNow(1500, { done: d.done, limit: 9000 });
     fill(1);
     // Long enough to read the name, and for the bar to be seen full.
     await wait(Math.max(200, 1100 - (performance.now() - since)));
+    d.squad?.ready();
+    for (let who; (who = d.squad?.missing()); await wait(100)) $('dp-tip').textContent = who;
     d.go();
   } finally {
     busy = false;

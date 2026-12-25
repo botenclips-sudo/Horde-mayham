@@ -5,8 +5,9 @@
  */
 import fireUrl from './assets/boom-fire.webp?url';
 import poisonUrl from './assets/boom-poison.webp?url';
+import { mul, place, under } from './affine';
 import { entry, need, sheet } from './world/assets';
-import { picture, RUN } from './load';
+import { FIGHT, picture, RUN } from './load';
 
 const FRAMES = 16;
 const COLS = 4;
@@ -18,9 +19,10 @@ const HALF = 1.22;
 /** Seconds from the flash to the last of the smoke. */
 export const BOOM_LIFE = 0.85;
 
-export const boomSheets = [fireUrl, poisonUrl];
+/** For the loading screen. Poison is rare in the first waves and comes a little later. */
+export const fireball = fireUrl;
 const ready = [false, false];
-const imgs = boomSheets.map((url, i) => picture(url, RUN, () => (ready[i] = true)));
+const imgs = [fireUrl, poisonUrl].map((url, i) => picture(url, i ? FIGHT : RUN, () => (ready[i] = true)));
 
 export const boomReady = (poison: boolean) => ready[+poison];
 
@@ -37,18 +39,13 @@ export function drawBoom(c: CanvasRenderingContext2D, x: number, y: number, r: n
     c.globalAlpha = a * fade;
     c.drawImage(img, (n % COLS) * px + 0.5, Math.floor(n / COLS) * px + 0.5, px - 1, px - 1, -h, -h, h * 2, h * 2);
   };
-  c.save();
-  c.translate(x, y);
-  c.rotate(turn);
-  if (flip) c.scale(-1, 1);
-  if (lite) put(Math.round(f), 1);
-  else {
+  under(c, mul(place(x, y, turn), [flip ? -1 : 1, 0, 0, 1, 0, 0]), () => {
+    if (lite) return put(Math.round(f), 1);
     // While it grows the next picture covers this one; once it is thin smoke, this one has to leave as the next arrives.
     const thin = Math.min(1, Math.max(0, (f - 8) / 3));
     put(i, 1 - k * thin);
     put(i + 1, k);
-  }
-  c.restore();
+  });
   c.globalAlpha = 1;
 }
 

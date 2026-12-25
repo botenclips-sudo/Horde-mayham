@@ -11,8 +11,9 @@
  *
  * Only the right-hand copy of a mirrored limb is rendered; the left one is drawn flipped.
  */
-import { apply, clamp, I, type M, mul, wrap } from './affine';
+import { apply, clamp, I, type M, mul, under, wrap } from './affine';
 import { bake, type Recipe, unbake } from './bakery';
+import { drawFiltered } from './filter';
 import { picture, RUN, type Stage } from './load';
 import { RIG_META, RigPart } from './rigMeta';
 import { Tint, TINTS } from './zombieArt';
@@ -188,8 +189,7 @@ function partCanvas(kind: string, a: Atlas, name: string, p: RigPart, tint: Tint
     const rim = rimmed(src, undefined, undefined, 0.45);
     out = canvas(aw, ah);
     const g = out.getContext('2d')!;
-    if ('filter' in g) g.filter = LIFT;
-    g.drawImage(rim, 0, 0);
+    drawFiltered(g, LIFT, rim, 0, 0);
   }
   a.cache.set(key, out);
   return out;
@@ -298,6 +298,8 @@ export interface RigInput {
   windup: boolean;
   /** Charging / dashing. */
   charge: boolean;
+  /** Out of breath: it stands there with its wing cases wide open. */
+  spent?: boolean;
   /** Timers that reset when the boss strikes (melee, sweeps, spits, throws, tendrils). */
   strikes: number[];
   /** Timers that reset when the boss "pumps" (lays eggs, summons, fires a mortar). */
@@ -483,7 +485,7 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
     let k = 160;
     let damp = 0.55;
     if (part === 'body') {
-      ts = 0.015 * Math.sin(t * 1.7) + (st.kind === 'juggernaut' ? -0.06 * SE : 0);
+      ts = 0.015 * Math.sin(t * 1.7) + (st.kind === 'juggernaut' ? -0.06 * SE : 0) + (inp.spent ? 0.035 * Math.sin(t * 9) : 0);
       tx = -0.07 * W + 0.14 * SE + (inp.charge ? 0.05 : 0);
       ta = 0.04 * Math.sin(t * 5.2) * gaitW * 0.5;
       if (st.kind === 'sludge') {
@@ -511,9 +513,9 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
       ta = clamp(inp.look, -0.6, 0.6);
       k = 40;
     } else if (part.startsWith('elytra')) {
-      // Wing cases flare open while it winds up and charges, buzzing.
-      const open = Math.max(W, inp.charge ? 0.75 : 0);
-      ta = (part === 'elytraL' ? 1 : -1) * (open * 0.42 + (open > 0.1 ? 0.04 * Math.sin(t * 60) : 0));
+      // Wing cases flare open while it winds up and charges, buzzing, and hang wide open when it is out of breath.
+      const open = inp.spent ? 1.7 + 0.12 * Math.sin(t * 9) : Math.max(W, inp.charge ? 0.75 : 0);
+      ta = (part === 'elytraL' ? 1 : -1) * (open * 0.42 + (open > 0.1 && !inp.spent ? 0.04 * Math.sin(t * 60) : 0));
       k = 200;
     } else if (part.startsWith('wing')) {
       const sgn = part === 'wingL' ? 1 : -1;
@@ -525,6 +527,10 @@ export function updateRig(st: RigState, x: number, y: number, face: number, S: n
       if (st.kind === 'juggernaut') {
         ta = W > 0.2 ? 0.22 * Math.sin(t * 16) : ta * 0.4;
         tx = 0.12 * SE + (inp.charge ? 0.06 : 0);
+        if (inp.spent) {
+          ta = 0.1 * Math.sin(t * 3);
+          tx = -0.05 + 0.03 * Math.sin(t * 9);
+        }
       }
       k = 120;
     } else if (part === 'mand') {
@@ -651,6 +657,7 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
   const a = loadRig(st.kind);
   if (!a || !a.ready) return false;
   const sk = skeleton(st.kind);
+  const alpha = ctx.globalAlpha;
   ctx.save();
   ctx.translate(st.x, st.y);
   ctx.rotate(st.face);
@@ -662,11 +669,8 @@ export function drawRig(ctx: CanvasRenderingContext2D, st: RigState, S: number, 
     const tn = st.flash[i] > 0 ? Tint.Hit : tint;
     const img = partCanvas(st.kind, a, ins.part, p, tn, hurt);
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
-    ctx.save();
-    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
-    if (ins.part === 'strap' && st.loose > 0) ctx.globalAlpha *= Math.min(1, (1 - st.loose / BURST) * 3);
-    ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]);
-    ctx.restore();
+    ctx.globalAlpha = alpha * (ins.part === 'strap' && st.loose > 0 ? Math.min(1, (1 - st.loose / BURST) * 3) : 1);
+    under(ctx, m, () => ctx.drawImage(img, p.r[0], p.r[1], p.r[2], p.r[3]));
   }
   ctx.restore();
   return true;
@@ -711,10 +715,9 @@ export function drawRigGlow(ctx: CanvasRenderingContext2D, st: RigState, S: numb
     const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
     g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + size / 2, m[5] * k + size / 2);
     // The big eye has a pupil to look at you with: its own light would wash it out.
-    const eye = ins.part === 'bigeye' && 'filter' in g;
-    if (eye) g.filter = 'brightness(0.35)';
+    if (ins.part === 'bigeye') g.globalAlpha = 0.35;
     g.drawImage(a.glow, p.a[0] / 2, p.a[1] / 2, p.a[2] / 2, p.a[3] / 2, p.r[0], p.r[1], p.r[2], p.r[3]);
-    if (eye) g.filter = 'none';
+    g.globalAlpha = 1;
     if (!cracks || !p.w) continue;
     g.globalCompositeOperation = 'lighter';
     g.globalAlpha = cracks.alpha;

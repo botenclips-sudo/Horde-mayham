@@ -8,6 +8,7 @@
 }
 
 #modes #start,
+#coop #co-update,
 #coop #co-start {
   height: 44px;
   min-width: 150px;
@@ -27,7 +28,7 @@
   max-height: 600px;
   margin: auto;
   display: grid;
-  grid-template: minmax(0, 1fr) / clamp(176px, 25vw, 250px) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / clamp(176px, 25 * var(--vw), 250px) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -202,7 +203,7 @@
 
 .ms-name {
   display: block;
-  font: 400 clamp(22px, 3.4vw, 34px) / 1 var(--display);
+  font: 400 clamp(22px, 3.4 * var(--vw), 34px) / 1 var(--display);
   letter-spacing: 1px;
   text-transform: uppercase;
   color: #fff;
@@ -210,7 +211,7 @@
 }
 
 .ms-info {
-  font: clamp(13px, 1.75vw, 18px) / 1.32 var(--body);
+  font: clamp(13px, 1.75 * var(--vw), 18px) / 1.32 var(--body);
   color: #d5e0e6;
   text-shadow: 0 1px 4px #000;
 }
@@ -252,7 +253,13 @@
 
 .ms-kit .gunpic {
   flex: none;
-  width: clamp(56px, 9vw, 96px);
+  width: clamp(56px, 9 * var(--vw), 96px);
+}
+
+.ms-kit .pk-pic,
+.ms-kit .kit-pic {
+  flex: none;
+  width: clamp(30px, 4.6 * var(--vw), 44px);
 }
 
 .ms-stage .danger-row {
@@ -281,22 +288,147 @@
   text-shadow: 0 1px 4px #000;
 }
 
-@media (max-width: 720px) {
-  .ms-text {
-    width: 62%;
-  }
-  .ms-kit em {
-    display: none;
-  }
-  .ms-stage .danger-row {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-  .ms-stage .dg-text {
-    order: -1;
-    flex: 1 0 100%;
-    margin: 0;
-  }
+.ms-extra {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 10px;
+  display: flex;
+  gap: 7px;
+}
+
+/* Who lives on the map. */
+.ms-home {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: clamp(8px, 1.6 * var(--vw), 16px);
+}
+
+.ms-home .foe-tile {
+  flex: none;
+  width: clamp(46px, 7 * var(--vw), 72px);
+  --rim: #ff6a4a;
+}
+
+.ms-home p {
+  margin: 0;
+  line-height: 1.15;
+}
+
+.ms-home b {
+  display: block;
+  font: 400 clamp(16px, 2.3 * var(--vw), 24px) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+  color: #ff9a80;
+}
+
+/* Faces in frames: the bosses of a Boss Rush in the order they come, or whoever leads the next wave. */
+.foe-row {
+  display: flex;
+  gap: 4px;
+}
+
+.foe-tile {
+  position: relative;
+  flex: 0 1 64px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, #34424d, #0b1219);
+  border: 2px solid var(--rim, rgba(150, 200, 225, 0.35));
+}
+
+.foe-tile .foe {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+}
+
+.foe-tile b {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 17px;
+  padding: 1px 3px 0;
+  text-align: center;
+  background: rgba(8, 14, 21, 0.85);
+  font: 400 13px/1.2 var(--display);
+  color: #d5e0e6;
+}
+
+.foe-tile.done {
+  --rim: #5dd67a;
+}
+
+.foe-tile.done .foe {
+  filter: grayscale(0.7) brightness(0.55);
+}
+
+.foe-tile.done b {
+  background: #2f8f4a;
+  color: #fff;
+}
+
+.foe-tile.next {
+  --rim: var(--accent);
+  box-shadow: 0 0 12px rgba(240, 180, 41, 0.6);
+}
+
+.ms-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px 0 6px;
+  background: rgba(9, 15, 23, 0.86);
+  border: 1px solid rgba(150, 200, 225, 0.28);
+  font: 600 clamp(12px, 1.6 * var(--vw), 15px) / 1.1 var(--body);
+  color: #e4edf2;
+}
+
+.ms-rule i {
+  position: relative;
+  flex: none;
+  width: 30px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-style: normal;
+}
+
+.ms-rule .kit-pic {
+  width: 30px;
+}
+
+/* Crossed out: you go without. */
+.ms-rule.no i::after {
+  content: '';
+  position: absolute;
+  inset: 50% -2px auto;
+  height: 3px;
+  background: #ff5340;
+  rotate: -40deg;
+  box-shadow: 0 0 0 1px rgba(5, 10, 16, 0.8);
+}
+
+.upto-720 .ms-text {
+  width: 62%;
+}
+
+.upto-720 .ms-kit em {
+  display: none;
+}
+
+.upto-720 .ms-stage .danger-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.upto-720 .ms-stage .dg-text {
+  order: -1;
+  flex: 1 0 100%;
+  margin: 0;
 }
 
 /* ---------------------------------------------------------------- thumbnails (here and in the co-op room) */
@@ -370,7 +502,7 @@
   inset: auto 0 0;
   padding: 8px 4px 3px;
   background: linear-gradient(0deg, rgba(5, 10, 16, 0.95), transparent);
-  font: 600 clamp(10px, 1.5vw, 14px) / 1.1 var(--body);
+  font: 600 clamp(10px, 1.5 * var(--vw), 14px) / 1.1 var(--body);
   white-space: nowrap;
 }
 
@@ -412,9 +544,12 @@
   display: none;
 }
 
-.co-who,
 .co-pick {
-  width: min(100%, 720px);
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  max-width: 1000px;
+  max-height: 460px;
 }
 
 #coop .hidden {
@@ -428,6 +563,7 @@
 }
 
 .co-who {
+  padding-left: 14px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -445,15 +581,73 @@
 
 .co-pick {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: 46fr 54fr;
+  grid-template-rows: auto 1fr 1fr;
+  gap: calc(8 * var(--u)) calc(10 * var(--u));
+}
+
+/* The four of them, each in the color they get in a run. */
+.co-squad {
+  position: relative;
+  grid-row: 1 / -1;
+  overflow: hidden;
+  background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(120, 190, 225, 0.42), transparent), linear-gradient(180deg, #1b2a38, #0a1119);
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+.co-squad .portrait {
+  position: absolute;
+  bottom: 0;
+  height: 76%;
+  width: auto;
+  filter: drop-shadow(0 0 calc(7 * var(--u)) rgba(0, 0, 0, 0.75));
+}
+
+.co-squad .portrait:nth-child(1) {
+  left: -19%;
+  bottom: 11%;
+}
+
+.co-squad .portrait:nth-child(2) {
+  left: 5%;
+  bottom: 16%;
+}
+
+.co-squad .portrait:nth-child(3) {
+  left: 29%;
+  bottom: 14%;
+}
+
+.co-squad .portrait:nth-child(4) {
+  left: 54%;
+  bottom: 9%;
+}
+
+.co-squad p {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  padding: calc(40 * var(--u)) calc(12 * var(--u)) calc(10 * var(--u));
+  font: 500 calc(13 * var(--u)) / 1.3 var(--body);
+  text-align: left;
+  color: #d5e0e6;
+  background: linear-gradient(0deg, #080d13 40%, rgba(8, 13, 19, 0.75) 66%, transparent);
+}
+
+.co-squad b {
+  display: block;
+  font: 400 calc(18 * var(--u)) / 1.2 var(--display);
+  letter-spacing: 0.5px;
+  color: #fff;
 }
 
 .co-pick section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
+  justify-content: center;
+  gap: calc(6 * var(--u));
+  min-height: 0;
+  padding: calc(8 * var(--u)) calc(13 * var(--u));
   text-align: left;
   background: linear-gradient(180deg, rgba(24, 37, 50, 0.94), rgba(9, 15, 23, 0.94));
   border: 1px solid rgba(150, 200, 225, 0.25);
@@ -462,16 +656,18 @@
 
 .co-pick h3 {
   margin: 0;
-  font: 400 19px/1.1 var(--display);
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  font: 400 calc(18 * var(--u)) / 1.1 var(--display);
+  letter-spacing: 0.5px;
   color: #fff;
 }
 
-.co-pick p {
-  flex: 1;
+.co-pick .co-framed {
+  grid-row: 1 / -1;
+}
+
+.co-pick section p {
   margin: 0;
-  font: 14px/1.35 var(--body);
+  font: 500 calc(13 * var(--u)) / 1.3 var(--body);
   color: #c3d0d7;
 }
 
@@ -489,6 +685,27 @@
 
 .co-pick .challenge-row > * {
   min-height: 52px;
+}
+
+.invited .co-new {
+  display: none;
+}
+
+.invited .co-in {
+  grid-row: 2 / -1;
+}
+
+.invited .challenge-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.invited .co-code {
+  flex: none;
+}
+
+.invited #co-join {
+  text-transform: uppercase;
 }
 
 .co-codeline {
@@ -527,24 +744,56 @@
 }
 
 .co-players li {
+  position: relative;
   min-height: 0;
-  padding: 0 10px;
+  padding: 0 10px 0 62px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font: 600 15px var(--body);
-  background: linear-gradient(90deg, rgba(24, 37, 50, 0.92), rgba(9, 15, 23, 0.92));
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  overflow: hidden;
+  font: 600 15px/1.15 var(--body);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 55%, #18252f), rgba(9, 15, 23, 0.92) 55%);
   border: 1px solid rgba(150, 200, 225, 0.18);
-  border-left: 5px solid;
+  border-left: 5px solid var(--c);
 }
 
-.co-players li span {
-  font: 12px var(--body);
-  color: #a5b5be;
+.co-players li b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Their head and shoulders. */
+.co-players li i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 56px;
+  overflow: hidden;
+}
+
+.co-players .portrait {
+  position: absolute;
+  left: -27px;
+  top: 1px;
+  width: 112px;
+  height: auto;
+}
+
+.co-players li small {
+  font: 500 11.5px/1.15 var(--body);
+  color: #b4c3cc;
+}
+
+.co-players li small:empty {
+  display: none;
 }
 
 .co-players .free {
+  padding-left: 12px;
   color: #7f909b;
   font-weight: 500;
   background: rgba(9, 15, 23, 0.6);

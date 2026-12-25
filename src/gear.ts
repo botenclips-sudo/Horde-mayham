@@ -57,13 +57,19 @@ export interface GearItem {
 
 export const gearValue = (it: GearItem) => gearDef(it.id)!.values[RARITIES.indexOf(it.rarity)];
 
-/** Rolls a piece of loot. Later waves and boss crates roll better rarities. */
-export function rollGear(wave: number, luck = 0): GearItem {
-  const r = Math.random();
-  const leg = Math.min(0.12, 0.01 + wave * 0.0015 + luck * 0.04);
+/** How likely each rarity is. Later waves and boss crates roll better ones. */
+export function gearOdds(wave: number, luck = 0): Record<Rarity, number> {
+  const legendary = Math.min(0.12, 0.01 + wave * 0.0015 + luck * 0.04);
   const epic = Math.min(0.3, 0.06 + wave * 0.004 + luck * 0.08);
   const rare = 0.35 + luck * 0.1;
-  const rarity: Rarity = r < leg ? 'legendary' : r < leg + epic ? 'epic' : r < leg + epic + rare ? 'rare' : 'common';
+  return { common: 1 - rare - epic - legendary, rare, epic, legendary };
+}
+
+/** Rolls a piece of loot. */
+export function rollGear(wave: number, luck = 0): GearItem {
+  const odds = gearOdds(wave, luck);
+  let r = Math.random();
+  const rarity = [...RARITIES].reverse().find((k) => (r -= odds[k]) < 0) ?? 'common';
   const def = GEAR[Math.floor(Math.random() * GEAR.length)];
   return { uid: Math.random().toString(36).slice(2, 10), id: def.id, rarity };
 }

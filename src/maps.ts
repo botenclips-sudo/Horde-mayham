@@ -5,6 +5,7 @@ export const WORLD_W = 2200;
 export const WORLD_H = 1600;
 export const BORDER = 40;
 
+import type { Natives } from './casts';
 import type { ZombieKind } from './data';
 
 export type WallKind = 'border' | 'concrete' | 'car' | 'crate' | 'brick' | 'pillar' | 'grave' | 'crypt' | 'tank' | 'pipe' | 'hut' | 'snowbank' | 'glass' | 'tube' | 'bench';
@@ -36,9 +37,9 @@ export interface MapDef {
   /** Lab: the power fails every so often (lamps out, consoles offline). */
   powercut?: boolean;
   /** Zombie kinds that show up earlier than usual here (kind -> first wave). */
-  natives?: Partial<Record<ZombieKind, number>>;
-  /** This map's own boss comes first in the boss rotation. */
-  boss?: ZombieKind;
+  natives?: Natives;
+  /** Who lives here: waits at wave 10, and opens a Boss Rush. */
+  boss: ZombieKind;
   ground: (c: CanvasRenderingContext2D) => void;
 }
 
@@ -574,6 +575,7 @@ export const MAPS: MapDef[] = [
     name: 'Parking Lot',
     desc: 'Cars, crates and a dark open lot.',
     unlock: 1,
+    boss: 'boss',
     walls: [
       ...BORDER_WALLS,
       { x: 480, y: 330, w: 130, h: 60, kind: 'car', color: '#8a2c2c' },
@@ -616,6 +618,7 @@ export const MAPS: MapDef[] = [
     name: 'Gas Station',
     desc: 'Fuel pumps make huge explosions. A store to hold out in.',
     unlock: 2,
+    boss: 'juggernaut',
     walls: [
       ...BORDER_WALLS,
       // Store with a doorway at the bottom
@@ -661,6 +664,7 @@ export const MAPS: MapDef[] = [
     name: 'Subway Yard',
     desc: 'Trains thunder through and flatten anything on the tracks, you included.',
     unlock: 4,
+    boss: 'brood',
     walls: [
       ...BORDER_WALLS,
       { x: 380, y: 780, w: 44, h: 44, kind: 'pillar' },
@@ -697,6 +701,7 @@ export const MAPS: MapDef[] = [
     name: 'Graveyard',
     desc: 'Open graves inside the walls. The dead climb out right next to you.',
     unlock: 6,
+    boss: 'reaper',
     walls: [
       ...BORDER_WALLS,
       // Four crypts in the corners
@@ -738,6 +743,7 @@ export const MAPS: MapDef[] = [
     name: 'Toxic Refinery',
     desc: 'Steam vents blast anything standing on them. Lure the horde in.',
     unlock: 8,
+    boss: 'sludge',
     walls: [
       ...BORDER_WALLS,
       // Four storage tanks
@@ -787,6 +793,7 @@ export const MAPS: MapDef[] = [
     name: 'Frozen Outpost',
     desc: 'Slide on the ice and brace for blizzards. Icers live here.',
     unlock: 10,
+    boss: 'titan',
     walls: [
       ...BORDER_WALLS,
       // Four research huts
@@ -823,6 +830,7 @@ export const MAPS: MapDef[] = [
     ],
     ice: ICE,
     blizzard: true,
+    natives: { icer: 2 },
     ground: groundOutpost,
   },
   {
@@ -830,6 +838,7 @@ export const MAPS: MapDef[] = [
     name: 'Hive Lab',
     desc: 'Stand on a console to sweep a laser across the map. Watch for power cuts.',
     unlock: 9,
+    boss: 'zero',
     walls: [
       ...BORDER_WALLS,
       // Zone 0: the glass containment chamber you start in, one door per side.
@@ -875,7 +884,6 @@ export const MAPS: MapDef[] = [
     ],
     powercut: true,
     natives: { parasite: 2, mutant: 5, blob: 7, psyker: 9 },
-    boss: 'zero',
     ground: groundLab,
   },
 ];

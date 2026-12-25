@@ -15,6 +15,8 @@ export interface Settings {
   /** auto = start detailed, drop to light zombies if the phone lags; high = never drop; low = light from the start. */
   quality: Quality;
   shake: boolean;
+  /** Muzzle flashes, blasts and lightning at full brightness. Off = soft light and no flicker, for sensitive eyes. */
+  flashes: boolean;
   buttonSize: ButtonSize;
   /** Mirrors the touch controls: move with the right thumb, aim and buttons on the left. */
   leftHanded: boolean;
@@ -22,12 +24,16 @@ export interface Settings {
   autoFire: boolean;
   /** Phone vibration on hits, kills and big moments. */
   haptics: boolean;
+  /** Shows how many pictures per second this phone manages (speed.ts). */
+  meter: boolean;
   /** Send anonymous play data (sessions, waves reached, menu taps) so the game can be improved. */
   analytics: boolean;
 }
 
 const KEY = 'horde-settings';
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, analytics: true };
+/** Whoever asked their phone for less motion starts with soft flashes and a steady picture. */
+const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: !CALM, flashes: !CALM, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, meter: false, analytics: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -40,10 +46,12 @@ function load(): Settings {
     s.sfx = pct(raw.sfx, s.sfx);
     if (raw.quality === 'auto' || raw.quality === 'high' || raw.quality === 'low') s.quality = raw.quality;
     if (typeof raw.shake === 'boolean') s.shake = raw.shake;
+    if (typeof raw.flashes === 'boolean') s.flashes = raw.flashes;
     if (raw.buttonSize === 'small' || raw.buttonSize === 'normal' || raw.buttonSize === 'large') s.buttonSize = raw.buttonSize;
     if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
     if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
     if (typeof raw.haptics === 'boolean') s.haptics = raw.haptics;
+    if (typeof raw.meter === 'boolean') s.meter = raw.meter;
     if (typeof raw.analytics === 'boolean') s.analytics = raw.analytics;
   } catch {
     /* storage blocked or bad JSON: defaults */

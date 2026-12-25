@@ -1,0 +1,641 @@
+/* HQ > Gear (gearPage.ts): the soldier and the two places on the left, the crate and the stash on the right.
+   Pictures: art/gear. --c is the color of the rarity. */
+
+.gr-pic {
+  flex: none;
+  display: block;
+  aspect-ratio: 1;
+  background: var(--gear) no-repeat;
+  background-size: 600% 200%;
+}
+
+.gr-page {
+  display: grid;
+  grid-template-columns: minmax(0, 40fr) minmax(0, 60fr);
+  gap: calc(10 * var(--u));
+  align-items: start;
+}
+
+/* ---------------------------------------------------------------- what you wear */
+
+.gr-me {
+  position: sticky;
+  top: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: calc(7 * var(--u));
+  height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 66px);
+  min-height: 236px;
+  max-height: 460px;
+  padding: calc(8 * var(--u));
+  box-sizing: border-box;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 60% 70% at 30% 46%, rgba(120, 190, 225, 0.34), transparent),
+    linear-gradient(180deg, #1b2a38, #0a1119);
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+@supports (height: 1dvh) {
+  .gr-me {
+    height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 66px);
+  }
+}
+
+.gr-me .portrait {
+  position: absolute;
+  left: -17%;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  mask-image: linear-gradient(90deg, #000 52%, transparent 88%);
+}
+
+.gr-slot,
+.gr-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  box-sizing: border-box;
+  background:
+    radial-gradient(circle at calc(40 * var(--u)) 50%, color-mix(in srgb, var(--c, #7d93a1) 34%, transparent), transparent calc(74 * var(--u))),
+    linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
+  border: 1px solid color-mix(in srgb, var(--c, #3a5061) 60%, #20303c);
+  border-left: 3px solid var(--c, #3a5061);
+}
+
+.gr-slot {
+  width: 64%;
+  flex: 0 1 calc(112 * var(--u));
+  padding: calc(4 * var(--u)) calc(6 * var(--u)) calc(4 * var(--u)) calc(4 * var(--u));
+}
+
+.gr-slot .gr-pic {
+  width: calc(76 * var(--u));
+}
+
+.gr-slot.none .gr-pic {
+  filter: brightness(0) invert(0.62);
+  opacity: 0.28;
+}
+
+.gr-page i {
+  display: block;
+  font: 600 calc(11 * var(--u)) / 1.2 var(--body);
+  text-transform: capitalize;
+  color: #a9bcc7;
+}
+
+.gr-slot b,
+.gr-item b {
+  display: block;
+  font: 700 calc(15 * var(--u)) / 1.1 var(--body);
+  color: var(--c, #a9bcc7);
+}
+
+.gr-slot span,
+.gr-item span {
+  display: block;
+  margin-top: calc(2 * var(--u));
+  font: 600 calc(12.5 * var(--u)) / 1.2 var(--body);
+  color: #e8f0f4;
+}
+
+.gr-slot > div,
+.gr-item > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.gr-slot.none span {
+  color: #a9bcc7;
+}
+
+/* Small to look at, big enough for a thumb. */
+.gr-slot .gr-off {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px 0 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  background: none;
+  border: 0;
+  color: #a9bcc7;
+  font: 700 15px/1.8 var(--body);
+}
+
+/* ---------------------------------------------------------------- the crate */
+
+.gr-crate {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  min-height: calc(86 * var(--u));
+  padding: calc(6 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)) calc(112 * var(--u));
+  box-sizing: border-box;
+  background:
+    radial-gradient(ellipse at calc(58 * var(--u)) 60%, rgba(255, 176, 60, 0.42), transparent calc(100 * var(--u))),
+    linear-gradient(180deg, #22303a, #111a22);
+  border: 1px solid rgba(240, 180, 41, 0.42);
+}
+
+.gr-crate > .gr-pic {
+  position: absolute;
+  left: calc(-1 * var(--u));
+  top: 50%;
+  width: calc(116 * var(--u));
+  translate: 0 -53%;
+  filter: drop-shadow(0 calc(6 * var(--u)) calc(6 * var(--u)) rgba(0, 0, 0, 0.65));
+}
+
+.gr-odds {
+  flex: 1;
+  min-width: 0;
+}
+
+.gr-odds > b {
+  display: block;
+  font: 400 calc(17 * var(--u)) / 1.1 var(--display);
+  letter-spacing: 0.5px;
+}
+
+.gr-odds > span {
+  display: block;
+  margin: calc(2 * var(--u)) 0 calc(5 * var(--u));
+  font: 500 calc(12 * var(--u)) / 1.2 var(--body);
+  color: #c9d6dd;
+}
+
+.gr-odds p {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+  gap: calc(1 * var(--u)) calc(12 * var(--u));
+  margin: 0;
+}
+
+.gr-odds p i {
+  color: var(--c);
+  font-size: calc(11.5 * var(--u));
+}
+
+.gr-odds p i::before {
+  content: '';
+  display: inline-block;
+  width: calc(7 * var(--u));
+  height: calc(7 * var(--u));
+  margin-right: calc(5 * var(--u));
+  background: var(--c);
+  rotate: 45deg;
+}
+
+.gr-page .gr-open {
+  flex: none;
+  flex-direction: column;
+  width: auto;
+  min-width: calc(92 * var(--u));
+  min-height: calc(62 * var(--u));
+  margin: 0;
+  font: 400 calc(18 * var(--u)) / 1.1 var(--display);
+}
+
+/* ---------------------------------------------------------------- the stash, and all there is */
+
+.gr-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: calc(34 * var(--u));
+  margin-top: calc(4 * var(--u));
+}
+
+.gr-title b {
+  font: 400 calc(15 * var(--u)) / 1 var(--display);
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.gr-title span {
+  font: 500 calc(12 * var(--u)) / 1.1 var(--body);
+  color: #a9bcc7;
+}
+
+.gr-title button.buy {
+  width: auto;
+  min-height: calc(32 * var(--u));
+  margin: 0 0 0 auto;
+  padding: 0 10px;
+  font-size: calc(12.5 * var(--u));
+}
+
+.gr-stash {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(196 * var(--u)), 1fr));
+  gap: calc(7 * var(--u));
+}
+
+.gr-item {
+  flex-wrap: wrap;
+  padding: calc(5 * var(--u)) calc(7 * var(--u)) calc(7 * var(--u)) calc(5 * var(--u));
+}
+
+.gr-item .gr-pic {
+  width: calc(66 * var(--u));
+}
+
+.gr-item p {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: calc(6 * var(--u));
+  margin: 0;
+}
+
+.gr-item p button.buy {
+  justify-content: center;
+  gap: 4px;
+  min-height: max(38px, calc(38 * var(--u)));
+  margin: 0;
+  padding: 0 4px;
+  font-size: calc(13 * var(--u));
+  white-space: nowrap;
+}
+
+.gr-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(124 * var(--u)), 1fr));
+  gap: calc(7 * var(--u));
+}
+
+.gr-all > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(6 * var(--u)) calc(6 * var(--u)) calc(9 * var(--u));
+  text-align: center;
+  background: radial-gradient(ellipse 60% 50% at 50% 38%, rgba(120, 180, 210, 0.22), transparent), linear-gradient(180deg, rgba(27, 41, 54, 0.86), rgba(12, 20, 28, 0.86));
+  border: 1px solid var(--edge);
+}
+
+.gr-all .gr-pic {
+  width: calc(84 * var(--u));
+}
+
+.gr-all b {
+  margin-top: calc(3 * var(--u));
+  font: 700 calc(13.5 * var(--u)) / 1.15 var(--body);
+}
+
+.gr-all span:not(.gr-pic) {
+  font: 500 calc(12 * var(--u)) / 1.2 var(--body);
+  color: #b9c9d2;
+}
+
+/* ---------------------------------------------------------------- a crate opens */
+
+#crate.overlay {
+  overflow: hidden;
+  padding-bottom: 0;
+  background: radial-gradient(ellipse at 50% 60%, rgba(12, 20, 28, 0.86), rgba(3, 6, 10, 0.96));
+}
+
+.cr {
+  position: relative;
+  align-self: stretch;
+  width: 100%;
+  max-width: 900px;
+  min-height: 240px;
+  /* The crate is this wide. */
+  --w: calc(212 * var(--u));
+}
+
+.cr-stage {
+  position: absolute;
+  left: 50%;
+  bottom: calc(-12 * var(--u));
+  width: var(--w);
+  height: var(--w);
+  margin-left: calc(var(--w) / -2);
+  transition: translate 0.42s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+
+.cr.show .cr-stage {
+  translate: -72% 0;
+}
+
+.cr-stage > * {
+  position: absolute;
+}
+
+.cr-stage .gr-pic {
+  inset: 0;
+}
+
+.cr-base,
+.cr-lid,
+.cr-item {
+  visibility: hidden;
+}
+
+.cr.open :is(.cr-base, .cr-lid, .cr-item) {
+  visibility: visible;
+}
+
+.cr.open .cr-shut {
+  visibility: hidden;
+}
+
+.cr-shut {
+  animation: cr-drop 0.26s cubic-bezier(0.5, 0, 0.9, 0.6) backwards;
+}
+
+.cr.land .cr-shut {
+  animation: cr-squash 0.2s ease-out;
+  transform-origin: 50% 80%;
+}
+
+.cr.shake .cr-shut {
+  animation: cr-shake 0.13s linear infinite;
+  transform-origin: 50% 80%;
+}
+
+@keyframes cr-drop {
+  from {
+    transform: translateY(-130%) rotate(-9deg);
+  }
+}
+
+@keyframes cr-squash {
+  30% {
+    transform: scale(1.08, 0.86);
+  }
+}
+
+@keyframes cr-shake {
+  25% {
+    transform: translate(-2%, -1.5%) rotate(-2.2deg);
+  }
+  75% {
+    transform: translate(2%, 0.5%) rotate(2deg);
+  }
+}
+
+/* Its light: a glow through the seams while it shakes, then a beam. */
+.cr-beam {
+  left: 2%;
+  right: 2%;
+  bottom: 34%;
+  height: 150%;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--c) 85%, #fff) 0, color-mix(in srgb, var(--c) 60%, transparent) 26%, transparent 92%);
+  clip-path: polygon(-6% 0, 106% 0, 84% 100%, 16% 100%);
+  mask-image: linear-gradient(90deg, transparent, #000 30% 70%, transparent);
+  transform-origin: 50% 100%;
+  opacity: 0;
+}
+
+.cr.open .cr-beam {
+  opacity: 0.75;
+  animation: cr-beam 0.3s ease-out;
+}
+
+@keyframes cr-beam {
+  from {
+    opacity: 1;
+    transform: scale(0.3, 0.1);
+  }
+}
+
+.cr-rays {
+  left: 50%;
+  top: 6%;
+  width: 260%;
+  height: 260%;
+  margin: -130% 0 0 -130%;
+  background: repeating-conic-gradient(from 4deg, color-mix(in srgb, var(--c) 34%, transparent) 0 6deg, transparent 9deg 20deg);
+  mask: radial-gradient(closest-side, #000 8%, transparent 88%);
+  opacity: 0;
+}
+
+.cr.shake .cr-rays {
+  opacity: 0.35;
+  transition: opacity 0.7s ease-in;
+}
+
+.cr.open .cr-rays {
+  opacity: 1;
+  animation: cr-turn 30s linear infinite;
+}
+
+.cr.common .cr-rays {
+  opacity: 0;
+}
+
+.cr.common.open .cr-rays {
+  opacity: 0.45;
+}
+
+.cr.legendary.open .cr-rays {
+  animation-duration: 16s;
+}
+
+@keyframes cr-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.cr-lid {
+  animation: cr-lid 0.75s cubic-bezier(0.2, 0.7, 0.5, 1) both;
+}
+
+.cr:not(.open) .cr-lid {
+  animation: none;
+}
+
+@keyframes cr-lid {
+  60% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(-95%, -120%) rotate(-150deg) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.cr-item.gr-pic {
+  inset: -41% 7% auto;
+  filter: drop-shadow(0 0 calc(12 * var(--u)) color-mix(in srgb, var(--c) 70%, transparent)) drop-shadow(0 calc(8 * var(--u)) calc(7 * var(--u)) rgba(0, 0, 0, 0.6));
+}
+
+.cr.open .cr-item {
+  animation:
+    cr-rise 0.6s cubic-bezier(0.2, 1.2, 0.35, 1.1),
+    cr-float 3.4s 0.6s ease-in-out infinite;
+}
+
+@keyframes cr-rise {
+  from {
+    transform: translateY(62%) scale(0.2) rotate(-24deg);
+    opacity: 0.2;
+  }
+}
+
+@keyframes cr-float {
+  50% {
+    transform: translateY(-3.5%);
+  }
+}
+
+.cr-sparks {
+  left: 50%;
+  top: 48%;
+}
+
+.cr-sparks i {
+  position: absolute;
+  width: calc(7 * var(--u));
+  height: calc(7 * var(--u));
+  background: color-mix(in srgb, var(--c) 55%, #fff);
+  box-shadow: 0 0 calc(8 * var(--u)) var(--c);
+  opacity: 0;
+}
+
+.cr.open .cr-sparks i {
+  animation: cr-spark 0.85s var(--w) cubic-bezier(0.1, 0.7, 0.4, 1);
+}
+
+@keyframes cr-spark {
+  from {
+    opacity: 1;
+    transform: rotate(var(--a)) translateX(0) rotate(45deg);
+  }
+  to {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(calc(250 * var(--u) * var(--d))) rotate(45deg) scale(0.2);
+  }
+}
+
+/* The rare ones light up the whole room. */
+.cr:is(.epic, .legendary)::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 62%, color-mix(in srgb, var(--c) 70%, #fff), color-mix(in srgb, var(--c) 45%, transparent) 40%, transparent 85%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cr.open::before {
+  animation: cr-flash 0.5s ease-out;
+}
+
+@keyframes cr-flash {
+  from {
+    opacity: 0.85;
+  }
+}
+
+/* An elite crate is the same crate in its good suit. */
+.cr.elite :is(.cr-shut, .cr-base, .cr-lid) {
+  filter: hue-rotate(185deg) saturate(1.5) brightness(1.15);
+}
+
+.cr-info {
+  position: absolute;
+  left: 51%;
+  right: 0;
+  top: 50%;
+  translate: 0 -50%;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.cr.show .cr-info {
+  opacity: 1;
+  visibility: visible;
+  animation: cr-info 0.36s 0.08s ease-out backwards;
+}
+
+@keyframes cr-info {
+  from {
+    opacity: 0;
+    transform: translateX(calc(40 * var(--u)));
+  }
+}
+
+.cr-info > i {
+  display: inline-block;
+  padding: calc(3 * var(--u)) calc(9 * var(--u));
+  font: 700 calc(13 * var(--u)) / 1.2 var(--body);
+  text-transform: capitalize;
+  color: #0a1016;
+  background: var(--c);
+}
+
+.cr-info h2 {
+  margin: calc(7 * var(--u)) 0 calc(3 * var(--u));
+  font: 400 calc(29 * var(--u)) / 1.05 var(--display);
+  letter-spacing: 0.5px;
+  text-transform: none;
+  color: #fff;
+  text-shadow: 0 0 calc(18 * var(--u)) color-mix(in srgb, var(--c) 60%, transparent);
+}
+
+.cr-info > p {
+  margin: 0 0 calc(8 * var(--u));
+  font: 700 calc(19 * var(--u)) / 1.15 var(--body);
+  color: var(--c);
+}
+
+.cr-info > span {
+  display: block;
+  font: 500 calc(13 * var(--u)) / 1.3 var(--body);
+  color: #c9d6dd;
+}
+
+.cr-acts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(8 * var(--u));
+  max-width: calc(330 * var(--u));
+  margin-top: calc(14 * var(--u));
+}
+
+.cr-acts button {
+  justify-content: center;
+  gap: calc(8 * var(--u));
+  width: auto;
+  min-height: max(46px, calc(46 * var(--u)));
+  margin: 0;
+  font-size: calc(14 * var(--u));
+}
+
+.cr-acts .big,
+.cr-acts .cr-again {
+  grid-column: 1 / -1;
+}
+
+.cr-acts .big {
+  font-size: calc(19 * var(--u));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cr *,
+  .cr.show .cr-info {
+    animation: none !important;
+    transition: none !important;
+  }
+  .cr .cr-lid {
+    display: none;
+  }
+}

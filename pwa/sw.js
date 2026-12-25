@@ -53,8 +53,9 @@ async function fresh(req) {
 }
 
 /** The page is up and idle: fetch the maps and enemies it hasn't needed yet, then drop what older versions left. */
+let keeping = null;
 self.addEventListener('message', (e) => {
-  if (e.data?.keep && FILES.has(nameOf(e.data.keep))) e.waitUntil(keepAll());
+  if (e.data?.keep && FILES.has(nameOf(e.data.keep))) e.waitUntil((keeping ??= keepAll().finally(() => (keeping = null))));
 });
 
 async function keepAll() {

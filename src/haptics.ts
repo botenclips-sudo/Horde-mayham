@@ -30,6 +30,8 @@ export const FEEL: Record<Buzz, Feel> = {
 };
 
 export class Haptics {
+  /** Shakes the controller instead of the phone, while you play with one. */
+  rumble: ((ms: number, power: number) => void) | null = null;
   private now = 0;
   private busyUntil = 0;
   private rank = 0;
@@ -58,6 +60,7 @@ export class Haptics {
     // A breath of silence after the strong ones, so ticks don't smear them.
     this.busyUntil = this.now + f.pattern.reduce((a, b) => a + b, 0) / 1000 + (f.rank >= 5 ? 0.12 : 0.03);
     if (f.rank <= 2) this.stream += 1;
+    if (this.rumble) return this.rumble(f.pattern.reduce((a, b) => a + b, 0) * 1.4, f.rank / 9);
     try {
       navigator.vibrate?.(f.pattern);
     } catch {

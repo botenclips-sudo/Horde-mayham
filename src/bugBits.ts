@@ -3,10 +3,11 @@
  * strapped-on plates, the Pillbug rolled up, the earth the Digger pushes up, eggs, ice, and the marks that
  * show what state one is in. Bone always means armor: shoot it off first.
  */
+import { mul, place, under } from './affine';
 import glowUrl from './assets/bits-glow.webp?url';
 import bitsUrl from './assets/bits.webp?url';
 import { BITS } from './bitsAtlas';
-import { picture, RUN } from './load';
+import { FIGHT, picture } from './load';
 import { Tint, TINTS } from './zombieArt';
 
 export type Bit = keyof typeof BITS;
@@ -15,8 +16,8 @@ type Ctx = CanvasRenderingContext2D;
 
 let ready = false;
 let lit = false;
-const things = picture(bitsUrl, RUN, () => (ready = true));
-const lights = picture(glowUrl, RUN, () => (lit = true));
+const things = picture(bitsUrl, FIGHT, () => (ready = true));
+const lights = picture(glowUrl, FIGHT, () => (lit = true));
 export const bitsReady = () => ready;
 
 /** Every picture on a canvas of its own, tinted if it has to be: quicker to draw than a piece of a big sheet. */
@@ -86,12 +87,8 @@ export const eggBit = (ripe: number) => (ripe < 0.5 ? 'egg0' : ripe < 0.85 ? 'eg
 /** The turning mark under an elite, in its color. */
 export function drawEliteRing(c: Ctx, x: number, y: number, r: number, color: string, clock: number, alpha: number) {
   if (!ready) return;
-  c.save();
-  c.translate(x, y);
-  c.rotate(clock * 0.9);
   c.globalAlpha = alpha;
-  c.drawImage(cut('ring', color, 1), -r, -r, r * 2, r * 2);
-  c.restore();
+  under(c, place(x, y, clock * 0.9), () => c.drawImage(cut('ring', color, 1), -r, -r, r * 2, r * 2));
 }
 
 /** Stars around a head that got hit too hard: the ones behind it are smaller. */
@@ -99,20 +96,11 @@ export function drawStars(c: Ctx, x: number, y: number, r: number, clock: number
   for (let i = 0; i < 3; i++) {
     const a = clock * 5 + (i / 3) * Math.PI * 2;
     const near = 0.8 + 0.25 * Math.sin(a);
-    c.save();
-    c.translate(x + Math.cos(a) * r, y + Math.sin(a) * r * 0.34);
-    c.rotate(clock * 2 + i);
-    drawBit(c, 'star', 4.6 * near);
-    c.restore();
+    under(c, place(x + Math.cos(a) * r, y + Math.sin(a) * r * 0.34, clock * 2 + i), () => drawBit(c, 'star', 4.6 * near));
   }
 }
 
 /** A mind that is not its own any more. */
 export function drawSwayed(c: Ctx, x: number, y: number, r: number, clock: number) {
-  c.save();
-  c.translate(x, y);
-  c.scale(1, 0.62);
-  c.rotate(-clock * 5);
-  drawBit(c, 'swirl', r);
-  c.restore();
+  under(c, mul([1, 0, 0, 0.62, x, y], place(0, 0, -clock * 5)), () => drawBit(c, 'swirl', r));
 }

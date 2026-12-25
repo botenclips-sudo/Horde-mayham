@@ -1,6 +1,7 @@
 // Readability rules shared by the renderer: one color per danger type, how bright each map is,
 // and the outline that keeps enemies apart from the floor.
 import type { ZombieKind } from './data';
+import { glow } from './filter';
 
 export type Danger = 'impact' | 'blast' | 'poison' | 'ice' | 'shock' | 'mind';
 
@@ -87,16 +88,11 @@ export function outline(src: HTMLCanvasElement, rgb: string, width: number, alph
     const mask = make();
     mask.getContext('2d')!.putImageData(d, 0, 0);
     const o = out.getContext('2d')!;
-    if ('filter' in o) {
-      o.globalAlpha = alpha * 0.8;
-      o.filter = `blur(${width * 1.3}px)`;
-      o.drawImage(mask, 0, 0);
-      o.drawImage(mask, 0, 0);
-      o.filter = 'none';
-    }
+    o.globalAlpha = alpha * 0.8;
+    for (let i = 0; i < 2; i++) glow(o, mask, rgb, width * 1.3);
     const line = make();
     const l = line.getContext('2d')!;
-    const thin = 'filter' in o ? width * 0.62 : width;
+    const thin = width * 0.62;
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       l.drawImage(mask, Math.cos(a) * thin, Math.sin(a) * thin);

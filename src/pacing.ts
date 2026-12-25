@@ -21,15 +21,25 @@ export function surge(t: number) {
 export const BOSS_CROWD = 0.5;
 export const MINI_CROWD = 0.75;
 
+/**
+ * From here on it compounds. A build that got this far grows by a tenth a wave and used to outrun the horde for good:
+ * now everyone meets the wave that is too much for them.
+ */
+const LAST_STAND = 15;
+const late = (wave: number, by: number) => by ** Math.max(0, wave - LAST_STAND);
 /** Walkers and runners are fodder: they toughen up slower than everything else, so a crowd melts. */
-export const hpScale = (wave: number) => 1 + 0.16 * (wave - 1) + 0.006 * (wave - 1) ** 2;
-export const fodderHp = (wave: number) => 1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2;
+export const hpScale = (wave: number) => (1 + 0.16 * (wave - 1) + 0.006 * (wave - 1) ** 2) * late(wave, 1.07);
+export const fodderHp = (wave: number) => (1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2) * late(wave, 1.07);
+/** How hard they hit. Steeper once your build has come together, or the waves past the first boss are a stroll. */
+export const dmgScale = (wave: number) => (1 + 0.05 * (wave - 1) + 0.075 * Math.max(0, wave - 10)) * late(wave, 1.03);
 
 /** Share of the old special-zombie odds: with far more bodies per wave, the same number of specials stand out in a crowd of fodder. */
 export const SPECIAL_SHARE = 0.48;
 
 /** Bigger crowds pay less per head, so a wave still earns about what it should. */
 export const KILL_CASH = 0.45;
+/** What a surprise in the middle of a wave pays around. Worth a detour, but the kills stay your income: a wave earns about 110 at first. */
+export const eventPurse = (wave: number) => 24 + 10 * wave;
 /** Account XP per kill. */
 export const KILL_XP = 0.5;
 /** Kills per brain dropped. */
@@ -39,6 +49,8 @@ export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level
 
 /** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
 export const HEALTH_DROP = 0.012;
+/** On a mission, which has no shop and no break to patch you up. */
+export const MISSION_HEALTH = 0.02;
 export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
@@ -52,11 +64,18 @@ export const ROOKIE = [0.6, 0.75, 0.9];
 /** Different perks one build can hold. Once full, level-ups deepen what you have, so no two builds end up the same. */
 export const PERK_SLOTS = 8;
 
-/** The first full boss is a lesson, not a wall: less health and softer hits than the ones after it. */
-export const FIRST_BOSS = { wave: 10, hp: 0.65, damage: 0.7 };
+/**
+ * The first full boss is a lesson, not a wall: this share of its health and of its damage. The ones who throw things
+ * at you are let off more, so that every map has a first boss that is about as hard.
+ */
+export const FIRST_BOSS = {
+  wave: 10,
+  // prettier-ignore
+  ease: { boss: [0.65, 0.7], brood: [0.6, 0.6], juggernaut: [0.6, 0.5], reaper: [0.65, 0.55], sludge: [0.65, 0.7], titan: [0.55, 0.5], zero: [0.45, 0.45] } as Record<string, [hp: number, damage: number]>,
+};
 
 /** While a boss is up, fodder keeps trickling in to this many, so the fight never empties out into a slow duel. */
 export const bossAdds = (wave: number) => Math.min(30, 7 + 0.65 * wave);
 
-/** Seconds in a poison pool before it starts to burn: walking through one is free, standing in it is not. */
+/** Seconds in a poison pool before it starts to burn: walking through one is free, standing in it is not. It never kills by itself. */
 export const POOL_GRACE = 0.4;

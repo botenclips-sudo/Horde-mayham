@@ -65,6 +65,7 @@ export class TitleArt {
     this.root.setAttribute('aria-hidden', 'true');
     before.before(this.root);
     this.ready = Promise.all([bgUrl, heroUrl, jacketUrl].map((u) => load(u)));
+    void this.front(LATER);
     void this.ready.then((l) => {
       this.layers = l;
       this.build(l[0]);
@@ -118,13 +119,14 @@ export class TitleArt {
     dress(this.hero, im, jacket, this.tint);
   }
 
-  private front = Promise.all([frontUrl, frontJacketUrl].map((u) => load(u, LATER)));
+  private front = (stage: Stage) => Promise.all([frontUrl, frontJacketUrl].map((u) => load(u, stage)));
 
   /** The soldier from the front in a jacket of this color: for the skin cards, and when you make it out. */
   portrait(tint: string) {
     const c = document.createElement('canvas');
     c.className = 'portrait';
-    void this.front.then(([im, jacket]) => dress(c, im, jacket, tint));
+    // Somebody is looking at it, so it goes first.
+    void this.front(TITLE).then(([im, jacket]) => dress(c, im, jacket, tint));
     return c;
   }
 

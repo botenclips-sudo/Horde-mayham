@@ -165,6 +165,23 @@ const t = Date.now();
 await tap('#breather-go');
 check((await until('playing', 2500)) && s.wave === 4, `the other finger presses GO (${Date.now() - t} ms)`);
 
+// 7. One wrong tap on Quit does not end a run: it asks first, and Resume still goes back in.
+const quits = () => page.evaluate(() => ({ asks: document.getElementById('quit').classList.contains('sure'), state: window.game.state, wave: window.game.wave }));
+await page.evaluate(() => window.game.pause());
+await tap('#quit');
+let q = await quits();
+check(q.asks && q.state === 'paused', `the first tap on Quit asks (${JSON.stringify(q)})`);
+await tap('#resume');
+check((await until('playing')) && (await quits()).wave === 5, 'and Resume goes back into the fight');
+await page.evaluate(() => window.game.pause());
+q = await quits();
+check(!q.asks, 'next time it asks again');
+await tap('#quit');
+await page.waitForTimeout(80);
+await tap('#quit');
+q = await quits();
+check(q.state === 'menu' && q.wave === 0, `the second tap ends the run (${JSON.stringify(q)})`);
+
 console.log(`page errors: ${errors.length}`, errors.slice(0, 3));
 await browser.close();
 await server.close();

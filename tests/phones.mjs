@@ -1,0 +1,337 @@
+// What phones do that a computer doesn't: a notch over the corners, an iPhone without canvas filters, sound that a
+// call cuts off, a battery saver that draws half as often. Runs in Chrome, made to behave like them.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+
+const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+await server.listen();
+const url = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const errors = [];
+const fails = [];
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  if (!ok) fails.push(what);
+};
+async function open(size, insets) {
+  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+  const cdp = await page.context().newCDPSession(page);
+  const tilt = (left, right, bottom = 21) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left, right, bottom, top: 0, leftMax: left, rightMax: right, bottomMax: bottom, topMax: 0 } });
+  if (insets) await tilt(...insets);
+  await page.goto(url);
+  await page.waitForFunction(() => window.ui);
+  await page.evaluate(async () => {
+    const { meta } = await import('/src/meta.ts');
+    Object.assign(meta.data, { tutorial: 99, level: 14, brains: 98765, diamonds: 4321 });
+    meta.data.totals.runs = 9;
+    const g = window.game;
+    g.gameOver = () => {};
+    window.clean = () => document.querySelectorAll('.overlay, #breather').forEach((o) => o.classList.add('hidden'));
+    window.fight = (wave = 9) => {
+      g.configure('endless');
+      g.setMap('lot');
+      g.newRun();
+      g.wave = wave;
+      g.state = 'between';
+      g.startWave();
+      window.clean();
+      Object.assign(g, { state: 'playing', entrance: null, combo: 34, comboT: 3, kit: ['turret'] });
+      g.input.touchMode = true;
+    };
+  });
+  return { page, tilt };
+}
+
+// ---------------------------------------------------------------- the notch
+const { page, tilt } = await open([852, 393], [59, 59]); // an iPhone 15, held sideways
+/** Everything readable during a fight that lies where the notch, the round corners or the home bar are. */
+const under = () =>
+  page.evaluate(async () => {
+    const { safeArea } = await import('/src/safeArea.ts');
+    const g = window.game;
+    g.update(1 / 60);
+    const { ctx, canvas, dpr } = g;
+    const out = [];
+    for (const b of g.input.buttons) if (b.x - b.r < safeArea.left || b.x + b.r > g.w - safeArea.right || b.y + b.r > g.h - safeArea.bottom) out.push(b.id);
+    // The readouts alone, on nothing: whatever is bright at the edges is one of them.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.drawHud();
+    const bright = (x, w) => {
+      if (w < 1) return 0;
+      const { data } = ctx.getImageData(x, 0, w, canvas.height);
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 60 && data[i] + data[i + 1] + data[i + 2] > 150) n++;
+      return n;
+    };
+    const [l, r] = [Math.floor(safeArea.left * dpr), Math.floor(safeArea.right * dpr)];
+    if (bright(0, l) > 4) out.push('readouts on the left');
+    if (bright(canvas.width - r, r) > 4) out.push('readouts on the right');
+    return { out, safe: { ...safeArea } };
+  });
+await page.evaluate(() => window.fight());
+let u = await under();
+check(u.safe.left === 59 && u.safe.bottom === 21 && !u.out.length, `in a fight nothing is under the notch ${u.out}`);
+await tilt(0, 40, 0);
+await page.waitForTimeout(200);
+u = await under();
+check(u.safe.left === 0 && u.safe.right === 40 && !u.out.length, `turned around the notch is on the other side, and so is the room for it ${u.out}`);
+await tilt(59, 59);
+await page.waitForTimeout(200);
+
+const screens = {
+  title: () => ((window.game.state = 'menu'), window.ui.show('menu')),
+  modes: () => window.ui.openModes(),
+  coop: () => window.ui.openCoop(),
+  ...Object.fromEntries(['armory', 'training', 'missions', 'gear', 'store', 'badges'].map((t) => [t, `window.ui.openBase('${t}')`])),
+  settings: () => document.querySelector('#menu [id*=settings]').click(),
+  perks: () => (window.fight(), window.ui.showPerks('LEVEL 5')),
+  shop: () => (window.fight(), (window.game.state = 'between'), window.ui.showShop()),
+  pause: () => (window.fight(), window.game.pause()),
+};
+const bad = [];
+for (const [name, go] of Object.entries(screens)) {
+  await page.evaluate(() => window.clean());
+  await page.evaluate(go);
+  await page.waitForTimeout(700);
+  const found = await page.evaluate(() => {
+    const top = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'));
+    const out = [];
+    for (const el of top.querySelectorAll('button, a, input, b, p, h2, span')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !el.textContent.trim() || getComputedStyle(el).visibility === 'hidden') continue;
+      if (r.left < 55 || r.right > innerWidth - 55) out.push(`${el.textContent.trim().slice(0, 20)} at ${Math.round(r.left)} to ${Math.round(r.right)}`);
+      // Cut off: wider than the box that hides what sticks out.
+      const box = el.closest('button, .card, section') ?? el;
+      if (el.children.length === 0 && getComputedStyle(box).overflowX === 'hidden' && r.right > box.getBoundingClientRect().right + 1) out.push(`${el.textContent.trim().slice(0, 20)} is cut off`);
+    }
+    return out;
+  });
+  if (found.length) bad.push(`${name}: ${found.slice(0, 3).join(', ')}`);
+}
+check(!bad.length, `no menu has anything under the notch or cut off ${bad.join(' | ')}`);
+
+// An arrow to a boss may not hide under a button.
+const hidden = await page.evaluate(() => {
+  const g = window.game;
+  window.fight();
+  const out = [];
+  for (const [touch, w, h] of [[true, g.w, g.h], [false, g.w, g.h]]) {
+    g.input.touchMode = touch;
+    g.updateButtons();
+    for (let y = 86; y <= h - 67; y += 3)
+      for (const x of [105, w - 105]) {
+        const at = g.clearY(x, y);
+        const hit = g.input.buttons.find((b) => !b.hidden && Math.hypot(b.x - x, b.y - at) < b.r + 12);
+        if (hit || at > h - 20 || at < 70) out.push(`${touch ? 'touch' : 'mouse'} ${Math.round(x)},${y} at ${Math.round(at)} ${hit?.id ?? 'off the screen'}`);
+      }
+  }
+  return out;
+});
+check(!hidden.length, `arrows at the edge are never under a button ${hidden.slice(0, 3)}`);
+
+// ---------------------------------------------------------------- menus cost next to nothing
+const rate = await page.evaluate(async () => {
+  const g = window.game;
+  window.fight();
+  const count = async (ms) => {
+    let n = 0;
+    const { render } = g;
+    g.render = function (dt) {
+      n++;
+      return render.call(this, dt);
+    };
+    await new Promise((ok) => setTimeout(ok, ms));
+    delete g.render;
+    return n / (ms / 1000);
+  };
+  const fight = await count(700);
+  g.pause();
+  await new Promise((ok) => setTimeout(ok, 200));
+  return { fight, paused: await count(1200) };
+});
+check(rate.paused <= 11 && rate.paused >= 3 && rate.fight > 11, `the fight behind the pause menu is drawn ten times a second, not ${Math.round(rate.fight)} (${Math.round(rate.paused)})`);
+
+// ---------------------------------------------------------------- power saving
+const power = await page.evaluate(async () => {
+  const { Sharpness } = await import('/src/sharpness.ts');
+  const at = (menu, fight) => {
+    localStorage.removeItem('horde-sharpness');
+    const s = new Sharpness();
+    s.at = s.top = 4;
+    for (let i = 0; i < 90; i++) s.idle(typeof menu === 'number' ? 1 / menu : menu[i % menu.length]);
+    const told = [];
+    const pace = [fight].flat();
+    for (let i = 0; i < 300; i++) told.push(s.watch(1 / pace[i % pace.length], 60));
+    localStorage.removeItem('horde-sharpness');
+    return told.filter(Boolean).length;
+  };
+  // `weak`: a phone that can't even do the menus at full speed is not one that saves power.
+  return { saving: at(30, 30), slower: at(30, 18), lag: at(60, 30), rough: at([1 / 60, 1 / 30], 30), weak: at(30, [60, 30, 30]) };
+});
+check(power.saving === 0, 'a phone that saves power (30 pictures a second, also in the menus) keeps its sharp picture');
+check(power.slower > 0 && power.lag > 0 && power.rough > 0 && power.weak > 0, `real lag still costs sharpness (${JSON.stringify(power)})`);
+
+// ---------------------------------------------------------------- a thumb from the edge
+const edge = await page.evaluate(() => {
+  const e = new TouchEvent('touchstart', { bubbles: true, cancelable: true });
+  window.game.canvas.dispatchEvent(e);
+  return e.defaultPrevented;
+});
+check(edge, 'a thumb that comes in from the edge steers, and is not "back to the last page"');
+
+// ---------------------------------------------------------------- the phone's own back button
+{
+  const { page } = await open([740, 360]);
+  // Somewhere to go back to, and out of the game.
+  await page.goto('about:blank');
+  await page.goto(url);
+  await page.waitForFunction(() => window.ui);
+  const on = () =>
+    page.url() === 'about:blank' ? 'left' : page.evaluate(() => `${[...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'))?.id ?? 'fight'}${window.same ? '' : ', loaded again'}`);
+  const press = async () => {
+    await page.goBack();
+    await page.waitForTimeout(150);
+    return on();
+  };
+  const touch = () => page.touchscreen.tap(370, 5);
+  const start = () =>
+    page.evaluate(() => {
+      window.same = true;
+      const g = window.game;
+      g.gameOver = () => {};
+      g.configure('endless');
+      g.setMap('lot');
+      g.newRun();
+      g.startWave();
+      window.ui.show(null);
+      g.state = 'playing';
+      g.input.touchMode = true;
+    });
+  await start();
+  await touch();
+  const fight = [await press(), await press()];
+  // An update loads the page again in the middle of all that.
+  await page.reload();
+  await page.waitForFunction(() => window.ui);
+  await start();
+  const after = [await press()];
+  await page.evaluate(() => ((window.game.state = 'menu'), window.ui.openBase('armory')));
+  await touch();
+  const menus = [await press(), await press()];
+  const told = await page.isVisible('#notice');
+  await touch();
+  menus.push(await press(), await press());
+  check(fight.join() === 'pause,fight' && after.join() === 'pause', `the phone's back button pauses a fight, and goes on with it (${[...fight, ...after].join(' / ')})`);
+  check(menus.join() === 'menu,menu,menu,left' && told, `in the menus it goes one screen back, and leaves the game only when pressed twice on the title (${menus.join(' / ')})`);
+  await page.close();
+}
+await page.evaluate(() => {
+  window.fight();
+  window.ui.show(null);
+});
+const full = await page.evaluate(async () => {
+  const g = window.game;
+  await document.documentElement.requestFullscreen();
+  await document.exitFullscreen();
+  await new Promise((ok) => setTimeout(ok, 100));
+  return g.state;
+});
+check(full === 'paused', `in full screen it ends that first, and the fight waits (${full})`);
+
+// ---------------------------------------------------------------- sound after a call
+await page.evaluate(() => window.clean());
+await page.evaluate(() => ((window.game.state = 'menu'), window.ui.show('menu')));
+await page.touchscreen.tap(400, 60);
+const woken = await page.evaluate(async () => {
+  const { sfx } = await import('/src/audio.ts').then((m) => ('sfx' in m ? m : { sfx: window.game.sfx }));
+  const ctx = sfx.ctx;
+  window.calls = 0;
+  const { resume } = ctx;
+  ctx.resume = function () {
+    window.calls++;
+    return resume.call(this);
+  };
+  Object.defineProperty(ctx, 'state', { configurable: true, get: () => 'interrupted' });
+  window.free = () => delete ctx.state;
+  return ctx instanceof AudioContext;
+});
+await page.touchscreen.tap(420, 60);
+const calls = await page.evaluate(() => {
+  window.free();
+  const n = window.calls;
+  window.calls = 0;
+  return n;
+});
+await page.touchscreen.tap(430, 60);
+const later = await page.evaluate(() => window.calls);
+check(woken && calls > 0 && later === 0, `after a call the next touch brings the sound back, and then it is left alone (${calls}, ${later})`);
+
+// ---------------------------------------------------------------- filters by hand
+const far = await page.evaluate(async () => {
+  const { byHand, glow } = await import('/src/filter.ts');
+  // Something with soft edges, all hues, black and white.
+  const src = document.createElement('canvas');
+  src.width = 90;
+  src.height = 60;
+  const c = src.getContext('2d');
+  for (let i = 0; i < 9; i++) {
+    c.fillStyle = `hsl(${i * 40} ${i % 2 ? 90 : 45}% ${20 + i * 8}%)`;
+    c.beginPath();
+    c.arc(12 + (i % 5) * 16, 18 + Math.floor(i / 5) * 22, 11, 0, 7);
+    c.fill();
+  }
+  const paint = (draw) => {
+    const cv = document.createElement('canvas');
+    cv.width = 120;
+    cv.height = 90;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    draw(g);
+    return g.getImageData(0, 0, 120, 90).data;
+  };
+  // One color, hard edges: what the glow around an enemy is made of.
+  const mask = document.createElement('canvas');
+  mask.width = 90;
+  mask.height = 60;
+  const m = mask.getContext('2d');
+  m.fillStyle = 'rgb(255, 90, 60)';
+  m.fillRect(20, 15, 30, 25);
+  m.fillRect(40, 30, 4, 20);
+  const worst = {};
+  for (const how of ['brightness(1.5)', 'grayscale(1) brightness(1.5)', 'saturate(1.35) contrast(1.1)', 'hue-rotate(-14deg) brightness(1.08)', 'hue-rotate(200deg) saturate(0.6)', 'blur(2px)', 'saturate(0.5) brightness(0.8) blur(1.4px)', 'glow 1.5', 'glow 4']) {
+    const [soft] = how.match(/(?<=glow ).*/) ?? [];
+    const a = paint((g) => {
+      g.filter = soft ? `blur(${soft}px)` : how;
+      g.drawImage(soft ? mask : src, 15, 15);
+    });
+    const b = paint((g) => {
+      if (!soft) return byHand(g, how, src, 15, 15);
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [120, 90];
+      const at = c.getContext('2d');
+      const big = document.createElement('canvas');
+      [big.width, big.height] = [120, 90];
+      big.getContext('2d').drawImage(mask, 15, 15);
+      glow(at, big, '255, 90, 60', Number(soft));
+      g.drawImage(c, 0, 0);
+    });
+    let sum = 0;
+    let n = 0;
+    // What it looks like on a dark floor: colors count as much as they cover.
+    for (let i = 0; i < a.length; i += 4) {
+      if (!a[i + 3] && !b[i + 3]) continue;
+      n++;
+      for (let k = 0; k < 3; k++) sum += Math.abs((a[i + k] * a[i + 3] - b[i + k] * b[i + 3]) / 255);
+    }
+    worst[how] = Math.round((sum / n / 3) * 10) / 10;
+  }
+  return worst;
+});
+check(Object.values(far).every((d) => d < 2.5), `an iPhone gets the same colors and glow without the browser's filters ${JSON.stringify(far)}`);
+
+check(errors.length === 0, `no page errors ${errors[0] ?? ''}`);
+await browser.close();
+await server.close();
+process.exit(fails.length ? 1 : 0);

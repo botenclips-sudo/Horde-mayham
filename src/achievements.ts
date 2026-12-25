@@ -25,13 +25,17 @@ const count = (goal: number, of: (c: BadgeCtx) => number) => ({ goal, of, check:
 
 const onlyGun = (r: RunReport, id: string) => Object.keys(r.killsByWeapon).every((k) => k === id);
 
+/** Boss Rush numbers its bosses in tens: its third boss is no "wave 30" for a badge or a mission. */
+export const inWaves = (r: RunReport, mode: string): RunReport => (mode === 'bossrush' ? { ...r, wave: 0 } : r);
+
 export const BADGES: BadgeDef[] = [
   { id: 'first', icon: '🩸', name: 'First Blood', desc: 'Kill your first zombie', reward: 10, ...count(1, (c) => c.r.kills) },
   { id: 'w5', icon: '🐣', name: 'Warm-Up Lap', desc: 'Reach wave 5', reward: 15, ...count(5, (c) => c.r.wave) },
   { id: 'w10', icon: '🔟', name: 'Double Digits', desc: 'Reach wave 10', reward: 30, ...count(10, (c) => c.r.wave) },
   { id: 'w20', icon: '🥈', name: 'Twenty Questions', desc: 'Reach wave 20', reward: 60, ...count(20, (c) => c.r.wave) },
-  { id: 'w30', icon: '🥇', name: 'Dirty Thirty', desc: 'Reach wave 30', reward: 100, ...count(30, (c) => c.r.wave) },
-  { id: 'w50', icon: '👑', name: 'Half Century', desc: 'Reach wave 50', reward: 200, ...count(50, (c) => c.r.wave) },
+  // Their ids are from when a strong build could go on forever.
+  { id: 'w30', icon: '🥇', name: 'Quarter Century', desc: 'Reach wave 25', reward: 100, ...count(25, (c) => c.r.wave) },
+  { id: 'w50', icon: '👑', name: 'Dirty Thirty', desc: 'Reach wave 30', reward: 200, ...count(30, (c) => c.r.wave) },
   { id: 'fast10', icon: '⏱️', name: 'Speedrunner', desc: 'Reach wave 10 in under 5 minutes', reward: 60, check: (c) => c.r.wave >= 10 && c.r.time < 300 },
   { id: 'boss', icon: '🎯', name: 'Big Game Hunter', desc: 'Kill a boss', reward: 30, ...count(1, (c) => c.r.bosses) },
   { id: 'boss3', icon: '🍖', name: 'Boss Buffet', desc: 'Kill 3 bosses in one run', reward: 80, ...count(3, (c) => c.r.bosses) },
@@ -60,6 +64,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'pin', icon: '📌', name: 'Pinned', desc: 'Kill 10 zombies by slamming them into walls', reward: 40, ...count(10, (c) => c.r.pinKills ?? 0) },
   { id: 'vent', icon: '♨️', name: 'Steam Cleaned', desc: 'Let steam vents kill 15 zombies in one run', reward: 40, ...count(15, (c) => c.r.ventKills ?? 0) },
   { id: 'hard15', icon: '🦾', name: 'Iron Stomach', desc: 'Reach wave 15 in Hardcore', reward: 100, check: (c) => c.mode === 'hardcore' && c.r.wave >= 15 },
+  { id: 'rush7', icon: '👑', name: 'Seven Down', desc: 'Beat all seven bosses in one Boss Rush', reward: 150, check: (c) => c.mode === 'bossrush' && c.r.bosses >= 7 },
   { id: 'rush5', icon: '🚨', name: 'Boss Rush Hour', desc: 'Kill 5 bosses in one Boss Rush', reward: 80, check: (c) => c.mode === 'bossrush' && c.r.bosses >= 5 },
   { id: 'daily', icon: '📅', name: 'Daily Grind', desc: 'Play a Daily Run', reward: 15, check: (c) => c.mode === 'daily' && c.r.wave >= 1 },
   { id: 'challenge', icon: '⚔️', name: 'Called Out', desc: "Beat a friend's challenge", reward: 50, check: (c) => c.challengeBeaten },

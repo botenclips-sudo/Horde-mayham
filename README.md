@@ -1,21 +1,23 @@
 # Horde Mayhem
 
-A top-down zombie horde shooter for the phone browser, inspired by SAS: Zombie Assault 4.
+A top-down zombie horde shooter for the phone browser, inspired by SAS: Zombie Assault 4. Play it at <https://botenclips-sudo.github.io/Horde-mayham/>.
 
-Survive escalating waves, pick a roguelite perk after every wave, spend your cash in the armory, and take down a boss every 10th wave (The Abomination, Mother Brood on every 20th, The Juggernaut on every 30th).
+A helicopter drops you into a horde. Level up in the middle of the fight, shop between waves, and get out by chopper after a boss, or stay for more.
 
-Between runs you keep **brains** 🧠 and XP: unlock and master guns, train permanent stats, level up to unlock perks and a second loadout slot, and clear three daily missions. Progress is saved on the device and can be moved with a save code. Special zombies (shield brutes, leapers, screamers, crawlers, dog packs, necromancers, armored soldiers, electric zombies) join from wave 5, and elite zombies with auras from wave 15. When you die you get a share card of your run.
-
-Three maps (Parking Lot, Gas Station with exploding fuel pumps, Subway Yard with trains) and four modes: Endless, a Daily Challenge (same map and two mutators for everyone each day), Boss Rush and Hardcore.
-
-Gear and loot: bosses (and rare elites) drop loot crates with an armor piece or trinket in four rarities; equip them on the Gear tab, scrap spares for brains, or buy supply crates. The in-run shop also sells deployables (auto-turret, land mines, sandbag wall, healing station) that you put down with the deploy button or F.
-
-Built for sharing: 28 badges with silly names, multi-kill slow-mo and a boss kill cam, and the game records itself so a boss kill, a massacre or your last stand can be saved as a video clip from the game-over screen. "Challenge a friend" makes a code (or a `#c=` link when hosted) that loads the same map, mode and mutators with your wave as the target.
+- **Seven maps**, each with a danger of its own (trains, exploding fuel pumps, steam, ice and blizzards, lasers) and a boss who lives there and waits at wave 10.
+- **33 enemies**, seven of them bosses with several stages. From wave 4 on many waves are led by somebody: a pack of leapers, a wall of shields, a choir. You are told who is coming, so you can shop for it.
+- **Surprises inside a wave**: a fleeing treasure bug, a supply drop, a nest, a blackout, a stampede, a bounty.
+- **24 guns** with an upgrade tree, 22 perks, and 8 evolutions that need the right two perks.
+- **A soundtrack that follows the fight**: twelve songs, one for every map, played live by a band that knows about killing streaks, slow motion and the stages of a boss.
+- **Six ways to play**: Endless, Story (8 missions), the Daily Run (the same for everyone, new every day), Boss Rush, Hardcore, and online co-op for up to four.
+- Between runs you keep **brains** 🧠 for guns and training, XP levels that unlock maps and modes, gear from boss crates, daily missions and 47 badges. A run can be saved between waves and continued later.
+- Every boss kill and last stand can be saved as a video clip, and "Challenge a friend" makes a link with the same map, mode and mutators and your wave as the target.
 
 ## Controls
 
-- **Phone:** left thumb moves, right thumb aims and fires (drag anywhere on that half). Buttons for dash, swap weapon and reload.
-- **PC:** WASD to move, mouse to aim, hold left click to fire, Space or right click to dash, Q / 1-4 / mouse wheel to swap, R to reload, P or Esc to pause.
+- **Phone:** left thumb moves, the gun fires by itself. Buttons for dash, grenade, swap and reload. To aim yourself, drag on the right half (or switch auto-fire off in Settings).
+- **PC:** WASD to move, mouse to aim, left click to fire, Space or right click to dash, G for a grenade, Q / 1-4 / mouse wheel to swap, R to reload, F to put things down, P or Esc to pause.
+- **Controller:** sticks to move and aim, and every menu works with it too.
 
 ## Develop
 
@@ -24,16 +26,18 @@ npm install
 npm run dev          # local server, also reachable from your phone on the same Wi-Fi
 npm run build        # production build in dist/ (installable PWA)
 npm run build:single # whole game in one HTML file in dist-single/
-npm test             # type-check + headless soak (every map, boss waves) + two-tab co-op sync
+npm test             # types, then every suite in tests/, each in a headless browser
+npm run playtest     # a test player plays whole runs through the real menus: how far does it get, what kills it?
+npm run measure -- guns   # or casts, bosses: how good is a gun, how dangerous are they?
 ```
 
-`npm run test:soak` takes `SOAK_MAPS=lot,lab` and `SOAK_WAVES=1,9` to run a subset. The same tests run on every push and pull request (`.github/workflows/test.yml`).
+Every file in `tests/` says at the top what it checks and which switches it takes; `npm run test:soak` for example takes `SOAK_MAPS=lot,lab` and `SOAK_WAVES=1,9`. The most important suites run on every push (`.github/workflows/test.yml`). After changing numbers that make the game easier or harder, use `playtest` and `measure`: the comments next to the numbers say what they were measured with.
 
-Pushes to `main` deploy to GitHub Pages through `.github/workflows/deploy.yml` (set Settings → Pages → Source to "GitHub Actions" once).
+Pushes to the default branch deploy to GitHub Pages (`.github/workflows/deploy.yml`).
 
 ## Leaderboards
 
-Endless and Daily Challenge runs can be posted to global leaderboards on Supabase. One-time setup: run `supabase/leaderboard.sql` in the Supabase SQL editor, then put the project's publishable key in `SUPABASE_KEY` in `src/leaderboard.ts` (never a secret key). Leaderboards stay hidden while the key is empty.
+Endless runs and Daily Runs can be posted to global leaderboards on Supabase. One-time setup: run `supabase/leaderboard.sql` in the Supabase SQL editor, then put the project's publishable key in `SUPABASE_KEY` in `src/leaderboard.ts` (never a secret key). Leaderboards stay hidden while the key is empty.
 
 ## Co-op
 
@@ -43,20 +47,15 @@ To test without the internet, open two tabs with `?local` (add `&relay` to force
 
 ## Code map
 
-- `src/game.ts` – game state, update loop, rendering and HUD
-- `src/data.ts` – weapons, zombie types and perks (tweak balance here)
-- `src/input.ts` – keyboard/mouse and twin touch joysticks
-- `src/audio.ts` – synthesized sound effects
-- `src/maps.ts` – map layouts, ground textures and train tracks
-- `src/meta.ts` – save data, brains, XP and levels, training, gun mastery, daily missions
-- `src/share.ts` – the game-over share card, file saving and challenge codes
-- `src/achievements.ts` – badges
-- `src/gear.ts` – armor and trinket loot with rarities
-- `src/leaderboard.ts` – Supabase leaderboards (table and rules in `supabase/leaderboard.sql`)
-- `src/clips.ts` – rolling replay recorder for video clips
-- `src/net.ts` – co-op rooms: signaling, WebRTC data channels and the relay fallback
-- `src/main.ts` – menus, base screen, perk picker, shop and the frame loop
+Every file in `src/` starts with a line that says what it is for. The big picture:
+
+- `game.ts` – the state of a run, the update loop and the drawing. What it uses: `input.ts`, `pad.ts` (controller), `steer.ts` and `paths.ts` (how a crowd walks), `camera.ts`, `hud.ts`, `vfx.ts`, `audio.ts` (all sounds are synthesized), `world/` (the maps' floors, props and light).
+- **Balance:** `data.ts` (guns, enemies, perks), `pacing.ts` (how many, how hard), `casts.ts` (who comes in a wave), `bossPlan.ts` and `rush.ts` (which boss when), `events/` (surprises), `campaign.ts` (missions), `maps.ts`.
+- **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`.
+- **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css.
+- **Online:** `net.ts` (co-op rooms), `leaderboard.ts` (table and rules in `supabase/leaderboard.sql`).
+- **Pictures** are rendered in Blender by the scripts in `art/`; each folder there has a README with the commands.
 
 ## License
 
-All rights reserved. The source is public to read, not to reuse; see [LICENSE](LICENSE).
+All rights reserved. The source is public to read, not to reuse; see [LICENSE](LICENSE). Fonts, icon shapes and the recorded instruments of the soundtrack keep licences of their own: they are listed in the game under Settings and in `src/licences.ts`.

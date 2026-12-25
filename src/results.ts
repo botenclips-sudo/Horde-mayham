@@ -6,6 +6,7 @@
 import './results.css';
 import './revive.css';
 import type { BadgeDef } from './achievements';
+import { drawFiltered } from './filter';
 import { esc } from './html';
 import './medals'; // sets --medals for results.css
 import { LEVEL_REWARDS, xpToNext } from './meta';
@@ -37,9 +38,7 @@ export function backdrop(back: HTMLCanvasElement, scene: HTMLCanvasElement, mood
   const [filter, wash] = GRADE[mood];
   if (scene.width && scene.height) {
     const k = Math.max(W / scene.width, H / scene.height);
-    c.filter = `${filter} blur(1.4px)`;
-    c.drawImage(scene, (W - scene.width * k) / 2, (H - scene.height * k) / 2, scene.width * k, scene.height * k);
-    c.filter = 'none';
+    drawFiltered(c, `${filter} blur(1.4px)`, scene, (W - scene.width * k) / 2, (H - scene.height * k) / 2, scene.width * k, scene.height * k);
   }
   const fill = (g: CanvasGradient, mode: GlobalCompositeOperation, ...stops: [number, string][]) => {
     for (const [at, color] of stops) g.addColorStop(at, color);
@@ -108,8 +107,8 @@ export const clock = (s: number) => `<span class="cnt" data-n="${Math.floor(s)}"
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** The one big number: how far you got. `best` = your best so far, `isNew` when this run is it. */
-export function markWave(wave: number, best: number, isNew: boolean) {
-  mark.innerHTML = `<i>Wave</i><b class="rs-num">${count(wave)}</b>${isNew ? '<em class="rs-stamp">New best</em>' : best > wave ? `<span class="rs-best">Best ${best}</span>` : ''}`;
+export function markWave(wave: number, best: number, isNew: boolean, what = 'Wave') {
+  mark.innerHTML = `<i>${what}</i><b class="rs-num">${count(wave)}</b>${isNew ? '<em class="rs-stamp">New best</em>' : best > wave ? `<span class="rs-best">Best ${best}</span>` : ''}`;
 }
 
 /** Up to three stars, big. `best` = the most this mission ever paid. */

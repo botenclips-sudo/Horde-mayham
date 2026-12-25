@@ -2,14 +2,20 @@
 // objectives, gear and radio chatter, played in order.
 
 import type { ZombieKind } from './data';
+import type { EventKind } from './events';
+import type { DeployKind } from './game';
 
 export type Goal =
   | { type: 'survive'; time: number }
   | { type: 'kill'; n: number; kind?: ZombieKind }
-  | { type: 'collect'; n: number }
+  /** Data drives: stand by each one until it is copied, `hold` seconds. */
+  | { type: 'collect'; n: number; hold: number }
+  /** Nests break out of the floor one after the other (events/nest.ts): burn this many. */
+  | { type: 'nests'; n: number }
   | { type: 'defend'; time: number; hp: number }
   | { type: 'evac'; after: number; hold: number }
-  | { type: 'boss'; kind: ZombieKind };
+  /** `hp`: share of the health it would have in Endless at this level. */
+  | { type: 'boss'; kind: ZombieKind; hp: number };
 
 /** The third star: beat a par time, or finish without taking many hits. */
 export type Star3 = { type: 'time'; s: number } | { type: 'hits'; n: number };
@@ -21,13 +27,22 @@ export interface OpDef {
   /** Briefing shown before you deploy. */
   brief: string;
   goal: Goal;
-  /** How tough the horde is (as if it were this wave of Endless). */
+  /** Who comes and how tough they are (as if it were this wave of Endless). */
   level: number;
-  /** Field issue: the guns you carry on this op. */
+  /** How many are after you at once when the mission is in full swing. */
+  crowd: number;
+  /** Share of their damage that gets through. A mission is short and has no shop, so it can't bite like a wave of Endless. */
+  hurt: number;
+  /** Field issue: the guns you carry on this op, and what level they are. */
   guns: string[];
+  gunLevel: number;
   perks?: string[];
+  /** Things to put down. */
+  kit?: DeployKind[];
   /** Extra spawn chances on top of the usual mix for this level. */
   mix?: [ZombieKind, number][];
+  /** Surprises along the way (src/events), by the second. */
+  beats?: [number, EventKind][];
   star3: Star3;
   /** Brains for the first clear. */
   reward: number;
@@ -46,8 +61,12 @@ export const OPS: OpDef[] = [
     brief: 'Hive Labs went dark at 03:00. Something broke out of Zone 0 and the backup power is failing. Hold the glass chamber until the generators restart.',
     goal: { type: 'survive', time: 75 },
     level: 3,
+    crowd: 20,
+    hurt: 0.36,
     guns: ['smg', 'pistol'],
-    star3: { type: 'hits', n: 6 },
+    gunLevel: 1,
+    perks: ['tough'],
+    star3: { type: 'hits', n: 8 },
     reward: 40,
     radio: [
       [1, HALE, "Sweeper One, you're inside Hive Labs. Hold that chamber."],
@@ -61,16 +80,19 @@ export const OPS: OpDef[] = [
     id: 'op2',
     name: 'Patient Files',
     map: 'lab',
-    brief: "My research is on five data drives scattered around the lab. Without them there's no cure. Grab them before the horde tramples them.",
-    goal: { type: 'collect', n: 5 },
+    brief: "My research is on five data drives scattered around the lab. Stand by each one until it has copied. Without them there's no cure.",
+    goal: { type: 'collect', n: 5, hold: 2.6 },
     level: 5,
+    crowd: 26,
+    hurt: 0.28,
     guns: ['plasma', 'rifle'],
-    perks: ['hollow'],
+    gunLevel: 1,
+    perks: ['hollow', 'tough'],
     mix: [['parasite', 0.08]],
-    star3: { type: 'time', s: 100 },
+    star3: { type: 'time', s: 60 },
     reward: 50,
     radio: [
-      [1, OKAFOR, 'The drives blink green. Follow the arrow at the edge of your screen.'],
+      [1, OKAFOR, 'The drives blink green. Follow the arrow and stay close until it has copied.'],
       [9, HALE, "You've got the Plasma Cutter. Hold it on one target and it heats up."],
       [26, OKAFOR, 'Those little crawling things are parasites. If one grabs you, DASH to shake it off.'],
     ],
@@ -79,18 +101,24 @@ export const OPS: OpDef[] = [
     id: 'op3',
     name: 'Hold the Line',
     map: 'lot',
-    brief: "We're airlifting a generator into the parking lot to power the evac beacon. Keep the horde off it for 90 seconds.",
-    goal: { type: 'defend', time: 90, hp: 1500 },
+    brief: "We're airlifting a generator into the parking lot to power the evac beacon. Dig in around it and keep the horde off it for 90 seconds.",
+    goal: { type: 'defend', time: 90, hp: 1800 },
     level: 6,
+    crowd: 36,
+    hurt: 0.75,
     guns: ['railgun', 'shotgun'],
+    gunLevel: 2,
     perks: ['hollow', 'tough'],
+    kit: ['turret', 'barricade', 'turret'],
     mix: [['mutant', 0.06]],
-    star3: { type: 'hits', n: 8 },
+    beats: [[56, 'stampede']],
+    star3: { type: 'hits', n: 5 },
     reward: 60,
     radio: [
       [1, HALE, 'Generator is down. Every zombie that reaches it chews on it. Do not let it fall.'],
-      [10, OKAFOR, 'The Railgun charges while you hold the trigger, then punches through EVERYTHING in a line.'],
-      [28, OKAFOR, "Mutants heal themselves when you stop hurting them. Keep shooting. Fire and ice stop the healing."],
+      [8, HALE, 'You carry two turrets and sandbags. Put them down around it, now.'],
+      [19, OKAFOR, 'The Railgun charges while you hold the trigger, then punches through EVERYTHING in a line.'],
+      [34, OKAFOR, 'Mutants heal themselves when you stop hurting them. Keep shooting. Fire and ice stop the healing.'],
       [70, HALE, '20 seconds! Hold!'],
     ],
   },
@@ -98,36 +126,43 @@ export const OPS: OpDef[] = [
     id: 'op4',
     name: 'The Nest',
     map: 'subway',
-    brief: "The parasites are breeding in the subway tunnels. Burn the nest: kill 70 of them. They'll go for your face.",
-    goal: { type: 'kill', n: 70, kind: 'parasite' },
+    brief: 'The parasites are breeding under the subway. Nests push up through the floor, and every one that hatches makes it worse. Burn three before they do.',
+    goal: { type: 'nests', n: 3 },
     level: 7,
+    crowd: 20,
+    hurt: 0.4,
     guns: ['flamer', 'autoshotgun'],
-    perks: ['sprint', 'tough'],
-    mix: [['parasite', 0.28]],
+    gunLevel: 2,
+    perks: ['sprint', 'tough', 'pyre'],
+    mix: [['parasite', 0.16]],
     star3: { type: 'time', s: 80 },
     reward: 60,
     radio: [
       [1, HALE, 'Flamethrower and auto shotgun. Light them up.'],
-      [8, OKAFOR, 'Remember: if one latches on, DASH. Dashing rips it off and squashes it.'],
-      [30, HALE, 'And watch the tracks. Those trains still run.'],
+      [16, OKAFOR, 'Remember: if one latches on, DASH. Dashing rips it off and squashes it.'],
+      [36, HALE, 'And watch the tracks. Those trains still run.'],
     ],
   },
   {
     id: 'op5',
     name: 'Mind Games',
     map: 'gas',
-    brief: 'Psykers: test subjects with their brains on the outside. They yank you across the room with their minds. Take out 6 of them.',
-    goal: { type: 'kill', n: 6, kind: 'psyker' },
+    brief: 'Psykers: test subjects with their brains on the outside. They yank you across the room with their minds. Put them down.',
+    goal: { type: 'kill', n: 14, kind: 'psyker' },
     level: 9,
+    crowd: 36,
+    hurt: 0.42,
     guns: ['mindray', 'rifle'],
+    gunLevel: 3,
     perks: ['hollow', 'tough', 'trigger'],
     mix: [['psyker', 0.07]],
-    star3: { type: 'time', s: 130 },
+    beats: [[30, 'dark']],
+    star3: { type: 'time', s: 75 },
     reward: 70,
     radio: [
       [1, OKAFOR, "That's the Mind Ray. A few hits and a zombie fights for YOU, until its brain fries."],
       [12, HALE, 'When a Psyker glows purple and the line locks on you, dash sideways or get pulled.'],
-      [40, OKAFOR, 'Turned zombies hit their friends hard. Turn the big ones!'],
+      [22, OKAFOR, 'Turned zombies hit their friends hard. Turn the big ones!'],
     ],
   },
   {
@@ -137,10 +172,14 @@ export const OPS: OpDef[] = [
     brief: 'The refinery tanks are full of Mitosis blobs. Every one you pop splits in two, then two again. Survive 100 seconds.',
     goal: { type: 'survive', time: 100 },
     level: 10,
+    crowd: 36,
+    hurt: 0.8,
     guns: ['swarm', 'plasma'],
+    gunLevel: 3,
     perks: ['hollow', 'hollow', 'tough', 'mags'],
-    mix: [['blob', 0.2]],
-    star3: { type: 'hits', n: 10 },
+    mix: [['blob', 0.16]],
+    beats: [[44, 'supply']],
+    star3: { type: 'hits', n: 20 },
     reward: 70,
     radio: [
       [1, HALE, 'Blobs split when they die. Big blob, two medium, four small.'],
@@ -153,17 +192,22 @@ export const OPS: OpDef[] = [
     name: 'Extraction',
     map: 'graveyard',
     brief: "The evac chopper can only land in one spot and it won't wait. Fight your way to the landing zone and hold it.",
-    goal: { type: 'evac', after: 20, hold: 12 },
+    goal: { type: 'evac', after: 25, hold: 12 },
     level: 12,
+    crowd: 23,
+    hurt: 0.48,
     guns: ['minigun', 'railgun'],
+    gunLevel: 3,
     perks: ['hollow', 'hollow', 'tough', 'tough', 'sprint'],
+    kit: ['mine', 'mine'],
     mix: [['mutant', 0.05], ['psyker', 0.03], ['blob', 0.05]],
-    star3: { type: 'time', s: 75 },
+    beats: [[9, 'stampede']],
+    star3: { type: 'time', s: 60 },
     reward: 80,
     radio: [
-      [1, HALE, 'Chopper is 20 seconds out. Clear a path.'],
-      [20, HALE, 'Landing zone is marked! Get in the circle and STAY there.'],
-      [40, OKAFOR, "Don't leave the circle, the timer only runs while you're in it!"],
+      [1, HALE, 'Chopper is 25 seconds out. Clear a path.'],
+      [25, HALE, 'Landing zone is marked! Get in the circle and STAY there.'],
+      [34, OKAFOR, 'The timer only runs while you stand in the circle. Our door gunner covers you there!'],
     ],
   },
   {
@@ -171,20 +215,27 @@ export const OPS: OpDef[] = [
     name: 'Patient Zero',
     map: 'lab',
     brief: "Subject Zero is back in Hive Labs and it's evolving. It changes form twice as it gets hurt. End this.",
-    goal: { type: 'boss', kind: 'zero' },
+    goal: { type: 'boss', kind: 'zero', hp: 0.85 },
     level: 14,
+    crowd: 9,
+    hurt: 0.24,
     guns: ['railgun', 'plasma', 'mindray'],
+    gunLevel: 4,
     perks: ['hollow', 'hollow', 'tough', 'tough', 'hands'],
     mix: [['parasite', 0.05]],
-    star3: { type: 'time', s: 180 },
+    beats: [[42, 'supply']],
+    star3: { type: 'time', s: 65 },
     reward: 150,
     radio: [
       [1, OKAFOR, "That's it. That's Patient Zero. It used to be my colleague."],
       [8, HALE, 'Watch the floor: red lines mean tendrils are about to burst out.'],
-      [30, OKAFOR, 'The lab lasers hurt it too! Use the consoles.'],
+      [28, OKAFOR, 'The lab lasers hurt it too! Use the consoles.'],
     ],
   },
 ];
+
+/** Lose a mission and command sends better armor along for the next try: the share of the damage that is left after 1, 2, 3... losses. */
+export const VEST = [1, 0.85, 0.72, 0.6];
 
 export const opById = (id: string) => OPS.find((o) => o.id === id);
 
@@ -196,7 +247,9 @@ export function goalText(g: Goal): string {
     case 'kill':
       return `Kill ${g.n} ${g.kind ? `${g.kind}s` : 'zombies'}`;
     case 'collect':
-      return `Collect ${g.n} data drives`;
+      return `Copy ${g.n} data drives`;
+    case 'nests':
+      return `Burn ${g.n} nests before they hatch`;
     case 'defend':
       return `Defend the generator for ${g.time} seconds`;
     case 'evac':

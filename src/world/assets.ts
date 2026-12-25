@@ -5,7 +5,7 @@
  * Everything loads lazily, one atlas per map. Until a map's art is in, the game keeps drawing
  * the old painted map, so a slow connection never blocks a run.
  */
-import { picture, RUN } from '../load';
+import { loaded, picture, release, RUN } from '../load';
 import { ATLAS } from './atlas';
 
 const urls = import.meta.glob('../assets/world/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -50,6 +50,8 @@ function load(name: string) {
     s.ready = true;
     for (const w of waiting.splice(0)) if (w.names.every(ready)) w.go(); else waiting.push(w);
   });
+  // The loading card may have fetched it a moment ago.
+  s.ready = loaded(url);
   return s;
 }
 
@@ -68,6 +70,16 @@ export function need(names: string[], go?: () => void): boolean {
 }
 
 export const sheet = (name: string) => sheets.get(name)!.img;
+
+/** Lets go of these pictures and of what was made from them: another map is on. Phones are short on memory. */
+export function drop(names: string[]) {
+  for (const n of names) {
+    if (!ready(n)) continue;
+    sheets.delete(n);
+    release(urls[`../assets/world/${n}.webp`]);
+    for (const key of tints.keys()) if (key.startsWith(`${n}|`)) tints.delete(key);
+  }
+}
 
 export function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');

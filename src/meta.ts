@@ -1,18 +1,21 @@
 // Everything that survives between runs: brains (the meta currency), XP and levels,
 // unlocked guns and their mastery, permanent training, and daily missions.
 
+import { FIRST_WAVE } from './casts';
 import { DANGER_PAY } from './danger';
 import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
 import { MAPS } from './maps';
-import { BADGES, BadgeDef, badgesInReach } from './achievements';
+import { BADGES, BadgeDef, badgesInReach, inWaves } from './achievements';
+import { waveName } from './rush';
 import { OPS } from './campaign';
-import { emptyBonus, GearBonus, gearDef, GearItem, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
+import { emptyBonus, GearBonus, gearDef, GearItem, gearOdds, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
 
 export const GEAR_MAX = 24;
 export const CRATE_COST = 150;
+const CRATE_LUCK = 0.3;
 
 const SAVE_KEY = 'horde-save';
 const SAVE_VERSION = 1;
@@ -88,7 +91,7 @@ export const TRAINING: TrainingDef[] = [
   { id: 'cash', name: 'Savings', icon: '💵', desc: (l) => `Start runs with ${l * 75} 🪙`, max: 5, base: 30 },
   { id: 'armor', name: 'Kevlar', icon: '🛡️', desc: (l) => `Take ${l * 3}% less damage`, max: 5, base: 50 },
   { id: 'nades', name: 'Demolitions', icon: '💣', desc: (l) => `+${l} grenade${l === 1 ? '' : 's'} per wave`, max: 3, base: 60 },
-  { id: 'revive', name: 'Second Wind', icon: '👼', desc: (l) => (l ? 'Once per run, get back up when you die' : 'Get back up once per run when you die'), max: 1, base: 400 },
+  { id: 'revive', name: 'Second Wind', icon: '👼', desc: () => 'Get back up once per run', max: 1, base: 400 },
 ];
 
 export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * Math.pow(1.5, lv));
@@ -132,7 +135,7 @@ export const MODES: ModeDef[] = [
   { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
   { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
   { id: 'daily', name: 'Daily Run', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
-  { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Every wave is a boss. Brains x1.5.', unlock: 3, brains: 1.5 },
+  { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Seven bosses, back to back. Brains x1.5.', unlock: 3, brains: 1.5 },
   { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },
 ];
@@ -184,7 +187,7 @@ export interface LevelReward {
 /** What each level unlocks. Levels not listed give bonus brains. */
 export const LEVEL_REWARDS: LevelReward[] = [
   { level: 2, text: 'Ricochet perk unlocked', perk: 'ricochet' },
-  { level: 3, text: 'Second loadout slot', slot: true },
+  { level: 3, text: 'Second gun slot', slot: true },
   { level: 4, text: 'Shockwave perk unlocked', perk: 'nova' },
   { level: 5, text: 'Explosive Rounds perk unlocked', perk: 'explode' },
   { level: 6, text: 'Gun Drone perk unlocked', perk: 'drone' },
@@ -297,12 +300,6 @@ export const today = () => {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 };
 
-/** First wave each zombie kind turns up in a normal run (matches the spawn table in game.ts). */
-const KIND_WAVE: Partial<Record<ZombieKind, number>> = {
-  runner: 2, bloater: 3, tank: 4, mimic: 4, shield: 5, leaper: 6, webber: 6, bomber: 7, roller: 7, screamer: 8, crawler: 9,
-  dog: 11, necro: 12, soldier: 13, electric: 14, burrower: 16, medic: 17, wraith: 18, sludger: 19,
-  icer: 21, parasite: 21, mutant: 22, blob: 23, psyker: 24,
-};
 /** Kinds that are locals on a map you unlock early: reaching that map's level is enough. */
 const KIND_MAP: Partial<Record<ZombieKind, string>> = { icer: 'outpost', parasite: 'lab', mutant: 'lab', blob: 'lab', psyker: 'lab' };
 const mapLevel = (id: string) => MAPS.find((m) => m.id === id)?.unlock ?? 99;
@@ -314,9 +311,9 @@ export function missionFits(m: MissionDef, d: Pick<SaveData, 'best' | 'level' | 
   // A cheap gun you can grab in the mid-run shop counts; a 2,000-cash one you'd never afford early doesn't.
   if (gun) return d.unlocked.includes(gun) || (WEAPONS.find((w) => w.id === gun)?.price ?? 1e9) <= 500;
   if (m.id === 'mindray') return d.unlocked.includes('mindray');
-  if (kind && KIND_WAVE[kind]) {
+  if (kind && FIRST_WAVE[kind]) {
     const map = KIND_MAP[kind];
-    return d.best >= KIND_WAVE[kind]! + 1 || (!!map && d.level >= mapLevel(map));
+    return d.best >= FIRST_WAVE[kind]! + 1 || (!!map && d.level >= mapLevel(map));
   }
   const need: Record<string, number> = { elites: 16, boss: 8, wave12: 6, wave20: 12, combo100: 8, kill1500: 6 };
   if (m.id in need) return d.best >= need[m.id];
@@ -711,10 +708,25 @@ class Meta {
     this.save();
   }
 
+  /** Scraps every common piece you don't wear. */
+  scrapCommons() {
+    for (const it of this.spareCommons()) this.scrapGear(it.uid);
+  }
+
+  spareCommons() {
+    const worn = Object.values(this.data.equipped);
+    return this.data.gear.filter((g) => g.rarity === 'common' && !worn.includes(g.uid));
+  }
+
+  /** What is in a supply crate, by your best wave. */
+  crateOdds() {
+    return gearOdds(Math.min(30, this.data.best), CRATE_LUCK);
+  }
+
   /** Buys a supply crate with brains: one random piece of gear. */
   buyCrate(): GearItem | null {
     if (this.data.gear.length >= this.gearMax() || !this.spend(CRATE_COST)) return null;
-    const it = rollGear(Math.min(30, this.data.best), 0.3);
+    const it = rollGear(Math.min(30, this.data.best), CRATE_LUCK);
     this.addGear(it);
     return it;
   }
@@ -849,7 +861,7 @@ class Meta {
   /** Unlocks any badges this run has earned so far; pays their brains right away. */
   unlockBadges(r: RunReport, mode: string, challengeBeaten = false): BadgeDef[] {
     const d = this.data;
-    const ctx = { r, mode, totals: d.totals, challengeBeaten };
+    const ctx = { r: inWaves(r, mode), mode, totals: d.totals, challengeBeaten };
     const got = BADGES.filter((b) => !d.badges.includes(b.id) && b.check(ctx));
     if (!got.length) return got;
     for (const b of got) {
@@ -872,7 +884,8 @@ class Meta {
       res.brainsGained += 40;
       res.rewards.push(`Challenge beaten: +40 🧠`);
     }
-    if (r.wave > 0 && mode !== 'campaign') {
+    // Boss Rush counts its bosses in tens, so it keeps its best to itself.
+    if (r.wave > 0 && mode !== 'campaign' && mode !== 'bossrush') {
       d.records.push({ wave: r.wave, kills: r.kills, mode, map, day: today() });
       d.records.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
       d.records = d.records.slice(0, 10);
@@ -899,7 +912,7 @@ class Meta {
     for (const m of d.missions) {
       if (m.done) continue;
       const def = MISSIONS.find((x) => x.id === m.id)!;
-      const v = def.measure(r);
+      const v = def.measure(inWaves(r, mode));
       m.progress = def.max ? Math.max(m.progress, v) : m.progress + v;
       if (m.progress >= def.goal) {
         m.progress = def.goal;
@@ -910,7 +923,7 @@ class Meta {
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
     }
-    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * 15 + r.bosses * 120 + r.elites * 10);
+    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * (mode === 'bossrush' ? 5 : 15) + r.bosses * 120 + r.elites * 10);
     if (d.xpBoost > 0 && r.wave > 0) {
       d.xpBoost--;
       res.xpGained *= 2;
@@ -948,7 +961,7 @@ class Meta {
     for (const m of d.missions) {
       const def = MISSIONS.find((x) => x.id === m.id);
       if (!def || m.done || m.progress <= 0) continue;
-      const left = def.max ? `Best try ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
+      const left = def.max ? `Best ${m.progress} of ${def.goal}` : `${def.goal - m.progress} to go`;
       out.push({ icon: '📋', text: def.text, sub: `${left} · +${def.reward} 🧠`, tab: 'missions', frac: m.progress / def.goal });
     }
     const reward = LEVEL_REWARDS.find((r) => r.level === d.level + 1);
@@ -958,9 +971,11 @@ class Meta {
     if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
     const best = d.bests[mode] ?? 0;
-    if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
+    if (mode === 'bossrush') {
+      if (best - wave === 10) out.push({ icon: '🏆', text: `Beat your best: ${waveName(mode, best)}`, sub: 'One boss short', frac: wave / best });
+    } else if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });
     // One badge at most, and only a near miss: it starts from zero again next run.
-    const badge = r && badgesInReach(d.badges, { r, mode, totals: d.totals, challengeBeaten: false })[0];
+    const badge = r && badgesInReach(d.badges, { r: inWaves(r, mode), mode, totals: d.totals, challengeBeaten: false })[0];
     if (badge && badge.frac >= 0.6) out.push({ icon: badge.def.icon, text: badge.def.desc, sub: `Badge: ${badge.n.toLocaleString()} of ${badge.def.goal!.toLocaleString()} · +${badge.def.reward} 🧠`, tab: 'badges', frac: badge.frac });
     out.sort((a, b) => b.frac - a.frac);
     // Something you can buy right now goes first.
@@ -1024,17 +1039,24 @@ class Meta {
     return btoa(unescape(encodeURIComponent(JSON.stringify(this.data))));
   }
 
-  importCode(code: string) {
+  /** What a code holds, without loading it. Null: it is not one of ours, or a piece is missing. */
+  readCode(code: string): SaveData | null {
     try {
-      const raw = JSON.parse(decodeURIComponent(escape(atob(code.trim()))));
-      if (!raw || typeof raw !== 'object' || (raw as SaveData).v !== SAVE_VERSION) return false;
-      this.data = sanitize(raw);
-      this.refreshMissions();
-      this.save();
-      return true;
+      // Messengers break long lines.
+      const raw = JSON.parse(decodeURIComponent(escape(atob(code.replace(/\s/g, '')))));
+      return raw && typeof raw === 'object' && (raw as SaveData).v === SAVE_VERSION ? sanitize(raw) : null;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  importCode(code: string) {
+    const d = this.readCode(code);
+    if (!d) return false;
+    this.data = d;
+    this.refreshMissions();
+    this.save();
+    return true;
   }
 }
 

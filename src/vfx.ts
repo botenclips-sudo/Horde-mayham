@@ -267,13 +267,16 @@ export function tracerSprite(color: string): HTMLCanvasElement {
   if (c) return c;
   c = canvas(TRACER_W, TRACER_H);
   const x = c.getContext('2d')!;
-  const d = x.createImageData(TRACER_W, TRACER_H);
+  const pic = x.createImageData(TRACER_W, TRACER_H);
+  const d = pic.data;
   const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255);
   // The tail cools down: what is weak in the color goes first.
   const cool = rgb.map((v) => v ** 2.4);
   const head = TRACER_W * TRACER_HEAD;
-  for (let j = 0; j < TRACER_H; j++) {
-    const v = (j + 0.5 - TRACER_H / 2) / (TRACER_H / 2);
+  const px = [0, 0, 0];
+  // The lower half is the upper half, mirrored.
+  for (let j = 0; j < TRACER_H / 2; j++) {
+    const v = 1 - (j + 0.5) / (TRACER_H / 2);
     for (let i = 0; i < TRACER_W; i++) {
       const u = (i + 0.5) / head;
       const t = Math.min(1, u);
@@ -281,26 +284,28 @@ export function tracerSprite(color: string): HTMLCanvasElement {
       const end = u > 1 ? Math.max(0, 1 - ((u - 1) * head) / 7) : 1;
       const core = Math.exp(-((v / (0.035 + 0.085 * t)) ** 2)) * t ** 2.2 * end;
       const wrap = Math.exp(-((v / (0.10 + 0.24 * t * t)) ** 2)) * t ** 2.6 * end * 0.75;
-      const dx = (i + 0.5 - head + 5) / (TRACER_H / 2);
-      const r = Math.hypot(dx * 0.72, v);
+      const dx = ((i + 0.5 - head + 5) / (TRACER_H / 2)) * 0.72;
+      const r = Math.sqrt(dx * dx + v * v);
       const bead = Math.exp(-((r / 0.17) ** 2)) * 1.2;
       const halo = Math.exp(-((r / 0.40) ** 2)) * 0.5;
       // The outermost pixels are always empty.
-      const edge = Math.min(1, (1 - Math.abs(v)) * 6, (TRACER_W - i) / 6);
+      const edge = Math.min(1, (1 - v) * 6, (TRACER_W - i) / 6);
       const white = Math.min(1, bead + core * (0.35 + 0.5 * t));
-      const o = (j * TRACER_W + i) * 4;
       let top = 0;
-      const px = [0, 1, 2].map((n) => {
+      for (let n = 0; n < 3; n++) {
         const own = cool[n] + (rgb[n] - cool[n]) * t;
-        const l = Math.min(1, (white + (wrap + core * 0.5) * own + halo * rgb[n]) * edge);
-        top = Math.max(top, l);
-        return l;
-      });
-      for (let n = 0; n < 3; n++) d.data[o + n] = top ? (px[n] / top) * 255 : 0;
-      d.data[o + 3] = top * 255;
+        px[n] = Math.min(1, (white + (wrap + core * 0.5) * own + halo * rgb[n]) * edge);
+        top = Math.max(top, px[n]);
+      }
+      if (top <= 0) continue;
+      for (const row of [j, TRACER_H - 1 - j]) {
+        const o = (row * TRACER_W + i) * 4;
+        for (let n = 0; n < 3; n++) d[o + n] = (px[n] / top) * 255;
+        d[o + 3] = top * 255;
+      }
     }
   }
-  x.putImageData(d, 0, 0);
+  x.putImageData(pic, 0, 0);
   cache.set(key, c);
   return c;
 }
@@ -347,24 +352,29 @@ export function ringSprite(rgb: string): HTMLCanvasElement {
   const n = 256;
   c = canvas(n, n);
   const x = c.getContext('2d')!;
-  const d = x.createImageData(n, n);
+  const pic = x.createImageData(n, n);
+  const d = pic.data;
   const light = rgb.split(',').map(Number);
   const night = [4, 8, 16];
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const r = (Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2)) * RING_BOX;
+  // One quarter of it; the other three are the same, mirrored.
+  for (let j = 0; j < n / 2; j++) {
+    for (let i = 0; i < n / 2; i++) {
+      const r = (Math.sqrt((n / 2 - i - 0.5) ** 2 + (n / 2 - j - 0.5) ** 2) / (n / 2)) * RING_BOX;
       const t = Math.min(1, Math.max(0, (RING_BOX - 2 - r) / 20));
       const shade = 0.52 * t * t * (3 - 2 * t);
       const line = Math.exp(-(((r - RING_R) / 0.95) ** 2));
       const glow = 0.42 * Math.exp(-(((r - RING_R) / (r > RING_R ? 3.4 : 2.6)) ** 2));
       const l = Math.min(1, line * 0.95 + glow);
       const a = l + shade * (1 - l);
-      const o = (j * n + i) * 4;
-      for (let k = 0; k < 3; k++) d.data[o + k] = a ? (light[k] * l + night[k] * shade * (1 - l)) / a : 0;
-      d.data[o + 3] = a * 255;
+      if (!a) continue;
+      for (let q = 0; q < 4; q++) {
+        const o = ((q & 1 ? n - 1 - j : j) * n + (q & 2 ? n - 1 - i : i)) * 4;
+        for (let k = 0; k < 3; k++) d[o + k] = (light[k] * l + night[k] * shade * (1 - l)) / a;
+        d[o + 3] = a * 255;
+      }
     }
   }
-  x.putImageData(d, 0, 0);
+  x.putImageData(pic, 0, 0);
   cache.set(key, c);
   return c;
 }

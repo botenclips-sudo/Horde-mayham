@@ -22,7 +22,7 @@
 
 /* It lies in its case with the price tag on the rim, so the longest name still has a line to itself. */
 .shop-item {
-  --pic: clamp(70px, 11.3vw, 88px);
+  --pic: clamp(70px, 11.3 * var(--vw), 88px);
   display: grid;
   grid-template-columns: var(--pic) minmax(0, 1fr);
   column-gap: 10px;
@@ -65,7 +65,6 @@
 }
 
 .shop-item:disabled .gunpic,
-.shop-item:disabled .ico,
 .shop-item:disabled .wstats {
   opacity: 0.45;
 }
@@ -88,6 +87,59 @@
   max-width: none;
   grid-template-columns: auto 1fr auto 1fr;
   margin: 5px 0 1px;
+}
+
+/* What a gun does to a crowd and to a boss, next to the best of yours. */
+.wstats.power {
+  grid-template-columns: auto 1fr;
+  gap: 4px 6px;
+}
+
+.wstats.power.than {
+  grid-template-columns: auto 1fr auto;
+}
+
+.wstats.power i {
+  position: relative;
+  height: 5px;
+}
+
+.wstats.power u {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.wstats.power em {
+  min-width: 36px;
+  font: 700 11px/1 var(--mono);
+  text-align: right;
+  color: var(--muted);
+}
+
+.wstats.power em.more {
+  color: var(--hud);
+}
+
+.shop-item:disabled .wstats.power {
+  opacity: 0.6;
+}
+
+/* On a narrow phone the numbers say it without the bars. */
+.upto-800 .wstats.power.than {
+  grid-template-columns: 1fr auto;
+}
+
+.upto-800 .wstats.power.than i {
+  display: none;
+}
+
+/* And the coin says it without the word. */
+.upto-800 #shop .cash span {
+  display: none;
 }
 
 .shop-pic {
@@ -128,6 +180,7 @@
 }
 
 #modes #start,
+#coop #co-update,
 #coop #co-start,
 #shop #next-wave,
 #over #again {
@@ -139,6 +192,19 @@
   padding: 0 16px;
   font-size: 17px;
   filter: none;
+}
+
+#shop #next-wave:disabled {
+  background: linear-gradient(180deg, #2b3740, #1b242c);
+  color: #b9c9d2;
+  box-shadow: none;
+}
+
+/* Co-op: who isn't ready yet. */
+#wait-msg {
+  margin: 0 0 8px;
+  font: 600 15px/1.2 var(--body);
+  color: #ffcf5c;
 }
 
 #wait-msg:empty {
@@ -237,4 +303,45 @@
   .shop-col:nth-child(3) h3 {
     grid-column: 1 / -1;
   }
+}
+
+/* Who comes next, instead of the shop's own name. */
+.topbar-title.vs {
+  display: grid;
+  grid-template: auto auto / auto 1fr;
+  justify-items: start;
+  align-content: center;
+  column-gap: 10px;
+}
+
+.topbar-title.vs .foe-row {
+  grid-row: span 2;
+}
+
+.topbar-title.vs .foe-tile {
+  --rim: #ff7a5a;
+  width: 48px;
+}
+
+.topbar-title.vs b {
+  align-self: end;
+  line-height: 1.1;
+}
+
+/* Three new kinds at once: on two lines rather than cut off. */
+.topbar-title.vs.long b {
+  font-size: 13px;
+  letter-spacing: 1px;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.upto-800 .topbar-title.vs.long .foe-tile {
+  width: 40px;
+}
+
+.topbar-title.vs i {
+  font-style: normal;
+  font-size: 13px;
+  line-height: 1.2;
 }

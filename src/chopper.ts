@@ -106,6 +106,16 @@ export function leaving(x: number, y: number, clock: number, k: number): Chopper
   return c;
 }
 
+/** Flying over (x, y) without stopping: `t` = seconds since it was right above it, below 0 before that. */
+export function passing(x: number, y: number, clock: number, t: number): Chopper {
+  const c = hovering(x, y, clock);
+  climb(c, 70);
+  c.x += DX * t * 560;
+  c.y += DY * t * 560;
+  c.lean = 0.7;
+  return c;
+}
+
 /** A point of the aircraft, in the world. */
 function on(c: Chopper, p: Point): Point {
   const cos = Math.cos(c.angle) * c.scale;
