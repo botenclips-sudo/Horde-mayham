@@ -202,6 +202,7 @@ r = await page.evaluate(async () => {
   const { OPS } = await import('/src/campaign.ts');
   const g = window.game;
   g.configureOp(OPS.find((o) => o.goal.type === 'defend'));
+  g.newRun(); // without the perks of the last one, or a magnet reaches this far
   g.startOp();
   const G = g.opS.gen;
   const run = (s) => {
