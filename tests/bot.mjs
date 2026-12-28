@@ -472,6 +472,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       // The death screen waits on a real-time timer; bank the run now by letting it fire.
       return new Promise((res) => {
         const go = () => {
+          // The story has seen its end before anything is counted.
+          if (!$('ending').classList.contains('hidden')) $('ending-back').click();
           if ($('over').classList.contains('hidden')) return setTimeout(go, 50);
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,

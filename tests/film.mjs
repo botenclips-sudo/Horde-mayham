@@ -12,7 +12,7 @@
 //   ENDING=1     the end of the story, and nothing else
 //   WAVE=8       start there instead of wave 1, with GUNS=smg:3,shotgun (gun:level) and PERKS=hollow:3,trigger:2
 //   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody; BOSS=reaper for a boss wave
-//   PURE=1       with WAVE: no level-ups and no badges in between, only the fight
+//   PURE=1       with WAVE: no level-ups and no badges in between, only the fight; with OP: no badges
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
 //   TITLE=8      stay this long on the title screen first (1 second otherwise)
@@ -194,7 +194,8 @@ await page.evaluate(async () => {
       return;
     }
     menuT = 0;
-    if (!g.live) return;
+    // Touching the stick on the way down would skip it.
+    if (!g.live || g.drop.phase === 'heli') return;
     g.input.touchMode = true;
     think -= dt;
     if (think <= 0) {
@@ -289,13 +290,17 @@ if (env.ENDING) {
   // The title screen first, then the buttons a player would press.
   await watch(Number(env.TITLE || 1));
   if (env.OP)
-    await page.evaluate(async (n) => {
-      const { OPS } = await import('/src/campaign.ts');
-      const d = window.metaMod.data;
-      d.totals.runs = 9;
-      d.mode = 'campaign';
-      for (const op of OPS.slice(0, n - 1)) d.campaign[op.id] = 2;
-    }, Number(env.OP));
+    await page.evaluate(
+      async ([n, pure]) => {
+        const { OPS } = await import('/src/campaign.ts');
+        const d = window.metaMod.data;
+        Object.assign(d.totals, { runs: 41, kills: 18234, bosses: 57 });
+        Object.assign(d, { level: 12, tutorial: 99, mode: 'campaign' });
+        for (const op of OPS.slice(0, n - 1)) d.campaign[op.id] = 2;
+        if (pure) d.badges = (await import('/src/achievements.ts')).BADGES.map((b) => b.id);
+      },
+      [Number(env.OP), !!env.PURE],
+    );
   else if (env.MODE || env.MAP)
     await page.evaluate(({ mode, map }) => {
       const d = window.metaMod.data;
