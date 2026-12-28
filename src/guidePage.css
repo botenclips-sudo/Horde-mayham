@@ -226,9 +226,16 @@
   padding-top: 100%;
 }
 
+/* Where all of them have to fit on a low screen the rows shrink, and the frames with them. The face stays in the middle. */
 .gd-tile > .foe-tile {
   position: absolute;
   inset: 0;
+  aspect-ratio: auto;
+  container-type: size;
+}
+
+.gd-tile > .foe-tile .foe {
+  translate: 0 calc((100cqh - 100cqw) / 2);
 }
 
 .gd-tile.on {

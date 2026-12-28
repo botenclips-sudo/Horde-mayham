@@ -188,6 +188,13 @@ const inspect = (fits) => {
     const stage = pic.closest('.ms-pics')?.getBoundingClientRect();
     if (stage && (left > stage.left + 1 || top > stage.top + 1 || right < stage.right - 1 || bottom < stage.bottom - 1)) out.push('the picture of the map does not fill its stage');
   }
+  // Buttons and framed faces next to each other, never on each other.
+  const solid = [...root.querySelectorAll('button, .foe-tile')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => ({ e, q: box(e.getBoundingClientRect()) }));
+  for (const [i, a] of solid.entries())
+    for (const b of solid.slice(i + 1)) {
+      const [ox, oy] = over(a.q, b.q);
+      if (ox > 3 * k && oy > 3 * k && !a.e.contains(b.e) && !b.e.contains(a.e)) out.push(`.${a.e.className} covers .${b.e.className} by ${ox.toFixed()}x${oy.toFixed()}`);
+    }
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode()); ) {
