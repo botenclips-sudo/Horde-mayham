@@ -371,6 +371,16 @@
   gap: 7px;
 }
 
+/* The story is over: see how it ended once more. In the corner of the picture, next to the briefing. */
+.told .ms-extra {
+  left: auto;
+}
+
+.ms-end {
+  width: auto;
+  background: rgba(9, 15, 23, 0.86);
+}
+
 /* Who lives on the map. */
 .ms-home {
   display: flex;

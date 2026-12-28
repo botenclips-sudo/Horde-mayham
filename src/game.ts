@@ -1187,6 +1187,8 @@ export class Game {
   state: State = 'menu';
   /** How the run ended: you got out, or finished the mission. */
   private won = false;
+  /** The end of the story is on the screen (ending.ts): the song for it, and the helicopter that hangs there. */
+  epilogue = false;
   private ctx: CanvasRenderingContext2D;
   private w = 0;
   private h = 0;
@@ -3495,7 +3497,7 @@ export class Game {
   /** Somebody comes on the radio for so many seconds. */
   private onAir(who: string, text: string, secs: number, brief = false) {
     this.subtitle = { who, text, t: secs, all: secs, brief };
-    this.sfx.play('radio');
+    this.sfx.say(speakerOf(who), speech(text));
   }
 
   /** Story mode: objective timers, pickups, radio chatter, and winning. */
@@ -4221,6 +4223,7 @@ export class Game {
   private updateMusic() {
     this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0 && !this.net);
     this.sfx.hush(this.state === 'paused');
+    if (this.epilogue) this.sfx.loop('rotor', 0.2);
     this.sfx.setPlace(this.state === 'menu' || this.state === 'over' ? '' : this.map.id, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase]);
     if (this.state === 'paused') return;
     const cue = this.musicCue();
@@ -4233,7 +4236,8 @@ export class Game {
 
   private musicCue(): Cue {
     const cue: Cue = { mood: 'menu', place: this.map.id, phase: 0, heat: 0, streak: 0 };
-    if (this.state === 'over') cue.mood = this.won ? 'win' : 'lose';
+    if (this.epilogue) cue.mood = 'win';
+    else if (this.state === 'over') cue.mood = this.won ? 'win' : 'lose';
     else if (this.state === 'between') cue.mood = 'calm';
     if (this.state !== 'playing') return cue;
     cue.mood = 'fight';

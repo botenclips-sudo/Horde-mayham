@@ -38,6 +38,8 @@ export interface Sound {
 }
 export interface Speech {
   sounds: Sound[];
+  /** When each word begins. */
+  words: number[];
   len: number;
 }
 
@@ -50,8 +52,10 @@ export function speech(text: string): Speech {
   if (done) return done;
   const sounds: Sound[] = [];
   let t = 0.12;
-  const words = text.replace(/\d+:\d+/g, 'three hundred').replace(/\d+/g, (n) => (n.length > 2 ? 'a hundred' : n.length > 1 ? 'twenty' : 'six'));
-  for (const word of words.split(/\s+/)) {
+  const words: number[] = [];
+  const read = text.replace(/\d+:\d+/g, 'three-hundred').replace(/\d+/g, (n) => (n.length > 2 ? 'a-hundred' : n.length > 1 ? 'twenty' : 'six'));
+  for (const word of read.split(/\s+/)) {
+    words.push(t);
     const w = word.toLowerCase().replace(/[^a-z]/g, '');
     // The e at the end is not heard ("line", "zombies", "scattered"), but it makes the i before it an "eye".
     const bare = w.replace(/([aeiouy][^aeiouy]+)e$/, '$1').replace(/([aeiouy][^aeiouydt]+)ed$/, '$1d').replace(/([aeiouy][^aeiouycghsxz]+)es$/, '$1s');
@@ -71,7 +75,7 @@ export function speech(text: string): Speech {
     t += stop === ',' ? 0.13 : 0.26;
   }
   const last = sounds[sounds.length - 1];
-  const out = { sounds, len: last ? last.at + last.len : 0 };
+  const out = { sounds, words, len: last ? last.at + last.len : 0 };
   known.set(text, out);
   return out;
 }
@@ -202,13 +206,25 @@ export function drawFace(ctx: Ctx, x: number, y: number, size: number, px: numbe
 
 // ------------------------------------------------------------------ on a page
 
-/** Their picture for a page. It says `text` once, then only looks at you; it stops by itself once it is off the page. */
-export function facePic(who: string, text: string): HTMLCanvasElement {
+/** What somebody is saying on a page right now, and since when; and everything that has been said there before. */
+let line = { text: '', from: 0 };
+const heard = new Set<string>();
+
+/**
+ * Their picture for a page. It says `text` once, with `say` for the voice, and only looks at you after that, also when
+ * the page is drawn again. `again`: it says it although you have heard it. Off the page it stops by itself.
+ */
+export function facePic(who: string, text: string, say: (who: Voice, said: Speech) => void, again = false): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.className = `rd-face ${speakerOf(who)}`;
   c.setAttribute('role', 'img');
   c.setAttribute('aria-label', who);
   const from = performance.now();
+  if (again || !heard.has(text)) {
+    heard.add(text);
+    line = { text, from };
+    say(speakerOf(who), speech(text));
+  }
   let was = '';
   const look = () => {
     // Its size is known once it is on the page.
@@ -219,7 +235,7 @@ export function facePic(who: string, text: string): HTMLCanvasElement {
     const px = Math.min(3, window.devicePixelRatio || 1);
     const n = Math.round(wide * px);
     const clock = performance.now() / 1000;
-    const t = (performance.now() - from) / 1000;
+    const t = line.text === text ? (performance.now() - line.from) / 1000 : 99;
     const now = t < 0.4 ? `${clock}` : `${mouthAt(text, t)} ${blinks(clock)} ${n}`;
     if (now === was) return;
     was = now;

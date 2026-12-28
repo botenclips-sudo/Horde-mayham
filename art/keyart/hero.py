@@ -228,8 +228,32 @@ def _under(objs, matrix, name):
     return e
 
 
-def build(gun='minigun'):
+# Metres, the soldier looks along +x and their left is +y. An arm is shoulder, elbow, hand and what the fist is closed
+# round; without the last two it holds the gun.
+POSES = {
+    # Wide stance, left foot forward, weight pushed into the gun: the title.
+    'fight': dict(
+        pel=(-0.02, 0.0, 0.93), chest=(0.03, 0.01, 1.30), neck=(0.085, 0.012, 1.555), front=(1, -0.12, 0),
+        legs={1: ((0.0, 0.10, 0.93), (0.245, 0.17, 0.545), (0.20, 0.215, 0.115)),
+              -1: ((-0.03, -0.10, 0.93), (-0.02, -0.205, 0.51), (-0.30, -0.265, 0.125))},
+        gun=((0.33, -0.235, 1.125), 2, -7),
+        arms={-1: ((0.015, -0.205, 1.425), (-0.215, -0.37, 1.175)), 1: ((0.09, 0.205, 1.425), (0.36, 0.13, 1.25))},
+        look=(3, 6, -14)),
+    # It is over: upright, the gun hanging, a fist up for the helicopter. The end of the story.
+    'won': dict(
+        pel=(0.0, 0.0, 0.945), chest=(-0.005, 0.01, 1.325), neck=(0.02, 0.012, 1.585), front=(1, -0.05, 0),
+        legs={1: ((0.0, 0.10, 0.945), (0.055, 0.135, 0.535), (0.03, 0.165, 0.115)),
+              -1: ((0.0, -0.10, 0.945), (0.025, -0.165, 0.53), (-0.09, -0.215, 0.118))},
+        gun=((0.235, -0.30, 0.80), 4, 44),
+        arms={-1: ((-0.005, -0.205, 1.44), (-0.17, -0.355, 1.17)),
+              1: ((0.02, 0.205, 1.47), (0.085, 0.445, 1.725), (0.10, 0.425, 2.09), (0, -1, 0))},
+        look=(-3, -9, -12)),
+}
+
+
+def build(gun='minigun', pose='fight'):
     """Builds the soldier and returns {group: [objects]}; the jacket is a group of its own so it can be recoloured."""
+    pose = POSES[pose]
     op.make_mats(sprite=False)
     cloth_mats()
     M = op.MATS
@@ -248,16 +272,11 @@ def build(gun='minigun'):
     head += hair(hz)
     out = {'jacket': [], 'body': [], 'gun': []}
 
-    # Wide stance, left foot forward, weight pushed into the gun.
-    pel = Vector((-0.02, 0.0, 0.93))
-    chest = Vector((0.03, 0.01, 1.30))
-    neck = Vector((0.085, 0.012, 1.555))
-    fw = Vector((1, -0.12, 0)).normalized()
+    pel, chest, neck = (Vector(pose[k]) for k in ('pel', 'chest', 'neck'))
+    fw = Vector(pose['front']).normalized()
     side = Vector((0.12, 1, 0)).normalized()
 
-    legs = {1: ((0.0, 0.10, 0.93), (0.245, 0.17, 0.545), (0.20, 0.215, 0.115)),
-            -1: ((-0.03, -0.10, 0.93), (-0.02, -0.205, 0.51), (-0.30, -0.265, 0.125))}
-    for s, (h, k, a) in legs.items():
+    for s, (h, k, a) in pose['legs'].items():
         h, k, a = Vector(h), Vector(k), Vector(a)
         rows = [(*(h + Vector((0, -s * 0.02, 0.10))), 0.115, 0.125), (*h.lerp(k, 0.25), 0.106, 0.112), (*h.lerp(k, 0.65), 0.088, 0.092),
                 (*k, 0.074, 0.08), (*k.lerp(a, 0.35), 0.071, 0.078), (*k.lerp(a, 0.75), 0.06, 0.064), (*(a + Vector((0, 0, 0.0))), 0.062, 0.066)]
@@ -279,8 +298,8 @@ def build(gun='minigun'):
     out['body'].append(hem.mesh('hem', M['elastic']))
 
     # The gun first: the hands go where its grips are.
-    aim = Matrix.Rotation(math.radians(-7), 4, 'Y')
-    at = Matrix.Translation((0.33, -0.235, 1.125)) @ Matrix.Rotation(math.radians(2), 4, 'Z') @ aim
+    where, turn, tip = pose['gun']
+    at = Matrix.Translation(where) @ Matrix.Rotation(math.radians(turn), 4, 'Z') @ Matrix.Rotation(math.radians(tip), 4, 'Y')
     import kit
     import models
     kit._mats.clear()
@@ -296,11 +315,12 @@ def build(gun='minigun'):
     _under(new, at @ Matrix.Scale(0.0125, 4), 'gun')
     out['gun'] = new
     pt = lambda x, y, z: at @ Vector((x * 0.0125, y * 0.0125, z * 0.0125))
-    grip_r, grip_l = pt(-18.6, 0, -4.6), pt(4.2, 0, 10.6)
+    grips = {-1: (pt(-18.6, 0, -4.6), at.to_3x3() @ Vector((0.18, 0, 1))), 1: (pt(4.2, 0, 10.6), at.to_3x3() @ Vector((1, 0, 0)))}
 
-    arms = {-1: (Vector((0.015, -0.205, 1.425)), Vector((-0.215, -0.37, 1.175)), grip_r),
-            1: (Vector((0.09, 0.205, 1.425)), Vector((0.36, 0.13, 1.25)), grip_l)}
-    for s, (sh, el, hand) in arms.items():
+    for s, (sh, el, *fist) in pose['arms'].items():
+        sh, el = Vector(sh), Vector(el)
+        hand, up = (Vector(v) for v in (fist or grips[s]))
+        up.normalize()
         wrist = hand + (el - hand).normalized() * 0.085
         rows = [(*(sh + Vector((0.01, -s * 0.085, 0.015))), 0.098, 0.098), (*sh, 0.102, 0.102), (*sh.lerp(el, 0.45), 0.094, 0.094), (*el, 0.082, 0.082),
                 (*el.lerp(wrist, 0.45), 0.076, 0.076), (*el.lerp(wrist, 0.88), 0.066, 0.066), (*wrist, 0.05, 0.05)]
@@ -312,7 +332,6 @@ def build(gun='minigun'):
         before = set(bpy.data.objects)
         w0 = Vector((-0.085, 0, 0))
         glove = op.build_glove(s, Vector((0, 0, 0)), w0)
-        up = (at.to_3x3() @ Vector((0.18, 0, 1))).normalized() if s < 0 else (at.to_3x3() @ Vector((1, 0, 0))).normalized()
         back = (wrist - hand).normalized()
         back = (back - up * back.dot(up)).normalized()
         X = -back
@@ -364,7 +383,7 @@ def build(gun='minigun'):
     out['body'] += pouch
 
     # Head: turned a little to the camera so the glasses and the headset show.
-    look = Matrix.Translation(neck + Vector((0.022, 0, 0.135))) @ Euler((math.radians(3), math.radians(6), math.radians(float(os.environ.get('LOOK_Z', -14))))).to_matrix().to_4x4() @ Matrix.Scale(1.06, 4) @ Matrix.Translation((0, 0, -hz))
+    look = Matrix.Translation(neck + Vector((0.022, 0, 0.135))) @ Euler([math.radians(v) for v in pose['look']]).to_matrix().to_4x4() @ Matrix.Scale(1.06, 4) @ Matrix.Translation((0, 0, -hz))
     _under(head, look, 'headroot')
     out['body'] += head
     out['muzzle'] = pt(64, 0, 0)

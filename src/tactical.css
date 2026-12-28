@@ -1135,10 +1135,10 @@ button:not(:disabled):active {
 :is(#modes, #coop, #base, #crate, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost) {
   --zoom: var(--grow, 1);
 }
-:is(#over, #revive) {
+:is(#over, #revive, #ending .topbar) {
   --zoom: min(var(--grow, 1), 1);
 }
-:is(#modes, #coop, #base, #crate, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost, #over, #revive) {
+:is(#modes, #coop, #base, #crate, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost, #over, #revive, #ending .topbar) {
   zoom: var(--zoom);
   /* What follows the screen already must not do it twice. */
   --u: calc(var(--u1) / var(--zoom));

@@ -16,6 +16,8 @@
 // Every play gets a little random pitch and level so rapid fire never sounds like a stuck sample.
 import { Band, bandReady, loadBand } from './music/band';
 import { Conductor, type Cue } from './music/conductor';
+import type { Speech, Voice } from './radio';
+import { babble } from './radioVoice';
 import { Ambience, floorOf } from './sfx/ambience';
 import { kitReady, type Recording, takeOf } from './sfx/kit';
 import { RECORDED, RECORDED_LOOPS } from './sfx/recorded';
@@ -176,6 +178,8 @@ const FAR = 0.16;
 const OPEN = 18000;
 const BEHIND = 900;
 const UNDERWATER = 300;
+/** How loud the voices on the radio are: under the guns, over the wind. */
+const TALK = 0.2;
 /** How far ahead the music is laid out (seconds): long enough for a frame that hangs, short enough to answer at once. */
 const AHEAD = 0.2;
 
@@ -728,6 +732,17 @@ export class Sfx {
     const recipe = kitReady() ? RECORDED[kind] : undefined;
     if (recipe) recipe(this, now, v, bus);
     else this.build(kind, now, v, bus);
+  }
+
+  private talking: (() => void) | null = null;
+  /** Somebody talks on the radio (radio.ts): whoever spoke before is cut off. Nobody: silence. */
+  say(who: Voice | null, said?: Speech, volume = 1) {
+    this.talking?.();
+    this.talking = null;
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuf || this.muted || !who || !said?.sounds.length) return;
+    this.play('radio', volume);
+    this.talking = babble(ctx, this.noiseBuf, this.out(0, 0), who, said, ctx.currentTime, TALK * volume);
   }
 
   /** Plays a take of a recording. With `choke`, whatever still rings under that name makes way for it. */

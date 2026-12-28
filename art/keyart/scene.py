@@ -134,7 +134,8 @@ def horde():
 
 # ------------------------------------------------------------------ the place
 
-def ground():
+def ground(dry=(0.47, 0.60)):
+    """Wet asphalt. `dry`: from where to where the noise turns from puddle to street."""
     bpy.ops.mesh.primitive_plane_add(size=160, location=(0, 60, 0))
     o = bpy.context.active_object
     m = bpy.data.materials.new('wet')
@@ -157,8 +158,8 @@ def ground():
         L.new(v, n.inputs[0])
         return n.outputs[0]
     pud = noise(0.55, 4, 0.55)
-    dry = rng(pud, 0.47, 0.60, 0.0, 1.0)
-    L.new(rng(pud, 0.47, 0.60, 0.03, 0.62), b.inputs['Roughness'])
+    wet = rng(pud, *dry, 0.0, 1.0)
+    L.new(rng(pud, *dry, 0.03, 0.62), b.inputs['Roughness'])
     mix = N.new('ShaderNodeMix')
     mix.data_type = 'RGBA'
     L.new(noise(7, 8, 0.7), mix.inputs[0])
@@ -167,7 +168,7 @@ def ground():
     L.new(mix.outputs[2], b.inputs['Base Color'])
     bp = N.new('ShaderNodeBump')
     bp.inputs['Distance'].default_value = 0.012
-    L.new(dry, bp.inputs['Strength'])
+    L.new(wet, bp.inputs['Strength'])
     L.new(noise(55, 5, 0.75), bp.inputs['Height'])
     L.new(bp.outputs[0], b.inputs['Normal'])
     b.inputs['Specular IOR Level'].default_value = 0.7
@@ -444,6 +445,17 @@ def env(name, d):
     return float(os.environ.get(name, d))
 
 
+def only_jacket(soldier):
+    """Everything but the jacket becomes a hole: for the skins."""
+    on = op.mat('on', (1, 1, 1), emit=(1, 1, 1), emit_str=1)
+    for o in list(soldier.all_objects):
+        if o.type in ('MESH', 'CURVE'):
+            if o.data.materials and o.data.materials[0].name.startswith('puffer'):
+                o.data.materials[0] = on
+            else:
+                o.is_holdout = True
+
+
 def shoot():
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(BLEND))
     sc = op.setup_cycles(W, H, samples=SMP)
@@ -503,13 +515,7 @@ def shoot():
         for o in list(layer[c].all_objects):
             o.visible_camera = False
     if LAYER == 'mask':
-        on = op.mat('on', (1, 1, 1), emit=(1, 1, 1), emit_str=1)
-        for o in list(layer['hero'].all_objects):
-            if o.type in ('MESH', 'CURVE'):
-                if o.data.materials and o.data.materials[0].name.startswith('puffer'):
-                    o.data.materials[0] = on
-                else:
-                    o.is_holdout = True
+        only_jacket(layer['hero'])
         sc.cycles.use_denoising = False
     # Linear light goes to comp.py: glow and color are made there.
     sc.render.image_settings.file_format = 'OPEN_EXR'
@@ -518,7 +524,8 @@ def shoot():
     bpy.ops.render.render(write_still=True)
 
 
-if OUT == 'build':
-    build(BLEND)
-else:
-    shoot()
+if __name__ == '__main__':
+    if OUT == 'build':
+        build(BLEND)
+    else:
+        shoot()

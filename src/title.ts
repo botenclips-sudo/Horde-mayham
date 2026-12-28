@@ -47,6 +47,32 @@ function dress(c: HTMLCanvasElement, im: HTMLImageElement, jacket: HTMLImageElem
   g.globalCompositeOperation = 'source-over';
 }
 
+const el = (cls: string, ...kids: Node[]) => {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.append(...kids);
+  return d;
+};
+
+/** The two layers of a scene on top of each other. `box`: where the soldier sits in the picture, as a share of it. */
+function layered(bg: HTMLImageElement, hero: HTMLCanvasElement, [l, t, r, b]: readonly number[], between: Node[] = []) {
+  bg.className = 'ka-bg';
+  bg.alt = '';
+  hero.className = 'ka-hero';
+  hero.style.cssText = `left:${l * 100}%;top:${t * 100}%;width:${(r - l) * 100}%;height:${(b - t) * 100}%`;
+  return el('ka-stage', el('ka-tilt ka-back', bg), ...between, el('ka-tilt ka-front', hero));
+}
+
+/** Another scene made the same way, once its three pictures are in: what is behind, the soldier, their jacket. */
+export async function sceneOf(urls: string[], box: readonly number[], tint: string): Promise<HTMLElement> {
+  const [bg, im, jacket] = await Promise.all(urls.map((u) => load(u)));
+  const hero = document.createElement('canvas');
+  dress(hero, im, jacket, tint);
+  const behind = new Image();
+  behind.src = bg.src;
+  return layered(behind, hero, box);
+}
+
 export class TitleArt {
   private ready: Promise<HTMLImageElement[]>;
   private root = document.createElement('div');
@@ -86,24 +112,15 @@ export class TitleArt {
   }
 
   private build(bg: HTMLImageElement) {
-    const el = (cls: string, ...kids: Node[]) => {
-      const d = document.createElement('div');
-      d.className = cls;
-      d.append(...kids);
-      return d;
-    };
-    bg.className = 'ka-bg';
-    bg.alt = '';
-    this.hero.className = 'ka-hero';
-    const [l, t, r, b] = HERO_BOX;
-    this.hero.style.cssText = `left:${l * 100}%;top:${t * 100}%;width:${(r - l) * 100}%;height:${(b - t) * 100}%`;
     const embers = Array.from({ length: 18 }, (_, i) => {
       const e = el('ka-ember');
       const left = i % 3 ? Math.random() * 26 : 70 + Math.random() * 28;
       e.style.cssText = `left:${left}%;--dx:${3 + Math.random() * 12}vw;animation-duration:${5 + Math.random() * 6}s;animation-delay:${-Math.random() * 11}s`;
       return e;
     });
-    this.root.append(el('ka-stage', el('ka-tilt ka-back', bg), el('ka-fog'), el('ka-tilt ka-front', this.hero), ...embers));
+    const stage = layered(bg, this.hero, HERO_BOX, [el('ka-fog')]);
+    stage.append(...embers);
+    this.root.append(stage);
   }
 
   /** Colors the soldier's jacket. '' keeps the white it was rendered in. */

@@ -17,6 +17,7 @@ import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { loadKit } from './sfx/kit';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
+import { endingCovers, endingDue, playEnding, wantEnding } from './ending';
 import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
 import { facePic, speakerOf } from './radio';
@@ -85,9 +86,10 @@ const sfx = new Sfx();
 
 const titleArt = new TitleArt($('menu'));
 
-const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
+const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'ending', 'over', 'settings', 'extract'];
 function show(id: string | null) {
   if (id) track('screen', id);
+  sfx.say(null);
   // Pausing is your own doing. The others can come up under a finger that was meant for the fight.
   if (id && id !== 'pause' && screens.every((s) => $(s).classList.contains('hidden'))) opens();
   hideBreather();
@@ -157,7 +159,9 @@ const game = new Game(canvas, input, sfx, {
   onOpEnd: (r) => {
     if (r.won) trackValue(Math.round(r.time), 'op', 'won', r.op.id);
     const end = opEnd ?? settleOp(r);
-    setTimeout(() => showOpOver(end), 400);
+    const results = () => showOpOver(end);
+    // The last one, for the first time: the story ends before the counting starts.
+    setTimeout(r.won && r.op === OPS[OPS.length - 1] && endingDue() ? () => openEnding(results) : results, 400);
   },
   onPause: pauseRun,
   onHighlight: (label) => clips.mark(label),
@@ -871,6 +875,7 @@ function mapWork(map: string, wave: number, op: OpDef | null = null) {
 
 function beginOp(op: OpDef, i: number) {
   opPick = i;
+  if (i === OPS.length - 1) wantEnding();
   challenge = null;
   game.configureOp(op, vestOf(op));
   beginNew();
@@ -888,6 +893,29 @@ function beginOp(op: OpDef, i: number) {
 function overMode(r: { won: boolean; next: boolean } | null) {
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
   if (!r) opAfter = null;
+}
+
+/** The end of the story, and then `after`. */
+function openEnding(after: () => void) {
+  const d = meta.data;
+  const got = OPS.reduce((n, op) => n + (d.campaign[op.id] ?? 0), 0);
+  const all = OPS.length * 3;
+  show('ending');
+  game.epilogue = true;
+  playEnding({
+    tint: jacketLight(meta.skinColors()?.[0]),
+    facts: [
+      ['⭐', `${got}/${all}`, 'Stars'],
+      ['💀', d.totals.kills.toLocaleString(), 'Killed in all'],
+      ['👑', d.totals.bosses, d.totals.bosses === 1 ? 'Boss' : 'Bosses'],
+    ],
+    more: got < all ? `${all - got} ${all - got === 1 ? 'star is' : 'stars are'} still out there` : 'And every star is yours',
+    say: (who, said) => sfx.say(who, said),
+    done() {
+      game.epilogue = false;
+      after();
+    },
+  });
 }
 
 interface OpEnd extends Paid {
@@ -1734,8 +1762,9 @@ function openModes() {
   sfx.unlock();
   peek = '';
   $('ch-row').classList.add('hidden');
-  renderModes();
+  // In this order: a new page cuts off who is talking, and the briefing starts to talk.
   show('modes');
+  renderModes();
 }
 
 /** A locked map the player tapped to look at. */
@@ -1839,7 +1868,15 @@ function renderModes() {
       `<p class="ms-kit">${guns.join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}` +
       // After a loss command sends a better one.
       `${vestOf(op) < 1 ? `<span class="ms-gun ms-vest"><i>🛡️</i><small>Better vest</small></span>` : ''}</p>`;
-    info.querySelector('.ms-brief')!.prepend(facePic(op.by, op.brief));
+    info.querySelector('.ms-brief')!.prepend(facePic(op.by, op.brief, (who, said) => sfx.say(who, said)));
+    if (d.campaign[OPS[OPS.length - 1].id]) {
+      wantEnding();
+      const again = document.createElement('button');
+      again.className = 'ms-code ms-end';
+      again.textContent = '▶ Ending';
+      again.addEventListener('click', () => openEnding(openModes));
+      $('ms-extra').append(again);
+    }
   } else if (d.mode === 'daily' || d.mode === 'weekly') {
     const ds = dailySetup();
     const week = thisWeek();
@@ -3069,7 +3106,7 @@ function frame(now: number) {
   const dt = Math.min(0.05, real);
   last = now;
   pad.poll(dt);
-  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
+  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || endingCovers() || booting();
   game.update(dt);
   tickBreather(dt);
   tellBusy();

@@ -91,8 +91,11 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         B.spend();
       }
       // The buttons a player would press.
-      if (!$('over').classList.contains('hidden')) $('again').click();
-      else {
+      if (!$('over').classList.contains('hidden')) {
+        $('again').click();
+        // The next mission is told first.
+        if (!$('modes').classList.contains('hidden')) $('start').click();
+      } else {
         $('play').click();
         if (story) document.querySelectorAll('.ms-map.op')[story - 1].click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
