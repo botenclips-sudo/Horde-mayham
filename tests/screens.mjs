@@ -180,6 +180,14 @@ const inspect = (fits) => {
   for (const el of root.querySelectorAll('*'))
     // What a run brought is a row to push along with a finger.
     if (el !== root && !el.matches('.rs-cards') && /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1 && el.checkVisibility()) out.push(`.${el.className || el.id} can be scrolled sideways`);
+  // A picture nobody can see, and one that leaves a part of its stage empty.
+  for (const pic of root.querySelectorAll('img, canvas')) {
+    if (!pic.checkVisibility()) continue;
+    const { left, top, right, bottom, width, height } = pic.getBoundingClientRect();
+    if (Math.min(width, height) < 12 * k) out.push(`a picture of ${width.toFixed()}x${height.toFixed()} pixels in .${pic.parentElement.className || pic.parentElement.id}`);
+    const stage = pic.closest('.ms-pics')?.getBoundingClientRect();
+    if (stage && (left > stage.left + 1 || top > stage.top + 1 || right < stage.right - 1 || bottom < stage.bottom - 1)) out.push('the picture of the map does not fill its stage');
+  }
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode()); ) {
@@ -258,6 +266,7 @@ const runs = SIZES.map(([width, height, what]) => async () => {
     await page.waitForTimeout({ over: 1500, crate: 900, room: 900 }[name] ?? 120);
     // On a busy machine the results take longer to come up.
     await page.waitForFunction(() => [...document.querySelectorAll('.overlay')].some((o) => !o.classList.contains('hidden')), null, { polling: 100 });
+    await page.waitForFunction(() => [...document.querySelectorAll('.ms-pics')].every((s) => !s.checkVisibility() || s.querySelector('img')), null, { polling: 100 });
     const found = await page.evaluate(inspect, ONE_SCREEN.includes(name));
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${width}x${height}.png` });
     problems += found.length;

@@ -148,8 +148,8 @@
   --w: max(100cqw, 285.8cqh);
   position: absolute;
   top: 50%;
-  left: clamp(100cqw - var(--vw), 64cqw - var(--vw) * 0.48, 0px);
-  width: var(--vw);
+  left: clamp(100cqw - var(--w), 64cqw - var(--w) * 0.48, 0px);
+  width: var(--w);
   height: auto;
   max-width: none;
   translate: 0 -50%;
