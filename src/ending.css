@@ -291,6 +291,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .en-air i::before,
   .en-say p i,
   .en-on {
     animation: none;

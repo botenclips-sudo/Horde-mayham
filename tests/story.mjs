@@ -271,8 +271,25 @@ await page.waitForSelector('.en-say');
 await tap(page, '#ending .back-btn');
 check((await up('modes')) === true && !(await ending()).epilogue, 'the mission list shows it again, and Back leaves it');
 
-// ------------------------------------------------------------------ on another day, without its pictures
+// ------------------------------------------------------------------ on another day, with pictures that take their time
 await page.close();
+await context.route(/dawn-/, async (r) => {
+  if (r.request().resourceType() === 'image') await new Promise((ok) => setTimeout(ok, 2500));
+  await r.continue().catch(() => {});
+});
+const slow = await open(context);
+await slow.evaluate(() => {
+  window.OPS.forEach((op) => (window.meta.data.campaign[op.id] = 1));
+  window.ui.openModes();
+});
+await tap(slow, '.ms-end');
+await tap(slow, '#ending .back-btn');
+await slow.waitForTimeout(4000);
+check((await slow.evaluate(() => [window.up(), document.querySelector('.en-pic').childElementCount]).then(String)) === 'modes,0', 'left before its pictures were in, they stay away');
+await slow.close();
+await context.unroute(/dawn-/);
+
+// ------------------------------------------------------------------ and without them
 await context.route(/dawn-/, (r) => (r.request().resourceType() === 'image' ? r.abort() : r.continue()));
 const late = await open(context);
 await late.evaluate(() => {

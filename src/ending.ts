@@ -86,7 +86,8 @@ export function playEnding(o: Show) {
   pic.replaceChildren();
   box.replaceChildren();
   root.classList.remove('last');
-  void sceneOf(pictures, SOLDIER, o.tint, air()).then((scene) => pic.replaceChildren(scene));
+  let gone = false;
+  void sceneOf(pictures, SOLDIER, o.tint, air()).then((scene) => gone || pic.replaceChildren(scene));
   let at = -1;
   let timer = 0;
   const wait = (secs: number) => {
@@ -105,6 +106,7 @@ export function playEnding(o: Show) {
   };
   end = () => {
     clearTimeout(timer);
+    gone = true;
     next = end = () => {};
     o.say(null);
     o.done();
