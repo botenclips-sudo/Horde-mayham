@@ -31,6 +31,11 @@ const shot = async (name) => {
   await page.evaluate(() => window.game.render(0.5));
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
+/** Taps like somebody who has seen what is there: in the moment a screen comes up, a tap was meant for the fight (tests/taps.mjs). */
+const tap = async (button) => {
+  await page.waitForTimeout(450);
+  await page.click(button);
+};
 /** Runs the game for `s` seconds of fixed steps with a simple bot (stand still in the cinematic). */
 const play = (s, opts = {}) =>
   page.evaluate(
@@ -136,7 +141,7 @@ if (r.state === 'paused') {
   check(/Survivor rescued/.test(title), `rescue opens the perk pick ("${title}")`);
   await shot('05-rescue-perk');
   const before = r.perks;
-  await page.click('#perk-cards .card');
+  await tap('#perk-cards .card');
   r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
   check(r.state === 'playing' && r.perks === before + 1, 'picking the perk resumes the wave');
   await play(1.2, { bot: true });
@@ -159,7 +164,7 @@ r = await play(90, { bot: true, god: true, until: 'between', finish: 30 });
 check(r.state === "between" && r.wave === 1, `wave 1 cleared at ${r.t.toFixed(0)}s${r.state === "between" ? "" : " " + JSON.stringify(r)}`);
 check(!r.guns.includes('Borrowed Minigun') && r.guns[0] === 'Pistol', `own guns back after wave 1 (${r.guns.join(', ')})`);
 // Flow run: no perk + shop screens after wave 1, just any level-ups owed and then the short breather.
-for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await tap('#perk-cards .card');
 check(await page.isVisible('#breather'), 'wave 1 clear shows the breather, not the perk and shop screens');
 check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens after wave 2, every 5th wave or from the breather)');
 await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 2, null, { timeout: 8000 });
