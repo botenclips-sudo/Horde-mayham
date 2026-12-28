@@ -1,7 +1,7 @@
 // Every menu on every kind of phone: reads the box of every text and fails when one lies on another or under a button,
 // is cut, or runs off the screen, and when a page that should fit on one screen has to be scrolled.
 // Chrome on Android zooms the page by the phone's font size, so large letters look to the game like a tiny screen.
-// ONLY=modes,perks picks screens, SHOTS=dir also saves a picture of each, REPORT=1 lists problems without failing.
+// HINT=none for letters as phones set them, ONLY=modes,perks picks screens, SHOTS=dir also saves a picture of each, REPORT=1 lists problems without failing.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
@@ -94,7 +94,8 @@ const SCREENS = {
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
 await server.listen();
-const browser = await chromium.launch();
+// Letters set to whole pixels are the widest there are. Every machine measures the same this way, and phones have some room to spare.
+const browser = await chromium.launch({ args: [`--font-render-hinting=${process.env.HINT ?? 'full'}`] });
 const errors = [];
 let problems = 0;
 
@@ -157,7 +158,7 @@ const inspect = (fits) => {
     for (const r of range.getClientRects()) {
       // The letters themselves, without the air above and below them.
       const air = (r.height - Math.min(r.height, parseFloat(getComputedStyle(el).fontSize) * 0.74 * (el.currentCSSZoom ?? 1))) / 2;
-      const q = { ...box(r), s, el };
+      const q = { ...box(r), s, el, node: n };
       q.y0 += air;
       q.y1 -= air;
       if (!scrolls && q.y1 > innerHeight + 1) out.push(`below the screen, with no way to get there: "${s}"`);
@@ -188,6 +189,8 @@ const inspect = (fits) => {
   };
   for (let i = 0; i < texts.length; i++)
     for (let j = i + 1; j < texts.length; j++) {
+      // A line that ends in "..." has two boxes, with and without what was left out.
+      if (texts[i].node === texts[j].node) continue;
       const [ox, oy] = over(texts[i], texts[j]);
       if (ox > 2 * k && oy > 2 * k) out.push(`"${texts[i].s}" on "${texts[j].s}"`);
     }

@@ -529,6 +529,19 @@
   white-space: nowrap;
 }
 
+/* On a narrow phone a word more or less decides whether the name fits. */
+.upto-700 .over-goals .next-goal:has(.gunpic) {
+  grid-template-columns: calc(38 * var(--u)) minmax(0, 1fr);
+}
+
+.upto-700 .over-goals .ng-name {
+  font-size: calc(11.5 * var(--u));
+}
+
+.upto-700 .over-goals .ng-sub {
+  font-size: calc(10.5 * var(--u));
+}
+
 #over .ad-btn {
   margin: 0;
   padding: calc(4 * var(--u)) calc(10 * var(--u));
