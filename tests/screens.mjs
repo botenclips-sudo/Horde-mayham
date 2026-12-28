@@ -1,0 +1,259 @@
+// Every menu on every kind of phone: reads the box of every text and fails when one lies on another or under a button,
+// is cut, or runs off the screen, and when a page that should fit on one screen has to be scrolled.
+// Chrome on Android zooms the page by the phone's font size, so large letters look to the game like a tiny screen.
+// HINT=none for letters as phones set them, ONLY=modes,perks picks screens, SHOTS=dir also saves a picture of each, REPORT=1 lists problems without failing.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { mkdirSync } from 'node:fs';
+
+const { SHOTS, REPORT } = process.env;
+const ONLY = process.env.ONLY?.split(',');
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+const SIZES = [
+  [740, 360, 'a usual phone'],
+  [640, 360, 'a small one'],
+  [915, 412, 'a large one'],
+  [904, 344, 'a very long one'],
+  [800, 280, "with the browser's bar"],
+  [615, 277, 'letters at 130%'],
+  [400, 180, 'letters at 200%'],
+  [841, 701, 'an open foldable'],
+  [1024, 768, 'a tablet'],
+  [1920, 1080, 'a computer'],
+];
+/** Nothing on these has to be scrolled for. */
+const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'perks', 'extract', 'revive'];
+
+const SCREENS = {
+  title: () => window.ui.show('menu'),
+  modes: () => window.ui.openModes(),
+  story: () => {
+    window.ui.openModes();
+    [...document.querySelectorAll('.ms-mode')].find((b) => /story/i.test(b.textContent)).click();
+  },
+  daily: () => {
+    window.ui.openModes();
+    [...document.querySelectorAll('.ms-mode')].find((b) => /daily/i.test(b.textContent)).click();
+  },
+  coop: () => {
+    window.ui.show('menu');
+    window.ui.openCoop();
+  },
+  room: () => document.getElementById('co-host').click(),
+  armory: () => window.ui.openBase('armory'),
+  bench: () => {
+    window.ui.openBase('armory');
+    document.querySelector('.up-open').click();
+  },
+  gear: () => window.ui.openBase('gear'),
+  crate: async () => {
+    document.getElementById('crate-open').click();
+    await new Promise((ok) => setTimeout(ok, 500));
+    // A tap skips to what was in it.
+    document.getElementById('crate-show').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    document.getElementById('crate-show').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  },
+  training: () => window.ui.openBase('training'),
+  missions: () => window.ui.openBase('missions'),
+  ranks: () => window.ui.openBase('ranks'),
+  badges: () => window.ui.openBase('badges'),
+  save: () => window.ui.openBase('save'),
+  settings: () => {
+    window.ui.show('menu');
+    document.getElementById('settings-btn').click();
+  },
+  perks: () => {
+    window.rest(9);
+    window.ui.showPerks();
+  },
+  shop: () => {
+    window.rest(9);
+    window.ui.showShop();
+  },
+  pause: () => {
+    window.fight(9);
+    window.game.pause();
+  },
+  extract: () => {
+    window.rest(5);
+    window.game.report.brains = 1240;
+    window.game.hooks.onWaveCleared();
+  },
+  revive: () => {
+    window.fight(9);
+    window.game.hooks.onReviveOffer();
+  },
+  over: () => {
+    window.fight(9);
+    window.game.kills = 321;
+    window.game.report.brains = 80;
+    window.game.endRun();
+  },
+};
+
+const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
+await server.listen();
+// Letters set to whole pixels are the widest there are. Every machine measures the same this way, and phones have some room to spare.
+const browser = await chromium.launch({ args: [`--font-render-hinting=${process.env.HINT ?? 'full'}`] });
+const errors = [];
+let problems = 0;
+
+const boot = async (page) => {
+  page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+  await page.goto(`${server.resolvedUrls.local[0]}?local`);
+  await page.waitForFunction(() => window.ui && !document.getElementById('boot'), null, { polling: 100 });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const { meta } = await import('/src/meta.ts');
+    const { GEAR } = await import('/src/gear.ts');
+    // Somebody who has played for a while: long numbers, full lists.
+    Object.assign(meta.data, { tutorial: 99, level: 14, brains: 98765, diamonds: 4321, best: 17, unlocked: ['pistol', 'rifle', 'smg', 'tesla'], loadout: ['rifle', 'smg'] });
+    meta.data.totals.runs = 12;
+    meta.data.gear = ['legendary', 'epic', 'rare', 'rare', 'common'].map((rarity, i) => ({ uid: `u${i}`, id: GEAR[i % GEAR.length].id, rarity }));
+    window.fight = (wave) => {
+      const g = window.game;
+      g.configure('endless');
+      g.setMap('lot');
+      g.newRun();
+      g.wave = wave - 1;
+      g.state = 'between';
+      g.startWave();
+      for (const o of document.querySelectorAll('.overlay, #breather')) o.classList.add('hidden');
+      g.entrance = null;
+      g.drop.phase = 'done';
+      g.state = 'playing';
+      g.cash = 12840;
+    };
+    window.rest = (wave) => {
+      window.fight(wave);
+      window.game.zombies = [];
+      window.game.toSpawn = 0;
+      window.game.state = 'between';
+    };
+  });
+};
+
+/** Runs in the page: what is wrong with the screen that is open. */
+const inspect = (fits) => {
+  for (const a of document.getAnimations()) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
+  const root = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'));
+  const out = [];
+  if (root.scrollWidth > root.clientWidth + 1) out.push('can be scrolled sideways');
+  const k = Math.min(1, innerWidth / 640, innerHeight / 360);
+  const scrolls = getComputedStyle(root).overflowY !== 'hidden';
+  // On the tiniest page the heights of the lines, rounded up, add up to a little more.
+  if (fits && scrolls && root.scrollHeight > root.clientHeight + (k < 0.6 ? 6 : 1)) out.push(`needs ${root.scrollHeight - root.clientHeight} pixels more than there are`);
+  const box = (r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
+  const over = (a, b) => [Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)];
+  const texts = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode()); ) {
+    const s = n.nodeValue.trim().replace(/\s+/g, ' ');
+    const el = n.parentElement;
+    // Your save as a code is a line without end: it only shows its beginning.
+    if (!s || el.closest('.sv-code') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    for (const r of range.getClientRects()) {
+      // The letters themselves, without the air above and below them.
+      const air = (r.height - Math.min(r.height, parseFloat(getComputedStyle(el).fontSize) * 0.74 * (el.currentCSSZoom ?? 1))) / 2;
+      const q = { ...box(r), s, el, node: n };
+      q.y0 += air;
+      q.y1 -= air;
+      if (!scrolls && q.y1 > innerHeight + 1) out.push(`below the screen, with no way to get there: "${s}"`);
+      if (q.y0 >= innerHeight || q.y1 <= 0 || q.x1 - q.x0 < 2) continue;
+      if (q.x0 < -1 || q.x1 > innerWidth + 1) out.push(`off the screen: "${s}"`);
+      // Cut by a box that hides what does not fit. What has to be scrolled to does not count.
+      let floats = false;
+      for (let p = el; p && p !== root; p = p.parentElement) {
+        const { overflowX, overflowY, position, textOverflow } = getComputedStyle(p);
+        // A box only holds what is placed inside of it.
+        if (floats && position === 'static') continue;
+        floats = position === 'absolute';
+        const c = p.getBoundingClientRect();
+        const wide = Math.max(c.left - q.x0, q.x1 - c.right);
+        const high = Math.max(c.top - q.y0, q.y1 - c.bottom);
+        if ((/hidden|clip/.test(overflowX) && wide > 1.5 * k) || (/hidden|clip/.test(overflowY) && high > 1.5 * k)) {
+          out.push(`cut: "${s}"`);
+          if (textOverflow === 'ellipsis') q.x1 = Math.min(q.x1, c.right);
+        }
+        if (/auto|scroll/.test(overflowX + overflowY)) break;
+      }
+      texts.push(q);
+    }
+  }
+  const top = (el, p) => {
+    const e = document.elementFromPoint(p[0], p[1]);
+    return !e || el.contains(e) || e.contains(el);
+  };
+  for (let i = 0; i < texts.length; i++)
+    for (let j = i + 1; j < texts.length; j++) {
+      // A line that ends in "..." has two boxes, with and without what was left out.
+      if (texts[i].node === texts[j].node) continue;
+      const [ox, oy] = over(texts[i], texts[j]);
+      if (ox > 2 * k && oy > 2 * k) out.push(`"${texts[i].s}" on "${texts[j].s}"`);
+    }
+  for (const b of root.querySelectorAll('button')) {
+    if (!b.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const q = box(b.getBoundingClientRect());
+    for (const t of texts) {
+      if (b.contains(t.el) || t.el.contains(b)) continue;
+      const [ox, oy] = over(q, t);
+      if (ox > 3 * k && oy > 3 * k && !top(t.el, [(Math.max(q.x0, t.x0) + Math.min(q.x1, t.x1)) / 2, (Math.max(q.y0, t.y0) + Math.min(q.y1, t.y1)) / 2])) out.push(`"${t.s}" under the button "${b.textContent.trim().replace(/\s+/g, ' ')}"`);
+    }
+  }
+  return [...new Set(out)];
+};
+
+const runs = SIZES.map(([width, height, what]) => async () => {
+  const page = await browser.newPage({ viewport: { width, height }, isMobile: height < 500, hasTouch: height < 800, deviceScaleFactor: height < 500 ? 2 : 1 });
+  await boot(page);
+  for (const [name, open] of Object.entries(SCREENS)) {
+    if (ONLY && !ONLY.includes(name)) continue;
+    await page.evaluate(open);
+    await page.waitForTimeout({ over: 1500, crate: 900, room: 900 }[name] ?? 120);
+    const found = await page.evaluate(inspect, ONE_SCREEN.includes(name));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${width}x${height}.png` });
+    problems += found.length;
+    for (const f of found) console.log(`${width}x${height} (${what}), ${name}: ${f}`);
+  }
+  await page.close();
+});
+
+/** Phones can darken every website. The game is dark already: black letters on yellow have to stay black. */
+runs.push(async () => {
+  const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setAutoDarkModeOverride', { enabled: true });
+  await boot(page);
+  await page.evaluate(() => window.ui.show('menu'));
+  await page.waitForTimeout(300);
+  const png = await page.locator('#play').screenshot({ animations: 'disabled' });
+  const dark = await page.evaluate(async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = new OffscreenCanvas(img.width, img.height).getContext('2d');
+    c.drawImage(img, 0, 0);
+    // A line through the middle of the word.
+    const { data } = c.getImageData(0, Math.round(img.height * 0.45), img.width, 1);
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] + data[i + 1] + data[i + 2] < 160) n++;
+    return n / img.width;
+  }, png.toString('base64'));
+  if (dark < 0.12) {
+    problems++;
+    console.log(`A phone that darkens websites paints the letters of PLAY white (dark part of the button: ${(dark * 100).toFixed(0)}%)`);
+  }
+  await page.close();
+});
+
+// Three at a time: more would only wait for each other.
+const wait = [...runs];
+await Promise.all([0, 1, 2].map(async () => {
+  for (let next; (next = wait.shift()); ) await next();
+}));
+console.log(`${problems} problems on ${SIZES.length} sizes, ${errors.length} errors`);
+errors.slice(0, 5).forEach((e) => console.log(e));
+await browser.close();
+await server.close();
+process.exit(!REPORT && (problems || errors.length) ? 1 : 0);

@@ -5,6 +5,8 @@
  * A level travels with the run as a set of mutator ids, so a saved run keeps it without a change to the save
  * format. Which levels are open is kept in its own key, next to the other device settings.
  */
+import { kept } from './kept';
+
 export interface DangerDef {
   id: string;
   name: string;
@@ -24,28 +26,13 @@ export const DANGER_GATE = 10;
 /** Extra brains per level. */
 export const DANGER_PAY = 0.2;
 
-const KEY = 'horde-danger';
-
-function read(): { open: number; pick: number } {
-  try {
-    const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as { open?: unknown; pick?: unknown };
-    const lv = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(MAX_DANGER, Math.floor(v))) : 0);
-    const open = lv(o.open);
-    return { open, pick: Math.min(open, lv(o.pick)) };
-  } catch {
-    return { open: 0, pick: 0 };
-  }
-}
-
-const state = read();
-
-function write() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    // Private mode: the ladder just lasts for this visit.
-  }
-}
+const state = { open: 0, pick: 0 };
+const write = kept('horde-danger', (raw) => {
+  const o = raw as { open?: unknown; pick?: unknown };
+  const lv = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(MAX_DANGER, Math.floor(v))) : 0);
+  state.open = lv(o.open);
+  state.pick = Math.min(state.open, lv(o.pick));
+});
 
 export const danger = {
   /** Highest level you may pick. */
@@ -58,7 +45,7 @@ export const danger = {
   },
   set pick(v: number) {
     state.pick = Math.max(0, Math.min(state.open, v));
-    write();
+    write(state);
   },
   /** Mutators for a level: its own twist and all the ones below. */
   muts: (level: number) => DANGERS.slice(0, level).map((d) => d.id),
@@ -68,7 +55,7 @@ export const danger = {
   cleared(level: number, wave: number) {
     if (wave < DANGER_GATE || level < state.open || state.open >= MAX_DANGER) return 0;
     state.open = level + 1;
-    write();
+    write(state);
     return state.open;
   },
 };

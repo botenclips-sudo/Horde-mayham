@@ -82,15 +82,9 @@
   display: grid;
   grid-template-columns: minmax(0, 37fr) minmax(0, 25fr) minmax(0, 38fr);
   gap: calc(8 * var(--u));
-  height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 114px);
+  height: calc(var(--room) - 40px);
   min-height: 204px;
   max-height: 430px;
-}
-
-@supports (height: 1dvh) {
-  .st-page {
-    height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 114px);
-  }
 }
 
 .st-page > section {

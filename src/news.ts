@@ -57,26 +57,29 @@ export class News {
     if (a.t > (this.awards.length > 1 ? BUSY_T : AWARD_T)) this.awards.shift();
   }
 
-  /** Bottom up from `base`, around `mid`, no wider than `room`. */
-  draw(ctx: CanvasRenderingContext2D, mid: number, base: number, room: number) {
+  /** Around `mid`, no wider than `room`: up from the edge `base`, or down from it. */
+  draw(ctx: CanvasRenderingContext2D, mid: number, base: number, room: number, down = false) {
     const a = this.awards[0];
-    if (a?.t) base -= this.drawAward(ctx, a, mid, base, room);
+    if (a?.t) {
+      this.drawAward(ctx, a, mid, down ? base + 26 : base - 14, room);
+      base += down ? 54 : -50;
+    }
     const shown = this.lines.slice(-2);
     shown.forEach((l, i) => {
       ctx.globalAlpha = Math.min(1, l.t * 6, (LINE_T - l.t) * 2);
-      label(ctx, l.text, mid, base - (shown.length - 1 - i) * 19, 14, '#e9f0f4', `600 ${TEXT}`, room);
+      label(ctx, l.text, mid, base + (down ? 10 + i * 19 : (i + 1 - shown.length) * 19), 14, '#e9f0f4', `600 ${TEXT}`, room);
     });
     ctx.globalAlpha = 1;
   }
 
-  /** Returns how much room it takes up. */
-  private drawAward(ctx: CanvasRenderingContext2D, a: Award & { t: number }, mid: number, base: number, room: number): number {
+  /** `y`: its middle. */
+  private drawAward(ctx: CanvasRenderingContext2D, a: Award & { t: number }, mid: number, y: number, room: number) {
     const end = this.awards.length > 1 ? BUSY_T : AWARD_T;
     const came = Math.min(1, a.t / 0.26);
     const pop = 1 - (1 - came) ** 3;
     ctx.save();
     ctx.globalAlpha = Math.min(1, a.t * 8, (end - a.t) * 5);
-    ctx.translate(mid, base - 14 + (1 - pop) * 18);
+    ctx.translate(mid, y + (1 - pop) * 18);
     ctx.textAlign = 'left';
     const gainW = labelWidth(ctx, a.gain, 16, FONT);
     const nameW = Math.min(room - MEDAL_SIZE - 22 - gainW, labelWidth(ctx, a.name, 17, FONT));
@@ -101,6 +104,5 @@ export class News {
     label(ctx, a.name, left, 5, 17, '#ffffff', FONT, nameW);
     label(ctx, a.gain, left + nameW + 14, 4, 16, a.gain.includes('🧠') ? '#ff9ad4' : '#cfe0ea', FONT);
     ctx.restore();
-    return 50;
   }
 }

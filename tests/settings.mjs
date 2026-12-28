@@ -4,6 +4,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -57,13 +58,13 @@ if (SHOTS) await page.waitForTimeout(400), await page.screenshot({ path: `${SHOT
 // 2. Every switch and choice does what it says, and is remembered.
 const row = (name) => `.sg-row:has(.sg-name b:text-is("${name}"))`;
 const SWITCHES = { Vibration: 'haptics', 'Bright flashes': 'flashes', 'Screen shake': 'shake', 'Auto-fire': 'autoFire', 'Share play data': 'analytics' };
-for (const name of Object.keys(SWITCHES)) await page.click(row(name));
-await page.click(row('Speed meter'));
-await page.click(`${row('Quality')} button:text-is("Low")`);
-await page.click(`${row('Buttons')} button:text-is("L")`);
-await page.click(`${row('Aim with')} button:text-is("Left")`);
-await page.click(`${row('Enemies')} button:text-is("Classic")`);
-await page.click(row('Aim assist'));
+for (const name of Object.keys(SWITCHES)) await tap(page, row(name));
+await tap(page, row('Speed meter'));
+await tap(page, `${row('Quality')} button:text-is("Low")`);
+await tap(page, `${row('Buttons')} button:text-is("L")`);
+await tap(page, `${row('Aim with')} button:text-is("Left")`);
+await tap(page, `${row('Enemies')} button:text-is("Classic")`);
+await tap(page, row('Aim assist'));
 await page.fill(`${row('Music')} input`, '30');
 const now = () =>
   page.evaluate(async () => {
@@ -84,7 +85,7 @@ check(!same(got).length, 'it is all still set the next time', same(got));
 
 // 3. Back to how it was.
 await page.evaluate(() => document.querySelector('#settings-btn').click());
-await page.click('#set-reset');
+await tap(page, '#set-reset');
 got = await now();
 const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, meter: false, swarm: true, assist: true };
 check(Object.entries(fresh).every(([k, v]) => got[k] === v) && got.analytics === false, 'reset puts everything back, except your choice not to share data', got);

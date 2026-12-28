@@ -4,6 +4,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -27,6 +28,10 @@ const shot = async (name) => {
   if (!SHOTS) return;
   await page.evaluate(() => window.game.render(0.5));
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
+};
+
+const takeLevelUps = async (most) => {
+  for (let i = 0; i < most && (await page.isVisible('#perks')); i++) await tap(page, '#perk-cards .card');
 };
 
 // A returning player (quick drop, no tutorial) starts an Endless run on the Parking Lot.
@@ -95,28 +100,28 @@ if (!early.length) r = await play(40, { god: true, stopAtLevel: true, collect: t
 else r.levelUps = early;
 check(r.levelUps.length > 0 && r.levelUps[0].alive > 0, `level-up perk pick mid-wave (${JSON.stringify(r.levelUps[0] ?? null)})`);
 await shot('02-level-up');
-if (r.state === 'paused') await page.click('#perk-cards .card');
+if (r.state === 'paused') await tap(page, '#perk-cards .card');
 r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
 check(r.state === 'playing' && r.perks >= 1, 'picking it goes straight back into the wave');
 
 // 3. Wave clear: breather with a countdown, no perk or shop screen.
 r = await play(120, { god: true, finish: 40 });
 check(r.state === 'between' && r.wave === 1, `wave 1 cleared (${r.state}, wave ${r.wave})`);
-for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+await takeLevelUps(4);
 check(await page.isVisible('#breather'), 'breather shows after a normal wave');
 await shot('03-breather');
 // Its Shop button opens the shop, and Next Wave from there carries on.
-await page.click('#breather-shop');
+await tap(page, '#breather-shop');
 check(await page.isVisible('#shop'), 'the breather Shop button opens the shop');
-await page.click('#next-wave');
+await tap(page, '#next-wave');
 r = await page.evaluate(() => ({ state: window.game.state, wave: window.game.wave }));
 check(r.state === 'playing' && r.wave === 2, 'next wave starts from the shop');
 
 // 4. The first shop comes early, after wave 2: nobody should lose a run without having held a second gun.
 r = await play(120, { god: true, finish: 5 });
-for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+await takeLevelUps(6);
 check(r.wave === 2 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 2 clear opens the first shop (${r.state}, wave ${r.wave})`);
-await page.click('#next-wave');
+await tap(page, '#next-wave');
 
 // 5. Wave 5 (the mini-boss) ends in the full shop, not the breather.
 await page.evaluate(() => {
@@ -128,7 +133,7 @@ await page.evaluate(() => {
   g.startWave();
 });
 r = await play(120, { god: true, finish: 5 });
-for (let i = 0; i < 6 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+await takeLevelUps(6);
 check(r.wave === 5 && (await page.isVisible('#extract')) && !(await page.isVisible('#breather')), `wave 5 clear brings the chopper (extract or stay, then shop) (${r.state}, wave ${r.wave})`);
 
 // 6. Saves keep the XP bar.

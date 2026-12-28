@@ -5,6 +5,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -106,7 +107,7 @@ const play = (s, opts = {}) =>
   );
 
 // 1. A brand-new player taps PLAY: the run starts straight into the drop.
-await page.click('#play');
+await tap(page, '#play');
 await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
 let r = await page.evaluate(() => {
   const g = window.game;
@@ -136,7 +137,7 @@ if (r.state === 'paused') {
   check(/Survivor rescued/.test(title), `rescue opens the perk pick ("${title}")`);
   await shot('05-rescue-perk');
   const before = r.perks;
-  await page.click('#perk-cards .card');
+  await tap(page, '#perk-cards .card');
   r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
   check(r.state === 'playing' && r.perks === before + 1, 'picking the perk resumes the wave');
   await play(1.2, { bot: true });
@@ -159,7 +160,7 @@ r = await play(90, { bot: true, god: true, until: 'between', finish: 30 });
 check(r.state === "between" && r.wave === 1, `wave 1 cleared at ${r.t.toFixed(0)}s${r.state === "between" ? "" : " " + JSON.stringify(r)}`);
 check(!r.guns.includes('Borrowed Minigun') && r.guns[0] === 'Pistol', `own guns back after wave 1 (${r.guns.join(', ')})`);
 // Flow run: no perk + shop screens after wave 1, just any level-ups owed and then the short breather.
-for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await page.click('#perk-cards .card');
+for (let i = 0; i < 4 && (await page.isVisible('#perks')); i++) await tap(page, '#perk-cards .card');
 check(await page.isVisible('#breather'), 'wave 1 clear shows the breather, not the perk and shop screens');
 check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens after wave 2, every 5th wave or from the breather)');
 await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 2, null, { timeout: 8000 });

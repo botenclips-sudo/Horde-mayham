@@ -26,7 +26,7 @@
   align-items: flex-end;
   justify-content: flex-end;
   gap: calc(7 * var(--u));
-  height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 66px);
+  height: calc(var(--room) + 8px);
   min-height: 236px;
   max-height: 460px;
   padding: calc(8 * var(--u));
@@ -36,12 +36,6 @@
     radial-gradient(ellipse 60% 70% at 30% 46%, rgba(120, 190, 225, 0.34), transparent),
     linear-gradient(180deg, #1b2a38, #0a1119);
   border: 1px solid rgba(150, 200, 225, 0.28);
-}
-
-@supports (height: 1dvh) {
-  .gr-me {
-    height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 66px);
-  }
 }
 
 .gr-me .portrait {

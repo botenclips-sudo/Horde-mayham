@@ -19,6 +19,12 @@
   -webkit-user-select: none;
 }
 
+html {
+  /* Phones may blow up single texts, an iPhone does it when you hold it sideways. Nothing would fit any more. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 html,
 body {
   margin: 0;

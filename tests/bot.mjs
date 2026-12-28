@@ -5,11 +5,11 @@
  */
 
 /** A page with the bot in it. */
-export async function openBot(browser, url, { seed, skill, width = 740, height = 360, sharp = 1, errors }) {
+export async function openBot(browser, url, { seed, skill, width = 740, height = 360, sharp = 1, fps = Number(process.env.FPS || 60), errors }) {
   const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: sharp });
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
   page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
-  await page.addInitScript(botScript, { seed, skill });
+  await page.addInitScript(botScript, { seed, skill, fps });
   await page.goto(url);
   // On a timer: the bot has stopped the frame clock that Playwright would check on.
   await page.waitForFunction(() => window.ui, null, { polling: 50 });
@@ -24,7 +24,7 @@ export async function openBot(browser, url, { seed, skill, width = 740, height =
 }
 
 /** Runs in the page before the game loads: seeded randomness, a stopped frame loop (unless somebody else runs it), and the bot. */
-export function botScript({ seed, skill, running }) {
+export function botScript({ seed, skill, running, fps = 60 }) {
   let s = (seed * 2654435761) >>> 0;
   const native = Math.random;
   const rnd = () => {
@@ -57,7 +57,7 @@ export function botScript({ seed, skill, running }) {
   }[skill];
   const $ = (id) => document.getElementById(id);
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
-  const DT = 1 / 60;
+  const DT = 1 / fps;
   const B = (window.bot = {
     open, S, rnd,
     /** Everything it knows and counts in a run. */

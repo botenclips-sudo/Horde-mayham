@@ -5,13 +5,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-rows: minmax(calc(74 * var(--u)), 1fr);
   gap: calc(8 * var(--u));
-  min-height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 68px);
-}
-
-@supports (height: 1dvh) {
-  .tr-page {
-    min-height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 68px);
-  }
+  min-height: var(--room);
 }
 
 .tr-card {

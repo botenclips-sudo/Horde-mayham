@@ -241,6 +241,36 @@ const full = await page.evaluate(async () => {
 });
 check(full === 'paused', `in full screen it ends that first, and the fight waits (${full})`);
 
+// ---------------------------------------------------------------- large letters
+// Chrome zooms the page by the phone's font size: at 150% this phone has 533 x 240 pixels, and its notch 40.
+{
+  const { page: big } = await open([533, 240], [40, 0, 0]);
+  const at = await big.evaluate(async () => {
+    const g = window.game;
+    window.fight();
+    Object.assign(g, { grenadeCount: 2, zombies: [], toSpawn: 40 });
+    g.update(1 / 60);
+    const k = g.input.unit;
+    const { x, y, r } = g.input.buttons.find((b) => b.id === 'nade');
+    return { k, w: g.w, h: g.h, left: g.edge.l, nade: [(x - r * 0.6) * k, (y + r * 0.6) * k] };
+  });
+  check(at.h >= 359 && at.w >= 639 && Math.abs(at.left * at.k - 40) < 1.5, `with large letters a fight still has the room of a usual phone (${Math.round(at.w)} x ${Math.round(at.h)}), and the notch its own size`);
+  // A touch on the lower left edge of the button as it is drawn, and a thumb that walks 40 of the page's pixels to the right.
+  await big.touchscreen.tap(...at.nade);
+  const cdp = await big.context().newCDPSession(big);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 120, y: 150 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 160, y: 150 }] });
+  const got = await big.evaluate(() => {
+    const g = window.game;
+    const { move } = g.input;
+    const from = g.p.x;
+    for (let i = 0; i < 20; i++) g.update(1 / 60);
+    return { thrown: 2 - g.grenadeCount, stick: move && [move.ox * g.input.unit, (move.x - move.ox) * g.input.unit].map(Math.round), walked: g.p.x > from + 5 };
+  });
+  check(got.thrown === 1 && got.stick?.join() === '120,40' && got.walked, `and thumbs hit what they see ${JSON.stringify(got)}`);
+  await big.close();
+}
+
 // ---------------------------------------------------------------- sound after a call
 await page.evaluate(() => window.clean());
 await page.evaluate(() => ((window.game.state = 'menu'), window.ui.show('menu')));

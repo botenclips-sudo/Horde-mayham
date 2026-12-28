@@ -39,7 +39,7 @@ import { type Goal, type OpDef, OKAFOR } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
-import { safeArea } from './safeArea';
+import { safeArea, shrink } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
@@ -92,6 +92,8 @@ interface Bullet {
   y: number;
   /** A fresh shot: the body it was fired from. Whoever is between that and the muzzle gets hit too. */
   from?: { x: number; y: number };
+  /** And how long ago it left the gun, within the frame it was fired in. */
+  late?: number;
   vx: number;
   vy: number;
   dmg: number;
@@ -810,6 +812,8 @@ interface TossedGun {
   bounces: number;
 }
 
+/** The most shots a second that are fired one by one: with perks a minigun wants 90, and a phone has enough to draw. */
+const MOST_SHOTS = 40;
 /** Shots the loaner minigun takes to overheat, how fast it cools off, and the sidearm draw time. */
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
@@ -923,6 +927,15 @@ export interface RunSave {
   xw?: number;
 }
 
+/** The modes where brains are only safe on the chopper. */
+export const carriesHaul = (mode: string, challenge: Challenge | null) => (mode === 'endless' || mode === 'hardcore') && !challenge;
+/** No chopper: half of the brains stay behind. */
+export function halveHaul(r: RunReport) {
+  if (r.brains <= 0 || r.haulLost) return;
+  r.haulLost = Math.ceil(r.brains / 2);
+  r.brains -= r.haulLost;
+}
+
 export interface Hooks {
   /** A wave just began (solo, or co-op host). For analytics. */
   onWaveStart?: (wave: number) => void;
@@ -935,7 +948,9 @@ export interface Hooks {
   onLag?: () => boolean;
   /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
   onReviveOffer?: () => void;
-  /** Story mode: an op was won or lost. */
+  /** Story mode: an op was won. The picture stays for a moment before it ends. */
+  onOpWon?: (r: OpResult) => void;
+  /** Story mode: an op ended, won or lost. */
   onOpEnd?: (r: OpResult) => void;
   /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
   onRescue?: () => void;
@@ -1190,6 +1205,8 @@ export class Game {
   private drop: HotDrop = Game.emptyDrop();
   private ride: Ride | null = null;
   private fireCd = 0;
+  /** Parts of a round that shots worth more than one have used up (see `fire`). */
+  private spent = 0;
   private spin = 0;
   private dashT = 0;
   private dashCd = 0;
@@ -1360,6 +1377,8 @@ export class Game {
   private bolts: Bolt[] = [];
   private trains: Train[] = [];
   mode = 'endless';
+  /** The day the run was started on: a daily run may well go on past midnight. */
+  day = today();
   mutators = new Set<string>();
   private trainWarned = false;
   modeLabel = '';
@@ -1450,7 +1469,7 @@ export class Game {
     this.vignette = null;
     const { innerWidth, innerHeight } = window;
     // The game's own pixels: the size of the page's on a phone, larger on a tablet or computer, or the readouts would be tiny there.
-    const unit = clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
+    const unit = shrink < 1 ? shrink : clamp(Math.min(innerWidth / 920, innerHeight / 440), 1, 1.9);
     this.input.unit = unit;
     this.dpr = this.sharp.ratio * unit;
     this.w = innerWidth / unit;
@@ -1462,7 +1481,7 @@ export class Game {
     this.beam.width = this.light.width;
     this.beam.height = this.light.height;
     // Show roughly 410 world units across the short side of the screen (460 made zombies tiny on phones).
-    const zoomFor = (short: number) => clamp(short / 410, 0.7, 1.8) / unit;
+    const zoomFor = (short: number) => clamp(short / 410, 0.4, 1.8) / unit;
     const short = Math.min(innerWidth, innerHeight);
     this.zoom = zoomFor(short);
     // START takes a phone to full screen. Pictures get that size right away, or the tap would throw out all that are made already.
@@ -1510,7 +1529,8 @@ export class Game {
       this.mutators = new Set(challenge.muts);
       this.setMap(challenge.map);
     } else if (mode === 'daily') {
-      const d = dailySetup();
+      this.day = today();
+      const d = dailySetup(this.day);
       this.mutators = new Set(d.mutators);
       this.setMap(d.map);
     } else {
@@ -1562,7 +1582,10 @@ export class Game {
   /** Switches the arena; takes effect for the next run and the title screen. */
   /** Switches to a map. With `later` its floor is painted in small steps instead of all at once. */
   setMap(id: string, later = false) {
-    this.map = mapById(id);
+    const map = mapById(id);
+    // What stood on the old one goes with it, and so do its pictures (world.floor).
+    if (map !== this.map) this.consoles = this.vents = [];
+    this.map = map;
     this.paths = new Paths(this.map);
     this.bossPaths = new Paths(this.map, BOSS_BODY);
     this.ground = this.buildGround(this.map, later);
@@ -1584,9 +1607,10 @@ export class Game {
   }
 
   newRun() {
+    if (this.mode !== 'daily') this.day = today();
     this.callOffEvent();
     // The Daily Run throws the same dice for everyone.
-    const dice = (what: string) => (this.mode === 'daily' ? diceOf(`${today()} ${what}`) : Math.random);
+    const dice = (what: string) => (this.mode === 'daily' ? diceOf(`${this.day} ${what}`) : Math.random);
     this.planner = new Planner(dice('surprises'));
     this.casting = new Casting(dice('line-ups'));
     this.casts.clear();
@@ -1849,7 +1873,7 @@ export class Game {
    */
   extractable() {
     const champion = this.rush && (this.wave > ROUND * 10 || (this.wave === ROUND * 10 && this.state === 'between'));
-    return this.flowRun && (this.mode === 'endless' || this.mode === 'hardcore' || champion) && !this.challenge;
+    return this.flowRun && (carriesHaul(this.mode, this.challenge) || (champion && !this.challenge));
   }
   /** Haul multiplier if you extract now. */
   haulMult() {
@@ -1876,11 +1900,8 @@ export class Game {
     return this.extractable() && this.wave % 5 === 0 && this.chopperAt !== this.wave;
   }
   /** Leaving without the chopper (quit): half the haul stays behind, like dying. */
-  forfeitHaul() {
-    if (!this.extractable() || this.report.brains <= 0 || this.report.haulLost) return;
-    const lost = Math.ceil(this.report.brains / 2);
-    this.report.brains -= lost;
-    this.report.haulLost = lost;
+  forfeitHaul(r = this.report) {
+    if (this.extractable()) halveHaul(r);
   }
   /** Get on the chopper: up the rope and home. The run ends as a win when it has left (or on a tap). */
   extract() {
@@ -1942,8 +1963,11 @@ export class Game {
   }
 
   /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  get savable() {
+    return !this.net && !this.op && this.mode !== 'daily';
+  }
   canSave() {
-    return !this.net && !this.op && this.mode !== 'daily' && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
+    return this.savable && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
   }
 
   /** The run as it stands right now (call between waves). */
@@ -3495,6 +3519,7 @@ export class Game {
     this.sfx.play('levelup');
     this.haptics.play('reward');
     this.hooks.onHighlight?.(`${this.op!.name} complete`);
+    this.hooks.onOpWon?.(this.opResult(true));
   }
 
   /** Hands the op's result to the menus. Losing by death goes through endRun instead. */
@@ -3503,13 +3528,12 @@ export class Game {
     this.won = won;
     this.state = 'over';
     this.input.reset();
-    const r: OpResult = { op: this.op!, won, time: this.opS.t, hits: this.report.hitsTaken, hpFrac: clamp(this.p.hp / this.stats.maxHp, 0, 1), summary: this.summary() };
-    this.hooks.onOpEnd?.(r);
+    this.hooks.onOpEnd?.(this.opResult(won));
   }
 
-  /** Story mode: the op's live numbers, for the result screen if you die. */
-  opProgress() {
-    return { t: this.opS.t, n: this.opS.n };
+  /** Story mode: how the mission has gone so far. */
+  opResult(won: boolean): OpResult {
+    return { op: this.op!, won, time: this.opS.t, hits: this.report.hitsTaken, hpFrac: clamp(this.p.hp / this.stats.maxHp, 0, 1), summary: this.summary() };
   }
 
   /** A short line at the top of the screen (badges, clips). */
@@ -3779,7 +3803,9 @@ export class Game {
     }
     if (this.hitstop > 0) {
       this.hitstop -= rawDt;
-      return;
+      if (this.hitstop >= 0) return;
+      // It ended in the middle of this picture, and the rest of it goes on.
+      rawDt = -this.hitstop;
     }
     // In co-op a slow moment on one phone would leave its soldier behind, or hold up everybody else's fight.
     this.slowT = this.net ? 0 : Math.max(0, this.slowT - rawDt);
@@ -4056,6 +4082,12 @@ export class Game {
     inp.buttons = btns;
   }
 
+  /** From the middle of the screen sideways to the nearest thumb button. */
+  elbowRoom() {
+    this.updateButtons();
+    return Math.min(...this.input.buttons.map((b) => (b.id === 'pause' || b.hidden ? this.w : Math.abs(b.x - this.w / 2) - b.r)));
+  }
+
   private switchWeapon(dir: number) {
     if (this.weapons.length < 2) return;
     this.setWeapon((this.wi + dir + this.weapons.length) % this.weapons.length);
@@ -4138,8 +4170,10 @@ export class Game {
         const want = Math.atan2(t.y - p.y, t.x - p.x);
         let diff = want - p.angle;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        p.angle += clamp(diff, -dt * 14, dt * 14);
-        firing = Math.abs(diff) < 0.3;
+        const turn = clamp(diff, -dt * 14, dt * 14);
+        p.angle += turn;
+        // What counts is where it points after the turn: a slow phone turns further in one picture.
+        firing = Math.abs(diff - turn) < 0.07;
       } else if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
     } else {
       const s = this.toScreen(p.x, p.y);
@@ -4198,13 +4232,19 @@ export class Game {
       p.vx += (mv.x * speed - p.vx) * k;
       p.vy += (mv.y * speed - p.vy) * k;
     }
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
+    let mx = p.vx * dt;
+    let my = p.vy * dt;
     if (this.blizzard.phase === 'blow') {
-      p.x += Math.cos(this.blizzard.dir) * WIND * dt;
-      p.y += Math.sin(this.blizzard.dir) * WIND * dt;
+      mx += Math.cos(this.blizzard.dir) * WIND * dt;
+      my += Math.sin(this.blizzard.dir) * WIND * dt;
     }
-    this.collideWalls(p, PLAYER_R);
+    // Never further than your own size at once: when a picture is late, a dash goes further than a wall is thick.
+    const steps = Math.ceil(Math.hypot(mx, my) / PLAYER_R) || 1;
+    for (let i = 0; i < steps; i++) {
+      p.x += mx / steps;
+      p.y += my / steps;
+      this.collideWalls(p, PLAYER_R);
+    }
     for (const d of this.deploys) if (d.kind === 'barricade') this.pushOut(p, PLAYER_R, d);
     const block = this.event?.solid();
     if (block) this.pushOut(p, PLAYER_R, block);
@@ -4241,10 +4281,15 @@ export class Game {
       if (was < MAG_OUT && is >= MAG_OUT) this.dropMag();
       if (w.reloadT <= 0) w.ammo = this.weaponMag(w);
     } else if (w.def.charge) this.chargeRail(w, firing, dt);
-    else if (firing && this.fireCd <= 0) {
-      if (w.ammo > 0 || this.active.ammo > 0) this.fire(w);
-      else this.startReload();
+    else if (firing) {
+      // What a frame is late counts for the next shot, and a slow phone fires two in one frame: the same gun for everyone.
+      for (let n = 0; n < 4 && this.fireCd <= 0 && w.reloadT <= 0 && this.weapons[this.wi] === w; n++) {
+        if (w.ammo > 0 || this.active.ammo > 0) this.fire(w);
+        else this.startReload();
+      }
     }
+    // Only a gun that keeps firing is owed anything.
+    this.fireCd = Math.max(0, this.fireCd);
     // Touch: top up a part-empty magazine once you've stopped shooting for a moment (no R button).
     this.idleFire = firing ? 0 : this.idleFire + dt;
     if ((inp.touchMode || pad) && this.idleFire > 0.7 && w.reloadT <= 0 && !w.loaner && w.ammo < this.weaponMag(w) && this.active.ammo <= 0) this.startReload();
@@ -4358,10 +4403,18 @@ export class Game {
   private fire(w: OwnedWeapon) {
     const p = this.p;
     const rate = this.weaponRate(w) * (w.def.spinup ? 0.25 + 0.75 * this.spin : 1);
-    this.fireCd = 1 / rate;
-    if (this.active.ammo <= 0) w.ammo--;
-    if (w.loaner === 'heat') this.drop.heat = Math.min(1, this.drop.heat + 1 / HEAT_SHOTS);
-    const dmg = this.weaponDamage(w);
+    /** Beyond the most shots a second, each one stands for more than one. */
+    const worth = Math.max(1, rate / MOST_SHOTS);
+    const late = Math.max(0, -this.fireCd);
+    this.fireCd += worth / rate;
+    if (this.active.ammo <= 0) {
+      this.spent += worth;
+      const rounds = Math.floor(this.spent + 1e-6);
+      this.spent -= rounds;
+      w.ammo = Math.max(0, w.ammo - rounds);
+    }
+    if (w.loaner === 'heat') this.drop.heat = Math.min(1, this.drop.heat + worth / HEAT_SHOTS);
+    const dmg = this.weaponDamage(w) * worth;
     const kind = w.def.kind;
     const n = kind === 'bullet' ? w.def.pellets + this.stats.extraShots : (w.def.homing ? w.def.pellets : 1) + (kind === 'rocket' || kind === 'grenade' || kind === 'tesla' ? Math.floor(this.stats.extraShots / 2) : 0);
     const { x: mx, y: my } = this.muzzle(p, p.angle, w.def.length + 4);
@@ -4409,6 +4462,7 @@ export class Game {
         x: mx,
         y: my,
         from: { x: p.x, y: p.y },
+        late,
         vx: Math.cos(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vx * 0.5 : 0),
         vy: Math.sin(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vy * 0.5 : 0),
         dmg,
@@ -5491,10 +5545,7 @@ export class Game {
       z.x += (vx + z.kx) * dt;
       z.y += (vy + z.ky) * dt;
       const phasing = intangible(z);
-      if (phasing) {
-        z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
-        z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
-      } else if (this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
+      if (!phasing && this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
         if (kind === 'roller' && z.leap?.state === 'leap') {
           // Rolled into a wall: dizzy for a moment and easy to hurt.
           z.stun = 1.6;
@@ -5519,12 +5570,9 @@ export class Game {
           if (z.dead) continue;
         }
       }
-      // A big shove can tunnel a zombie through the outer wall, where it could never be
-      // reached again; keep everyone inside the arena.
-      if (!phasing) {
-        z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
-        z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
-      }
+      // The whole body stays on the map, also of those who go through walls, and of a boss that squeezes past them.
+      z.x = clamp(z.x, BORDER + z.r, WORLD_W - BORDER - z.r);
+      z.y = clamp(z.y, BORDER + z.r, WORLD_H - BORDER - z.r);
       if (z.boss?.state === 'charge') {
         // Head first into a wall. What it only grazes it slides along.
         const { dx: cx, dy: cy } = z.boss;
@@ -6680,6 +6728,8 @@ export class Game {
   reviveNow() {
     if (!this.awaitingRevive) return;
     this.awaitingRevive = false;
+    // Starting this wave over, after a crash, does not bring the offer back.
+    if (this.waveSave) this.waveSave.reviveOffered = true;
     this.resume();
     this.input.reset();
     this.standUp('REVIVED');
@@ -6765,10 +6815,11 @@ export class Game {
       }
       this.trailFx(b);
       const { x, y } = b.from ?? b;
-      b.from = undefined;
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
+      const flown = b.late ?? dt;
+      b.from = b.late = undefined;
+      b.x += b.vx * flown;
+      b.y += b.vy * flown;
+      b.life -= flown;
       // Shots end a little past the edge of the screen: kills happen where you can see them, and the
       // horde always makes it into view.
       if (!b.ghost && !b.boomerang && !b.homing && !this.onScreen(b.x, b.y, 24)) b.life = 0;
@@ -8854,8 +8905,13 @@ export class Game {
   }
 
   private collideWalls(o: { x: number; y: number }, r: number): boolean {
-    let hit = false;
+    // The edge of the map is not a wall that anything could end up behind.
+    const { x, y } = o;
+    o.x = clamp(x, BORDER + r, WORLD_W - BORDER - r);
+    o.y = clamp(y, BORDER + r, WORLD_H - BORDER - r);
+    let hit = o.x !== x || o.y !== y;
     for (const w of this.map.walls) {
+      if (w.kind === 'border') continue;
       const cx = clamp(o.x, w.x, w.x + w.w);
       const cy = clamp(o.y, w.y, w.y + w.h);
       const dx = o.x - cx;
@@ -13110,7 +13166,7 @@ export class Game {
 
   /**
    * The one lane for big messages, between the readouts at the top and the soldier. A warning beats a
-   * banner, a banner beats praise, and only one of them shows. Small news goes to the bottom edge.
+   * banner, a banner beats praise, and only one of them shows. Small news goes to the bottom edge, in a break up here.
    */
   private drawMessages(top: number) {
     const ctx = this.ctx;
@@ -13162,8 +13218,9 @@ export class Game {
       }
     }
     if (this.state === 'playing' || this.state === 'between') {
-      // Above the bottom bar between waves.
-      this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - (this.state === 'between' ? 102 : 6), this.w * 0.6);
+      // The break between waves has its bar down there, and nothing to shout about up here.
+      if (this.calm) this.news.draw(ctx, mid, this.textTop + 4, this.w * 0.6, true);
+      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6, this.w * 0.6);
     }
   }
 }

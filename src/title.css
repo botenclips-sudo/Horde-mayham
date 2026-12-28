@@ -4,15 +4,23 @@
  * layout fits small phones, tablets and a desktop window.
  */
 :root {
-  /* A hundredth of the width that the notch leaves. Menus use this instead of vw. */
-  --vw: calc((100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 100);
-  --u1: clamp(0.8px, min(0.27778vh, 0.13514 * var(--vw)), 2px);
+  /* What the notch, the round corners and the home bar take. */
+  --notch-l: env(safe-area-inset-left, 0px);
+  --notch-t: env(safe-area-inset-top, 0px);
+  --notch-r: env(safe-area-inset-right, 0px);
+  --notch-b: env(safe-area-inset-bottom, 0px);
+  /* A hundredth of the width that is left, and of the height. */
+  --vw1: calc((100vw - var(--notch-l) - var(--notch-r)) / 100);
+  --vh1: 1vh;
+  /* Menus use this instead of vw. A screen longer than 9:4 does not get larger letters: it has no more height for them. */
+  --vw: min(var(--vw1), 2.25 * var(--vh1));
+  --u1: clamp(0.5px, min(0.27778 * var(--vh1), 0.13514 * var(--vw1)), 2px);
   --u: var(--u1);
 }
 
 @supports (height: 1dvh) {
   :root {
-    --u1: clamp(0.8px, min(0.27778dvh, 0.13514 * var(--vw)), 2px);
+    --vh1: 1dvh;
   }
 }
 
@@ -180,22 +188,22 @@
 
 .tt-brand,
 .tt-left {
-  left: max(var(--edge-x), env(safe-area-inset-left));
+  left: max(var(--edge-x), var(--notch-l));
 }
 
 .tt-top,
 .tt-right {
-  right: max(var(--edge-x), env(safe-area-inset-right));
+  right: max(var(--edge-x), var(--notch-r));
 }
 
 .tt-brand,
 .tt-top {
-  top: max(calc(10 * var(--u)), env(safe-area-inset-top));
+  top: max(calc(10 * var(--u)), var(--notch-t));
 }
 
 .tt-left,
 .tt-right {
-  bottom: max(calc(12 * var(--u)), env(safe-area-inset-bottom));
+  bottom: max(calc(12 * var(--u)), var(--notch-b));
 }
 
 /* ---------------------------------------------------------------- the first time it shows */

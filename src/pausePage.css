@@ -2,7 +2,7 @@
 
 #pause.overlay {
   align-items: stretch;
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-bottom: max(10px, var(--notch-b));
 }
 
 .ps {

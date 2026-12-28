@@ -7,6 +7,7 @@ import { type PerkDef, PERKS } from './data';
 import { PERK_FLIGHT } from './game';
 import { picture, SOON, TITLE } from './load';
 import { PERK_COLS, PERK_LIGHT, PERK_ROWS } from './perkAtlas';
+import { TOO_SOON } from './taps';
 
 const ids = Object.keys(PERK_LIGHT);
 let ready = false;
@@ -34,9 +35,9 @@ export interface PerkOffer {
   hint: string;
 }
 
-/** Taps this soon after the cards came up were meant for the fight. */
-const TOO_SOON = 350;
 let dealt = 0;
+/** Taps this soon after the cards came up were meant for the fight, or for the cards before. */
+export const justDealt = () => performance.now() - dealt < TOO_SOON;
 
 type Point = { x: number; y: number };
 
@@ -63,7 +64,7 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
         `<span class="desc">${perk.desc.replace(/[+-]?\d+(\.\d+)?(%|x\b)?/g, '<b>$&</b>')}</span>` +
         `<span class="evo-hint">${hint}</span><kbd>${i + 1}</kbd>`;
       card.addEventListener('click', (e) => {
-        if ((e.isTrusted || e.detail) && performance.now() - dealt < TOO_SOON) return;
+        if ((e.isTrusted || e.detail) && justDealt()) return;
         flyOff(card, hero());
         pick(perk);
       });
@@ -74,7 +75,7 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
 
 /** On a keyboard, 1, 2 and 3 pick a card. */
 export function perkKey(key: string) {
-  if (performance.now() - dealt > TOO_SOON) document.querySelectorAll<HTMLElement>('#perk-cards .card')[Number(key) - 1]?.click();
+  if (!justDealt()) document.querySelectorAll<HTMLElement>('#perk-cards .card')[Number(key) - 1]?.click();
 }
 
 /** The chosen card flares up and shrinks into the soldier while the fight is already going again. */

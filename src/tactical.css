@@ -41,9 +41,9 @@ body {
   background:
     repeating-linear-gradient(0deg, rgba(140, 200, 230, 0.03) 0 1px, transparent 1px 3px),
     radial-gradient(ellipse at center, rgba(5, 7, 4, 0.55), rgba(0, 0, 0, 0.85));
-  padding-top: calc(var(--topbar-h) + 10px + env(safe-area-inset-top));
-  padding-left: max(16px, env(safe-area-inset-left));
-  padding-right: max(16px, env(safe-area-inset-right));
+  padding-top: calc(var(--topbar-h) + 10px + var(--notch-t));
+  padding-left: max(16px, var(--notch-l));
+  padding-right: max(16px, var(--notch-r));
 }
 
 .overlay.title {
@@ -95,8 +95,8 @@ body {
   left: 0;
   right: 0;
   z-index: 5;
-  height: calc(var(--topbar-h) + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+  height: calc(var(--topbar-h) + var(--notch-t));
+  padding: var(--notch-t) max(10px, var(--notch-r)) 0 max(10px, var(--notch-l));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -515,20 +515,11 @@ textarea:focus {
     --topbar-h: 50px;
   }
   .overlay {
-    padding-top: calc(var(--topbar-h) + 8px + env(safe-area-inset-top));
+    padding-top: calc(var(--topbar-h) + 8px + var(--notch-t));
     padding-bottom: 8px;
   }
   h2 {
     font-size: 22px;
-  }
-}
-
-@media (max-width: 520px) {
-  .topbar-title {
-    font-size: 12px;
-  }
-  .topbar-title b {
-    font-size: 15px;
   }
 }
 
@@ -831,7 +822,7 @@ button:not(:disabled):active {
 .breather {
   position: fixed;
   left: 50%;
-  bottom: max(10px, env(safe-area-inset-bottom));
+  bottom: max(10px, var(--notch-b));
   width: max-content;
   transform: translateX(-50%);
   z-index: 30;
@@ -903,11 +894,22 @@ button:not(:disabled):active {
   font-size: 19px;
   line-height: 1.1;
 }
-.breather.led .breather-title span {
-  text-transform: lowercase;
+.breather.tight.led .breather-next {
+  justify-self: start;
+  padding: 5px 14px 5px 5px;
 }
-.breather.led .breather-title span::first-letter {
-  text-transform: uppercase;
+.breather.tight.lefty .breather-next {
+  justify-self: end;
+}
+.breather.tight .foe-tile {
+  width: 36px;
+}
+/* You read it again when the wave starts. */
+.breather.tight.led .breather-title span {
+  display: none;
+}
+.breather.tight.led .breather-title b {
+  font-size: 17px;
 }
 .breather-btn {
   --cut: 9px;
@@ -966,8 +968,8 @@ button:not(:disabled):active {
   }
 }
 
-/* Landscape phones: the three daily missions side by side, so all of them fit on one screen. */
-@media (orientation: landscape) and (min-width: 600px) {
+/* Held sideways: the three daily missions side by side, so all of them fit on one screen. */
+@media (orientation: landscape) {
   .missions {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1124,13 +1126,27 @@ button:not(:disabled):active {
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------- tablets and computers */
+/* ---------------------------------------------------------------- small and large screens */
 
-/* Menus sized in a phone's pixels grow with the screen. Title, results and "Revive?" do that by themselves. */
+/*
+ * Menus sized in a phone's pixels grow with the screen of a tablet or computer, and shrink where there is less room than
+ * they need (safeArea.ts). Title, results and "Revive?" follow the screen by themselves, all but their top bar.
+ */
 :is(#modes, #coop, #base, #crate, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost) {
-  zoom: var(--grow, 1);
-  /* What is sized in --u follows the screen already. */
-  --u: calc(var(--u1) / var(--grow, 1));
+  --zoom: var(--grow, 1);
+}
+:is(#over, #revive) {
+  --zoom: min(var(--grow, 1), 1);
+}
+:is(#modes, #coop, #base, #crate, #perks, #extract, #shop, #pause, #settings, .breather, .pk-ghost, #over, #revive) {
+  zoom: var(--zoom);
+  /* What follows the screen already must not do it twice. */
+  --u: calc(var(--u1) / var(--zoom));
+  --vw: calc(min(var(--vw1), 2.25 * var(--vh1)) / var(--zoom));
+  --notch-l: calc(env(safe-area-inset-left, 0px) / var(--zoom));
+  --notch-t: calc(env(safe-area-inset-top, 0px) / var(--zoom));
+  --notch-r: calc(env(safe-area-inset-right, 0px) / var(--zoom));
+  --notch-b: calc(env(safe-area-inset-bottom, 0px) / var(--zoom));
 }
 @media (min-width: 1100px) and (min-height: 600px) {
   :root {

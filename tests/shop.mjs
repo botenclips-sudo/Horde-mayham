@@ -5,6 +5,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -123,15 +124,15 @@ await page.evaluate(() => {
   window.ui.openBase('store');
 });
 const shop = async () => page.evaluate(() => ({ gems: meta.data.diamonds, skin: meta.data.skin, skins: [...meta.data.skins], name: document.querySelector('.st-who b').textContent, note: document.querySelector('.st-fit > :last-child').textContent }));
-await page.click('.st-rack button:nth-child(5)');
+await tap(page, '.st-rack button:nth-child(5)');
 let s = await shop();
 check(s.name === 'Golden Commando' && s.gems === 1000 && !s.skins.length && /300/.test(s.note), 'a jacket can be tried on for free', s);
 if (SHOTS) await page.waitForTimeout(700), await page.screenshot({ path: `${SHOTS}/hq-shop.png` });
-await page.click('.st-fit > button.buy');
+await tap(page, '.st-fit > button.buy');
 s = await shop();
 check(s.gems === 700 && s.skins.join() === 'gold' && s.skin === 'gold' && /wear it/.test(s.note), 'buying it takes its price once, and you wear it', s);
-await page.click('.st-rack button:nth-child(1)');
-await page.click('.st-fit > button.buy');
+await tap(page, '.st-rack button:nth-child(1)');
+await tap(page, '.st-fit > button.buy');
 s = await shop();
 check(s.gems === 700 && s.skin === '' && s.name === 'Classic', 'the white one you always had goes back on for nothing', s);
 

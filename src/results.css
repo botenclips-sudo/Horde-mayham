@@ -9,8 +9,8 @@
   --wash: 214, 40, 24;
   --mood: #ff5a4a;
   display: block;
-  padding-top: calc(var(--topbar-h) + env(safe-area-inset-top));
-  padding-bottom: calc(14 * var(--u) + env(safe-area-inset-bottom));
+  padding-top: calc(var(--topbar-h) + var(--notch-t));
+  padding-bottom: calc(14 * var(--u) + var(--notch-b));
   background: #05080c;
   overflow-x: hidden;
 }
@@ -47,6 +47,10 @@
   white-space: nowrap;
 }
 
+.upto-720 .rs-mode {
+  display: none;
+}
+
 :is(#over, #revive) .topbar-right {
   flex: none;
 }
@@ -57,7 +61,7 @@
   grid-template-columns: calc(272 * var(--u)) minmax(0, 1fr);
   gap: calc(16 * var(--u));
   max-width: calc(900 * var(--u));
-  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
+  min-height: calc(100vh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 24 * var(--u));
   margin: 0 auto;
   padding: calc(6 * var(--u)) 0 calc(3 * var(--u));
   box-sizing: border-box;
@@ -65,7 +69,7 @@
 
 @supports (height: 1dvh) {
   .rs-top {
-    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
+    min-height: calc(100dvh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 24 * var(--u));
   }
 }
 
@@ -378,7 +382,7 @@
 .rs-cards {
   display: flex;
   gap: calc(5 * var(--u));
-  margin-right: calc(-1 * max(16px, env(safe-area-inset-right)));
+  margin-right: calc(-1 * max(16px, var(--notch-r)));
   padding-right: calc(16 * var(--u));
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -525,6 +529,19 @@
   white-space: nowrap;
 }
 
+/* On a narrow phone a word more or less decides whether the name fits. */
+.upto-700 .over-goals .next-goal:has(.gunpic) {
+  grid-template-columns: calc(38 * var(--u)) minmax(0, 1fr);
+}
+
+.upto-700 .over-goals .ng-name {
+  font-size: calc(11.5 * var(--u));
+}
+
+.upto-700 .over-goals .ng-sub {
+  font-size: calc(10.5 * var(--u));
+}
+
 #over .ad-btn {
   margin: 0;
   padding: calc(4 * var(--u)) calc(10 * var(--u));
@@ -547,7 +564,7 @@
   height: calc(24 * var(--u));
   margin: 0 auto;
   padding: 0;
-  scroll-margin-top: calc(var(--topbar-h) + env(safe-area-inset-top));
+  scroll-margin-top: calc(var(--topbar-h) + var(--notch-t));
   background: none;
   border: 0;
   color: var(--muted);
@@ -590,6 +607,10 @@
   margin: 0;
 }
 
+.rs-more .row2 {
+  flex-wrap: wrap;
+}
+
 .rs-more .share-btn {
   margin-top: 0;
 }
@@ -605,17 +626,6 @@
 .rs-more .share img {
   border: 0;
   box-shadow: 0 calc(6 * var(--u)) calc(22 * var(--u)) rgba(0, 0, 0, 0.7);
-}
-
-@media (max-width: 560px) {
-  .rs-top,
-  .rs-more {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .rs-story {
-    min-height: calc(290 * var(--u));
-  }
 }
 
 /* ---------------------------------------------------------------- how it arrives */

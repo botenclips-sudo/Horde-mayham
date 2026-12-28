@@ -4,6 +4,7 @@
 // Usage: npm run test:coop
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { tap } from './tap.mjs';
 const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
 await server.listen();
 const browser = await chromium.launch();
@@ -15,12 +16,12 @@ const errs = [];
 const mk = async (n) => { const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(n + ': ' + e)); await p.goto(url); await p.waitForFunction(() => window.ui); return p; };
 const host = await mk('host');
 const guest = await mk('guest');
-await host.click('#coop-btn'); await host.fill('#co-name', 'Host'); await host.click('#co-host');
+await tap(host, '#coop-btn'); await host.fill('#co-name', 'Host'); await tap(host, '#co-host');
 await host.waitForFunction(() => /\w{4}/.test(document.getElementById('co-codeview')?.textContent || ''), null, { timeout: 10000 });
 const code = (await host.textContent('#co-codeview')).replace(/[^A-Z0-9]/gi, '').slice(-4);
-await guest.click('#coop-btn'); await guest.fill('#co-name', 'Guest'); await guest.fill('#co-code', code); await guest.click('#co-join');
+await tap(guest, '#coop-btn'); await guest.fill('#co-name', 'Guest'); await guest.fill('#co-code', code); await tap(guest, '#co-join');
 await host.waitForTimeout(2500);
-await host.click('#co-start').catch((e) => errs.push('start: ' + e));
+await tap(host, '#co-start').catch((e) => errs.push('start: ' + e));
 // Both land behind the loading card.
 for (const pg of [host, guest]) await pg.waitForFunction(() => window.game.state === 'playing', null, { timeout: 30000 }).catch(() => errs.push('never landed'));
 // The host decides who comes next, a cast (direct) or a boss (relay). Settled before the fight: the first wave may be
@@ -82,16 +83,16 @@ for (const [who, mine, theirs, guestSees, hostSees] of [
     await page.route('**/src/version.ts*', (r) => r.fulfill({ contentType: 'text/javascript', body: `export const BUILT = '${built}';` }));
     await page.goto(server.resolvedUrls.local[0] + '?local');
     await page.waitForFunction(() => window.ui);
-    await page.click('#coop-btn');
+    await tap(page, '#coop-btn');
     return page;
   };
   const [host, guest] = [await open(mine), await open(theirs)];
   await host.fill('#co-name', 'Host');
-  await host.click('#co-host');
+  await tap(host, '#co-host');
   await host.waitForFunction(() => /^[A-Z]{4}$/.test(document.getElementById('co-codeview').textContent));
   await guest.fill('#co-name', 'Guest');
   await guest.fill('#co-code', await host.textContent('#co-codeview'));
-  await guest.click('#co-join');
+  await tap(guest, '#co-join');
   await guest.waitForFunction(() => !/^(Joining|)…?$/.test(document.getElementById('co-msg').textContent), null, { timeout: 9000 }).catch(() => {});
   const said = await Promise.all([guest, host].map(async (p) => (await p.textContent('#co-msg')) + ((await p.isVisible('#co-update')) ? ' UPDATE' : '')));
   const ok = guestSees.test(said[0]) && hostSees.test(said[1]) && (await host.locator('#co-players li:not(.free)').count()) === 1;
@@ -101,7 +102,7 @@ for (const [who, mine, theirs, guestSees, hostSees] of [
   if (/UPDATE/.test(said[0])) {
     // The button brings the newest version, and the room code is still there.
     const back = guest.waitForEvent('load');
-    await guest.click('#co-update');
+    await tap(guest, '#co-update');
     await back;
     await guest.waitForFunction(() => window.ui && !document.querySelector('#coop').classList.contains('hidden') && /^[A-Z]{4}$/.test(document.querySelector('#co-code').value), null, { timeout: 15000 }).catch(() => ((failed = true), console.log('FAIL the room code is gone after the update')));
   }

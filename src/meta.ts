@@ -3,6 +3,7 @@
 
 import { FIRST_WAVE } from './casts';
 import { DANGER_PAY } from './danger';
+import { kept } from './kept';
 import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
 import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, specialCost, TRACK_MAX, trackCost } from './upgrades';
@@ -522,23 +523,17 @@ export interface Challenge {
 }
 
 class Meta {
-  data: SaveData;
+  data = sanitize(null);
+  private write = kept(SAVE_KEY, (raw) => Object.assign(this.data, sanitize(raw)));
 
   constructor() {
-    let raw: unknown = null;
-    try {
-      raw = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
-    } catch {
-      raw = null;
-    }
-    this.data = sanitize(raw);
     this.refreshMissions();
     this.nextMissions();
   }
 
   save() {
+    this.write(this.data);
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.data));
       localStorage.setItem('horde-best', String(this.data.best));
     } catch {
       /* storage unavailable: progress lasts this session only */
@@ -873,7 +868,8 @@ class Meta {
     return got;
   }
 
-  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null, danger = 0): RunResult {
+  /** `day`: the one the run was started on. */
+  finishRun(r: RunReport, mode = 'endless', map = 'lot', challenge: Challenge | null = null, danger = 0, day = today()): RunResult {
     const d = this.data;
     this.refreshMissions();
     const mdef = MODES.find((m) => m.id === mode) ?? MODES[0];
@@ -886,7 +882,7 @@ class Meta {
     }
     // Boss Rush counts its bosses in tens, so it keeps its best to itself.
     if (r.wave > 0 && mode !== 'campaign' && mode !== 'bossrush') {
-      d.records.push({ wave: r.wave, kills: r.kills, mode, map, day: today() });
+      d.records.push({ wave: r.wave, kills: r.kills, mode, map, day });
       d.records.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
       d.records = d.records.slice(0, 10);
     }
@@ -899,12 +895,12 @@ class Meta {
       d.bests[mode] = r.wave;
       res.newBest = true;
     }
-    if (mode === 'daily') {
-      const day = today();
+    // A run from before midnight leaves the new day's alone if that has been played already.
+    if (mode === 'daily' && (day === today() || d.daily.day !== today())) {
       if (d.daily.day !== day) d.daily = { day, best: 0, runs: 0 };
       if (d.daily.runs === 0) {
         res.brainsGained += 50;
-        res.rewards.push('First daily run today: +50 🧠');
+        res.rewards.push('First daily run of the day: +50 🧠');
       }
       d.daily.runs++;
       d.daily.best = Math.max(d.daily.best, r.wave);
