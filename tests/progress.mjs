@@ -3,6 +3,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -59,9 +60,9 @@ if (SHOTS) await page.screenshot({ path: `${SHOTS}/01-new-player.png` });
 // 2. Enough brains for a gun: the goal says so and opens the Armory.
 r = await title({ brains: 150 });
 check(/Unlock the SMG/.test(r.text) && r.tab === 'armory', `affordable gun becomes the goal ("${r.text}")`);
-await page.click('#next-goal');
+await tap(page, '#next-goal');
 check(await page.isVisible('#base'), 'tapping the goal opens the Armory');
-await page.click('#base-back');
+await tap(page, '#base-back');
 
 // 3. Level 3: the extra tiles show up.
 r = await title({ level: 3, brains: 0 });
@@ -88,7 +89,7 @@ r = await day({ runs: 3 });
 check(r.shown && r.fits && /\+50/.test(r.sub), `today's run is offered with its prize ("${r.sub}")`);
 r = await day({ runs: 3, played: true });
 check(/wave 9 · new in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
-await page.tap('#today-run');
+await tap(page, '#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 
 // 6. The end screen leads with what is almost yours, on the first screenful, and a tile puts the run away before opening HQ.

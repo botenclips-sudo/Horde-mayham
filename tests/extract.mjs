@@ -4,6 +4,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -53,13 +54,8 @@ const clearWave = (n) =>
     }
     return { state: g.state, wave: g.wave };
   }, n);
-/** A tap in the moment a screen comes up was meant for the fight (tests/taps.mjs). */
-const tap = async (button) => {
-  await page.waitForTimeout(450);
-  await page.click(button);
-};
 const takeLevelUps = async () => {
-  for (let i = 0; i < 8 && (await page.isVisible('#perks')); i++) await tap('#perk-cards .card');
+  for (let i = 0; i < 8 && (await page.isVisible('#perks')); i++) await tap(page, '#perk-cards .card');
 };
 
 // 1. Wave 4 ends in the breather, wave 5 in the chopper choice.
@@ -74,11 +70,11 @@ check(r.wave === 5 && (await page.isVisible('#extract')), `wave 5: the chopper a
 await shot('01-chopper-choice');
 
 // 2. Stay: shop opens, the bonus goes up, and the HUD shows it.
-await tap('#extract-stay');
+await tap(page, '#extract-stay');
 r = await page.evaluate(() => ({ passed: window.game.choppersPassed, mult: window.game.haulMult() }));
 await takeLevelUps(); // level-ups wait until the chopper has its answer
 check((await page.isVisible('#shop')) && r.passed === 1 && r.mult === 1.25, `stay: shop opens, next haul x${r.mult}`);
-await tap('#next-wave');
+await tap(page, '#next-wave');
 
 // 3. Wave 10: extract banks the haul x1.25 and ends the run as a win.
 r = await clearWave(10);
@@ -87,7 +83,7 @@ check(await page.isVisible('#extract'), 'wave 10: chopper again');
 const sub = await page.textContent('#extract-go-sub');
 check(/×1\.25/.test(sub), `extract card shows the bonus ("${sub}")`);
 const before = await page.evaluate(() => window.game['report'].brains);
-await tap('#extract-go');
+await tap(page, '#extract-go');
 // The chopper pulls you up and flies off before the results show; a tap skips that.
 r = await page.evaluate(async () => {
   const g = window.game;

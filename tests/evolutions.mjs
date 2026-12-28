@@ -4,6 +4,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -155,14 +156,11 @@ await page.evaluate(() => window.game.pickPerk({ ...window.game.rollPerks(1)[0] 
 const rr0 = await page.evaluate(() => window.game.rerolls);
 await page.evaluate(() => window.ui.showPerks('Level 8!', () => {}));
 const hintAny = await page.$$eval('#perk-cards .evo-hint', (els) => els.map((e) => e.textContent));
-// Nobody means a tap in the first moment of new cards (src/taps.ts).
-await page.waitForTimeout(600);
-await page.click('#perk-reroll');
+await tap(page, '#perk-reroll');
 const rr1 = await page.evaluate(() => window.game.rerolls);
 check(rr1 === rr0 - 1, `reroll spends one (${rr0} -> ${rr1})`);
 check([...hints, ...hintAny].some((h) => /→/.test(h)), `cards can show recipe hints (${JSON.stringify(hintAny)})`);
-await page.waitForTimeout(600);
-await page.click('#perk-reroll');
+await tap(page, '#perk-reroll');
 check(await page.isHidden('#perk-reroll'), 'reroll button hides when none are left');
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/02-hints.png` });
 

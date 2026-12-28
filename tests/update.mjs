@@ -9,6 +9,7 @@ import { createServer as http } from 'node:http';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import { tap } from './tap.mjs';
 
 const PHONE = { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true };
 const errors = [];
@@ -53,7 +54,7 @@ for (const file of readdirSync('tests/saves')) {
       return { text: el.textContent, rows: text.getClientRects().length, seen: el.offsetParent !== null };
     });
     check(line.seen && line.rows === 1, `the title offers to go on, on one line: ${line.text}`, line);
-    await page.click('#continue');
+    await tap(page, '#continue');
     await page.waitForFunction((wave) => window.game.wave === wave && window.game.state === 'between', run.wave, { timeout: 60000 });
     const got = await page.evaluate(() => {
       const g = window.game;
@@ -148,7 +149,7 @@ online = false;
 await (await phone.newCDPSession(await phone.newPage())).send('Network.clearBrowserCache');
 page = await open();
 check(await running(page, NEW), 'without internet the new version starts');
-await page.tap('#play');
+await tap(page, '#play');
 await page.waitForFunction(() => document.querySelector('#menu').classList.contains('hidden'), null, { timeout: 20000 });
 check(true, 'and plays');
 

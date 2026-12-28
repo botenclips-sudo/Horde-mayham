@@ -3,6 +3,7 @@
 // Usage: npm run test:keep   (ONLY=twice,oneRun,waiting,closed,midnight for some of it)
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { tap } from './tap.mjs';
 
 const ONLY = process.env.ONLY?.split(',');
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -83,7 +84,7 @@ const parts = {
     await old.bringToFront();
     await old.waitForTimeout(150);
     await old.evaluate(() => window.ui.openModes());
-    await old.click('.ms-mode:not([disabled]) >> nth=1');
+    await tap(old, '.ms-mode:not([disabled]) >> nth=1');
     const third = await open(ctx);
     const r = await third.evaluate(() => ({ smg: window.meta.data.unlocked.includes('smg'), level: window.meta.data.level, mode: window.meta.data.mode }));
     check(r.smg && r.level === 11, `a gun bought in the app is still there after a tap in an old tab (${JSON.stringify(r)})`);
@@ -104,8 +105,8 @@ const parts = {
     const a = await open(ctx);
     await a.evaluate(() => (window.veteran(), 0));
     await again(a);
-    await a.click('#today-run');
-    await a.click('#start');
+    await tap(a, '#today-run');
+    await tap(a, '#start');
     await playing(a, 'daily');
     await a.waitForTimeout(3300); // it is kept every three seconds
     const start = await have(a);
@@ -118,14 +119,14 @@ const parts = {
     check(paid.runs === start.runs + 1 && (await shown(b, 'notice')), `that window is closed: now it is, and the title says so (runs +${paid.runs - start.runs})`);
 
     // The run waits in one window and is continued in the other.
-    await b.click('#play');
-    await b.click('.ms-mode:has-text("Endless")');
-    await b.click('#start');
+    await tap(b, '#play');
+    await tap(b, '.ms-mode:has-text("Endless")');
+    await tap(b, '#start');
     await playing(b, 'endless');
     await b.evaluate(() => window.fight('endless'));
     const c = await open(ctx);
     check(await shown(c, 'continue'), 'an endless run in one window can be continued in the other');
-    await c.click('#continue');
+    await tap(c, '#continue');
     await c.waitForFunction(() => window.game.state === 'between' || window.game.state === 'playing' || window.game.state === 'paused', null, { polling: 100, timeout: 15000 });
     await b.waitForTimeout(300);
     const left = await b.evaluate(() => ({ state: window.game.state, title: !document.getElementById('menu').classList.contains('hidden') }));
@@ -151,28 +152,27 @@ const parts = {
         m.campaign[OPS[0].id] = 1;
         window.meta.save();
       });
-      if (mode === 'daily') await page.click('#today-run');
+      if (mode === 'daily') await tap(page, '#today-run');
       else {
-        await page.click('#play');
-        await page.click('.ms-mode:has-text("Story")');
+        await tap(page, '#play');
+        await tap(page, '.ms-mode:has-text("Story")');
       }
-      await page.click('#start');
+      await tap(page, '#start');
       await playing(page, mode);
       await page.evaluate(() => (window.game.endRun(), 0));
       await page.waitForFunction(() => !document.getElementById('over').classList.contains('hidden'), null, { polling: 100 });
-      await page.waitForTimeout(450); // nobody is done with the results in the moment they come up (tests/taps.mjs)
-      await page.click('#over-back');
+      await tap(page, '#over-back');
       check(await shown(page, 'continue'), `it still waits after a ${mode === 'daily' ? 'daily run' : 'mission'}`);
     }
     const between = await have(page);
     check(between.runs === before.runs + 2, `(runs +${between.runs - before.runs})`);
-    await page.click('#play');
-    await page.click('.ms-mode:has-text("Endless")');
-    await page.click('#start');
+    await tap(page, '#play');
+    await tap(page, '.ms-mode:has-text("Endless")');
+    await tap(page, '#start');
     await page.waitForTimeout(600);
     const text = await page.textContent('#notice');
     check((await shown(page, 'notice')) && (await shown(page, 'modes')) && /wave 7.*keep 30 of its 60/i.test(text), `one tap on START asks first ("${text}")`);
-    await page.click('#start');
+    await tap(page, '#start');
     await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 1, null, { polling: 100, timeout: 15000 });
     const after = await have(page);
     check(after.runs === between.runs + 1 && after.brains >= between.brains + 30, `the second starts, and the old run is paid (runs +${after.runs - between.runs}, brains +${after.brains - between.brains})`);
@@ -212,8 +212,7 @@ const parts = {
     // Revived, and then the phone closed it: the wave starts over, and so does not the offer.
     const back = await open(await phone());
     await back.evaluate(() => (window.veteran({ reviveTokens: 1 }), window.fight('endless'), (window.game.p.hp = 0), window.game.gameOver()));
-    await back.waitForTimeout(450); // a tap in the moment you go down was meant for the fight (tests/taps.mjs)
-    await back.click('#rv-token');
+    await tap(back, '#rv-token');
     await again(back);
     const up = await back.evaluate(() => ({ goes: !document.getElementById('continue').classList.contains('hidden'), tokens: window.meta.data.reviveTokens, offered: JSON.parse(localStorage.getItem('horde-run-save') ?? '{}').reviveOffered }));
     check(up.goes && !up.tokens && up.offered, `closed after a revive: the run goes on, with the offer used up (${JSON.stringify(up)})`);
@@ -250,7 +249,7 @@ const parts = {
     // The app sleeps in the pocket for a day.
     const old = await page.evaluate(() => (window.fight('daily'), window.game.endRun(), window.meta.data.missionDay));
     await page.clock.runFor(1500);
-    await page.click('#over-back');
+    await tap(page, '#over-back');
     await page.clock.fastForward('26:00:00');
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     const next = await page.evaluate(() => ({ day: window.meta.data.missionDay, today: document.getElementById('today-sub').textContent }));

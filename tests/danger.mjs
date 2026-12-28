@@ -2,6 +2,7 @@
 // Usage: npm run test:danger
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { tap } from './tap.mjs';
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
 await server.listen();
@@ -79,7 +80,7 @@ check(r.paid === r.plain + 40 || Math.abs(r.paid - r.plain * 1.4) <= 1, `level 2
 await page.evaluate(() => window.ui.openModes());
 const ui = await page.evaluate(() => ({ chips: document.querySelectorAll('.dg-chip').length, fits: document.querySelector('#danger-row').getBoundingClientRect().bottom <= innerHeight, start: document.querySelector('#start').getBoundingClientRect().bottom <= innerHeight }));
 check(ui.chips === 6 && ui.fits && ui.start, 'the ladder and START fit on a landscape phone');
-await page.tap('.dg-chip:nth-of-type(3)');
+await tap(page, '.dg-chip:nth-of-type(3)');
 check((await page.evaluate(() => window.game.danger)) === 2, 'tapping a level picks it');
 
 // Blasts from guns never hurt the shooter (auto-fire picks the moment). A thrown grenade still does.

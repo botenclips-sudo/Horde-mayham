@@ -4,6 +4,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
+import { tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -29,13 +30,8 @@ const shot = async (name) => {
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
 
-/** Taps like somebody who has seen what is there: in the moment a screen comes up, a tap was meant for the fight (tests/taps.mjs). */
-const tap = async (button) => {
-  await page.waitForTimeout(450);
-  await page.click(button);
-};
 const takeLevelUps = async (most) => {
-  for (let i = 0; i < most && (await page.isVisible('#perks')); i++) await tap('#perk-cards .card');
+  for (let i = 0; i < most && (await page.isVisible('#perks')); i++) await tap(page, '#perk-cards .card');
 };
 
 // A returning player (quick drop, no tutorial) starts an Endless run on the Parking Lot.
@@ -104,7 +100,7 @@ if (!early.length) r = await play(40, { god: true, stopAtLevel: true, collect: t
 else r.levelUps = early;
 check(r.levelUps.length > 0 && r.levelUps[0].alive > 0, `level-up perk pick mid-wave (${JSON.stringify(r.levelUps[0] ?? null)})`);
 await shot('02-level-up');
-if (r.state === 'paused') await tap('#perk-cards .card');
+if (r.state === 'paused') await tap(page, '#perk-cards .card');
 r = await page.evaluate(() => ({ state: window.game.state, perks: [...window.game.perkCounts.values()].reduce((a, b) => a + b, 0) }));
 check(r.state === 'playing' && r.perks >= 1, 'picking it goes straight back into the wave');
 
@@ -115,9 +111,9 @@ await takeLevelUps(4);
 check(await page.isVisible('#breather'), 'breather shows after a normal wave');
 await shot('03-breather');
 // Its Shop button opens the shop, and Next Wave from there carries on.
-await tap('#breather-shop');
+await tap(page, '#breather-shop');
 check(await page.isVisible('#shop'), 'the breather Shop button opens the shop');
-await tap('#next-wave');
+await tap(page, '#next-wave');
 r = await page.evaluate(() => ({ state: window.game.state, wave: window.game.wave }));
 check(r.state === 'playing' && r.wave === 2, 'next wave starts from the shop');
 
@@ -125,7 +121,7 @@ check(r.state === 'playing' && r.wave === 2, 'next wave starts from the shop');
 r = await play(120, { god: true, finish: 5 });
 await takeLevelUps(6);
 check(r.wave === 2 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 2 clear opens the first shop (${r.state}, wave ${r.wave})`);
-await tap('#next-wave');
+await tap(page, '#next-wave');
 
 // 5. Wave 5 (the mini-boss) ends in the full shop, not the breather.
 await page.evaluate(() => {
