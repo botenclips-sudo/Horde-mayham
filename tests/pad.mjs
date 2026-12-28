@@ -145,6 +145,8 @@ await frames(2);
 await shot('fight');
 check((await page.evaluate(() => window.game.input.buttons.map((b) => b.key).filter(Boolean).join())) === 'A,B,▼', 'the corner says what to press');
 await page.evaluate(() => {
+  // Somebody may have bitten you a moment ago, and it doesn't shake twice for that.
+  window.game.haptics.reset();
   window.fake.shakes = 0;
   window.game.haptics.play('hurt');
 });
