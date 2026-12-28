@@ -179,6 +179,8 @@ await page.evaluate(() => {
   const g = window.game;
   g.zombies = [];
   g.state = 'between';
+  // The next kill could be the one for a level, and the perk cards would come up instead of the pause at the end.
+  g.xpNeed = () => Infinity;
   window.ui.showBreather();
 });
 await frames(4);
