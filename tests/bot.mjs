@@ -476,6 +476,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.goalShare(), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,
+            kinds: rep.killsByKind,
             missionSet: m.missionSet ?? 1,
             // How close the nearest thing on the end screen is (1 = can be bought right now).
             close: m.closeGoals?.(g.wave, m.data.mode).map((x) => +x.frac.toFixed(2)) ?? [],

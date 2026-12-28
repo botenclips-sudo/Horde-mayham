@@ -53,6 +53,7 @@ jobs:
       - run: npm run test:shop
       - run: npm run test:settings
       - run: npm run test:progress
+      - run: npm run test:guide
       - run: npm run test:analytics
       - run: npm run test:coop
       - run: npm run test:link

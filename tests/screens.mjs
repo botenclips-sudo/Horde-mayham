@@ -23,7 +23,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ];
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'perks', 'evolutions', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -56,6 +56,19 @@ const SCREENS = {
   },
   training: () => window.ui.openBase('training'),
   missions: () => window.ui.openBase('missions'),
+  // The one there is the most to say about, on the way to the last rank, and one nobody has met.
+  guide: async () => {
+    const { FOES, goalsOf, guide, KINDS } = await import('/src/guide.ts');
+    const long = (k) => FOES[k].join('').length;
+    const kind = KINDS.filter((k) => goalsOf(k)[1] > 5).sort((a, b) => long(b) - long(a))[0];
+    if (!guide.killed('walker')) guide.add({ walker: 6789, runner: 8000, boss: 2, juggernaut: 5, [kind]: goalsOf(kind)[1] }, window.past);
+    window.ui.openBase('guide');
+    document.querySelector(`.gd-tile[data-kind=${kind}]`).click();
+  },
+  shadow: () => {
+    window.ui.openBase('guide');
+    document.querySelector('.gd-tile[data-kind=zero]').click();
+  },
   ranks: () => window.ui.openBase('ranks'),
   badges: () => window.ui.openBase('badges'),
   save: () => window.ui.openBase('save'),
@@ -96,6 +109,7 @@ const SCREENS = {
     window.fight(9);
     window.game.kills = 321;
     window.game.report.brains = 80;
+    window.game.report.killsByKind = { soldier: 99, electric: 400, burrower: 9, psyker: 1 };
     window.game.endRun();
   },
 };
@@ -120,6 +134,7 @@ const boot = async (page) => {
     // Somebody who has played for a while: long numbers, full lists.
     Object.assign(meta.data, { tutorial: 99, level: 14, brains: 98765, diamonds: 4321, best: 17, unlocked: ['pistol', 'rifle', 'smg', 'tesla'], loadout: ['rifle', 'smg'] });
     meta.data.totals.runs = 12;
+    window.past = meta.data;
     meta.data.gear = ['legendary', 'epic', 'rare', 'rare', 'common'].map((rarity, i) => ({ uid: `u${i}`, id: GEAR[i % GEAR.length].id, rarity }));
     window.fight = (wave) => {
       const g = window.game;
@@ -163,7 +178,8 @@ const inspect = (fits) => {
   const box = (r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
   const over = (a, b) => [Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)];
   for (const el of root.querySelectorAll('*'))
-    if (el !== root && /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1 && el.checkVisibility()) out.push(`.${el.className || el.id} can be scrolled sideways`);
+    // What a run brought is a row to push along with a finger.
+    if (el !== root && !el.matches('.rs-cards') && /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1 && el.checkVisibility()) out.push(`.${el.className || el.id} can be scrolled sideways`);
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode()); ) {

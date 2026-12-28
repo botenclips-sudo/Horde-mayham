@@ -433,6 +433,23 @@
   width: calc(50 * var(--u));
 }
 
+/* About one of them: the face, and a tap opens the guide there. */
+button.rs-card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  letter-spacing: 0;
+}
+
+.rs-card .foe-tile {
+  flex: none;
+  width: calc(42 * var(--u));
+  margin: calc(1 * var(--u)) 0 calc(3 * var(--u));
+  box-sizing: border-box;
+  --rim: #ffc95a;
+}
+
 .rs-card b {
   display: -webkit-box;
   max-width: 100%;
@@ -496,6 +513,13 @@
 
 .over-goals .ng-icon .pk-pic {
   width: 100%;
+}
+
+.over-goals .ng-icon .foe-tile {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  --rim: #ffc95a;
 }
 
 /* A gun is long and dark: more room, and a light behind it. */

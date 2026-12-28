@@ -21,6 +21,8 @@ import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
 import { renderRanks, scoreRows } from './ranks';
 import { renderTraining } from './trainingPage';
+import { edgeText, FOES, guide, ROMAN, tidings } from './guide';
+import { lookUp, renderGuide } from './guidePage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
@@ -37,7 +39,7 @@ import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { speed } from './speed';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, perkText, WEAPONS, type ZombieKind } from './data';
+import { BOSS_KINDS, BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, perkText, WEAPONS, type ZombieKind } from './data';
 import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
@@ -156,6 +158,12 @@ const game = new Game(canvas, input, sfx, {
   },
   onPause: pauseRun,
   onHighlight: (label) => clips.mark(label),
+  // The first rank comes with nearly every kind in the first run, and a boss that falls has its own show.
+  onHunt: (kind, rank) => {
+    if (rank < 2 || BOSS_KINDS.has(kind)) return;
+    game.award({ on: 'plate', icon: '', foe: kind, what: `Hunter rank ${ROMAN[rank]}`, name: FOES[kind]![0], gain: edgeText(rank), color: '#ffc95a' });
+    sfx.play('perk');
+  },
   onLag: () => clips.giveUp(),
   onReviveOffer: () => {
     clips.pause(true);
@@ -931,9 +939,11 @@ function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
       el.innerHTML = `<span class="ng-icon">${goalPic(g)}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub.replace('Badge: ', ''))}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      if (g.foe) el.querySelector('.ng-icon')!.replaceChildren(foeTile(g.foe));
       if (g.tab)
         el.addEventListener('click', () => {
           sfx.play('ui');
+          if (g.foe) lookUp(g.foe);
           leaveResults(g.tab!);
         });
       return el;
@@ -964,7 +974,16 @@ function showRewards() {
     const g = gearDef(it.id)!;
     return { icon: gearPic(it.id), name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
   });
-  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot);
+  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot, tidings(r));
+  for (const el of $('over-rewards').querySelectorAll<HTMLElement>('[data-foe]')) {
+    const kind = el.dataset.foe as ZombieKind;
+    el.prepend(foeTile(kind));
+    el.addEventListener('click', () => {
+      sfx.play('ui');
+      lookUp(kind);
+      leaveResults('guide');
+    });
+  }
 }
 
 // ------------------------------------------------------------------ base screen
@@ -1402,6 +1421,7 @@ function renderBase() {
   $('b-brains').textContent = String(meta.data.brains);
   $('base-title').textContent = tab === 'store' ? 'Shop' : tab[0].toUpperCase() + tab.slice(1);
   $('b-diamonds').textContent = String(meta.data.diamonds);
+  $('b-guide').classList.toggle('hidden', !guide.anyNews || tab === 'guide');
   const body = $('base-body');
   body.innerHTML = '';
   const d = meta.data;
@@ -1455,6 +1475,8 @@ function renderBase() {
     });
   } else if (tab === 'missions') {
     renderContracts(body, (id) => dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(id) && sfx.play('buy'), 'reroll'));
+  } else if (tab === 'guide') {
+    renderGuide(body, () => sfx.play('ui'));
   } else if (tab === 'ranks') {
     renderRanks(body, () => tab === 'ranks');
   } else if (tab === 'store') {

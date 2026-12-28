@@ -3,6 +3,7 @@
 
 import { FIRST_WAVE } from './casts';
 import { DANGER_PAY } from './danger';
+import { FOES, guide, type Hunt, payOf, ROMAN } from './guide';
 import { kept } from './kept';
 import { KILL_XP } from './pacing';
 import { WEAPONS, ZombieKind } from './data';
@@ -100,9 +101,10 @@ export const trainingCost = (t: TrainingDef, lv: number) => Math.round(t.base * 
 /** The title screen's "next goal" (see Meta.nextGoal). */
 export interface NextGoal {
   icon: string;
-  /** Gun or perk to show instead of the icon. */
+  /** Gun, perk or enemy to show instead of the icon. */
   gun?: string;
   perk?: string;
+  foe?: ZombieKind;
   text: string;
   sub: string;
   /** HQ tab that gets you there, when there is one. */
@@ -511,6 +513,9 @@ export interface RunResult {
   xpBoosted: boolean;
   newBest: boolean;
   badges: BadgeDef[]; // unlocked at the end of this run (live unlocks are tracked by the caller)
+  /** The field guide: who was new, and the ranks this run brought. */
+  met: ZombieKind[];
+  hunts: Hunt[];
   challengeBeaten: boolean;
 }
 
@@ -874,7 +879,8 @@ class Meta {
     this.refreshMissions();
     const mdef = MODES.find((m) => m.id === mode) ?? MODES[0];
     const challengeBeaten = !!challenge && r.wave > challenge.wave;
-    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains) * (1 + DANGER_PAY * danger)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false };
+    const res: RunResult = { xpGained: 0, brainsGained: Math.round(r.brains * mdef.brains * (1 + this.gearBonus().brains) * (1 + DANGER_PAY * danger)), levelsGained: [], rewards: [], missionsDone: [], newBest: false, badges: [], challengeBeaten, diamondsGained: 0, xpBoosted: false, ...guide.add(r.killsByKind, d) };
+    for (const h of res.hunts) res.brainsGained += h.pay;
     if (danger) res.rewards.push(`Danger ${danger}: +${Math.round(DANGER_PAY * danger * 100)}% 🧠`);
     if (challengeBeaten) {
       res.brainsGained += 40;
@@ -973,6 +979,9 @@ class Meta {
     // One badge at most, and only a near miss: it starts from zero again next run.
     const badge = r && badgesInReach(d.badges, { r: inWaves(r, mode), mode, totals: d.totals, challengeBeaten: false })[0];
     if (badge && badge.frac >= 0.6) out.push({ icon: badge.def.icon, text: badge.def.desc, sub: `Badge: ${badge.n.toLocaleString()} of ${badge.def.goal!.toLocaleString()} · +${badge.def.reward} 🧠`, tab: 'badges', frac: badge.frac });
+    // The same for the hunt: only when the next run is sure to bring it.
+    const hunt = r && guide.closest(Object.keys(r.killsByKind) as ZombieKind[]);
+    if (hunt && hunt.frac >= 0.75) out.push({ icon: '🧟', foe: hunt.kind, text: `${FOES[hunt.kind]![0]}: rank ${ROMAN[hunt.rank]}`, sub: `${hunt.left.toLocaleString('en-US')} to go · +${payOf(hunt.kind, hunt.rank)} 🧠`, tab: 'guide', frac: hunt.frac });
     out.sort((a, b) => b.frac - a.frac);
     // Something you can buy right now goes first.
     const now = this.nextGoal();

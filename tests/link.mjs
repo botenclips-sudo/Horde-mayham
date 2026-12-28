@@ -592,6 +592,20 @@ const stories = [
     const fire = (on) => guest.page.evaluate((on) => Object.assign(window.game.weapons[window.game.wi], on ? { ammo: 999, reloadT: 0 } : { ammo: 0, reloadT: 999 }), on);
     const broken = [];
     const works = async (what, ms = 4000) => (await host.until(what, ms)) || broken.push(what);
+    // Whoever knows a kind from the guide hits it harder, but only with their own shots.
+    await fire(false);
+    await only([130, 0]);
+    await guest.until('window.game.zombies.length === 1');
+    await guest.page.evaluate(async () => {
+      const { goalsOf, guide } = await import('/src/guide.ts');
+      const g = window.game;
+      guide.add({ walker: goalsOf('walker')[2] }, { best: 0, badges: [] });
+      g.edges = {};
+      g.damageZombie(g.zombies[0], 1000, 0, false, 0, true);
+    });
+    await works('Math.abs(window.them[0].hp - (1e6 - 1100)) < 1');
+    await host.page.evaluate(() => window.game.damageZombie(window.them[0], 1000, 0, false, 0, true));
+    await works('Math.abs(window.them[0].hp - (1e6 - 2100)) < 1', 500);
     await fire(true);
     await only([130, 0]);
     await wait(800);

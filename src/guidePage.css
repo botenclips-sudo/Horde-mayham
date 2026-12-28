@@ -1,0 +1,303 @@
+/* HQ > Guide (guidePage.ts): one of them up close on the left, everybody on the right. --c is the light the one stands in. */
+
+.gd {
+  display: grid;
+  grid-template-columns: minmax(0, 47fr) minmax(0, 53fr);
+  gap: calc(9 * var(--u));
+  height: var(--room);
+  min-height: calc(230 * var(--u));
+}
+
+.gd-one {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: calc(8 * var(--u)) calc(11 * var(--u));
+  box-sizing: border-box;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 62% 78% at 74% 40%, color-mix(in srgb, var(--c) 46%, transparent), transparent),
+    linear-gradient(180deg, #16222d, #070c12);
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+
+.gd-pic {
+  position: absolute;
+  inset: calc(4 * var(--u)) calc(-14 * var(--u)) calc(66 * var(--u)) 38%;
+}
+
+.gd-pic .foe {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: 50% 30%;
+  filter: drop-shadow(0 calc(10 * var(--u)) calc(9 * var(--u)) rgba(0, 0, 0, 0.75));
+}
+
+/* So the words stay readable on top of it. */
+.gd-one::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(90deg, rgba(7, 12, 18, 0.88) 30%, rgba(7, 12, 18, 0.5) 52%, transparent 74%),
+    linear-gradient(0deg, rgba(7, 12, 18, 0.92) 26%, transparent 46%);
+}
+
+.gd-one > :not(.gd-pic) {
+  position: relative;
+  z-index: 2;
+}
+
+.gd-text {
+  width: 60%;
+}
+
+.gd-text small {
+  display: block;
+  font: 600 calc(12 * var(--u)) / 1.2 var(--body);
+  color: color-mix(in srgb, var(--c) 55%, #fff);
+}
+
+.gd-text h3 {
+  margin: calc(2 * var(--u)) 0 calc(4 * var(--u));
+  font: 400 calc(21 * var(--u)) / 1.05 var(--display);
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.gd-text p {
+  margin: 0 0 calc(4 * var(--u));
+  font: 500 calc(12.5 * var(--u)) / 1.22 var(--body);
+  color: #d5e0e6;
+}
+
+.gd-text .gd-beat {
+  color: var(--accent);
+}
+
+.gd-foot {
+  display: grid;
+  gap: calc(7 * var(--u));
+}
+
+.gd-traits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(10 * var(--u));
+  font: 600 calc(12 * var(--u)) / 1.1 var(--body);
+  color: #d5e0e6;
+}
+
+.gd-traits i {
+  margin-top: calc(3 * var(--u));
+}
+
+.gd-traits > span > i,
+.gd-bar {
+  display: block;
+  height: calc(5 * var(--u));
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.gd-traits > span > i > i,
+.gd-bar > i {
+  display: block;
+  height: 100%;
+  margin: 0;
+  background: color-mix(in srgb, var(--c) 72%, #fff);
+}
+
+/* ---------------------------------------------------------------- the hunt */
+
+.gd-hunt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: calc(10 * var(--u));
+}
+
+.gd-ranks {
+  grid-row: 1 / 4;
+  display: flex;
+  gap: calc(3 * var(--u));
+}
+
+.gd-ranks i {
+  display: grid;
+  place-items: center;
+  width: calc(24 * var(--u));
+  height: calc(32 * var(--u));
+  background: rgba(255, 255, 255, 0.08);
+  clip-path: polygon(0 0, 100% 0, 100% 74%, 50% 100%, 0 74%);
+  font: 400 calc(14 * var(--u)) / 1 var(--display);
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.gd-ranks i.on {
+  background: linear-gradient(180deg, #ffd873, #d08f14);
+  color: #241703;
+}
+
+.gd-kills {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(8 * var(--u));
+  font: 600 calc(12.5 * var(--u)) / 1.2 var(--body);
+  white-space: nowrap;
+  color: #b9cad4;
+}
+
+.gd-kills b {
+  font: 400 calc(16 * var(--u)) / 1 var(--display);
+  color: #fff;
+}
+
+.gd-edge {
+  color: var(--hud);
+}
+
+.gd-bar {
+  margin: calc(3 * var(--u)) 0;
+}
+
+.gd-bar > i {
+  background: var(--accent);
+}
+
+.gd-hunt p {
+  margin: 0;
+  font: 500 calc(12 * var(--u)) / 1.2 var(--body);
+  color: #b9cad4;
+}
+
+.gd-hunt p b {
+  color: #fff;
+}
+
+/* ---------------------------------------------------------------- everybody */
+
+.gd-all {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.gd-sum {
+  margin: 0 0 calc(6 * var(--u));
+  font: 500 calc(13 * var(--u)) / 1.25 var(--body);
+  color: #b9cad4;
+}
+
+.gd-sum b {
+  color: var(--accent);
+}
+
+.gd-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(45px, calc(47 * var(--u))), 1fr));
+  align-content: start;
+  gap: calc(5 * var(--u));
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gd-tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* As high as it is wide. (An aspect-ratio alone does not hold the row open.) */
+.gd-tile::before {
+  content: '';
+  display: block;
+  padding-top: 100%;
+}
+
+.gd-tile > .foe-tile {
+  position: absolute;
+  inset: 0;
+}
+
+.gd-tile.on {
+  --rim: #fff;
+}
+
+.gd-tile.full:not(.on) {
+  --rim: var(--accent);
+}
+
+/* Whoever you haven't met is a shadow. */
+.gd-tile.dark {
+  background: radial-gradient(circle at 50% 40%, #22303b, #0b1219);
+  box-shadow: inset 0 0 0 2px var(--rim, rgba(150, 200, 225, 0.16));
+}
+
+.gd-tile.dark .foe {
+  position: absolute;
+  inset: calc(6 * var(--u));
+  width: calc(100% - 12 * var(--u));
+  height: calc(100% - 12 * var(--u));
+  object-fit: contain;
+}
+
+.gd-tile.dark .foe,
+.gd-one.dark .foe {
+  filter: brightness(0) opacity(0.75);
+}
+
+.gd-pips {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px 0;
+  background: linear-gradient(0deg, rgba(6, 10, 15, 0.92), transparent);
+}
+
+.gd-pips i {
+  width: calc(10 * var(--u));
+  height: calc(4 * var(--u));
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.gd-pips i.on {
+  background: var(--accent);
+}
+
+.gd-tile em {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 4px;
+  background: var(--accent);
+  font: 700 calc(10 * var(--u)) / 1 var(--mono);
+  font-style: normal;
+  color: #1a1204;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gd-pic .foe {
+    animation: gd-in 0.28s ease-out;
+  }
+}
+
+@keyframes gd-in {
+  from {
+    transform: translateX(calc(26 * var(--u))) scale(0.94);
+    opacity: 0;
+  }
+}

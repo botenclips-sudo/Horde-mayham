@@ -26,6 +26,7 @@ export { WORLD_H, WORLD_W };
 
 import { Input, STICK_RADIUS, type Stick, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
+import { EDGE, guide } from './guide';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { DANGER, mapLight } from './readability';
@@ -968,6 +969,8 @@ export interface Hooks {
   onPause: () => void;
   /** A moment worth clipping just happened (boss kill, massacre, big combo). */
   onHighlight?: (label: string) => void;
+  /** The kill that makes you a better hunter of this kind. */
+  onHunt?: (kind: ZombieKind, rank: number) => void;
   /** The fight lags. Returns true if there was something to switch off that the fight doesn't need. */
   onLag?: () => boolean;
   /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
@@ -1439,6 +1442,8 @@ export class Game {
   private plateW = 0;
   /** The guest whose shot, turret or fire is being worked out right now (host only). */
   private killer = '';
+  /** How much harder you hit each kind, as far as it has come up in this run (guide.ts). */
+  private edges: Partial<Record<ZombieKind, number>> = {};
   /** The guest who has already seen the next explosion: it was their rocket. */
   private seenBy = '';
   private netT = 0;
@@ -1746,6 +1751,7 @@ export class Game {
     this.blizzard = { phase: 'calm', t: rand(18, 26), dir: 0 };
     this.blizzardWarned = false;
     this.report = Game.emptyReport();
+    this.edges = {};
     this.report.coop = !!this.net;
     this.corpses = [];
     this.bolts = [];
@@ -2046,6 +2052,7 @@ export class Game {
     this.reviveLeft = s.reviveLeft;
     this.reviveOffered = s.reviveOffered;
     this.report = { ...Game.emptyReport(), ...s.report };
+    this.edges = {};
     this.bossPlan = new BossPlan(this.map.boss, Math.random, Object.keys(this.report.killsByKind));
     this.kills = s.kills;
     this.earned = s.earned;
@@ -7855,6 +7862,8 @@ export class Game {
       return;
     }
     z.regenT = 0;
+    // A friend's hits come with what the friend knows about them.
+    if (!this.killer) dmg *= this.edgeOn(z.def.kind);
     if (z.rigOn && z.rig && !quiet) this.rigHitFx(z, angle, dmg);
     if (this.net === 'client') {
       this.netHit(z, dmg, angle, crit, knock, quiet, fx);
@@ -7903,6 +7912,11 @@ export class Game {
     this.hitLook(z, dmg, angle, crit, quiet, fx);
     if (z.role && z.role === this.event?.kind) this.event.onHit(z, dmg);
     if (z.hp <= 0) this.killZombie(z, angle);
+  }
+
+  /** Whoever has killed many of a kind hits it harder. */
+  private edgeOn(kind: ZombieKind) {
+    return (this.edges[kind] ??= 1 + EDGE[guide.rank(kind, this.report.killsByKind[kind])]);
   }
 
   /** Everything you see and hear when a hit lands: flash, a shove, blood and the damage number. */
@@ -8074,7 +8088,12 @@ export class Game {
     this.kills++;
     const boss = BOSS_KINDS.has(kind);
     const rep = this.report;
-    rep.killsByKind[kind] = (rep.killsByKind[kind] ?? 0) + 1;
+    const n = (rep.killsByKind[kind] = (rep.killsByKind[kind] ?? 0) + 1);
+    const rank = guide.rank(kind, n);
+    if (rank > guide.rank(kind, n - 1)) {
+      this.edges[kind] = 1 + EDGE[rank];
+      this.hooks.onHunt?.(kind, rank);
+    }
     const wid = this.weapons[this.wi].def.id;
     rep.killsByWeapon[wid] = (rep.killsByWeapon[wid] ?? 0) + 1;
     if (this.nadeBlast) rep.grenadeKills++;

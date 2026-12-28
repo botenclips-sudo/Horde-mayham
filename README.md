@@ -51,7 +51,7 @@ Every file in `src/` starts with a line that says what it is for. The big pictur
 
 - `game.ts` – the state of a run, the update loop and the drawing. What it uses: `input.ts`, `pad.ts` (controller), `steer.ts` and `paths.ts` (how a crowd walks), `camera.ts`, `hud.ts`, `vfx.ts`, `audio.ts` (all sounds are synthesized), `world/` (the maps' floors, props and light).
 - **Balance:** `data.ts` (guns, enemies, perks), `pacing.ts` (how many, how hard), `casts.ts` (who comes in a wave), `bossPlan.ts` and `rush.ts` (which boss when), `events/` (surprises), `campaign.ts` (missions), `maps.ts`.
-- **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`.
+- **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`, `guide.ts` (the monster guide).
 - **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css.
 - **Online:** `net.ts` (co-op rooms), `leaderboard.ts` (table and rules in `supabase/leaderboard.sql`).
 - **Pictures** are rendered in Blender by the scripts in `art/`; each folder there has a README with the commands.
