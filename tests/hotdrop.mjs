@@ -16,6 +16,8 @@ const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMo
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
+// Without full screen, like an iPhone: leaving it for the pictures would pause the fight.
+await page.addInitScript(() => (Element.prototype.requestFullscreen = undefined));
 await page.goto(url);
 await page.waitForFunction(() => window.ui);
 
@@ -106,7 +108,6 @@ const play = (s, opts = {}) =>
 // 1. A brand-new player taps PLAY: the run starts straight into the drop.
 await page.click('#play');
 await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
-await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
 let r = await page.evaluate(() => {
   const g = window.game;
   return { phase: g.drop.phase, gun: g.weapons[0].def.name, survivor: !!g.drop.survivor, alive: g.zombies.length, dur: g.drop.dur };

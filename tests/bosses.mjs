@@ -111,6 +111,83 @@ for (const kind of kinds) {
   r = await run(12, { shoot: true });
   check(!r.nan && r.alive, `${kind}: takes per-part hits`);
   await shot('4-hit');
+  // Run away from it: it comes after you, and slows down once you have it in front of you again.
+  const back = await page.evaluate(() => {
+    const g = window.game;
+    const b = window.__boss;
+    const at = (x) => Object.assign(b, { x, y: 700, kx: 0, ky: 0 });
+    g.killCam = { x: 0, y: 0, t: 0 };
+    Object.assign(g.p, { x: 420, y: 700, vx: 0, vy: 0 });
+    Object.assign(g.cam, { x: 420, y: 700 });
+    at(1400);
+    const speeds = [];
+    for (let i = 0; i < 60 * 9; i++) {
+      g.p.hp = 9999;
+      for (const z of g.zombies) if (z !== b) z.dead = true;
+      // On foot only: its charge is another matter.
+      if (b.boss) Object.assign(b.boss, { state: 'walk', t: 9 });
+      const x = b.x;
+      const y = b.y;
+      g.p.x = 420;
+      g.p.y = 700;
+      g.update(1 / 60);
+      const near = Math.abs(b.x - g.cam.x) < g.w / 2 / g.zoom && Math.abs(b.y - g.cam.y) < g.h / 2 / g.zoom;
+      speeds.push([near, Math.hypot(b.x - x, b.y - y) * 60]);
+    }
+    const top = Math.max(...speeds.filter((s) => !s[0]).map((s) => s[1]));
+    const seen = speeds.filter((s) => s[0]).map((s) => s[1]);
+    return { top: Math.round(top), first: speeds.findIndex((s) => s[0]) / 60, walk: Math.round(seen.at(-1) ?? 999), was: Math.round(b.speed) };
+  });
+  check(back.top > 150 && back.first > 0 && back.first < 6 && back.walk <= back.was * 1.5, `${kind}: comes after you (${back.top}/s, there after ${back.first.toFixed(1)} s, then ${back.walk}/s)`);
+  if (kind === 'juggernaut') {
+    // Armor in front, a furnace in its back. Step aside when it charges: it stands there gasping, with its back to you.
+    const open = await page.evaluate(() => {
+      const g = window.game;
+      const b = window.__boss;
+      const hit = (from) => {
+        b.hp = b.maxHp;
+        g.damageZombie(b, 10, Math.atan2(b.y - from.y, b.x - from.x), false, 0, true);
+        return b.maxHp - b.hp;
+      };
+      const step = () => {
+        g.p.hp = 9999;
+        for (const z of g.zombies) if (z !== b) z.dead = true;
+        g.update(1 / 60);
+        g.render(1 / 60);
+      };
+      const charge = () => {
+        Object.assign(b, { kx: 0, ky: 0, stun: 0 });
+        Object.assign(b.boss, { state: 'windup', t: 0.8 });
+        Object.assign(b.jug, { slam: 9, windup: 0, spent: 0 });
+        while (b.boss.state === 'windup') step();
+      };
+      Object.assign(b, { x: 1000, y: 700 });
+      Object.assign(g.p, { x: 800, y: 700, vx: 0, vy: 0 });
+      charge();
+      const front = hit(g.p);
+      g.p.y -= 110;
+      while (b.boss.state === 'charge') step();
+      const past = Math.hypot(b.x - g.p.x, b.y - g.p.y);
+      let still = 0;
+      const back = [];
+      while (b.jug.spent > 0 && still < 600) {
+        const [x, y] = [b.x, b.y];
+        step();
+        if (Math.hypot(b.x - x, b.y - y) < 0.5) still++;
+        if (still % 30 === 15) back.push(hit(g.p));
+      }
+      // Into the outer wall, head first.
+      Object.assign(b, { x: 230, y: 700 });
+      Object.assign(g.p, { x: 70, y: 700 });
+      charge();
+      g.p.y -= 110;
+      while (b.boss.state === 'charge') step();
+      return { front, back, still: still / 60, past, stun: b.stun ?? 0 };
+    });
+    check(open.still > 1.5 && open.past < 260, `${kind}: stands there gasping after a charge (${open.still.toFixed(1)} s, ${Math.round(open.past)} away)`);
+    check(open.front < 5 && open.back.every((v) => v > 14), `${kind}: armor in front (${open.front.toFixed(1)} of 10), and you are looking at its weak spot (${open.back.map((v) => v.toFixed(0)).join(' ')})`);
+    check(open.stun > 1, `${kind}: sees stars when it charges into a wall (${open.stun.toFixed(1)} s)`);
+  }
   if (FRAMES) {
     // An animation strip: walk, wind up, strike, while being shot.
     const pos = await page.evaluate(() => ({ x: window.__boss.x, y: window.__boss.y }));
@@ -166,6 +243,9 @@ const show = await page.evaluate(async (kinds) => {
       marks.push(b.stage);
     }
     step(100);
+    // Only the boss: someone it called may have fallen somewhere else.
+    g.zombies = [b];
+    g.pickups = [];
     g.damageZombie(b, 1e9, 0, false, 0);
     if (!b.dead) g.killZombie(b, 0);
     const parts = g.finales.length;
@@ -181,26 +261,33 @@ const show = await page.evaluate(async (kinds) => {
     out[kind] = { began, held, over, marks, parts, slow, loot, left: g.finales.length };
     g.bossOf = bossOf;
   }
-  // A button press cuts the entrance short, and co-op never stops for one.
-  g.bossOf = () => 'boss';
-  g.newRun();
-  g.wave = 9;
-  g.startWave();
-  step(40);
-  g.input.pressed.add('dash');
-  step(1);
+  // A button press cuts the entrance short, whoever it is and whenever it comes, and co-op never stops for one.
   let left = 0;
-  while (g.entrance && left < 400) {
-    step(1);
-    left++;
-  }
+  let cut = '';
+  for (const kind of kinds)
+    for (const at of [31, 45, 58, 62, 90])
+      try {
+        g.bossOf = () => kind;
+        g.met.clear();
+        g.newRun();
+        g.wave = 9;
+        g.startWave();
+        for (let i = 0; i < at; i++) g.update(1 / 60);
+        g.input.pressed.add('dash');
+        let n = 0;
+        while (g.entrance && n++ < 400) g.update(1 / 60);
+        left = Math.max(left, n);
+      } catch (e) {
+        cut ||= `${kind} after ${at} frames: ${e.message}`;
+        g.entrance = null;
+      }
   g.net = 'host';
   g.wave = 9;
   g.startWave();
   const coop = !g.entrance && g.banner.t > 0;
   g.net = null;
   delete g.bossOf;
-  return { out, left, coop };
+  return { out, left, cut, coop };
 }, kinds);
 for (const kind of kinds) {
   const s = show.out[kind];
@@ -209,7 +296,7 @@ for (const kind of kinds) {
   check(s.parts === 1 && s.slow && s.left === 0, `${kind}: comes apart in slow motion and is cleaned up`);
   check(s.loot[0] > 20 && s.loot[1] < 1 && s.loot[2] > 60, `${kind}: its loot bursts out when it blows (${s.loot.map(Math.round)})`);
 }
-check(show.left < 40, `a button skips the entrance (${show.left} frames left)`);
+check(show.left < 40 && !show.cut, `a button skips every entrance at any moment (${show.cut || `${show.left} frames left`})`);
 check(show.coop, 'co-op keeps running and shows the banner');
 check(errors.length === 0, `no JS errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();

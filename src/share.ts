@@ -28,6 +28,8 @@ export interface CardFacts {
   by?: string;
   level: number;
   newBest: boolean;
+  /** How far: "wave 12", "boss 3". */
+  far: string;
   /** Mode and map. */
   label: string;
   badges: BadgeDef[];
@@ -87,7 +89,7 @@ export function makeShareCard(f: CardFacts): HTMLCanvasElement {
     for (let i = 0; i < 3 && op.won; i++) drawMedal(x, i < op.stars ? 'star' : 'noStar', 92 + i * 84, 376, 92);
   } else {
     text(run.report.extracted ? 'I GOT OUT AT' : 'I SURVIVED TO', 52, 236, 30, '#d5e0e6');
-    text(`WAVE ${run.wave}`, 52, 344, 124, win, DISPLAY, 560);
+    text(f.far.toUpperCase(), 52, 344, 124, win, DISPLAY, 560);
     if (f.newBest) stamp(x, 'NEW BEST', 52, 362);
   }
 
@@ -198,10 +200,10 @@ function dare(x: CanvasRenderingContext2D, right: number, bottom: number) {
 }
 
 /** Opens the share sheet with the card image; falls back to downloading the PNG. Returns what happened. */
-export async function shareCard(card: HTMLCanvasElement, wave: number): Promise<SaveOutcome> {
+export async function shareCard(card: HTMLCanvasElement, boast: string): Promise<SaveOutcome> {
   const blob: Blob | null = await new Promise((res) => card.toBlob(res, 'image/png'));
   if (!blob) return 'failed';
-  return shareFile(blob, `horde-mayhem-wave-${wave}.png`, `I survived to wave ${wave} in Horde Mayhem. Can you beat it?`);
+  return shareFile(blob, 'horde-mayhem.png', `${boast} in Horde Mayhem. Can you beat it?`);
 }
 
 export type SaveOutcome = 'shared' | 'saved' | 'downloaded' | 'declined' | 'failed';

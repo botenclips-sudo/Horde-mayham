@@ -4,14 +4,13 @@
  * world units.
  */
 import toolsUrl from './assets/tools.webp?url';
-import { picture, RUN } from './load';
+import { FIGHT, picture } from './load';
 import { TOOLS } from './toolAtlas';
 
 export type Tool = keyof typeof TOOLS;
 
-export const toolSheet = toolsUrl;
 let ready = false;
-const img = picture(toolsUrl, RUN, () => (ready = true));
+const img = picture(toolsUrl, FIGHT, () => (ready = true));
 
 export function drawTool(c: CanvasRenderingContext2D, name: Tool, scale = 1) {
   const [x, y, w, h, dx, dy, dw, dh] = TOOLS[name].s;

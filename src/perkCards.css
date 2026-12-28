@@ -382,10 +382,8 @@
   transform: scale(0.97);
 }
 
-@media (max-width: 700px) {
-  .evo-hint span:not(.pk-pic, .pk-icon) {
-    display: none;
-  }
+.upto-700 .evo-hint span:not(.pk-pic, .pk-icon) {
+  display: none;
 }
 
 @media (max-height: 340px) {

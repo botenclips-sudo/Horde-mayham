@@ -62,3 +62,30 @@ export function clearWalk(blocked: Uint8Array, cell: number, w: number, h: numbe
   }
   return false;
 }
+
+/** How much of a straight line is free of these boxes, 0 to 1. `pad` makes them bigger on every side. */
+export function freeWay(boxes: { x: number; y: number; w: number; h: number }[], x0: number, y0: number, x1: number, y1: number, pad = 0): number {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  let free = 1;
+  for (const b of boxes) {
+    const left = b.x - pad - x0;
+    const right = b.x + b.w + pad - x0;
+    const top = b.y - pad - y0;
+    const bottom = b.y + b.h + pad - y0;
+    if ((!dx && (left >= 0 || right <= 0)) || (!dy && (top >= 0 || bottom <= 0))) continue;
+    // Where the line goes into the box and where it comes out.
+    let from = 0;
+    let to = free;
+    if (dx) {
+      from = Math.max(from, (dx > 0 ? left : right) / dx);
+      to = Math.min(to, (dx > 0 ? right : left) / dx);
+    }
+    if (dy) {
+      from = Math.max(from, (dy > 0 ? top : bottom) / dy);
+      to = Math.min(to, (dy > 0 ? bottom : top) / dy);
+    }
+    if (from < to) free = from;
+  }
+  return free;
+}

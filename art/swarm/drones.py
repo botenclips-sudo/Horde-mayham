@@ -1118,6 +1118,68 @@ def b_psyker(t, w, a):
     return m
 
 
+def gilt(m, own):
+    """Gold as you imagine it (art/loot): some of its color comes from itself, or it turns brown at night."""
+    t = m.node_tree
+    b = t.nodes['Principled BSDF']
+    b.inputs['Metallic'].default_value = 0.45
+    src = b.inputs['Base Color'].links[0].from_socket
+    add = t.nodes.new('ShaderNodeEmission')
+    add.inputs['Strength'].default_value = own
+    t.links.new(src, add.inputs['Color'])
+    mix, out = t.nodes.new('ShaderNodeAddShader'), next(n for n in t.nodes if n.type == 'OUTPUT_MATERIAL')
+    t.links.new(b.outputs[0], mix.inputs[0])
+    t.links.new(add.outputs[0], mix.inputs[1])
+    t.links.new(mix.outputs[0], out.inputs['Surface'])
+
+
+def b_goldback(t, w, a):
+    # The Goldback: a scarab that has eaten coins all its life. The gold shows through the crack in its shell, and it runs.
+    m = Bug('#c46e00', '#351000', '#ffd460', second='#a85400', lit='#ffc020', lit_str=2.6, flesh='#6a3410', eye='#5af0ff', tone_up='#f59e00', rough=0.20, wet=0.8,
+            horn=('#6a3a08', '#e89a18', '#ffe07a'), sac=('#fff0a0', '#ffa200', '#4a1c00'))
+    gold = C.chitin('coin', '#ffc400', '#6a2c00', '#fff6b8', tone_up='#ffe04a', second='#ffb000', rough=0.2, wet=0.6, grain=0.1, worn=0.4)
+    low = C.chitin('coinlow', '#9a5200', '#2a1000', '#d89a20', rough=0.4, wet=0.2, grain=0.1)
+    for part, own in ((m.shell, 0.08), (m.limb, 0.05), (gold, 0.34)):
+        gilt(part, own)
+    gem = C.ice('gem', deep='#0628a0', mid='#1a86ff', tip='#8ad8ff', lit='#1a86ff', power=0.9)
+    sw = math.sin(t) if w else 0
+    legs(m, t, w, pairs=3, xs=[0.40, -0.02, -0.46], reach=1.20, hip_y=0.52, hip_z=0.32, thick=0.085, stride=0.66, lift=0.20, knee_up=0.34, spurs=0)
+    puff = 1 + (0.025 * math.sin(2 * t) if w else 0)
+    X, Z, RX, RY, RZ = -0.24, 0.42, 0.86 * puff, 0.80 * puff, 0.66 * puff
+    with hang(move=(0.05 if a else 0, 0, 0), turn=0.08 * sw):
+        with hang((0.1, 0, 0.45), turn=tail_sway(t, w, 0.07)):
+            def rel(p, rho, ang):
+                x, y = p[..., 0], p[..., 1]
+                ay = np.abs(y)
+                gap = 0.022 + 0.085 * smooth(x, 0.30, -0.85)  # the wing cases stand open towards the tail
+                line = np.cos((ay - gap) / RY * 5.2 * math.pi)
+                h = 0.030 * line * smooth(ay, gap + 0.02, gap + 0.10) * smooth(rho, 0.98, 0.8) - 0.13 * smooth(ay, gap + 0.035, gap - 0.03) + 0.06 * bell(ay - gap - 0.055, 0.045) + 0.045 * bell(rho - 0.92, 0.06) + fbm(p, 5, 3) * 0.018
+                tone = 0.55 * line * smooth(ay, gap + 0.05, gap + 0.12) + 0.9 * bell(ay - gap - 0.06, 0.05) - 0.9 * smooth(rho, 0.72, 1.02) + 0.5 * bell(rho - 0.90, 0.05)
+                return h, {'tone': tone, 'lit': 1.4 * smooth(ay, gap + 0.01, gap - 0.03) * smooth(rho, 0.97, 0.8)}
+            C.shell('case', (X, 0, Z), (RX, RY, RZ), m.shell, rel, outline=lambda q: 1 + 0.03 * np.cos(2 * q), steep=84, lip=0.10, nu=190, nv=90, flat=1.25, depth=0.03, soft=(1.0, 3.5))
+
+            def top(x, y):
+                q = min(0.97, ((x - X) / RX) ** 2 + (y / RY) ** 2)
+                z = Z + RZ * (1 - q) ** 0.62
+                return z, (0.42 * y / RY, -0.42 * (x - X) / RX)
+            # Coins it has not swallowed yet.
+            for i, (x, y, r, tip) in enumerate([(0.12, 0.36, 0.20, 0.5), (-0.30, -0.46, 0.225, -0.4), (-0.64, 0.40, 0.20, 0.6), (0.16, -0.34, 0.165, -0.6), (-0.24, 0.64, 0.13, 0.9), (-0.76, -0.34, 0.15, -0.8)]):
+                z, (rx, ry) = top(x, y)
+                with hang((x, y, z), roll=-rx * 1.2 + 0.15 * tip, pitch=ry * -1.2 + 0.12 * tip):
+                    C.ball(f'coin{i}', (x, y, z + 0.085), (r, r, 0.058), gold, lambda p, r=r: 0.018 * bell(np.hypot(p[..., 0], p[..., 1]) / r - 0.84, 0.10) - 0.012 * smooth(np.hypot(p[..., 0], p[..., 1]) / r, 0.74, 0.62), nu=44, nv=30, depth=0.012)
+                    C.ball(f'mark{i}', (x, y, z + 0.125), (r * 0.40, r * 0.34, 0.032), low, nu=20, nv=14)
+            for i, (x, y, r) in enumerate([(-0.02, 0.11, 0.0), (-0.28, 0.32, 0.125), (-0.02, -0.62, 0.105), (0.34, 0.14, 0.085)]):
+                if r:
+                    z, (rx, ry) = top(x, y)
+                    C.crystal(f'gem{i}', (x, y, z), (x + rx * 0.05, y + 0.05 * (1 if y > 0 else -1), z + r * 2.3), r, gem, sides=6, seed=i)
+        plate(m, 'neck', (0.46, 0, 0.50), (0.30, 0.52, 0.32), ribs=4, keel=0.08, teeth=0.05, seed=4, lip=0.10)
+        with hang((0.5, 0, 0.45), move=(0.05 if a else 0, 0, 0), turn=-0.14 * sw):
+            head(m, 0.80, 0.44, 0.27, horns=0, wide=1.1, eye=0.42, out=0.80)
+            jaws(m, 0.80, 0.40, 0.27, size=0.30, open_=0.8 if a else 0.15)
+            feelers(m, 0.80, 0.46, 0.27, length=0.52, bulb=0.055, thick=0.028, wave=0.10 * sw)
+    return m
+
+
 BUGS = {
     # kind: (builder, span in R units, cell in pixels)
     'walker': (b_walker, 3.0, 128),
@@ -1146,4 +1208,8 @@ BUGS = {
     'mutant': (b_mutant, 4.6, 232),
     'blob': (b_blob, 2.6, 160),
     'psyker': (b_psyker, 3.0, 144),
+    'goldback': (b_goldback, 3.2, 168),
 }
+
+# The film look the others are rendered with turns bright gold into cream.
+VIEW = {'goldback': 'Khronos PBR Neutral'}

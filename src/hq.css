@@ -61,13 +61,12 @@
   border-bottom-color: var(--accent);
 }
 
-@media (max-width: 759px) {
-  .base .tabs .ti {
-    display: none;
-  }
-  .base .tabs button {
-    font-size: 13px;
-  }
+.upto-759 .base .tabs .ti {
+  display: none;
+}
+
+.upto-759 .base .tabs button {
+  font-size: 13px;
 }
 
 #base-body {
@@ -134,26 +133,6 @@ button.buy:disabled {
   display: none;
 }
 
-.set-sec {
-  padding: 10px 12px 14px;
-  background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(13, 21, 30, 0.92));
-  border: 1px solid var(--edge);
-}
-
-.set-sec .t-label {
-  font: 400 15px var(--display);
-  letter-spacing: 1px;
-}
-
-.set-name {
-  gap: 1px 8px;
-}
-
-.set-hint {
-  font: 12px var(--body);
-  text-align: left;
-}
-
 /* ---------------------------------------------------------------- cards */
 
 .meta-grid {
@@ -164,105 +143,6 @@ button.buy:disabled {
   margin-top: auto;
 }
 
-.tr {
-  gap: 6px;
-}
-
-.tr-top {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-
-.tr-ic {
-  flex: none;
-  width: 40px;
-  text-align: center;
-  font-size: 36px;
-  line-height: 1;
-}
-
-.tr-ic.none {
-  filter: grayscale(1);
-  opacity: 0.35;
-}
-
-.tr .name {
-  font-size: 14px;
-  letter-spacing: 0;
-}
-
-.tr-top > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.tr-pips {
-  display: flex;
-  gap: 2px;
-  margin-top: 5px;
-}
-
-.tr-pips i {
-  flex: 1;
-  max-width: 18px;
-  height: 6px;
-  background: rgba(150, 200, 225, 0.16);
-}
-
-.tr-pips .on {
-  background: var(--accent);
-}
-
-.tr .sub {
-  line-height: 1.35;
-}
-
-.gear-acts {
-  grid-template-columns: 1fr 1.35fr;
-}
-
-.gear-acts .on {
-  grid-column: 1 / -1;
-}
-
-.gear-slot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.gear-slot > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.gear-slot .tr-ic {
-  width: 50px;
-  font-size: 44px;
-}
-
-.missions + .tag,
-.gear-slots + .tag {
+.missions + .tag {
   margin-top: 10px !important;
-}
-
-/* ---------------------------------------------------------------- skins: the soldier wearing it */
-
-.skin-pic {
-  position: relative;
-  height: 118px;
-  margin: -8px -10px 2px;
-  overflow: hidden;
-  background: radial-gradient(ellipse at 45% 60%, color-mix(in srgb, var(--trim) 45%, transparent), transparent 70%), #0b131b;
-  border-bottom: 1px solid var(--edge);
-}
-
-.skin-pic .portrait {
-  position: absolute;
-  left: 50%;
-  top: 6px;
-  width: auto;
-  height: 128px;
-  translate: -50% 0;
 }

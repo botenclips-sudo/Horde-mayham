@@ -72,11 +72,12 @@ function outline(path: Path2D, p: Pool, r: number, inset: number) {
 /** Asks for the liquid's pictures ahead of the first spill. */
 export const wantPools = () => need(['mat-acid', 'mat-foam']);
 
+const patterns = new Map<string, CanvasPattern>();
 /** A tiling picture pinned to the world that drifts slowly. */
 function drifting(c: Ctx, name: string, tint: string | undefined, scale: number, vx: number, vy: number) {
-  const img = tint ? tinted(name, [0, 0, 256, 256, 0, 0, 256, 256], tint, 0.42) : sheet(name);
-  const p = c.createPattern(img, 'repeat')!;
-  p.setTransform(new DOMMatrix([scale, 0, 0, scale, vx % (256 * scale), vy % (256 * scale)]));
+  let p = patterns.get(name + tint);
+  if (!p) patterns.set(name + tint, (p = c.createPattern(tint ? tinted(name, [0, 0, 256, 256, 0, 0, 256, 256], tint, 0.42) : sheet(name), 'repeat')!));
+  p.setTransform({ a: scale, d: scale, e: vx % (256 * scale), f: vy % (256 * scale) });
   return p;
 }
 

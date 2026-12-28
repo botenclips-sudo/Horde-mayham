@@ -65,6 +65,8 @@ for kind in WANT or D.BUGS:
         R.SMP = SMP
         sc, cam = R.setup_scene()
         cam.data.ortho_scale = span
+        if kind in D.VIEW:
+            sc.view_settings.look, sc.view_settings.view_transform = 'None', D.VIEW[kind]
         sc.render.resolution_x = sc.render.resolution_y = cell * 2
         S.render(os.path.join(OUT, kind, f'{name}.png'))
         # Lights off: what still shines is glow.

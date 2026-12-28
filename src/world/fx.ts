@@ -1,4 +1,5 @@
 /** Things on the map that move by themselves: flashing police lights, a burning wreck, hazard lights, mist. */
+import { place, under } from '../affine';
 import { drawFire } from '../fire';
 import { canvas, colorBlob } from './assets';
 import type { Piece, View } from './scene';
@@ -211,11 +212,7 @@ export function drawSteam(c: CanvasRenderingContext2D, v: View, q: Vent, t: numb
     const [x, y] = up(v, q.x + Math.cos(a) * o + k * 10, q.y + Math.sin(a) * o - k * 14, k * (blow ? 240 : 170));
     const R = (blow ? 26 : 14) + k * (blow ? 52 : 46);
     c.globalAlpha = (blow ? 0.8 : 0.24) * Math.min(1, k * 7) * (1 - k);
-    c.save();
-    c.translate(x, y);
-    c.rotate(i * 1.7 + t * (i % 2 ? 0.7 : -0.6));
-    c.drawImage(img, -R, -R, R * 2, R * 2);
-    c.restore();
+    under(c, place(x, y, i * 1.7 + t * (i % 2 ? 0.7 : -0.6)), () => c.drawImage(img, -R, -R, R * 2, R * 2));
   }
   c.globalAlpha = 1;
 }
@@ -239,20 +236,17 @@ function mist(): HTMLCanvasElement {
   return (mistCv = cv);
 }
 
-const M = typeof DOMMatrix === 'undefined' ? null : new DOMMatrix();
+const mists = new Map<string, CanvasPattern>();
 
 /** Mist drifting over the ground. `c` is the darkness layer, in world units. */
 export function drawMist(c: CanvasRenderingContext2D, v: View, t: number, rgb: string, a: number) {
-  if (!M) return;
-  const p = c.createPattern(dye(mist(), rgb), 'repeat')!;
+  let p = mists.get(rgb);
+  if (!p) mists.set(rgb, (p = c.createPattern(dye(mist(), rgb), 'repeat')!));
   for (const [size, vx, vy, k] of [
     [900, 13, 5, 1],
     [560, -9, 7, 0.7],
   ]) {
-    M.a = M.d = size / MIST;
-    M.e = (t * vx) % size;
-    M.f = (t * vy) % size;
-    p.setTransform(M);
+    p.setTransform({ a: size / MIST, d: size / MIST, e: (t * vx) % size, f: (t * vy) % size });
     c.globalAlpha = a * k;
     c.fillStyle = p;
     c.fillRect(v.x - v.hw, v.y - v.hh, v.hw * 2, v.hh * 2);

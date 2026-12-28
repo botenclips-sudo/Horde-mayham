@@ -3,13 +3,13 @@
  * hurt (art/swarm/wounds.py). The broken shell fits any color; the wet part is dyed in what that enemy bleeds.
  */
 import woundsUrl from './assets/wounds.webp?url';
-import { picture, RUN } from './load';
+import { FIGHT, picture } from './load';
 
 const CELL = 128;
 const SHAPES = 8;
 
 let ready = false;
-const sheet = picture(woundsUrl, RUN, () => (ready = true));
+const sheet = picture(woundsUrl, FIGHT, () => (ready = true));
 
 /** What each kind bleeds. The rest bleeds red. */
 const RED = '#d0141c';
@@ -30,12 +30,13 @@ const INSIDE: Record<string, string> = {
   roller: '#62ccff',
   psyker: '#c05aff',
   blob: '#4ac8a0',
+  goldback: '#ffc02a',
 };
 
 export const insideOf = (kind: string) => INSIDE[kind] ?? RED;
 
 /** What is inside these is hot enough to shine through the hole. */
-const HOT = new Set(['juggernaut', 'brood', 'titan', 'zero', 'electric', 'psyker']);
+const HOT = new Set(['juggernaut', 'brood', 'titan', 'zero', 'electric', 'psyker', 'goldback']);
 
 const dyed = new Map<string, HTMLCanvasElement>();
 

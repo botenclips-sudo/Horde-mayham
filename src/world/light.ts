@@ -3,6 +3,7 @@
  * The beam is drawn on its own small canvas, shadows are cut out of it, and the result both
  * lifts the darkness and adds a little warm light to what it hits.
  */
+import { bake, type Recipe } from '../bakery';
 import type { Wall } from '../maps';
 import { canvas } from './assets';
 
@@ -14,30 +15,41 @@ let beamCv: HTMLCanvasElement | null = null;
 function beam(): HTMLCanvasElement {
   if (beamCv) return beamCv;
   const [c, x] = canvas(LEN, HALF * 2);
-  const d = x.createImageData(LEN, HALF * 2);
+  const pic = x.createImageData(LEN, HALF * 2);
+  const d = pic.data;
   const ss = (a: number, b: number, v: number) => {
     const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
     return t * t * (3 - 2 * t);
   };
-  for (let j = 0; j < HALF * 2; j++)
+  // The lower half is the upper half, mirrored.
+  for (let y = 0; y <= HALF; y++) {
+    const up = (HALF - y) * LEN * 4;
+    const low = y < HALF ? (HALF + y) * LEN * 4 : up;
     for (let i = 0; i < LEN; i++) {
-      const r = Math.hypot(i, j - HALF) / LEN;
-      const a = Math.abs(Math.atan2(j - HALF, i + 0.01));
+      const r = Math.sqrt(i * i + y * y) / LEN;
+      const a = Math.atan2(y, i + 0.01);
       const core = 1 - ss(0.2, 0.56, a);
       const skirt = 1 - ss(0.4, 1.0, a);
       // A real torch has a brighter ring near the edge of its hot spot.
       const ring = 0.12 * Math.exp(-(((a - 0.27) / 0.07) ** 2));
       const reach = (1 - ss(0.35, 1, r)) * ss(0, 0.05, r);
       const v = Math.min(1, (core * 0.92 + ring) * reach + skirt * 0.36 * (1 - ss(0.2, 0.85, r)));
-      const k = (j * LEN + i) * 4;
-      d.data[k] = 255;
-      d.data[k + 1] = 240;
-      d.data[k + 2] = 214;
-      d.data[k + 3] = v * 255;
+      const k = i * 4;
+      d[up + k] = d[low + k] = 255;
+      d[up + k + 1] = d[low + k + 1] = 240;
+      d[up + k + 2] = d[low + k + 2] = 214;
+      d[up + k + 3] = d[low + k + 3] = v * 255;
     }
-  x.putImageData(d, 0, 0);
+  }
+  x.putImageData(pic, 0, 0);
   return (beamCv = c);
 }
+
+/** Paints the beam before the first run needs it. */
+export const wantTorch = () =>
+  bake('torch', function* (): Recipe {
+    yield beam();
+  });
 
 export interface Torch {
   x: number;

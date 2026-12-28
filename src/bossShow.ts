@@ -3,9 +3,12 @@
 // so co-op guests see the same thing without anything extra being sent.
 
 import { drawRig, drawRigGlow, rigLimbs, type RigState } from './bossRig';
+import { drawBit, moundBit } from './bugBits';
 import type { ZombieKind } from './data';
 import { drawPiece, iceRing, iceWave } from './fx';
 import { FONT, label, MONO } from './hud';
+import { DANGER } from './readability';
+import { drawShot } from './shots';
 import { Tint } from './zombieArt';
 
 type Ctx = CanvasRenderingContext2D;
@@ -30,7 +33,7 @@ const smooth = (q: number) => q * q * (3 - 2 * q);
 const TIPS: Partial<Record<ZombieKind, string>> = {
   boss: 'STEP ASIDE WHEN IT CHARGES',
   brood: 'SHOOT HER EGGS TO BREAK HER SHIELD',
-  juggernaut: 'GET AWAY WHEN IT REARS UP',
+  juggernaut: 'DODGE ITS CHARGE, THEN SHOOT ITS BACK',
   reaper: 'STAY OUT OF THE SCYTHE',
   sludge: 'KEEP OFF THE SLIME',
   titan: 'RUN WHEN THE FROST GATHERS',
@@ -73,6 +76,8 @@ export interface Arriving {
 export class Entrance {
   t = 0;
   landed = false;
+  /** Seconds from its first moment until it hits the floor. */
+  readonly land = GO + COME;
   private readonly hold: number;
   /** Away from the player: where it comes in from. */
   private readonly away: number;
@@ -80,10 +85,6 @@ export class Entrance {
   constructor(readonly z: Arriving, private from: { x: number; y: number }, readonly mini: boolean, readonly head: string, readonly name: string, readonly color: string, quick: boolean) {
     this.hold = quick ? 0.55 : 1.15;
     this.away = Math.atan2(z.y - from.y, z.x - from.x);
-  }
-
-  private get land() {
-    return GO + COME;
   }
 
   get done() {
@@ -106,24 +107,22 @@ export class Entrance {
     const { z } = this;
     const q = clamp01((this.t - GO) / COME);
     kit.light(z.x, z.y, z.r * 6, 0.12, '#5a5048');
-    if (q > 0 && !this.landed) this.coming(q, kit, lite);
+    if (q > 0 && q < 1) this.coming(q, this.pose()!, kit, lite);
     if (this.landed || this.since < 0) return false;
     this.landed = true;
     this.landing(kit, lite);
     return true;
   }
 
-  private coming(q: number, kit: Kit, lite: boolean) {
+  private coming(q: number, p: Pose, kit: Kit, lite: boolean) {
     const { kind, x, y, r } = this.z;
     const a = rand(0, TAU);
     const n = lite ? 1 : 2;
     if (kind === 'brood') for (let i = 0; i < n; i++) kit.chunk(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, a, rand(120, 320), rand(5, 11), i % 2 ? '#6a5236' : '#3a2c1e');
     else if (kind === 'reaper') for (let i = 0; i < n; i++) kit.spark(x + Math.cos(a) * r * 3.4, y + Math.sin(a) * r * 3.4, a + Math.PI + 0.7, 420, 0.4, 2.4, i ? '#e8fffb' : '#7affea');
     else if (kind === 'sludge') kit.puff(x + Math.cos(a) * r * q * 1.3, y + Math.sin(a) * r * q * 1.3, 0, rand(-60, -20), 0.4, rand(8, 16), 'rgba(160,220,40,0.7)', 14);
-    else if (kind === 'juggernaut') {
-      const p = this.pose()!;
-      kit.puff(x + p.dx + rand(-r, r) * 0.7, y + p.dy + rand(-r, r) * 0.7, 0, 0, 0.6, 22, 'rgba(120,104,90,0.5)', 26);
-    } else if (kind === 'titan') kit.spark(x + Math.cos(a) * r * 2.6, y + Math.sin(a) * r * 2.6, a + Math.PI, 260, 0.35, 2.6, '#dff6ff');
+    else if (kind === 'juggernaut') kit.puff(x + p.dx + rand(-r, r) * 0.7, y + p.dy + rand(-r, r) * 0.7, 0, 0, 0.6, 22, 'rgba(120,104,90,0.5)', 26);
+    else if (kind === 'titan') kit.spark(x + Math.cos(a) * r * 2.6, y + Math.sin(a) * r * 2.6, a + Math.PI, 260, 0.35, 2.6, '#dff6ff');
   }
 
   private landing(kit: Kit, lite: boolean) {
@@ -578,4 +577,110 @@ export function warnLane(ctx: Ctx, x: number, y: number, a: number, len: number,
   }
   ctx.stroke();
   ctx.restore();
+}
+
+// Three attacks have no area to stay out of. What comes next gathers in plain sight instead.
+
+/** The Reaper's souls rise and circle in on him: as many as will fly out, each to where it will leave from. */
+export function cueSouls(ctx: Ctx, z: Place, q: number, n: number, to: number, clock: number) {
+  const k = smooth(q);
+  const far = z.r * (3 - 1.8 * k);
+  const g = ctx.createRadialGradient(z.x, z.y, z.r * 0.7, z.x, z.y, far + 26);
+  g.addColorStop(0, `rgba(${DANGER.mind},0)`);
+  g.addColorStop(0.75, `rgba(${DANGER.mind},${0.34 * q})`);
+  g.addColorStop(1, `rgba(${DANGER.mind},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(z.x, z.y, far + 26, 0, TAU);
+  ctx.fill();
+  // They look where they go: round him at first, outward when they are about to.
+  const turn = (-Math.PI / 2) * (1 - smooth(clamp01((q - 0.55) / 0.45)));
+  for (let i = 0; i < n; i++) {
+    const a = to + (i / n) * TAU + (1 - k) * 2.4;
+    ctx.save();
+    ctx.globalAlpha = clamp01(q * 3.5);
+    ctx.translate(z.x + Math.cos(a) * far, z.y + Math.sin(a) * far);
+    ctx.rotate(a + turn);
+    ctx.scale(0.5 + 0.5 * k, 0.5 + 0.5 * k);
+    drawShot(ctx, 'soul', clock, i / n);
+    ctx.restore();
+  }
+}
+
+/** The brood is about to spit: five lanes with room between them, and a glob swelling at the mouth of each. */
+export function cueSpit(ctx: Ctx, z: Place, q: number, to: number, clock: number) {
+  const len = 360;
+  const [from, end] = [3, 15];
+  const lane = (k: number) => {
+    const half = from + (end - from) * k;
+    ctx.beginPath();
+    ctx.moveTo(0, -from);
+    ctx.lineTo(len * k, -half);
+    ctx.lineTo(len * k + half, 0);
+    ctx.lineTo(len * k, half);
+    ctx.lineTo(0, from);
+    ctx.closePath();
+  };
+  const fade = (color: string, a: number) => {
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, `rgba(${color},${a})`);
+    g.addColorStop(0.45, `rgba(${color},${a * 0.6})`);
+    g.addColorStop(1, `rgba(${color},0)`);
+    return g;
+  };
+  const [shade, fill, edge] = [fade('0,0,0', 0.4), fade(DANGER.poison, 0.42), fade(DANGER.poison, 0.9)];
+  const at = (i: number, far: number, draw: () => void) => {
+    ctx.save();
+    ctx.translate(z.x, z.y);
+    ctx.rotate(to + i * 0.22);
+    ctx.translate(far, 0);
+    draw();
+    ctx.restore();
+  };
+  for (let i = -2; i <= 2; i++)
+    at(i, z.r * 1.2, () => {
+      lane(1);
+      ctx.strokeStyle = shade;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      lane(q);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    });
+  for (let i = -2; i <= 2; i++)
+    at(i, z.r * (0.95 + 0.25 * q), () => {
+      ctx.scale(0.35 + 0.75 * q, 0.35 + 0.75 * q);
+      drawShot(ctx, 'acid', clock, (i + 2) / 5);
+    });
+}
+
+/** Somebody is digging their way up around the Abomination: the floor heaves where they will come out. */
+export function cueCall(ctx: Ctx, holes: { x: number; y: number }[], q: number, clock: number) {
+  for (const [i, h] of holes.entries()) {
+    // One after the other, all of them open at the end.
+    const k = clamp01(q * 1.35 - i * 0.12);
+    if (k <= 0) continue;
+    const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, 62);
+    g.addColorStop(0, `rgba(${DANGER.mind},${0.55 * k})`);
+    g.addColorStop(1, `rgba(${DANGER.mind},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(h.x, h.y, 62, 0, TAU);
+    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = clamp01(k * 3);
+    ctx.translate(h.x + Math.sin(clock * 47 + i) * 1.6 * k, h.y);
+    ctx.rotate(i * 2.1);
+    drawBit(ctx, moundBit(clock + i * 0.3), 10 + 20 * easeOut(k));
+    ctx.restore();
+  }
+}
+
+interface Place {
+  x: number;
+  y: number;
+  r: number;
 }

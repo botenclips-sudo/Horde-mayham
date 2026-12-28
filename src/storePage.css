@@ -1,0 +1,379 @@
+/* HQ > Shop (storePage.ts): free diamonds on top, then the fitting room, the Prism Laser and the supplies side by side. */
+
+.st-free {
+  display: grid;
+  grid-template-columns: auto repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  height: max(44px, calc(42 * var(--u)));
+  gap: calc(6 * var(--u));
+  margin-bottom: calc(8 * var(--u));
+}
+
+.st-free h3 {
+  align-self: center;
+  max-width: calc(96 * var(--u));
+  margin: 0 calc(4 * var(--u)) 0 0;
+  font: 400 calc(15 * var(--u)) / 1.05 var(--display);
+  letter-spacing: 0.5px;
+  text-align: left;
+  color: var(--cyan);
+}
+
+.st-way {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: calc(7 * var(--u));
+  align-items: center;
+  align-content: center;
+  min-height: 0;
+  margin: 0;
+  padding: 0 calc(8 * var(--u));
+  background: linear-gradient(180deg, rgba(27, 48, 60, 0.94), rgba(12, 22, 30, 0.94));
+  border: 1px solid rgba(106, 228, 255, 0.32);
+  text-align: left;
+  color: #e8f0f4;
+}
+
+.st-way i {
+  grid-row: span 2;
+  font-size: calc(24 * var(--u));
+  line-height: 1;
+}
+
+.st-way span {
+  overflow: hidden;
+  font: 600 calc(12 * var(--u)) / 1.15 var(--body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #a9bcc7;
+}
+
+.st-way .test-tag {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  border-radius: 0;
+  padding: 1px 5px;
+  font: 800 9px/1.2 var(--body);
+  color: #0d0f0c !important;
+}
+
+.st-way b {
+  font: 700 calc(14 * var(--u)) / 1.15 var(--mono);
+  color: var(--cyan);
+}
+
+.st-way:disabled {
+  opacity: 0.6;
+}
+
+/* The one you can take right now. */
+.st-way:nth-of-type(1):not(:disabled) {
+  background: linear-gradient(180deg, #2f8a4e, #1d6335);
+  border-color: #6fd08c;
+}
+
+.st-way:nth-of-type(1):not(:disabled) :is(span, b) {
+  color: #fff;
+}
+
+.st-page {
+  display: grid;
+  grid-template-columns: minmax(0, 37fr) minmax(0, 25fr) minmax(0, 38fr);
+  gap: calc(8 * var(--u));
+  height: calc(100vh / var(--grow, 1) - var(--topbar-h) - 114px);
+  min-height: 204px;
+  max-height: 430px;
+}
+
+@supports (height: 1dvh) {
+  .st-page {
+    height: calc(100dvh / var(--grow, 1) - var(--topbar-h) - 114px);
+  }
+}
+
+.st-page > section {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgba(150, 200, 225, 0.28);
+}
+
+.st-page button.buy {
+  position: relative;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 10px;
+  justify-content: center;
+  gap: 8px;
+  font-size: calc(15 * var(--u));
+}
+
+/* ---------------------------------------------------------------- the fitting room */
+
+.st-fit {
+  container: fit / size;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(6 * var(--u));
+  padding: calc(9 * var(--u));
+  background:
+    radial-gradient(ellipse 52% 66% at 25% 46%, color-mix(in srgb, var(--c) 46%, transparent), transparent),
+    linear-gradient(180deg, #1b2a38, #0a1119);
+}
+
+.st-fit > *:not(.portrait) {
+  position: relative;
+  width: 53%;
+  box-sizing: border-box;
+}
+
+.st-page .st-fit > button.buy {
+  width: 53%;
+}
+
+.st-fit .portrait {
+  position: absolute;
+  left: -19%;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  mask-image: linear-gradient(90deg, #000 56%, transparent 86%);
+}
+
+.st-page section > i,
+.st-who i {
+  display: block;
+  font: 600 calc(11 * var(--u)) / 1.2 var(--body);
+  font-style: normal;
+  color: #a9bcc7;
+}
+
+.st-who b,
+.st-prism > b {
+  display: block;
+  font: 400 calc(18 * var(--u)) / 1.05 var(--display);
+  color: #fff;
+}
+
+.st-rack {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(44px, 1fr);
+  gap: calc(5 * var(--u));
+  max-height: calc(130 * var(--u));
+}
+
+.st-rack button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 0 calc(3 * var(--u));
+  background: rgba(8, 14, 20, 0.72);
+  border: 1px solid rgba(150, 200, 225, 0.24);
+  color: #c4d3dc;
+}
+
+/* A square of the cloth: quilted, lit from above. */
+.st-rack i {
+  flex: 1;
+  width: 100%;
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px calc(6 * var(--u)), rgba(0, 0, 0, 0.35) calc(6 * var(--u)) calc(7.5 * var(--u))),
+    linear-gradient(120deg, rgba(255, 255, 255, 0.28), transparent 45%, rgba(0, 0, 0, 0.35)),
+    var(--j);
+}
+
+.st-rack span {
+  margin-top: calc(3 * var(--u));
+  font: 700 calc(11 * var(--u)) / 1 var(--mono);
+  white-space: nowrap;
+}
+
+.st-rack .on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+
+.st-worn {
+  margin: 0;
+  padding: calc(11 * var(--u)) 0;
+  font: 600 calc(14 * var(--u)) / 1.2 var(--body);
+  text-align: center;
+  color: var(--hud);
+}
+
+/* Taller than wide, on a tablet: she stands in the middle, with the jackets in a row at her feet. */
+@container fit (max-aspect-ratio: 1 / 1) {
+  .st-page .st-fit > *:not(.portrait) {
+    width: 100%;
+  }
+
+  .st-who {
+    margin-top: auto;
+  }
+
+  /* The name and everything below it stand in the dark, not on her sleeve. */
+  .st-who::before {
+    content: '';
+    position: absolute;
+    inset: calc(-34 * var(--u)) calc(-9 * var(--u)) -60cqh;
+    background: linear-gradient(180deg, transparent, rgba(12, 20, 29, 0.92) calc(40 * var(--u)));
+  }
+
+  .st-who :is(i, b) {
+    position: relative;
+  }
+
+  .st-fit .portrait {
+    left: 50%;
+    bottom: auto;
+    top: 0;
+    height: min(100cqh, 118cqw);
+    transform: translateX(-46%);
+    mask-image: linear-gradient(180deg, #000 48%, transparent 84%);
+  }
+
+  .st-rack {
+    flex: none;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-rows: calc(66 * var(--u));
+    max-height: none;
+  }
+}
+
+/* ---------------------------------------------------------------- the Prism Laser */
+
+.st-prism {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+  padding: calc(9 * var(--u));
+  background:
+    radial-gradient(ellipse 90% 46% at 50% 30%, rgba(255, 90, 220, 0.26), rgba(90, 220, 255, 0.16) 52%, transparent),
+    linear-gradient(180deg, #1d2440, #0b101c);
+}
+
+.st-prism .gun-case {
+  flex: 1;
+  container-type: size;
+  width: auto;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  background: none;
+  border: 0;
+}
+
+.st-prism .gun-case::before {
+  display: none;
+}
+
+/* As big as fits, whichever side runs out first. */
+.st-prism .gunpic {
+  width: min(100cqw, 100cqh * 520 / 240);
+  height: auto;
+  max-height: none;
+  filter: drop-shadow(0 0 14px rgba(122, 240, 255, 0.5));
+}
+
+.st-prism > span {
+  font: 600 calc(12.5 * var(--u)) / 1.2 var(--body);
+  color: #c4d3dc;
+}
+
+/* ---------------------------------------------------------------- supplies */
+
+.st-stock {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: calc(4 * var(--u));
+  border: 0 !important;
+}
+
+.st-row {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  min-width: 0;
+  padding: 0 0 0 calc(4 * var(--u));
+  background:
+    radial-gradient(circle at calc(24 * var(--u)) 50%, color-mix(in srgb, var(--c) 40%, transparent), transparent calc(56 * var(--u))),
+    linear-gradient(180deg, rgba(27, 41, 54, 0.94), rgba(12, 20, 28, 0.94));
+  border: 1px solid rgba(150, 200, 225, 0.22);
+  border-left: 3px solid var(--c);
+}
+
+.st-pic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(38 * var(--u));
+  font-size: calc(31 * var(--u));
+  line-height: 1;
+}
+
+.st-pic .gr-pic {
+  width: calc(46 * var(--u));
+  margin: 0 calc(-4 * var(--u));
+}
+
+.st-pic .elite {
+  filter: hue-rotate(185deg) saturate(1.5) brightness(1.15);
+}
+
+.st-row p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  text-align: left;
+}
+
+.st-row p b {
+  display: block;
+  font: 700 calc(14.5 * var(--u)) / 1.1 var(--body);
+  color: #fff;
+}
+
+.st-row p span {
+  display: block;
+  overflow: hidden;
+  font: 600 calc(11.5 * var(--u)) / 1.15 var(--body);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #a9bcc7;
+}
+
+.st-row em,
+.st-page .st-row button.buy {
+  align-self: stretch;
+  flex: none;
+  width: calc(78 * var(--u));
+  min-height: 0;
+  padding: 0;
+}
+
+/* The thumb may land in the gap between two rows. */
+.st-page .st-row button.buy::before {
+  content: '';
+  position: absolute;
+  inset: calc(-2 * var(--u)) 0;
+}
+
+.st-row em {
+  display: grid;
+  place-items: center;
+  font: 700 calc(13 * var(--u)) / 1 var(--body);
+  font-style: normal;
+  color: var(--hud);
+}

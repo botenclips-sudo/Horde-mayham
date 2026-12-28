@@ -11,24 +11,26 @@ import type { View } from './scene';
 const DRIFT = { x: 0, w: 512, h: 256 };
 const FROST = { x: 514, w: 320, h: 320 };
 const SNOW = [226, 236, 247] as const;
+/** Snow in the air at night. As white as the flakes it turned the whole screen grey, and every flash in it white. */
+const NIGHT = [136, 158, 190] as const;
 
 let wisps: CanvasPattern | null = null;
 let ice: HTMLCanvasElement | null = null;
 const sheet = picture(stormUrl, LATER, () => {
-  ice = snowy(FROST);
+  ice = snowy(FROST, SNOW);
   const [, c] = canvas(1, 1);
-  wisps = c.createPattern(snowy(DRIFT), 'repeat');
+  wisps = c.createPattern(snowy(DRIFT, NIGHT), 'repeat');
 });
 
 /** Snow, as thick as the picture is white. */
-function snowy({ x, w, h }: typeof DRIFT) {
+function snowy({ x, w, h }: typeof DRIFT, color: readonly [number, number, number]) {
   const [cv, c] = canvas(w, h);
   c.drawImage(sheet, x, 0, w, h, 0, 0, w, h);
   const all = c.getImageData(0, 0, w, h);
   const d = all.data;
   for (let i = 0; i < d.length; i += 4) {
     d[i + 3] = d[i];
-    [d[i], d[i + 1], d[i + 2]] = SNOW;
+    [d[i], d[i + 1], d[i + 2]] = color;
   }
   c.putImageData(all, 0, 0);
   return cv;
@@ -109,8 +111,8 @@ export class Storm {
     // Further away you see less.
     const R = Math.max(w, h);
     const far = c.createRadialGradient(w / 2, h / 2, R * 0.12, w / 2, h / 2, R * 0.62);
-    far.addColorStop(0, `rgba(${SNOW},${0.05 * f})`);
-    far.addColorStop(1, `rgba(${SNOW},${0.36 * f})`);
+    far.addColorStop(0, `rgba(${NIGHT},${0.05 * f})`);
+    far.addColorStop(1, `rgba(${NIGHT},${0.36 * f})`);
     c.fillStyle = far;
     c.fillRect(0, 0, w, h);
     const gust = 0.8 + 0.2 * Math.sin(this.clock * 1.7);

@@ -3,13 +3,13 @@
  * art/shots). Your own shots are thin, bright streaks (vfx.ts), so the two never read alike.
  */
 import shotsUrl from './assets/shots.webp?url';
-import { picture, RUN } from './load';
+import { FIGHT, picture } from './load';
 import { SHOTS } from './shotsAtlas';
 
 export type Shot = keyof typeof SHOTS;
 
 let ready = false;
-const sheet = picture(shotsUrl, RUN, () => (ready = true));
+const sheet = picture(shotsUrl, FIGHT, () => (ready = true));
 
 /** Pictures per second. */
 const SPEED: Record<Shot, number> = { acid: 13, shard: 22, web: 15, soul: 14 };

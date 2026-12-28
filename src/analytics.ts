@@ -10,6 +10,7 @@
  *
  * Dev builds keep every event in window.analyticsLog (even with no keys) so tests can check them.
  */
+import { BUILT } from './version';
 import { GA_GAME_KEY, GA_SECRET_KEY } from './analyticsConfig';
 import { settings } from './settings';
 
@@ -97,7 +98,7 @@ function load() {
 }
 
 /** Game build label shown in the dashboard, so numbers from different versions can be told apart. */
-const BUILD = `web ${import.meta.env.MODE}`;
+const BUILD = `web ${BUILT || import.meta.env.MODE}`;
 
 /** A one-off thing happened (menu tap, perk pick, purchase...). `value` is an optional number. */
 export function track(...parts: (string | number)[]) {

@@ -10,7 +10,7 @@
   --mood: #ff5a4a;
   display: block;
   padding-top: calc(var(--topbar-h) + env(safe-area-inset-top));
-  padding-bottom: calc(14 * var(--u));
+  padding-bottom: calc(14 * var(--u) + env(safe-area-inset-bottom));
   background: #05080c;
   overflow-x: hidden;
 }
@@ -57,7 +57,7 @@
   grid-template-columns: calc(272 * var(--u)) minmax(0, 1fr);
   gap: calc(16 * var(--u));
   max-width: calc(900 * var(--u));
-  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - 24 * var(--u));
+  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
   margin: 0 auto;
   padding: calc(6 * var(--u)) 0 calc(3 * var(--u));
   box-sizing: border-box;
@@ -65,7 +65,7 @@
 
 @supports (height: 1dvh) {
   .rs-top {
-    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - 24 * var(--u));
+    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24 * var(--u));
   }
 }
 
@@ -207,7 +207,10 @@
 }
 
 .rs-stats p {
+  align-self: flex-start;
   margin: 0;
+  padding: calc(1 * var(--u)) calc(26 * var(--u)) calc(1 * var(--u)) 0;
+  background: linear-gradient(90deg, rgba(5, 8, 12, 0.7) 55%, transparent);
   font: 600 calc(12.5 * var(--u)) / 1.25 var(--body);
   text-shadow: 0 1px 3px #000, 0 0 6px #000;
 }
@@ -502,6 +505,10 @@
 }
 
 .over-goals .ng-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font: 600 calc(12.5 * var(--u)) / 1.08 var(--body);
 }
 
@@ -511,6 +518,8 @@
 }
 
 .over-goals .ng-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin: calc(2 * var(--u)) 0;
   font: 500 calc(11.5 * var(--u)) / 1.1 var(--body);
   white-space: nowrap;

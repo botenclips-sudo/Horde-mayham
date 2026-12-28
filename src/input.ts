@@ -1,6 +1,11 @@
 import { settings } from './settings';
 
-// Keyboard + mouse on desktop, twin floating joysticks + buttons on touch screens.
+// Keyboard + mouse on desktop, twin floating joysticks + buttons on touch screens, and controllers (see pad.ts).
+
+export interface Vec {
+  x: number;
+  y: number;
+}
 
 export interface Stick {
   id: number;
@@ -18,6 +23,8 @@ export interface TouchButton {
   label: string;
   /** A tap zone over part of the HUD (the weapon plate): not drawn as a round button. */
   hidden?: boolean;
+  /** Not for tapping: it shows how that thing is doing, and the key or controller button for it. */
+  key?: string;
 }
 
 export const STICK_RADIUS = 60;
@@ -30,6 +37,8 @@ export class Input {
   aim: Stick | null = null;
   buttons: TouchButton[] = [];
   heldButtons = new Set<string>();
+  /** The controller in your hands: its sticks, the trigger, and what is printed on the button for something. */
+  pad: { move: Vec; aim: Vec; fire: boolean; key: (what: string) => string } | null = null;
   /** Page pixels per pixel of the game (see Game.resize). */
   unit = 1;
   private pressed = new Set<string>();
@@ -63,6 +72,8 @@ export class Input {
     window.addEventListener('pointerup', (e) => this.up(e));
     window.addEventListener('pointercancel', (e) => this.up(e));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    // An iPhone takes a thumb that comes in from the edge of the screen for "back to the last page".
+    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
     el.addEventListener(
       'wheel',
       (e) => {
@@ -103,9 +114,20 @@ export class Input {
     return false;
   }
 
+  /** Presses a key or button for you (controllers do). */
+  press(key: string) {
+    this.pressed.add(key);
+  }
+
   /** True if any key or button went down since the last frame. */
   anyPressed() {
     return this.pressed.size > 0;
+  }
+
+  /** True while you do anything at all. */
+  anything() {
+    const { pad } = this;
+    return !!(this.move || this.aim || this.mouse.down || this.keys.size || this.pressed.size || (pad && (pad.fire || pad.move.x || pad.move.y || pad.aim.x || pad.aim.y)));
   }
 
   clearPressed() {
@@ -194,6 +216,7 @@ export class Input {
     let best: string | null = null;
     let bestD = Infinity;
     for (const b of this.buttons) {
+      if (b.key) continue;
       const d = Math.hypot(x - b.x, y - b.y);
       if (d <= b.r + 14 && d - b.r < bestD) {
         best = b.id;
@@ -204,8 +227,9 @@ export class Input {
   }
 
   /** Movement direction, length 0..1. */
-  moveVec(): { x: number; y: number } {
+  moveVec(): Vec {
     if (this.move) return stickVec(this.move);
+    if (this.pad && (this.pad.move.x || this.pad.move.y)) return this.pad.move;
     let x = 0;
     let y = 0;
     if (this.keys.has('a') || this.keys.has('arrowleft')) x -= 1;
@@ -217,7 +241,7 @@ export class Input {
   }
 }
 
-export function stickVec(s: Stick): { x: number; y: number } {
+export function stickVec(s: Stick): Vec {
   let x = (s.x - s.ox) / STICK_RADIUS;
   let y = (s.y - s.oy) / STICK_RADIUS;
   const d = Math.hypot(x, y);

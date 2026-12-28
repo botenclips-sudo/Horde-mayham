@@ -71,6 +71,7 @@ await shot('01-chopper-choice');
 // 2. Stay: shop opens, the bonus goes up, and the HUD shows it.
 await page.click('#extract-stay');
 r = await page.evaluate(() => ({ passed: window.game.choppersPassed, mult: window.game.haulMult() }));
+await takeLevelUps(); // level-ups wait until the chopper has its answer
 check((await page.isVisible('#shop')) && r.passed === 1 && r.mult === 1.25, `stay: shop opens, next haul x${r.mult}`);
 await page.click('#next-wave');
 

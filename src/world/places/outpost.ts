@@ -33,13 +33,17 @@ export const outpost: Dress = {
   },
   loose: [],
   over: [pine(-34, 300, 1), pine(-60, 440, 1, true), pine(2236, 260, 1.05), pine(2256, 400, 1, true), pine(360, -40, 1), pine(500, -54, 1, true), pine(1640, -46, 1.1), pine(1790, -30, 0.9, true), pine(-40, 1180, 1.05), pine(-30, 1340, 1, true), pine(2240, 1290, 1.1), pine(540, 1640, 1.1), pine(690, 1650, 1, true), pine(1540, 1646, 1), pine(1680, 1636, 0.95, true)],
-  floor: (p) => {
+  *floor(p) {
     const { c } = p;
     p.floor('snow', 0, 0, W, H, 1.25);
+    yield;
     p.tones(26, '40,58,84', 0.2, 130, 360);
     p.tones(12, '235,242,250', 0.12, 120, 300);
+    yield;
     drive(p, H / 2 - 330, 16);
+    yield;
     drive(p, H / 2 + 330, -16);
+    yield;
     // Ice sheets: a hard edge of packed snow, its shadow, dark clear ice inside.
     for (const r of p.map.ice ?? []) {
       const k = 34;
@@ -57,12 +61,14 @@ export const outpost: Dress = {
       p.rim(shape, '225,240,250', 0.28, 12);
       c.restore();
     }
+    yield;
     const wet = (x: number, y: number) => (p.map.ice ?? []).some((r) => x > r.x - 60 && x < r.x + r.w + 60 && y > r.y - 60 && y < r.y + r.h + 60);
     for (let i = 0; i < 46; i++) {
       const x = p.rand(80, W - 80);
       const y = p.rand(80, H - 80);
       if (!wet(x, y) && p.free(x, y, 50)) p.put(p.pick(DRIFTS), x, y, p.rand(-0.35, 0.1), p.rand(0.7, 1.2), p.rand(0.7, 1), p.rnd() < 0.5);
     }
+    yield;
     // Drifts blown onto the edges of the ice.
     for (const r of p.map.ice ?? [])
       for (let i = 0; i < (r.w + r.h) / 60; i++) {
@@ -71,6 +77,7 @@ export const outpost: Dress = {
         if (p.rnd() < r.w / (r.w + r.h)) p.put(p.pick(DRIFTS), r.x + u * r.w, top ? r.y - 12 : r.y + r.h + 14, p.rand(-0.2, 0.2), p.rand(0.5, 0.9), 0.95);
         else p.put(p.pick(DRIFTS), top ? r.x - 12 : r.x + r.w + 12, r.y + u * r.h, 1.57 + p.rand(-0.2, 0.2), p.rand(0.4, 0.7), 0.95);
       }
+    yield;
     for (let i = 0; i < 26; i++) {
       let x = p.rand(200, W - 200);
       let y = p.rand(200, H - 200);
@@ -83,11 +90,14 @@ export const outpost: Dress = {
     }
     for (const w of p.map.walls) if (w.kind !== 'border') for (let i = 0; i < 5; i++) p.put('drift_b', w.x + p.rnd() * w.w, w.y + (p.rnd() < 0.5 ? -4 : w.h + 6), p.rand(-0.1, 0.1), p.rand(0.5, 0.9), 0.95);
     p.grimeAll(1, 'snow_edge');
+    yield;
     p.scatter(['carton', 'can', 'paper_a'], 12, { r: 16, s: [0.75, 1], a: [0.7, 0.9] });
   },
-  outside: (p, out) => {
+  *outside(p, out) {
     p.floor('snow', -out, -out, W + out * 2, H + out * 2, 1.25);
+    yield;
     p.tones(30, '30,46,70', 0.3, 100, 300, -out, -out, W + out * 2, H + out * 2);
+    yield;
     around(p, 130, [80, 330], (x, y) => p.put(p.rnd() < 0.55 ? 'pine' : 'pine_b', x, y, 0, p.rand(0.8, 1.15)));
   },
 };

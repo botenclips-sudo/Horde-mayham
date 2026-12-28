@@ -4,17 +4,17 @@
  */
 
 #revive {
-  padding-bottom: calc(6 * var(--u));
+  padding-bottom: calc(6 * var(--u) + env(safe-area-inset-bottom));
 }
 
 #revive .rs-top {
   grid-template-columns: calc(300 * var(--u)) minmax(0, 1fr);
-  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - 6 * var(--u));
+  min-height: calc(100vh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6 * var(--u));
 }
 
 @supports (height: 1dvh) {
   #revive .rs-top {
-    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - 6 * var(--u));
+    min-height: calc(100dvh - var(--topbar-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6 * var(--u));
   }
 }
 

@@ -14,9 +14,12 @@ const offline = (): Plugin => ({
 });
 
 // `--mode single` inlines everything into one HTML file (handy for sharing a playable build).
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   base: './',
   plugins: mode === 'single' ? [viteSingleFile()] : [offline()],
-  define: { __PWA__: JSON.stringify(mode !== 'single') },
+  define: {
+    __PWA__: JSON.stringify(mode !== 'single'),
+    __BUILT__: JSON.stringify(command === 'build' ? new Date().toISOString().slice(0, 16) : ''),
+  },
   build: { outDir: mode === 'single' ? 'dist-single' : 'dist' },
 }));

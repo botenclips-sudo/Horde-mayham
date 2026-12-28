@@ -71,6 +71,7 @@
         </div>
       </div>
       <div class="tt-top">
+        <button id="install-btn" class="tt-purse tt-install hidden">Install</button>
         <button class="tt-purse base-btn" data-tab="training" aria-label="Brains"><span class="pi">🧠</span><b id="m-brains">0</b></button>
         <button class="tt-purse dia base-btn adv" data-tab="store" aria-label="Diamonds"><span class="pi">💎</span><b id="m-diamonds">0</b><i>+</i></button>
         <button class="tt-ic base-btn adv" data-tab="badges" aria-label="Badges">🏅</button>
@@ -113,6 +114,7 @@
             <div id="ms-pics" class="ms-pics" aria-hidden="true"></div>
             <div class="ms-text"><b id="ms-name" class="ms-name"></b><div id="mode-info" class="ms-info"></div></div>
             <div id="danger-row" class="danger-row hidden"></div>
+            <div id="ms-extra" class="ms-extra"></div>
           </div>
           <div id="map-row" class="ms-maps"></div>
           <div id="ch-row" class="challenge-row hidden"><input id="ch-code" placeholder="Paste a friend's challenge code" autocomplete="off" /><button id="ch-go" class="buy">Accept</button></div>
@@ -124,20 +126,21 @@
       <header class="topbar">
         <button id="co-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
         <div class="topbar-title"><b>SQUAD</b> // Online co-op</div>
-        <div class="topbar-right"><button id="co-start" class="big hidden">START</button></div>
+        <div class="topbar-right"><button id="co-update" class="big hidden">UPDATE NOW</button><button id="co-start" class="big hidden">START</button></div>
       </header>
       <div class="co">
         <p id="co-msg" class="co-msg"></p>
-        <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
         <div id="co-pick" class="co-pick">
-          <section>
-            <h3>👥 Start a squad</h3>
-            <p>You get a room code. Send it to up to 3 friends. Everyone brings their own guns, training and gear.</p>
+          <div id="co-squad" class="co-squad" aria-hidden="true"></div>
+          <label id="co-who" class="co-who"><span>Your name</span><input id="co-name" class="co-input" maxlength="16" placeholder="Survivor" autocomplete="off" /></label>
+          <section class="co-new">
+            <h3>Start a squad</h3>
+            <p>You get a room code for up to 3 friends.</p>
             <button id="co-host" class="big">HOST A GAME</button>
           </section>
-          <section>
-            <h3>📨 Join a friend</h3>
-            <p>Type the 4 letters your friend sent you.</p>
+          <section class="co-in">
+            <h3 id="co-in-title"></h3>
+            <p id="co-in-text"></p>
             <div class="challenge-row"><input id="co-code" class="co-code" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" /><button id="co-join" class="buy">Join</button></div>
           </section>
         </div>
@@ -179,6 +182,15 @@
       </div>
     </div>
 
+    <div id="crate" class="overlay hidden">
+      <header class="topbar">
+        <button id="crate-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
+        <div class="topbar-title"><b>HQ</b> // <span id="crate-title">Supply crate</span></div>
+        <div class="topbar-right"><div class="brains big-brains">🧠 <b id="c-brains">0</b></div><div class="brains big-brains dia">💎 <b id="c-diamonds">0</b></div></div>
+      </header>
+      <div id="crate-show"></div>
+    </div>
+
     <div id="perks" class="overlay hidden">
       <header class="topbar">
         <button id="perks-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
@@ -190,7 +202,10 @@
     </div>
 
     <div id="breather" class="breather hidden" aria-live="polite">
-      <div class="breather-title"><b id="breather-title">NEXT WAVE</b><span id="breather-note"></span></div>
+      <div class="breather-next">
+        <div id="breather-faces" class="foe-row"></div>
+        <div class="breather-title"><i id="breather-wave"></i><b id="breather-title">NEXT WAVE</b><span id="breather-note"></span></div>
+      </div>
       <button id="breather-shop" class="breather-btn">🛒 SHOP <small id="breather-cash">🪙 0</small></button>
       <button id="breather-go" class="breather-btn go">GO ▶ <b id="breather-count">4</b></button>
     </div>
@@ -222,8 +237,8 @@
     <div id="shop" class="overlay hidden">
       <header class="topbar">
         <button id="shop-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
-        <div class="topbar-title"><b>SUPPLY</b> // Field armory</div>
-        <div class="topbar-right"><div class="cash">CASH <b id="shop-cash">🪙 0</b></div><button id="next-wave" class="big">NEXT WAVE</button></div>
+        <div id="shop-title" class="topbar-title"><b>SUPPLY</b> // Field armory</div>
+        <div class="topbar-right"><div class="cash"><span>CASH</span> <b id="shop-cash">🪙 0</b></div><button id="next-wave" class="big">NEXT WAVE</button></div>
       </header>
       <div class="panel wide shop">
         <p id="wait-msg" class="tiny"></p>
@@ -234,20 +249,19 @@
     <div id="pause" class="overlay hidden">
       <header class="topbar">
         <button id="pause-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
-        <div class="topbar-title"><b>HOLD</b> // Paused</div>
+        <div class="topbar-title"><b>PAUSED</b> // <span id="pause-where"></span></div>
         <div class="topbar-right"></div>
       </header>
-      <div class="panel" data-code="HLD-06 // OPS ON HOLD">
-        <h2>Paused</h2>
-        <button id="resume" class="big">RESUME</button>
-        <div class="exit-row">
+      <div class="ps">
+        <div class="ps-acts">
+          <button id="resume" class="big">RESUME</button>
+          <button id="settings2" class="ghost">⚙ Settings</button>
           <button id="save-exit" class="ghost save-exit hidden">💾 Save &amp; exit</button>
           <button id="quit" class="ghost">Quit run</button>
+          <p id="save-note" class="ps-note"></p>
+          <a class="ps-help" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener" aria-label="Email support">✉ lowtorchgames.support@gmail.com</a>
         </div>
-        <p id="save-note" class="tiny hidden"></p>
-        <div id="pause-build" class="pause-build"></div>
-        <button id="settings2" class="ghost">⚙ Settings</button>
-        <p class="tiny">Need help? <a class="link" href="mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support" target="_blank" rel="noopener">lowtorchgames.support@gmail.com</a></p>
+        <div id="pause-run" class="ps-run"></div>
       </div>
     </div>
 
@@ -335,6 +349,10 @@
         <div id="set-body" class="set-body"></div>
         <button id="set-reset" class="ghost set-reset">Reset to defaults</button>
         <p class="credits">Icon shapes by Lorc, Delapouite, Skoll and others at <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, turned into 3D for this game.</p>
+        <details id="licences" class="credits">
+          <summary>Instruments from Fluid (R3) by Frank Wen, sounds by Kenney, Freedoom and others. All licences</summary>
+        </details>
+        <p id="built" class="credits"></p>
       </div>
     </div>
 

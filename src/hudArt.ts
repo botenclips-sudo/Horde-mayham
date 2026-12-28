@@ -4,6 +4,7 @@
  */
 import hudUrl from './assets/hud.webp?url';
 import { foeFace } from './foes';
+import { TEXT } from './hud';
 import { drawIcon } from './icons';
 import { picture, RUN } from './load';
 
@@ -147,6 +148,34 @@ export function hudPic(ctx: Ctx, name: HudPic, x: number, y: number, size: numbe
     y,
   );
   return true;
+}
+
+/** What to press for it: a key of the keyboard, or a round button of a controller. */
+export function keyCap(ctx: Ctx, name: string, x: number, y: number) {
+  put(
+    ctx,
+    once(`key ${name}`, 64, (c) => {
+      c.font = `700 11px ${TEXT}`;
+      const w = Math.max(17, c.measureText(name).width + 11);
+      const box = (d: number) => {
+        c.beginPath();
+        c.roundRect(-w / 2 + d, -8.5 + d, w - 2 * d, 17 - 2 * d, 5 - d);
+      };
+      softShadow(c, 8, 0.4);
+      c.fillStyle = metal(c, 8, RIMS.steel);
+      box(0);
+      c.fill();
+      c.fillStyle = '#101a22';
+      box(1.4);
+      c.fill();
+      c.fillStyle = '#ffffff';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(name, 0, 0.8);
+    }),
+    x,
+    y,
+  );
 }
 
 /** How much is left, as a ring that runs out clockwise. */

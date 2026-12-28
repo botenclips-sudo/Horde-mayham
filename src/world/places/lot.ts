@@ -217,14 +217,16 @@ export const lot: Dress = {
     { name: 'beacon', x: 206, y: 688 },
     { name: 'beacon', x: 1938, y: 892 },
   ],
-  floor: (p) => {
+  *floor(p) {
     const { c } = p;
     p.floor('asphalt', 0, 0, W, H);
+    yield;
     // The through road is newer and darker.
     c.fillStyle = 'rgba(8,10,16,0.34)';
     c.fillRect(0, MID - 150, W, 300);
     p.tones(26, '0,0,0', 0.3, 120, 360);
     p.tones(16, '150,160,180', 0.09, 120, 340);
+    yield;
 
     // Kerb and pavement along the walls.
     for (const y of [BORDER, H - BORDER - 22]) {
@@ -235,6 +237,7 @@ export const lot: Dress = {
       c.fillStyle = 'rgba(200,205,210,0.3)';
       c.fillRect(0, y < MID ? inner - 2 : inner, W, 1.5);
     }
+    yield;
     // Numbered bays with worn lines.
     const white = p.worn('#b9b9ae');
     const yellow = p.worn('#b98f2a', 1.2);
@@ -248,6 +251,7 @@ export const lot: Dress = {
         if (Math.abs(x + 55 - W / 2) > 120 && x + 110 < W - 120) p.text(String(++bay).padStart(2, '0'), x + 55, y0 < MID ? y0 + 146 : y0 + 26, 27, '#b9b9ae', 0.8);
       }
     for (const y of [70, H - 224]) hatched(p, W / 2 - 104, y, 208, 154);
+    yield;
     // Road edges and the dashed middle, which stops short of the landing circle.
     c.fillStyle = white;
     c.globalAlpha = 0.8;
@@ -263,35 +267,46 @@ export const lot: Dress = {
     thisWay(p, 740, MID + 74, 1);
     thisWay(p, 1470, MID - 74, -1);
     landingPad(p);
+    yield;
 
     // Two pipes were dug up from the manholes to the pavement, long after the lines were painted.
     p.trench([[676, 612], [726, 610], [728, 372], [716, 210], [718, 66], [668, 66], [670, 226], [678, 380]]);
+    yield;
     p.trench([[1474, 992], [1524, 990], [1530, 1160], [1518, 1330], [1522, 1534], [1470, 1534], [1468, 1322], [1478, 1150]]);
+    yield;
 
     p.put('skid', 880, MID - 74, 0.05, 1, 0.9);
     p.put('skid', 1390, MID + 84, Math.PI + 0.08, 1.1, 0.85);
     p.put('skid', 760, 300, 0.5, 0.8, 0.6);
     p.scatter(CRACKS, 34, { r: 20, s: [0.7, 1.3], a: [0.7, 1] });
     p.scatter(OIL, 16, { r: 20, s: [0.6, 1.3], a: [0.6, 0.95] });
+    yield;
     p.grimeAll(0.95);
     for (const [name, x, y, a, s] of [['pothole_a', 856, 912, 0, 0.8], ['pothole_b', 1296, 700, 1.4, 0.9], ['pothole_a', 1840, 1330, 2.4, 0.85], ['pothole_b', 420, 960, 0.6, 1], ['pothole_a', 1330, 1130, 4.2, 0.7], ['pothole_b', 330, 560, 3.3, 0.9]] as const)
       p.put(name, x, y, a, s);
+    yield;
     // Nothing blows over the things somebody should see.
     p.keep = [[PAD.x - 130, PAD.y - 130, 260, 260], [810, 330, 270, 220], [1460, 490, 280, 140], [96, 1080, 220, 240], [1560, 1262, 250, 200], [1840, 990, 180, 110], [450, 262, 220, 230]];
     p.scatter(PUDDLES, 10, { r: 70, turn: false, s: [0.75, 1.25] });
     for (const [x, y] of [[700, 640], [1500, 960]]) p.put('manhole', x, y);
     for (const [x, y] of [[420, 78], [1780, 78], [820, H - 78], [1400, H - 78]]) p.put('drain', x, y);
     whatWasLeft(p);
+    yield;
     p.scatter(['gravel_a'], 26, { r: 24, a: [0.6, 1] });
     p.scatter(['glass_a'], 9, { r: 10, near: 46 });
+    yield;
     p.scatter(['leaves_a', 'leaves_b'], 26, { r: 20, s: [0.7, 1.1] });
     p.scatter(LITTER, 34, { r: 20, s: [0.75, 1], a: [0.7, 0.9] });
     tufts(p, 70);
   },
-  outside: (p, out) => {
+  *outside(p, out) {
     p.floor('asphalt', -out, -out, W + out * 2, H + out * 2);
+    yield;
     // Pavement on the far side of the wall, then a street with abandoned cars.
-    for (const [x, y, w, h] of [[-90, -90, W + 180, 60], [-90, H + 30, W + 180, 60], [-90, -30, 60, H + 60], [W + 30, -30, 60, H + 60]]) p.floor('concrete', x, y, w, h);
+    for (const [x, y, w, h] of [[-90, -90, W + 180, 60], [-90, H + 30, W + 180, 60], [-90, -30, 60, H + 60], [W + 30, -30, 60, H + 60]]) {
+      p.floor('concrete', x, y, w, h);
+      yield;
+    }
     p.tones(40, '0,0,0', 0.4, 100, 300, -out, -out, W + out * 2, H + out * 2);
     around(p, 26, [130, 210], (x, y, side) => p.put(side < 2 ? p.pick(['car_red', 'car_blue', 'car_green', 'car_burnt']) : 'taxi_v', x, y, p.rand(-0.12, 0.12)));
   },

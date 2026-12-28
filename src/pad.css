@@ -1,0 +1,72 @@
+/*
+ * Playing with a controller or the arrow keys (src/pad.ts): the frame that glides from button to button, and
+ * the name of the controller button on everything that has one.
+ */
+#nav-frame {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 70;
+  pointer-events: none;
+  transition: transform 0.11s cubic-bezier(0.2, 0.9, 0.3, 1), width 0.11s, height 0.11s;
+}
+#nav-frame[hidden] {
+  display: none;
+}
+#nav-frame::before {
+  --l: 13px;
+  --w: 3px;
+  --c: #fff;
+  content: '';
+  position: absolute;
+  inset: -7px;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0 / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) 0 0 / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 0 / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) 100% 0 / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 0 100% / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) 0 100% / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 100% / var(--l) var(--w),
+    linear-gradient(var(--c) 0 0) 100% 100% / var(--w) var(--l);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 5px rgba(240, 180, 41, 0.95));
+  animation: nav-breathe 1.1s ease-in-out infinite alternate;
+}
+#nav-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 214, 120, 0.1);
+}
+@keyframes nav-breathe {
+  to { inset: -4px; }
+}
+body:has(#nav-frame:not([hidden])) :is(button, a):focus {
+  outline: none;
+}
+
+body.pad,
+body.pad * {
+  cursor: none !important;
+}
+
+/* What to press, on the button itself. */
+body.pad [data-pad]::after {
+  content: attr(data-pad);
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 21px;
+  height: 21px;
+  margin-left: 8px;
+  padding: 0 5px;
+  border: 1.5px solid #c3d0d7;
+  border-radius: 11px;
+  background: #101a22;
+  color: #fff;
+  font: 700 12px/1 'Chakra Petch', system-ui, sans-serif;
+  letter-spacing: 0;
+  vertical-align: middle;
+}

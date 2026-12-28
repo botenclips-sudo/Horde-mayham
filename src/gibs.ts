@@ -3,6 +3,7 @@
  * jaws and flesh in its own colors (modelled in art/swarm/bits.py). They bounce, lie in the dirt for a while and
  * fade. Also the small stuff in the air: drops of blood and chips of whatever was hit. Looks only.
  */
+import { place, under } from './affine';
 import { type Recipe, bake } from './bakery';
 import { BITS } from './bitsAtlas';
 import { type Bit, bitsReady, cutBit } from './bugBits';
@@ -21,7 +22,7 @@ const SHELL: Record<string, string> = {
   walker: '#7446bc', runner: '#c4731f', tank: '#4a6a98', bloater: '#8ab440', spitter: '#aa4090', screamer: '#b8384e', shield: '#a8703a',
   leaper: '#bc5632', necro: '#4660ac', crawler: '#b84e2a', dog: '#8e5634', soldier: '#778c3a', electric: '#3268bc', bomber: '#b0462e',
   burrower: '#a87442', wraith: '#a0acd4', webber: '#40649a', medic: '#ccb8bc', sludger: '#7cb02e', icer: '#88b8e2', roller: '#4484b6',
-  mimic: '#66733e', parasite: '#b83030', mutant: '#aa3e38', blob: '#42b498', psyker: '#9060cc', egg: '#8a5a2c',
+  mimic: '#66733e', parasite: '#b83030', mutant: '#aa3e38', blob: '#42b498', psyker: '#9060cc', egg: '#8a5a2c', goldback: '#e0a020',
   boss: '#7c46a8', juggernaut: '#9a5038', brood: '#a86430', reaper: '#8e4478', sludge: '#74a02e', titan: '#4c86b4', zero: '#a84478',
 };
 
@@ -62,11 +63,14 @@ function dye(name: Bit, shell: string, inside: string): Looks {
   const c = out.fresh.getContext('2d', { willReadFrequently: true })!;
   c.drawImage(src, 0, 0);
   const pic = c.getImageData(0, 0, w, h);
-  const [hard, soft] = [rgb(shell), rgb(inside)];
+  const hard = rgb(shell);
+  const soft = rgb(inside);
   const d = pic.data;
   for (let i = 0; i < d.length; i += 4) {
     if (!d[i + 3]) continue;
-    const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
     const grey = Math.min(g, b);
     const bone = Math.min(1, Math.max(0, (r - b) / (r * 0.15 + 1))) * Math.min(1, Math.max(0, (g / (r + 1) - 0.6) / 0.2));
     const shine = Math.max(0, grey - 195) * 1.7;
@@ -98,15 +102,14 @@ function plain(name: Bit): Looks {
   return out;
 }
 
-const partsOf = (kind: string) => (swarmOn() ? LEFT[kind] ?? HARD : FLESH);
-const looksOf = (part: Bit, kind: string, classic: string) => (swarmOn() ? dye(part, SHELL[kind] ?? '#808080', insideOf(kind)) : dye(part, classic, '#b01418'));
+const partsOf = (kind: string) => (swarmOn(kind) ? LEFT[kind] ?? HARD : FLESH);
+const looksOf = (part: Bit, kind: string, classic: string) => (swarmOn(kind) ? dye(part, SHELL[kind] ?? '#808080', insideOf(kind)) : dye(part, classic, '#b01418'));
 
 /** Someone of this kind is on the way: paints its parts in quiet moments. `classic` = its color in the old look. */
 export function wantGibs(kind: string, classic: string) {
-  if (!bitsReady()) return;
   bake(`gibs ${kind} ${swarmOn()}`, function* (): Recipe {
     for (const part of partsOf(kind)) yield looksOf(part, kind, classic);
-  }, true);
+  }, true, bitsReady);
 }
 
 interface Piece {
@@ -216,12 +219,8 @@ export class Shed {
         c.globalAlpha = 0.4;
         c.drawImage(shade(), p.x - r * 0.5 + p.z * 0.4, p.y - r * 0.4 + p.z * 0.3, r, r * 0.8);
       }
-      c.save();
       c.globalAlpha = Math.min(1, p.life / FADE);
-      c.translate(p.x, p.y - p.z * 0.6);
-      c.rotate(p.a);
-      c.drawImage(air || p.vx || p.vy ? p.pic.fresh : p.pic.dirty, x * r, y * r, w * r, h * r);
-      c.restore();
+      under(c, place(p.x, p.y - p.z * 0.6, p.a), () => c.drawImage(air || p.vx || p.vy ? p.pic.fresh : p.pic.dirty, x * r, y * r, w * r, h * r));
     }
     c.globalAlpha = 1;
   }
@@ -246,7 +245,7 @@ function shade(): HTMLCanvasElement {
 
 /** The color of the blood a kind loses, darker than its wounds: only danger is bright. */
 export function bloodOf(kind: string): string {
-  if (!swarmOn()) return kind === 'bloater' ? '#6a8f10' : kind === 'blob' ? '#3a9a82' : '#8a1414';
+  if (!swarmOn(kind)) return kind === 'bloater' ? '#6a8f10' : kind === 'blob' ? '#3a9a82' : '#8a1414';
   const [r, g, b] = rgb(insideOf(kind));
   return `#${[r, g, b].map((v) => Math.round(v * 168).toString(16).padStart(2, '0')).join('')}`;
 }

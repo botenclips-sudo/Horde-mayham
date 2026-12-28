@@ -8,7 +8,7 @@
  *
  * The survivor runs on the same legs, with a head, a jacket and bare hands of their own.
  */
-import { apply, clamp, I, type M, mul, place, wrap, type XY } from './affine';
+import { apply, clamp, I, type M, mul, place, under, wrap, type XY } from './affine';
 import { bake, type Recipe } from './bakery';
 import { drawGunRim, drawGunTop } from './gunArt';
 import { picture, RUN } from './load';
@@ -43,15 +43,10 @@ let arrived = 0;
 /** Pixels per game unit of the finished pictures: half of what the sheets have on small screens. */
 let px = SOLDIER_PX;
 const cache = new Map<string, HTMLCanvasElement>();
-const wanted = new Map<string, Look>();
 
 export function loadSoldier() {
   if (sheets.length) return;
-  sheets = soldierSheets.map((u) =>
-    picture(u, RUN, () => {
-      if (++arrived === soldierSheets.length) for (const l of wanted.values()) wantSoldier(l);
-    }),
-  );
+  sheets = soldierSheets.map((u) => picture(u, RUN, () => void arrived++));
 }
 
 export const soldierReady = () => arrived === soldierSheets.length;
@@ -66,16 +61,21 @@ export function soldierDetail(need: number) {
 
 /** Somebody in these clothes is about to walk around: gets every picture ready in quiet moments. */
 export function wantSoldier(look: Look) {
-  const key = `${look.jacket} ${look.hair ?? ''} ${look.rim} ${look.civ ? 'civ' : ''}`;
-  if (!soldierReady()) return void wanted.set(key, look);
-  bake(`soldier ${key}`, function* (): Recipe {
+  bake(`soldier ${look.jacket} ${look.hair ?? ''} ${look.rim} ${look.civ ? 'civ' : ''}`, function* (): Recipe {
     for (const n of [...(look.civ ? [...UPPER_CIV, 'civdown'] : [...UPPER, 'down']), ...LEGS]) {
       yield part(n, look);
       yield shape(n, 'rim', look);
       yield shape(n, 'shade', look);
     }
     if (!look.civ) for (const n of UPPER) yield part(n, look, true);
-  });
+  }, false, soldierReady);
+}
+
+/** Shots in this color are about to light them up. */
+export function wantLit(color: string) {
+  bake(`lit ${color}`, function* (): Recipe {
+    for (const n of UPPER) yield lit(n, color);
+  }, false, soldierReady);
 }
 
 function sheetOf(w: number, h: number) {
@@ -115,7 +115,7 @@ function part(name: string, look: Look, hit = false): HTMLCanvasElement {
   }
   if (hit) {
     g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = 'rgba(255,218,206,0.7)';
+    g.fillStyle = 'rgba(255,112,92,0.42)';
     g.fillRect(0, 0, c.width, c.height);
   }
   cache.set(key, c);
@@ -134,7 +134,7 @@ function shape(name: string, what: 'rim' | 'shade', look: Look): HTMLCanvasEleme
   const q = what === 'rim' ? 1 : 0.25;
   const pad = PAD * px;
   const c = sheetOf((src.width + pad * 2) * q, (src.height + pad * 2) * q);
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: what === 'rim' })!;
   g.scale(q, q);
   g.drawImage(src, pad, pad);
   let out = c;
@@ -455,12 +455,7 @@ function assembleRunner(b: Body, clock: number): Placed[] {
 
 /** One layer of all parts. The canvas stands at the soldier, turned to the aim, in game units. */
 function layer(ctx: CanvasRenderingContext2D, parts: Placed[], draw: (p: Placed) => void) {
-  for (const p of parts) {
-    ctx.save();
-    ctx.transform(...p.m);
-    draw(p);
-    ctx.restore();
-  }
+  for (const p of parts) under(ctx, p.m, () => draw(p));
 }
 
 function put(ctx: CanvasRenderingContext2D, name: string, pic: HTMLCanvasElement, pad = 0) {
@@ -469,19 +464,21 @@ function put(ctx: CanvasRenderingContext2D, name: string, pic: HTMLCanvasElement
 }
 
 function drawParts(ctx: CanvasRenderingContext2D, parts: Placed[], look: Look, a: Act, aim: number) {
+  const alpha = ctx.globalAlpha;
   // The shadow falls the same way for everybody, however they turn.
-  ctx.save();
   const c = Math.cos(aim);
   const s = Math.sin(aim);
-  ctx.translate(2.2 * c + 3.6 * s, -2.2 * s + 3.6 * c);
-  ctx.globalAlpha *= 0.5;
+  const [dx, dy] = [2.2 * c + 3.6 * s, -2.2 * s + 3.6 * c];
+  ctx.translate(dx, dy);
+  ctx.globalAlpha = alpha * 0.5;
   if (a.lite) {
     ctx.fillStyle = 'rgba(0,0,0,0.8)';
     ctx.beginPath();
     ctx.ellipse(-2, 0, 16, 17, 0, 0, Math.PI * 2);
     ctx.fill();
   } else layer(ctx, parts, (p) => p.pic !== '#gun' && put(ctx, p.pic, shape(p.pic, 'shade', look), PAD));
-  ctx.restore();
+  ctx.translate(-dx, -dy);
+  ctx.globalAlpha = alpha;
   // One line of light around the whole soldier: all rims first, then the parts cover what lies inside.
   layer(ctx, parts, (p) => {
     if (p.pic === '#gun') drawGunRim(ctx, a.gun, look.rim);
@@ -489,16 +486,17 @@ function drawParts(ctx: CanvasRenderingContext2D, parts: Placed[], look: Look, a
   });
   layer(ctx, parts, (p) => {
     if (p.pic !== '#gun') return put(ctx, p.pic, part(p.pic, look, a.hit && UPPER.includes(p.pic)));
-    ctx.globalAlpha *= clamp(a.draw * 2.5, 0, 1);
+    ctx.globalAlpha = alpha * clamp(a.draw * 2.5, 0, 1);
     drawGunTop(ctx, a.gun, a.length);
     a.extra?.();
+    ctx.globalAlpha = alpha;
   });
   if (a.flash > 0.04 && !a.lite) {
-    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha *= clamp(a.flash, 0, 1) * 0.48;
+    ctx.globalAlpha = alpha * clamp(a.flash, 0, 1) * 0.48;
     layer(ctx, parts, (p) => UPPER.includes(p.pic) && put(ctx, p.pic, lit(p.pic, a.glow)));
-    ctx.restore();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = 'source-over';
   }
 }
 

@@ -67,14 +67,14 @@ const MAP_TIPS: Record<string, string[]> = {
 const TIPS = ['walker', 'runner', 'bloater', 'leaper', 'shield', 'dog', 'pool', 'nade'].map((k) => DEATHS[k][1]);
 TIPS.push(
   'Your dash makes you untouchable for a moment. Use it to get out.',
-  'Take the chopper out to keep every brain you found.',
   'Some perks evolve once they are maxed and you own their partner.',
-  'Fast kills in a row pay extra cash. Keep the chain going.',
 );
+/** Only true where there are waves, coins and a chopper to call. */
+const RUN_TIPS = ['Take the chopper out to keep every brain you found.', 'Fast kills in a row pay extra cash. Keep the chain going.'];
 
 /** A tip for the loading card. On a map with dangers of its own, mostly about those. */
-export function loadingTip(map: string): string {
+export function loadingTip(map: string, mission = false): string {
   const own = (MAP_TIPS[map] ?? []).map((k) => DEATHS[k][1]);
-  const from = own.length && Math.random() < 0.6 ? own : TIPS;
+  const from = own.length && Math.random() < 0.6 ? own : mission ? TIPS : [...TIPS, ...RUN_TIPS];
   return from[Math.floor(Math.random() * from.length)];
 }
