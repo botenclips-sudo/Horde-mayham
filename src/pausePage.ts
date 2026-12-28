@@ -33,6 +33,7 @@ export function renderPause(el: HTMLElement, game: Game) {
       ['🛡️', `${Math.round(game.armor * 100)}%`, 'Armor'],
     ]) +
     (game.op ? mission(game) : '') +
+    (game.rule ? `<div class="ps-goal"><b>${game.rule.icon} ${esc(game.rule.desc)}</b></div>` : '') +
     (game.mode === 'bossrush' ? '<div class="ps-bosses"></div>' : '') +
     part('Perks', game.levels ? `${game.build().length} of ${PERK_SLOTS}` : '', perks.length ? `<div class="ps-perks">${perks.map((p) => perk(p, own(p.id), own, game.weapons[game.wi]?.def)).join('')}</div>` : '<p class="ps-none">None yet. Blue gems fill the bar for the first one.</p>') +
     part('Guns', '', `<div class="ps-guns">${game.weapons.map((w, i) => gun(w, i === game.wi)).join('')}</div>`) +

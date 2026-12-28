@@ -88,7 +88,13 @@ check(!(await day({ runs: 0 })).shown, 'a brand-new player only sees PLAY');
 r = await day({ runs: 3 });
 check(r.shown && r.fits && /\+50/.test(r.sub), `today's run is offered with its prize ("${r.sub}")`);
 r = await day({ runs: 3, played: true });
-check(/wave 9 · new in \d+h/.test(r.sub), `once played it says when the next one comes ("${r.sub}")`);
+check(r.shown && r.fits && /^Wave 5 · \+40/.test(r.sub), `once played, this week's run takes its place ("${r.sub}")`);
+await page.evaluate(async () => {
+  const { weekly, weekNo } = await import('/src/weekly.ts');
+  weekly.played(weekNo(), 15);
+});
+r = await day({ runs: 3, played: true });
+check(/wave 9 · new in \d+h/.test(r.sub), `and when all of that is done it says when the next one comes ("${r.sub}")`);
 await tap(page, '#today-run');
 check(await page.evaluate(() => /DAILY/i.test(document.querySelector('#mode-cards .on')?.textContent ?? '') && !document.querySelector('#modes').classList.contains('hidden')), 'tapping it opens the mode picker on the daily run');
 
@@ -202,12 +208,6 @@ check(/Set 3 today/.test(r.text) && r.keys === 'id,progress,done', 'the Missions
   check(open === 3, `a save with everything ticked off gets ${open} new missions`);
 }
 
-check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
-await browser.close();
-await server.close();
-if (fails.length) {
-  console.log(`PROGRESS FAILED (${fails.length})`);
-  process.exit(1);
 // 9. "Only with the pistol" can be done: the minigun that the chopper lends everybody does not count against it.
 r = await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
@@ -240,5 +240,11 @@ r = await page.evaluate(async () => {
 });
 check(r.fair.lent === 'minigun' && r.fair.own === 'pistol' && r.fair.got && !r.other.got, `the pistol badge forgives the gun on loan, and no other (${JSON.stringify(r)})`);
 
+check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
+await browser.close();
+await server.close();
+if (fails.length) {
+  console.log(`PROGRESS FAILED (${fails.length})`);
+  process.exit(1);
 }
 console.log('PROGRESS PASSED');

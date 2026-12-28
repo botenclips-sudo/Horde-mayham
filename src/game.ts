@@ -63,6 +63,8 @@ import { PERK_LIGHT } from './perkAtlas';
 import { Paths } from './paths';
 import { bend, freeWay, gaitOf, smooth, type Gait } from './steer';
 import { crowdShare, shareLight } from './crowd';
+import { othersThan, type Rule, spinGun, thisWeek } from './weekly';
+import { Wheel } from './wheel';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 /** The painted floor of a map, for as long as its HD one is not there. */
@@ -227,6 +229,8 @@ interface Zombie {
   stun?: number; // roller: dizzy after rolling into a wall (takes extra damage)
   pin?: number; // harpooned: seconds left in which a wall slam hurts
   pinDmg?: number;
+  /** Pinball: seconds until it can be sent flying again. */
+  flung?: number;
   /** Co-op: who hit it last ('' = you). When a fire, a wall or a train finishes it, the kill is theirs. */
   by?: string;
   gen?: number; // Mitosis blob: 0 = full size, splits twice
@@ -853,6 +857,14 @@ const ARM = 10;
 const RUN_IN = 200;
 /** How much room a boss needs between walls. Its legs reach over them, or half the gaps on the maps would stop it. */
 const BOSS_BODY = 44;
+/** Pinball: how hard a hit sends them off, how long before it can happen to them again, and what a wall or another body does to them, as a share of their health. */
+const FLUNG = 800;
+const FLUNG_REST = 1.1;
+const BONK = 0.3;
+/** What the small boss of a parade wave pays next to a real one: there are five times as many of them. */
+const SIDE_PAY = 0.2;
+/** The widest body that gets everywhere walkers do: an elite Tank. */
+const WIDEST = 31;
 /** How fast the Juggernaut turns, radians a second: it is heavy, and slower at it than you are at running round it. */
 const JUG_TURN = 0.9;
 /** What a rocket adds to its blast for the one it hits head on. */
@@ -952,6 +964,9 @@ export interface RunSave {
   xw?: number;
 }
 
+/** Modes that are played in one sitting: they can't be continued, and they leave the run alone that waits to be. */
+export const ONE_SITTING = ['campaign', 'daily', 'weekly'];
+
 /** The modes where brains are only safe on the chopper. */
 export const carriesHaul = (mode: string, challenge: Challenge | null) => (mode === 'endless' || mode === 'hardcore') && !challenge;
 /** No chopper: half of the brains stay behind. */
@@ -1048,7 +1063,7 @@ interface Ride {
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
-const WEAPON_BLURB: Record<string, string> = {
+export const WEAPON_BLURB: Record<string, string> = {
   pistol: 'Small and quick',
   smg: 'Good on the run',
   shotgun: 'Deadly up close',
@@ -1555,11 +1570,15 @@ export class Game {
     return g;
   }
 
+  /** The rule of a weekly run (weekly.ts). */
+  rule: Rule | null = null;
+
   /** Picks the mode (and with it the map and mutators) for the next run. */
   configure(mode: string, challenge: Challenge | null = null) {
     this.mode = mode;
     this.challenge = challenge;
     this.op = null;
+    this.rule = null;
     if (challenge) {
       this.mutators = new Set(challenge.muts);
       this.setMap(challenge.map);
@@ -1568,6 +1587,11 @@ export class Game {
       const d = dailySetup(this.day);
       this.mutators = new Set(d.mutators);
       this.setMap(d.map);
+    } else if (mode === 'weekly') {
+      const { rule, map } = thisWeek();
+      this.rule = rule;
+      this.mutators = new Set();
+      this.setMap(map);
     } else {
       this.mutators = new Set(mode === 'endless' ? danger.muts(danger.pick) : []);
       this.setMap(meta.data.map);
@@ -1576,6 +1600,11 @@ export class Game {
 
   has(m: string) {
     return this.mutators.has(m);
+  }
+
+  /** Is there anything here to patch you up with? */
+  get medkits() {
+    return this.mode !== 'hardcore' && this.rule?.id !== 'blood';
   }
 
   /** Danger level of this run (0 to 5). */
@@ -1588,6 +1617,7 @@ export class Game {
     this.mode = 'campaign';
     this.vest = vest;
     this.challenge = null;
+    this.rule = null;
     this.mutators = new Set();
     this.op = op;
     this.setMap(op.map);
@@ -1689,11 +1719,15 @@ export class Game {
     this.loot = [];
     this.kit = [];
     this.deploys = [];
-    // Story ops hand out their own field kit.
-    const loadout = this.op ? this.op.guns : meta.data.loadout.slice(0, meta.slots());
+    // Story ops hand out their own field kit, and some weeks there is only one gun.
+    const loadout = this.op ? this.op.guns : this.rule?.gun ? [this.rule.gun] : meta.data.loadout.slice(0, meta.slots());
     this.weapons = loadout.map((id) => this.makeWeapon(WEAPONS.find((w) => w.id === id) ?? WEAPONS[0]));
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.wi = 0;
+    this.luck = this.respins = this.blood = 0;
+    this.spun = [];
+    this.wheel = null;
+    if (this.rule?.id === 'roulette') this.rollGun(1);
     this.cash = 75 * t('cash');
     this.armor = 0.03 * t('armor') + g.dr;
     this.wave = 0;
@@ -1714,15 +1748,10 @@ export class Game {
     if (this.op) {
       this.kit = [...(this.op.kit ?? [])];
       for (const w of this.weapons) w.level = this.op.gunLevel;
-      for (const id of this.op.perks ?? []) {
-        const perk = PERKS.find((x) => x.id === id);
-        if (!perk) continue;
-        perk.apply(this.stats);
-        this.perkCounts.set(id, (this.perkCounts.get(id) ?? 0) + 1);
-      }
-      for (const w of this.weapons) w.ammo = this.weaponMag(w);
+      this.givePerks(this.op.perks);
       this.cash = 0;
     }
+    this.givePerks(this.rule?.perks);
     // Boss Rush opens on a draft and the shop, so you never meet a boss with a bare pistol.
     if (this.rush) {
       this.cash += PURSE;
@@ -1824,6 +1853,17 @@ export class Game {
     this.dctx.clearRect(0, 0, this.decals.width, this.decals.height);
   }
 
+  /** Perks you have from the start. */
+  private givePerks(ids: string[] = []) {
+    for (const id of ids) {
+      const perk = PERKS.find((x) => x.id === id);
+      if (!perk) continue;
+      perk.apply(this.stats);
+      this.perkCounts.set(id, (this.perkCounts.get(id) ?? 0) + 1);
+    }
+    for (const w of this.weapons) w.ammo = this.weaponMag(w);
+  }
+
   private resetBarrels() {
     this.barrels = this.map.barrels.map((b) => ({ x: b.x, y: b.y, hp: b.big ? 60 : 30, fuse: 0, dead: false, big: !!b.big }));
   }
@@ -1874,19 +1914,19 @@ export class Game {
     const wave = this.nextWave();
     const boss = this.bossOf(wave);
     const cast = this.castOf(wave);
-    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5, cast, faces: boss ? [boss] : cast ? faces(cast, wave, this.map.natives) : [] };
+    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: !!boss && wave % 10 > 0, cast, faces: boss ? [boss] : cast ? faces(cast, wave, this.map.natives) : [] };
   }
   /** Who leads a wave, or null when everyone comes. Settled the first time anybody asks. */
   castOf(wave: number): Cast | null {
     if (this.op || this.rush) return null;
     let cast = this.casts.get(wave);
-    // In co-op the host decides. The Daily Run introduces nobody: its waves are the same for beginners and veterans.
-    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, this.mode === 'daily' ? Infinity : meta.data.best, this.map.natives)));
+    // In co-op the host decides. The daily and the weekly run introduce nobody: their waves are the same for beginners and veterans.
+    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, this.mode === 'daily' || this.rule ? Infinity : meta.data.best, this.map.natives)));
     return cast;
   }
   /** The boss or mini-boss of a wave, if it has one. Settled the first time anybody asks, too. */
   private bossOf(wave: number): ZombieKind | '' {
-    if (wave % 5) return '';
+    if (wave % 5 && !this.parade) return '';
     if (this.rush) return bossesOn(this.map.boss)[(wave / 10 - 1) % ROUND];
     let kind = this.bosses.get(wave);
     if (!kind && this.net !== 'client') this.bosses.set(wave, (kind = this.bossPlan.next(wave)));
@@ -1999,9 +2039,9 @@ export class Game {
     return !this.net;
   }
 
-  /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  /** Can this run be saved and continued? */
   get savable() {
-    return !this.net && !this.op && this.mode !== 'daily';
+    return !this.net && !ONE_SITTING.includes(this.mode);
   }
   canSave() {
     return this.savable && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
@@ -2082,9 +2122,24 @@ export class Game {
     return this.mode === 'bossrush';
   }
 
+  /** A week with a small boss in every wave. */
+  private get parade() {
+    return this.rule?.id === 'parade';
+  }
+
   /** A solo run's first full boss (see FIRST_BOSS). */
   private get firstBoss() {
     return this.flowRun && this.wave === FIRST_BOSS.wave;
+  }
+
+  /** A boss of the parade, who comes on top of the ones there always are. */
+  private get sideBoss() {
+    return this.parade && this.wave % 5 > 0;
+  }
+
+  /** This week's horde next to a normal one, by heads. Each of them pays that much less, or more. */
+  private get many() {
+    return this.rule?.many ?? 1;
   }
 
   /** How hard a wave is, as the wave of a normal run it compares to: `wave` only says which one it is. */
@@ -2101,15 +2156,15 @@ export class Game {
     this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
     // Halfway between two bosses: a smaller one.
-    const miniBoss = !boss && this.wave % 10 === 5;
+    const miniBoss = !boss && (this.wave % 10 === 5 || this.parade);
     this.toSpawn = waveSize(this.grade);
     if (boss) this.toSpawn = Math.round(this.toSpawn * (this.rush ? 0.3 : BOSS_CROWD));
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
-    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
+    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 && !this.parade ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
     if (this.has('d-crowd')) this.toSpawn = Math.round(this.toSpawn * 1.3);
     const cast = this.castOf(this.wave);
-    this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1));
+    this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1) * this.many);
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.mates));
     this.beginWave();
@@ -2170,9 +2225,10 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
+    this.wheel?.stop();
     this.callOffEvent();
     this.spawnT = this.op ? 1.2 : 0;
-    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) : 0;
+    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) * this.many : this.parade ? waveSize(this.grade) * 0.2 : 0;
     this.quietT = 0;
     this.mortars = [];
     this.shards = [];
@@ -2803,7 +2859,8 @@ export class Game {
     }
     // Touchdown shoves back anything already on the drop zone.
     for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 150) this.damageZombie(z, 40, Math.atan2(z.y - p.y, z.x - p.x), false, 420);
-    this.showBanner('HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
+    if (this.rule) this.toast(`${this.rule.icon} ${this.rule.desc}`);
+    this.showBanner(this.rule?.name.toUpperCase() ?? 'HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
     this.sfx.play('wave');
   }
 
@@ -3650,6 +3707,104 @@ export class Game {
     if (this.net === 'host' && this.netEv.length < 60) this.netEv.push(e);
   }
 
+  // ---------------------------------------------------------------- the weekly rules (weekly.ts)
+
+  /** Gun Roulette: levels you have bought for every gun to come, the last guns there were, and how often you spun again in this break. */
+  private luck = 0;
+  private spun: string[] = [];
+  private respins = 0;
+  /** It turns over your head after a wave. */
+  wheel: Wheel | null = null;
+
+  /** Puts the gun for a wave in your hands. */
+  private rollGun(wave: number) {
+    const { def, level } = spinGun(wave, this.luck, this.spun);
+    this.wheel = this.wave ? new Wheel([...othersThan(def, 11), def], level) : null;
+    this.spun = [def.id, ...this.spun].slice(0, 7);
+    const w = this.makeWeapon(def);
+    w.level = level;
+    w.ammo = this.weaponMag(w);
+    this.weapons = [w];
+    this.wi = this.charge = this.spin = 0;
+  }
+
+  /** Once the big words are gone: they would stand in each other's way. */
+  private turnWheel(dt: number) {
+    const { wheel, p } = this;
+    if (!wheel || (wheel.waiting && this.banner.t > 0)) return;
+    const came = wheel.tick(dt);
+    if (came === 'next') this.sfx.play('tick', 0.5);
+    if (came === 'yours') {
+      this.sfx.play('pick');
+      this.rings.push({ x: p.x, y: p.y, r: 0, max: 90, life: 0.45, color: rgbOf('#ffd45a') });
+    }
+    if (wheel.done) this.wheel = null;
+  }
+
+  /** Over your head, or under your feet where there is no room for it. */
+  private drawWheel() {
+    const { x, y } = this.p;
+    const over = this.toScreen(x, y - 118).y > this.edge.t + 58;
+    this.wheel?.draw(this.ctx, x, y + (over ? -74 : 96));
+  }
+
+  /** Bloodthirst: how much blood is there to drink right now, as a share of your health. */
+  private blood = 0;
+
+  /** You run dry while there is a fight. It never kills you by itself. */
+  private thirst(dt: number) {
+    if (this.rule?.id !== 'blood') return;
+    this.blood = Math.min(0.3, this.blood + 0.065 * dt);
+    if (this.down || this.drop.phase === 'heli') return;
+    this.p.hp = Math.max(Math.min(1, this.p.hp), this.p.hp - this.stats.maxHp * 0.028 * dt);
+  }
+
+  /** A kill, or a hit on a boss, gives some of it back. */
+  private feed(share: number) {
+    if (this.rule?.id !== 'blood' || this.down) return;
+    const sip = Math.min(share, this.blood);
+    this.blood -= sip;
+    this.p.hp = Math.min(this.stats.maxHp, this.p.hp + sip * this.stats.maxHp);
+  }
+
+  private get pinball() {
+    return this.rule?.id === 'pinball';
+  }
+
+  /** Off the wall it goes, with most of its speed. `nx, ny`: how far the wall pushed it back. */
+  private bounceOff(z: Zombie, nx: number, ny: number) {
+    const l = Math.hypot(nx, ny);
+    if (l > 0) {
+      const into = (z.kx * nx + z.ky * ny) / l;
+      if (into < 0) {
+        z.kx -= (1.75 * into * nx) / l;
+        z.ky -= (1.75 * into * ny) / l;
+      }
+    }
+    // The next wall hurts less.
+    z.pinDmg = (z.pinDmg ?? 0) * 0.5;
+    this.addFlash(z.x - (nx / (l || 1)) * z.r, z.y - (ny / (l || 1)) * z.r, rand(0, 6), 'glint', '#ffe08a', 0.8 + z.r / 30, 0.14);
+    this.wsfx('crack', 0.5);
+  }
+
+  /** A body in flight tumbles, and knocks over whoever is in its way: they fly on with some of its speed. */
+  private bowl(z: Zombie, dt: number) {
+    const v = Math.hypot(z.kx, z.ky);
+    if (v < 220) return;
+    z.face += dt * 13;
+    for (const o of this.zombies) {
+      if (o === z || o.dead || o.lurk || isBoss(o) || (o.flung ?? 0) > 0 || intangible(o)) continue;
+      const dx = o.x - z.x;
+      const dy = o.y - z.y;
+      if (dx * dx + dy * dy > (z.r + o.r) ** 2) continue;
+      this.cause = 'pin';
+      this.damageZombie(o, o.maxHp * BONK, Math.atan2(dy, dx), false, v * 0.8);
+      this.cause = '';
+      z.kx *= 0.75;
+      z.ky *= 0.75;
+    }
+  }
+
   // ---------------------------------------------------------------- perks & shop
 
   /** What a gun's level makes of its damage and of its fire rate. */
@@ -3701,10 +3856,17 @@ export class Game {
     return out;
   }
 
+  /** How many levels of a perk one pick is worth. */
+  dose(p: PerkDef) {
+    return Math.min(this.rule?.id === 'double' ? 2 : 1, p.max - (this.perkCounts.get(p.id) ?? 0));
+  }
+
   pickPerk(p: PerkDef) {
     const oldMax = this.stats.maxHp;
-    p.apply(this.stats);
-    this.perkCounts.set(p.id, (this.perkCounts.get(p.id) ?? 0) + 1);
+    for (let n = this.dose(p); n > 0; n--) {
+      p.apply(this.stats);
+      this.perkCounts.set(p.id, (this.perkCounts.get(p.id) ?? 0) + 1);
+    }
     this.p.hp += this.stats.maxHp - oldMax;
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.sfx.play(p.rarity === 'evolution' ? 'evolve' : 'pick');
@@ -3725,7 +3887,7 @@ export class Game {
     const items: ShopItem[] = [];
     const heal = 30 + this.grade * 6;
     const missing = this.stats.maxHp - this.p.hp;
-    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
+    if (this.medkits) items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
     const armorLvl = Math.round((this.armor - 0.03 * meta.train('armor') - this.gear.dr) / 0.08);
     if (armorLvl < 5) {
       const price = 150 * (armorLvl + 1);
@@ -3741,8 +3903,15 @@ export class Game {
         const have = this.kit.filter((x) => x === k).length;
         items.push({ id: `kit:${k}`, label: d.name, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
       }
+    if (this.rule?.id === 'roulette') {
+      const [again, luck] = [Math.round((40 + 20 * this.grade) * 1.5 ** this.respins), Math.round(160 * 1.45 ** this.luck)];
+      items.push({ id: 'spin', label: 'Spin again', sub: 'Swap your gun for another one', price: again, enabled: this.cash >= again });
+      items.push({ id: 'luck', label: this.luck ? `Luck ${this.luck}` : 'Luck', sub: 'Every gun comes one level higher', price: luck, enabled: this.cash >= luck });
+      return items;
+    }
     for (const def of WEAPONS) {
       const owned = this.weapons.find((w) => w.def.id === def.id);
+      if (!owned && this.rule?.gun) continue;
       if (!owned && (!def.price || (def.exclusive && !meta.data.unlocked.includes(def.id)))) continue;
       if (!owned) {
         items.push({ id: `buy:${def.id}`, label: def.name, sub: WEAPON_BLURB[def.id], price: def.price, enabled: this.cash >= def.price, level: this.startLevel(def) });
@@ -3781,6 +3950,14 @@ export class Game {
     if (id === 'heal') this.p.hp = this.stats.maxHp;
     else if (id === 'armor') this.armor = Math.round((this.armor + 0.08) * 100) / 100;
     else if (id === 'nade') this.grenadesMax++;
+    else if (id === 'spin') {
+      this.respins++;
+      this.rollGun(this.nextWave());
+    } else if (id === 'luck') {
+      this.luck++;
+      const [w] = this.weapons;
+      w.level = Math.min(GUN_LEVELS, w.level + 1);
+    }
     else if (id.startsWith('kit:')) this.kit.push(id.slice(4) as DeployKind);
     else if (id.startsWith('buy:')) {
       const def = WEAPONS.find((w) => w.id === id.slice(4))!;
@@ -3832,6 +4009,7 @@ export class Game {
       this.input.clearPressed();
       return;
     }
+    this.turnWheel(rawDt);
     const calm = this.state === 'between';
     const client = this.net === 'client';
     if (client && (this.hostPaused || this.hostAway)) {
@@ -4010,8 +4188,12 @@ export class Game {
     this.sweep();
     if (this.drop.borrowed) this.toast(`🔫 The ${this.weapons[0].def.name.replace('Borrowed ', '')} was a loan. Back to your own gun`);
     this.returnBorrowed();
+    if (this.rule?.id === 'roulette') {
+      this.respins = 0;
+      this.rollGun(this.nextWave());
+    }
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
-    if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
+    if (this.flowRun && this.wave % 5 && this.medkits) this.heal(this.stats.maxHp * 0.25);
     if (this.rush) {
       this.heal(this.stats.maxHp);
       this.xpLevel += SPOILS;
@@ -4190,6 +4372,7 @@ export class Game {
 
   private updatePlayer(dt: number) {
     this.strikeT += dt;
+    if (this.state === 'playing') this.thirst(dt);
     this.lifeBank = Math.min(this.stats.lifesteal * LIFESTEAL_BANK, this.lifeBank + this.stats.lifesteal * dt * (this.has('d-heal') ? 0.5 : 1));
     const p = this.p;
     const inp = this.input;
@@ -4653,7 +4836,7 @@ export class Game {
     this.spawnT = 0.7;
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
-    const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.grade) * surge(this.runTime)) - alive);
+    const n = Math.min(3, Math.ceil(this.addsLeft), Math.floor(bossAdds(this.grade) * this.many * surge(this.runTime)) - alive);
     if (n <= 0) return;
     const at = this.spawnPoint();
     for (let i = 0; i < n; i++) this.spawnZombie(this.grade > 10 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
@@ -4673,7 +4856,7 @@ export class Game {
     let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : (cast?.crowd ?? 1))) * surge(this.runTime) * (1 + 0.35 * this.mates);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
-    const cap = Math.min(want, 95);
+    const cap = Math.min(want * this.many, 95);
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
     if (alive >= cap) return;
@@ -4833,7 +5016,11 @@ export class Game {
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
     if (gen) hp *= [1, 0.45, 0.22][gen];
-    const r = def.radius * (elite ? 1.15 : 1) * (mini ? 0.72 : 1) * [1, 0.72, 0.52][gen];
+    let r = def.radius * (elite ? 1.15 : 1) * (mini ? 0.72 : 1) * [1, 0.72, 0.52][gen];
+    // The horde of a week with its own size. Bosses, eggs and the one with the gold stay as they are.
+    const as = BOSS_KINDS.has(kind) || !def.speed ? null : this.rule;
+    if (as?.hp) hp *= as.hp;
+    if (as?.size) r = Math.min(r * as.size, Math.max(r, WIDEST));
     const z: Zombie = {
       id: this.nextId++,
       def,
@@ -4843,8 +5030,8 @@ export class Game {
       ky: 0,
       hp,
       maxHp: hp,
-      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen],
-      dmg: def.damage * dmgScale(wv) * (elite ? 1.25 : 1),
+      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen] * (as?.speed ?? 1),
+      dmg: def.damage * dmgScale(wv) * (elite ? 1.25 : 1) * (as?.dmg ?? 1),
       r,
       flash: 0,
       slow: 0,
@@ -5573,6 +5760,7 @@ export class Game {
         vy += Math.sin(this.blizzard.dir) * WIND * 0.55;
       }
       if ((z.pin ?? 0) > 0) z.pin! -= dt;
+      if ((z.flung ?? 0) > 0) z.flung! -= dt;
       let face = Math.atan2(z.boss?.state === 'charge' ? z.boss.dy : dy, z.boss?.state === 'charge' ? z.boss.dx : dx);
       if (z.leap && z.leap.state !== 'walk') face = Math.atan2(z.leap.dy, z.leap.dx);
       if (z.reap && z.reap.windup > 0) face = z.reap.aim;
@@ -5599,6 +5787,7 @@ export class Game {
       const oy = z.y;
       z.x += (vx + z.kx) * dt;
       z.y += (vy + z.ky) * dt;
+      const [hx, hy] = [z.x, z.y];
       const phasing = intangible(z);
       if (!phasing && this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
         if (kind === 'roller' && z.leap?.state === 'leap') {
@@ -5615,10 +5804,13 @@ export class Game {
         if ((z.pin ?? 0) > 0 && Math.hypot(z.kx, z.ky) > 100) {
           // Harpooned into a wall.
           const dmg = z.pinDmg ?? 0;
-          z.pin = 0;
-          z.kx = z.ky = 0;
-          this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
-          this.wsfx('crack');
+          if (this.pinball) this.bounceOff(z, z.x - hx, z.y - hy);
+          else {
+            z.pin = 0;
+            z.kx = z.ky = 0;
+            this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
+            this.wsfx('crack');
+          }
           this.cause = 'pin';
           this.as(this.whose(z), () => this.damageZombie(z, dmg, z.face + Math.PI, false, 0));
           this.cause = '';
@@ -5634,6 +5826,8 @@ export class Game {
         const want = (vx * cx + vy * cy) * dt;
         if (want > 0 && (z.x - ox) * cx + (z.y - oy) * cy < want * 0.4) this.crash(z);
       }
+      if (this.pinball && (z.pin ?? 0) > 0) this.bowl(z, dt);
+      if (z.dead) continue;
       if (block && !phasing) this.pushOut(z, z.r, block);
       if (!phasing && !isBoss(z) && kind !== 'egg' && z.leap?.state !== 'leap') this.offYourBack(z, p);
       if (z.attackCd > 0) z.attackCd -= dt;
@@ -7878,10 +8072,16 @@ export class Game {
     if (fx & 4 && (z.def.kind === 'titan' || z.def.kind === 'icer')) dmg *= 1.6;
     if ((z.stun ?? 0) > 0) dmg *= 1.5;
     if (z.frozenT > 0) dmg *= BRITTLE;
+    // Pinball: whoever you hit takes off, once they have landed from the last time.
+    const flies = this.pinball && !isBoss(z) && knock > 0 && (!quiet || fx > 0) && (z.flung ?? 0) <= 0;
+    if (flies) {
+      z.flung = FLUNG_REST;
+      knock = Math.max(knock, FLUNG);
+    }
     // A harpoon-strength shove: slam them into a wall soon and it hurts.
     if (knock >= 500 && !isBoss(z)) {
       z.pin = 0.7;
-      z.pinDmg = dmg * 0.8;
+      z.pinDmg = Math.max(dmg * 0.8, flies ? z.maxHp * BONK : 0);
     }
     if (z.def.kind === 'juggernaut') {
       // Armored front, glowing weak spot on the back.
@@ -7906,6 +8106,7 @@ export class Game {
     }
     z.hp -= dmg;
     z.flash = 0.07;
+    if (!this.killer && isBoss(z)) this.feed((0.6 * dmg) / z.maxHp);
     const k = knock / z.def.mass;
     z.kx += Math.cos(angle) * k;
     z.ky += Math.sin(angle) * k;
@@ -8026,7 +8227,9 @@ export class Game {
 
     // Kills count double in the dark: as XP, or in co-op as coins.
     const boost = E?.xpBoost ?? 1;
-    const value = z.def.cash * (boss ? 1 : KILL_CASH) * pay * (1 + 0.06 * (this.wave - 1)) * (this.active.cash > 0 ? 2 : 1) * (this.levels ? 1 : boost);
+    // A wave is worth the same however many share it, and a boss that comes on top of it is a small change to that.
+    const share = boss ? (this.sideBoss ? SIDE_PAY : 1) : 1 / this.many;
+    const value = z.def.cash * (boss ? 1 : KILL_CASH) * pay * share * (1 + 0.06 * (this.wave - 1)) * (this.active.cash > 0 ? 2 : 1) * (this.levels ? 1 : boost);
     // There is no shop on a mission, so no coins either.
     const coins = this.op ? 0 : boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
@@ -8040,17 +8243,17 @@ export class Game {
       for (let i = 0; i < gems; i++) {
         const a = rand(0, Math.PI * 2);
         const s = gems > 1 ? rand(80, 200) : rand(10, 40);
-        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * boost) / gems, pulled: false });
+        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * boost * share) / gems, pulled: false });
       }
     }
-    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP;
+    const healthChance = !this.medkits ? 0 : boss ? share : (kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP) * share;
     if (Math.random() < healthChance) this.pickups.push({ x: z.x, y: z.y, vx: rand(-40, 40), vy: rand(-40, 40), kind: 'health', value: 25, pulled: false });
-    if (this.state === 'playing' && (boss || (Math.random() < POWER_DROP && this.powers.length < 2))) {
+    if (this.state === 'playing' && (boss || this.powers.length < 2) && Math.random() < (boss ? 1 : POWER_DROP) * share) {
       const kinds: PowerKind[] = boss ? ['rage'] : POWER_KINDS.filter((k) => k !== 'cash' || !this.op);
       this.powers.push({ x: z.x, y: z.y, kind: kinds[Math.floor(Math.random() * kinds.length)], life: 14 });
     }
     // Loot crates: always from bosses, rarely from elites.
-    if (boss || (z.elite && Math.random() < 0.03)) this.pickups.push({ x: z.x, y: z.y, vx: rand(-60, 60), vy: rand(-60, 60), kind: 'crate', value: boss ? 1 : 0, pulled: false });
+    if ((boss && !this.sideBoss) || (z.elite && Math.random() < 0.03)) this.pickups.push({ x: z.x, y: z.y, vx: rand(-60, 60), vy: rand(-60, 60), kind: 'crate', value: boss ? 1 : 0, pulled: false });
     if (kind === 'tank' || kind === 'shield' || boss) this.hitstop = boss ? 0.12 : 0.05;
     if (kind === 'bloater') this.explode(z.x, z.y, 60 * this.stats.damage, 95, 18, false, 'toxic');
     if (kind === 'bomber') this.explode(z.x, z.y, 90 * this.stats.damage, 125, 24 * (1 + 0.03 * this.grade));
@@ -8109,11 +8312,12 @@ export class Game {
     this.countBurst(x, y, bloodOf(kind));
     if (boss) {
       rep.bosses++;
-      this.gainBrains(25 + this.grade, x, y - r - 20);
+      this.gainBrains(Math.round((25 + this.grade) * (this.sideBoss ? SIDE_PAY : 1)), x, y - r - 20);
     } else if (elite) {
       rep.elites++;
       this.gainBrains(3, x, y - r - 10);
-    } else if (this.kills % KILLS_PER_BRAIN === 0) this.gainBrains(1);
+    } else if (this.kills % Math.round(KILLS_PER_BRAIN * this.many) === 0) this.gainBrains(1);
+    this.feed(boss ? 0.2 : elite || r >= 24 ? 0.05 : 0.0125 / this.many);
     this.combo++;
     this.comboT = COMBO_TIME;
     this.comboPop = 0.15;
@@ -10157,6 +10361,7 @@ export class Game {
       // Parasites riding you sit on top of you.
       for (const z of this.zombies) if (z.latch) this.drawZombie(z);
       this.unturn();
+      this.drawWheel();
     }
     if (playing && this.state !== 'over') this.drawAllyTags();
 
@@ -12766,13 +12971,14 @@ export class Game {
     const ctx = this.ctx;
     const p = this.p;
     const w = this.weapons[this.wi];
+    const held = this.wheel?.gun ?? w.def;
     const body = this.bodyOf(-1, p.x, p.y, p.angle);
     const fx = fxFor(w.def.id);
     const heat = w.loaner === 'heat' ? this.drop.heat : 0;
     const since = this.clock - this.tossAt;
     const act: Act = {
-      gun: w.def.id,
-      length: w.def.length,
+      gun: held.id,
+      length: held.length,
       kick: this.kick * this.kick * fx.recoil.back,
       twist: this.kickTwist * this.kick,
       draw: this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1,
@@ -12782,7 +12988,7 @@ export class Game {
       glow: fx.glow,
       hit: this.hurtFlash > 0 && settings.flashes && Math.floor(this.hurtFlash * 30) % 2 === 0,
       lite: this.liteZombies,
-      extra: w.def.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
+      extra: held.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
     };
     if (this.ghosts.length && soldierReady()) {
       const size = GHOST_UNITS * HERO_SCALE;
@@ -13269,7 +13475,8 @@ export class Game {
     const w = this.weapons[this.wi];
     const right = this.w - r - 66;
     const canSwap = this.weapons.length > 1;
-    const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
+    const turning = this.wheel?.turning ? this.wheel.gun : null;
+    const wName = (turning ? turning.name : `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`).toUpperCase();
     ctx.font = `12px ${FONT}`;
     const nameW = Math.min(widthOf(ctx, wName), this.w * 0.2);
     const swap = touch && canSwap ? 20 : 0;
@@ -13280,7 +13487,7 @@ export class Game {
       ctx.textAlign = 'left';
       label(ctx, '⇄', right + 15 - boxW, t + 16, 15, HUD_AMBER);
     }
-    drawGunSide(ctx, w.def.id, right - boxW + 48, t + 32, 70);
+    drawGunSide(ctx, (turning ?? w.def).id, right - boxW + 48, t + 32, 70);
     ctx.textAlign = 'right';
     label(ctx, wName, right, t + 15, 12, '#fff', FONT, nameW);
     const mag = this.weaponMag(w);

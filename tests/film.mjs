@@ -6,6 +6,7 @@
 //   FPS=6        pictures per second (60 / FPS must be whole)
 //   SKIP=0       play this many seconds first without taking pictures
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest; MAP and MODE film a player of level 12
+//   RULE=giants  the weekly run with this rule (src/weekly.ts), on its map of the week or on MAP
 //   OP=3         a story mission, as somebody who has won the ones before it
 //   WAVE=8       start there instead of wave 1, with GUNS=smg:3,shotgun (gun:level) and PERKS=hollow:3,trigger:2
 //   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody; BOSS=reaper for a boss wave
@@ -156,7 +157,7 @@ page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
 await page.addInitScript(clock);
 await page.addInitScript(botScript, { seed: Number(env.SEED || 1), skill: env.SKILL || 'average', running: true });
-await page.goto(server.resolvedUrls.local[0]);
+await page.goto(`${server.resolvedUrls.local[0]}${env.RULE ? `?rule=${env.RULE}` : ''}`);
 await page.waitForFunction(() => window.ui, null, { polling: 50 });
 await page.waitForTimeout(Number(env.SETTLE || 1500));
 await page.evaluate(async () => {
@@ -210,7 +211,7 @@ if (env.WAVE)
       window.metaMod.data.totals.runs = 9;
       window.metaMod.data.tutorial = 99;
       g.configure(mode || 'endless');
-      g.setMap(map || 'lot');
+      if (map || !g.rule) g.setMap(map || 'lot');
       g.newRun();
       if (guns)
         g.weapons = guns.split(',').map((x) => {
@@ -229,7 +230,7 @@ if (env.WAVE)
       g.startWave();
       if (event) g.nextUp = event;
     },
-    { wave: Number(env.WAVE), map: env.MAP, mode: env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST, boss: env.BOSS },
+    { wave: Number(env.WAVE), map: env.MAP, mode: env.RULE ? 'weekly' : env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST, boss: env.BOSS },
   );
 await page.evaluate(() => {
   window.__film();

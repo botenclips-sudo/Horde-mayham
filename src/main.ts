@@ -25,9 +25,11 @@ import { edgeText, FOES, guide, ROMAN, tidings } from './guide';
 import { lookUp, renderGuide } from './guidePage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
+import { othersThan, thisWeek, usual, weekly } from './weekly';
+import { weekGoals, weekInfo } from './weekPage';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
 import { FIRST_BOSS, PERK_SLOTS } from './pacing';
-import { Briefing, carriesHaul, Game, halveHaul, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
+import { Briefing, carriesHaul, Game, halveHaul, ONE_SITTING, OpResult, RunSave, RunSummary, ShopItem, SUITS, WEAPON_BLURB } from './game';
 import { type DueRun, dueRun, keepDue, keepSaved, leaveRun, savedRun, takeRun, whenNobodyPlays } from './runs';
 import { readNews } from './kept';
 import { clickWithAnyFinger, Input } from './input';
@@ -468,6 +470,11 @@ function hideBreather() {
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   // In a break, or in the middle of a wave (a Hot Drop rescue, a level)?
   const calm = after === showShop || !!game.net;
+  if (game.rule?.id === 'roulette' && calm) {
+    // Which perk is best goes by the gun that comes next.
+    game.wheel = null;
+    title = `Next gun: ${game.weapons[0].def.name}`;
+  }
   $('perks-title').textContent = title;
   const roll = game.rollPerks(3);
   // Every perk already maxed: nothing to pick, carry straight on.
@@ -476,7 +483,11 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     after();
     return;
   }
-  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, text: perkText(perk, game.weapons[game.wi]?.def), hint: evoHint(perk) }));
+  const offers = roll.map((perk) => {
+    const have = game.perkCounts.get(perk.id) ?? 0;
+    const adds = game.dose(perk);
+    return { perk, have, adds, text: perkText(perk, game.weapons[game.wi]?.def, adds), hint: evoHint(perk) };
+  });
   const hero = () => (calm ? null : game.heroAt());
   dealPerks($('perk-cards'), offers, hero, (perk) => {
     perkPending = false;
@@ -527,6 +538,27 @@ function evoHint(perk: PerkDef) {
 /** The whole gun list is unfolded in the shop. */
 let allGuns = false;
 
+/** Gun Roulette sells no guns, but these. */
+const WHEEL_PIC: Record<string, string> = { spin: '<span class="shop-symbol">🎲</span>', luck: '<span class="shop-symbol">🍀</span>' };
+
+/** Other guns run through the case, slower and slower, before yours stays in it. */
+function spinCase() {
+  if (!settings.flashes) return;
+  const box = document.querySelector('#shop .mine')!;
+  const { def } = game.weapons[0];
+  const guns = [...othersThan(def, 9), def];
+  box.classList.add('spinning');
+  guns.forEach((g, i) =>
+    setTimeout(() => {
+      if (!box.isConnected) return;
+      box.querySelector('.gunpic')!.outerHTML = gunPic(g.id);
+      const last = g === def;
+      if (last) box.classList.replace('spinning', 'landed');
+      sfx.play(last ? 'pick' : 'tick', last ? 1 : 0.5);
+    }, 45 * i + 9 * i * i),
+  );
+}
+
 /** The picture of a supply in the shop. */
 const supplyPic = (id: string) => hudPicEl(id === 'heal' ? 'medkit' : (id.replace('kit:', '') as HudPic));
 
@@ -552,7 +584,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.disabled = !item.enabled;
     if (!item.id.startsWith('buy:')) b.dataset.again = item.id;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${supplyPic(item.id)}</div>`;
+    const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${WHEEL_PIC[item.id] ?? supplyPic(item.id)}</div>`;
     b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
     b.classList.toggle('supply', !gun);
     b.querySelector('.label')!.textContent = item.label;
@@ -564,6 +596,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
         showShop();
+        if (item.id === 'spin') spinCase();
       }
     });
     col.appendChild(b);
@@ -599,6 +632,16 @@ function showShop() {
   const isUp = (i: ShopItem) => i.id.startsWith('up:');
   const isGun = (i: ShopItem) => i.id.startsWith('buy:');
   const affordableFirst = (a: ShopItem, b: ShopItem) => Number(b.enabled) - Number(a.enabled);
+  const wheel = items.filter((i) => i.id in WHEEL_PIC);
+  wrap.classList.toggle('wheel', !!wheel.length);
+  if (wheel.length) {
+    const { def, level } = game.weapons[0];
+    const col = shopColumn(wrap, 'Your gun', wheel);
+    col.firstElementChild!.insertAdjacentHTML('afterend', `<div class="shop-item mine"><div class="shop-pic">${gunCase(def, `<span class="gun-tag">LV ${level}</span>`)}</div><div><div class="label">${esc(def.name)}</div><div class="sub">${esc(WEAPON_BLURB[def.id])}</div>${powerBars(gunPower(def, level), { top: usual(wave).map((v) => v * 1.5) as [number, number] })}</div></div>`);
+    shopColumn(wrap, 'Supplies', items.filter((i) => !(i.id in WHEEL_PIC)).sort(affordableFirst));
+    show('shop');
+    return;
+  }
   // The gun in your hands is the one you most likely want better.
   const held = `up:${game.weapons[game.wi].def.id}`;
   const heldFirst = (a: ShopItem, b: ShopItem) => Number(b.id === held) - Number(a.id === held);
@@ -701,7 +744,7 @@ function showGameOver(s: RunSummary, { from, res, badges }: Paid) {
     title: out ? (game.mode === 'bossrush' ? 'All seven down!' : 'Extracted!') : cause ? cause.by : 'You got eaten',
   });
   const n = game.mode === 'bossrush' ? 10 : 1;
-  markWave(s.wave / n, (meta.data.bests[game.mode] ?? 0) / n, res.newBest, n > 1 ? 'Boss' : 'Wave');
+  markWave(s.wave / n, (game.rule ? weekly.now.best : (meta.data.bests[game.mode] ?? 0)) / n, res.newBest, n > 1 ? 'Boss' : 'Wave');
   const notes: string[] = [];
   if (game.challenge) notes.push(res.challengeBeaten ? '<p class="green">⚔ Challenge beaten!</p>' : `<p class="red">⚔ Challenge failed: needed ${waveName(game.mode, waveAfter(game.mode, game.challenge.wave))}</p>`);
   if (out) notes.push(`<p class="green">🚁 Got out at ${far} with the whole haul</p>`);
@@ -717,7 +760,7 @@ function showGameOver(s: RunSummary, { from, res, badges }: Paid) {
   renderClips();
   renderPostScore(s);
   refreshMenu();
-  $('challenge-btn').classList.toggle('hidden', !!game.net);
+  $('challenge-btn').classList.toggle('hidden', !!game.net || !!game.rule);
   coopOverButtons();
   show('over');
   play(from, res);
@@ -970,7 +1013,7 @@ function showRewards() {
     { symbol: '🧠', cls: 'pink', label: doubled ? 'Brains, doubled' : 'Brains', n: brains },
   ];
   if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
-  const loot = game.loot.map((it) => {
+  const loot = [...(r.prize ? [r.prize] : []), ...game.loot].map((it) => {
     const g = gearDef(it.id)!;
     return { icon: gearPic(it.id), name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
   });
@@ -1029,18 +1072,23 @@ function jacketLight(hex?: string) {
   return `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
 }
 
-/** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
+const playedToday = () => meta.data.daily.day === today() && meta.data.daily.runs > 0;
+
+/** The daily run on the title screen, and once that is played the weekly one: a reason to open the game today, and to come back tomorrow. */
 function renderToday() {
   const d = meta.data;
   // A first-time player has one button to press.
   $('today-run').classList.toggle('hidden', d.totals.runs < 1);
-  const ds = dailySetup();
-  const played = d.daily.day === today() && d.daily.runs > 0;
+  const played = playedToday();
+  const goal = weekly.next;
+  const week = played && !!goal;
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
-  $('today-sub').textContent = played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(ds.map)} · +50 🧠`;
-  $('today-run').classList.toggle('fresh', !played);
+  $('today-name').textContent = week ? thisWeek().rule.name : 'Daily run';
+  $('today-sub').textContent = week ? `Wave ${goal.wave} · ${goal.brains ? `+${goal.brains} 🧠` : 'free gear'}` : played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(dailySetup().map)} · +50 🧠`;
+  $('today-run').classList.toggle('fresh', !played || week);
+  $('today-run').dataset.mode = week ? 'weekly' : 'daily';
 }
 
 function openBase(t: string) {
@@ -1505,7 +1553,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
   });
 $('today-run').addEventListener('click', () => {
   challenge = null;
-  meta.data.mode = 'daily';
+  meta.data.mode = $('today-run').dataset.mode!;
   meta.save();
   openModes();
 });
@@ -1676,7 +1724,7 @@ function goFullscreen() {
 function runLabel() {
   const m = MODES.find((x) => x.id === game.mode)!;
   const muts = MUTATORS.filter((x) => game.mutators.has(x.id)).map((x) => x.name);
-  return [m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
+  return [game.rule?.name ?? m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
 }
 
 // ------------------------------------------------------------------ mode & map picker
@@ -1715,22 +1763,28 @@ function renderModes() {
   const d = meta.data;
   const cards = $('mode-cards');
   cards.innerHTML = '';
+  const pick = (mode: string) => {
+    challenge = null;
+    peek = '';
+    d.mode = mode;
+    meta.save();
+    game.configure(mode);
+    renderModes();
+  };
   for (const m of MODES) {
     if (m.hidden) continue;
+    // The daily and the weekly run share a card.
+    const events = m.id === 'daily';
     const locked = d.level < m.unlock;
     const b = document.createElement('button');
-    b.className = `ms-mode${d.mode === m.id && !challenge ? ' on' : ''}`;
+    b.className = `ms-mode${(d.mode === m.id || (events && d.mode === 'weekly')) && !challenge ? ' on' : ''}`;
+    b.dataset.mode = m.id;
     b.disabled = locked;
-    const best = d.bests[m.id] ? `Best: ${waveName(m.id, d.bests[m.id])}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
-    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : best}</small></span>`;
-    b.addEventListener('click', () => {
-      challenge = null;
-      peek = '';
-      d.mode = m.id;
-      meta.save();
-      game.configure(m.id);
-      renderModes();
-    });
+    const best = events ? `Daily, ${thisWeek().rule.name}` : d.bests[m.id] ? `Best: ${waveName(m.id, d.bests[m.id])}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
+    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${events ? 'Events' : esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : esc(best)}</small></span>`;
+    // Whoever has played today's run gets to see the week's.
+    const weeklyFirst = events && (d.mode === 'weekly' || (d.mode !== 'daily' && playedToday() && !!weekly.next));
+    b.addEventListener('click', () => pick(weeklyFirst ? 'weekly' : m.id));
     cards.appendChild(b);
   }
   const row = $('map-row');
@@ -1782,11 +1836,28 @@ function renderModes() {
       `<p class="ms-kit">${op.guns.map(gunPic).join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}</p>` +
       `<p>${esc(guns)}${op.gunLevel > 1 ? ` <b class="gold">Lv${op.gunLevel}</b>` : ''}</p>` +
       (vestOf(op) < 1 ? `<p><b class="gold">🛡️ Command sent a better vest: ${vestLine(op)}</b></p>` : '');
-  } else if (d.mode === 'daily') {
+  } else if (d.mode === 'daily' || d.mode === 'weekly') {
     const ds = dailySetup();
+    const week = thisWeek();
+    const event = (mode: string, map: string, when: string, what: string) => {
+      const b = document.createElement('button');
+      b.className = `ms-map event${d.mode === mode ? ' on' : ''}`;
+      b.dataset.event = mode;
+      b.innerHTML = `${mapPic(map)}<span>${when}<b>${esc(what)}</b></span>`;
+      b.addEventListener('click', () => pick(mode));
+      row.appendChild(b);
+    };
+    event('daily', ds.map, 'Today', 'Daily run');
+    event('weekly', week.map, 'This week', week.rule.name);
+    if (d.mode === 'weekly') {
+      stagePic(week.map, false);
+      name.textContent = week.rule.name;
+      info.innerHTML = weekInfo(week);
+      $('ms-extra').innerHTML = weekGoals();
+      return;
+    }
     const muts = ds.mutators.map((id) => MUTATORS.find((x) => x.id === id)!);
     const played = d.daily.day === today() ? d.daily : { best: 0, runs: 0 };
-    row.classList.add('hidden');
     stagePic(ds.map, false);
     name.textContent = mapById(ds.map).name;
     info.innerHTML =
@@ -1902,14 +1973,15 @@ function startRun() {
   // Fall back if a saved choice is no longer unlocked (e.g. after loading a save code).
   if (d.level < (MODES.find((m) => m.id === d.mode)?.unlock ?? 1)) d.mode = 'endless';
   if (d.level < mapById(d.map).unlock) d.map = 'lot';
-  if ((challenge || !['campaign', 'daily'].includes(d.mode)) && askEnd()) return;
+  if ((challenge || !ONE_SITTING.includes(d.mode)) && askEnd()) return;
   goFullscreen();
   if (d.mode === 'campaign' && !challenge) {
     startOp(opPick);
     return;
   }
-  const map = challenge ? challenge.map : d.mode === 'daily' ? dailySetup().map : d.map;
-  const name = MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
+  const week = !challenge && d.mode === 'weekly' ? thisWeek() : null;
+  const map = challenge ? challenge.map : week ? week.map : d.mode === 'daily' ? dailySetup().map : d.map;
+  const name = week ? week.rule.name : MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
   const mode = challenge ? `Challenge · ${name}` : d.mode === 'endless' && danger.pick ? `${name} · danger ${danger.pick}` : name;
   void deploy({ map, mode, ...mapWork(map, (challenge?.mode ?? d.mode) === 'bossrush' ? 10 : 1), go: beginRun });
 }
@@ -1921,7 +1993,7 @@ function beginRun() {
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
   } else {
     game.configure(d.mode);
-    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
+    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : (game.rule ?? MODES.find((m) => m.id === d.mode)!).name.toUpperCase();
   }
   beginNew();
   runBadges = [];
@@ -2416,6 +2488,7 @@ function beginCoopRun({ news, run = news && backWith }: { news?: Briefing; run?:
   goFullscreen();
   challenge = null;
   game.mode = 'coop';
+  game.rule = null;
   game.challenge = null;
   game.mutators = new Set();
   game.setMap(coopMap, true);

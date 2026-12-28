@@ -172,7 +172,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         }
         if (!B.waveStart || B.waveStart.wave !== g.wave) {
           B.closeWave();
-          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0 };
+          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0, arm: g.bestPower().map((n) => +n.toFixed(2)) };
         }
         B.step();
       }
@@ -450,7 +450,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           const gun = liked[Math.floor(rnd() * (g.mode === 'bossrush' ? liked.length : 1))];
           if (gun && price(gun) > gunVal * 1.3 && g.weapons.length < 4) gun.click();
           else {
-            const up = document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
+            // Gun Roulette sells no upgrades, only luck.
+            const up = pick(/^Luck/) ?? document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
             if (!up) break;
             up.click();
           }

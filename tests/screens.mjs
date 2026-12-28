@@ -23,7 +23,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ];
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -34,8 +34,10 @@ const SCREENS = {
   },
   daily: () => {
     window.ui.openModes();
-    [...document.querySelectorAll('.ms-mode')].find((b) => /daily/i.test(b.textContent)).click();
+    document.querySelector('.ms-mode[data-mode=daily]').click();
   },
+  // The weekly run, with each of its rules.
+  ...Object.fromEntries(['roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball'].map((id) => [id, (id) => window.week(id)])),
   coop: () => {
     window.ui.show('menu');
     window.ui.openCoop();
@@ -91,6 +93,13 @@ const SCREENS = {
     window.rest(9);
     window.ui.showShop();
   },
+  // Gun Roulette has a shop of its own.
+  wheel: () => {
+    window.week('roulette');
+    window.rest(9, 'weekly');
+    window.game.luck = 3;
+    window.ui.showShop();
+  },
   pause: () => {
     window.fight(9);
     window.own('railstorm', 'icehalo', 'midas', 'pierce', 'scavenger', 'frost', 'ricochet', 'crit', 'blades', 'greed');
@@ -136,9 +145,9 @@ const boot = async (page) => {
     meta.data.totals.runs = 12;
     window.past = meta.data;
     meta.data.gear = ['legendary', 'epic', 'rare', 'rare', 'common'].map((rarity, i) => ({ uid: `u${i}`, id: GEAR[i % GEAR.length].id, rarity }));
-    window.fight = (wave) => {
+    window.fight = (wave, mode = 'endless') => {
       const g = window.game;
-      g.configure('endless');
+      g.configure(mode);
       g.setMap('lot');
       g.newRun();
       g.wave = wave - 1;
@@ -152,12 +161,19 @@ const boot = async (page) => {
       // What the cards say goes by the gun you hold.
       g.weapons[g.wi].def = WEAPONS.find((w) => w.id === 'sniper');
     };
+    const { tryRule } = await import('/src/weekly.ts');
+    window.week = (rule) => {
+      tryRule(rule);
+      window.ui.openModes();
+      document.querySelector('.ms-mode[data-mode=daily]').click();
+      document.querySelector('.ms-map.event[data-event=weekly]').click();
+    };
     window.deal = (...ids) => (window.game.rollPerks = () => perks(ids));
     window.own = (...ids) => {
       for (const p of perks(ids)) window.game.perkCounts.set(p.id, p.max);
     };
-    window.rest = (wave) => {
-      window.fight(wave);
+    window.rest = (wave, mode) => {
+      window.fight(wave, mode);
       window.game.zombies = [];
       window.game.toSpawn = 0;
       window.game.state = 'between';
@@ -269,7 +285,7 @@ const runs = SIZES.map(([width, height, what]) => async () => {
   await boot(page);
   for (const [name, open] of Object.entries(SCREENS)) {
     if (ONLY && !ONLY.includes(name)) continue;
-    await page.evaluate(open);
+    await page.evaluate(open, name);
     await page.waitForTimeout({ over: 1500, crate: 900, room: 900 }[name] ?? 120);
     // On a busy machine the results take longer to come up.
     await page.waitForFunction(() => [...document.querySelectorAll('.overlay')].some((o) => !o.classList.contains('hidden')), null, { polling: 100 });

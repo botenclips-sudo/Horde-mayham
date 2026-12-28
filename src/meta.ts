@@ -11,6 +11,7 @@ import { GunUpgrades, noUpgrades, SPECIAL_DIAMONDS, SPECIAL_REQ, SPECIALS, speci
 import { MAPS } from './maps';
 import { BADGES, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { waveName } from './rush';
+import { thisWeek, weekly, weekNo } from './weekly';
 import { OPS } from './campaign';
 import { emptyBonus, GearBonus, gearDef, GearItem, gearOdds, gearValue, RARITIES, rollGear, SCRAP_VALUE } from './gear';
 import { AD_DIAMONDS, AD_DIAMONDS_PER_DAY, BADGE_DIAMONDS, BRAIN_BUNDLE, DIAMOND_PRICE, LEVEL_DIAMONDS, missionDiamonds, REVIVE_TOKEN_MAX, skinById, STASH_BONUS, XP_BOOST_RUNS } from './diamonds';
@@ -131,13 +132,14 @@ export interface ModeDef {
   desc: string;
   unlock: number;
   brains: number; // multiplier on brains earned
-  hidden?: boolean; // not on the mode picker (co-op has its own lobby)
+  hidden?: boolean; // no card of its own on the mode picker (co-op has its own lobby, the weekly run shares one with the daily)
 }
 
 export const MODES: ModeDef[] = [
   { id: 'endless', name: 'Endless', icon: '♾️', desc: 'Survive. A boss every 10 waves.', unlock: 1, brains: 1 },
   { id: 'campaign', name: 'Story', icon: '🎖️', desc: '8 missions with their own gear and goals.', unlock: 1, brains: 1 },
   { id: 'daily', name: 'Daily Run', icon: '📅', desc: 'Same run for everyone. New every day.', unlock: 1, brains: 1 },
+  { id: 'weekly', name: 'Weekly Run', icon: '📅', desc: 'One rule changes everything. New every Monday.', unlock: 1, brains: 1, hidden: true },
   { id: 'bossrush', name: 'Boss Rush', icon: '💀', desc: 'Seven bosses, back to back. Brains x1.5.', unlock: 3, brains: 1.5 },
   { id: 'hardcore', name: 'Hardcore', icon: '☠️', desc: 'No medkits, no second chance. Brains x2.', unlock: 5, brains: 2 },
   { id: 'coop', name: 'Co-op', icon: '👥', desc: 'Online with up to 3 friends.', unlock: 1, brains: 1, hidden: true },
@@ -206,10 +208,10 @@ export interface RunReport {
   kills: number;
   killsByKind: Partial<Record<ZombieKind, number>>;
   killsByWeapon: Record<string, number>;
-  bosses: number;
-  elites: number;
   /** How many of those were made with a gun on loan. */
   loanKills?: number;
+  bosses: number;
+  elites: number;
   bestCombo: number;
   grenadeKills: number;
   brains: number; // collected during the run
@@ -519,6 +521,8 @@ export interface RunResult {
   met: ZombieKind[];
   hunts: Hunt[];
   challengeBeaten: boolean;
+  /** Gear for a goal of the week. */
+  prize?: GearItem;
 }
 
 export interface Challenge {
@@ -888,8 +892,8 @@ class Meta {
       res.brainsGained += 40;
       res.rewards.push(`Challenge beaten: +40 🧠`);
     }
-    // Boss Rush counts its bosses in tens, so it keeps its best to itself.
-    if (r.wave > 0 && mode !== 'campaign' && mode !== 'bossrush') {
+    // Boss Rush counts its bosses in tens, and a weekly run has a rule of its own: they keep their best to themselves.
+    if (r.wave > 0 && !['campaign', 'bossrush', 'weekly'].includes(mode)) {
       d.records.push({ wave: r.wave, kills: r.kills, mode, map, day });
       d.records.sort((a, b) => b.wave - a.wave || b.kills - a.kills);
       d.records = d.records.slice(0, 10);
@@ -899,7 +903,8 @@ class Meta {
     d.totals.bosses += r.bosses;
     // The headline "best wave" is for normal runs; every mode also keeps its own best.
     if ((mode === 'endless' || mode === 'hardcore') && r.wave > d.best) d.best = r.wave;
-    if (mode !== 'campaign' && r.wave > (d.bests[mode] ?? 0)) {
+    if (mode === 'weekly') this.finishWeekly(r.wave, day, res);
+    else if (mode !== 'campaign' && r.wave > (d.bests[mode] ?? 0)) {
       d.bests[mode] = r.wave;
       res.newBest = true;
     }
@@ -927,7 +932,9 @@ class Meta {
         res.missionsDone.push({ text: def.text, reward: def.reward, diamonds: dia });
       }
     }
-    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * (mode === 'bossrush' ? 5 : 15) + r.bosses * 120 + r.elites * 10);
+    // A Boss Parade has one in every wave. Only as many as other runs have are worth it.
+    const bosses = mode === 'weekly' ? Math.min(r.bosses, Math.ceil(r.wave / 5)) : r.bosses;
+    res.xpGained = Math.round(r.kills * KILL_XP + r.wave * (mode === 'bossrush' ? 5 : 15) + bosses * 120 + r.elites * 10);
     if (d.xpBoost > 0 && r.wave > 0) {
       d.xpBoost--;
       res.xpGained *= 2;
@@ -955,6 +962,24 @@ class Meta {
     return res;
   }
 
+  /** The week pays for how far you got, once for each goal. */
+  private finishWeekly(wave: number, day: string, res: RunResult) {
+    const [y, m, d] = day.split('-').map(Number);
+    const week = weekNo(new Date(y, m - 1, d));
+    res.newBest = wave > (week === weekNo() ? weekly.now.best : 0);
+    for (const goal of weekly.played(week, wave)) {
+      if (goal.brains) {
+        res.brainsGained += goal.brains;
+        res.rewards.push(`Weekly goal, wave ${goal.wave}: +${goal.brains} 🧠`);
+      } else {
+        const it = rollGear(wave, 1);
+        const scrap = this.addGear(it);
+        if (!scrap) res.prize = it;
+        res.rewards.push(`Weekly goal, wave ${goal.wave}: ${scrap ? `stash full, +${scrap} 🧠` : 'free gear'}`);
+      }
+    }
+  }
+
   /**
    * What the last run left almost done, closest first: the end screen shows these so the next run has a point.
    * `wave` is how far that run got, in `mode`.
@@ -974,7 +999,9 @@ class Meta {
     const gun = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id])[0];
     if (gun && d.brains < GUN_UNLOCK[gun.id]) out.push({ icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `${GUN_UNLOCK[gun.id] - d.brains} 🧠 to go`, tab: 'armory', frac: d.brains / GUN_UNLOCK[gun.id] });
     // Only a near miss: "nine more waves" is no reason to try again.
-    const best = d.bests[mode] ?? 0;
+    const best = mode === 'weekly' ? weekly.now.best : (d.bests[mode] ?? 0);
+    const goal = mode === 'weekly' ? weekly.next : undefined;
+    if (goal && goal.wave - wave <= 3) out.push({ icon: thisWeek().rule.icon, text: `Weekly goal: wave ${goal.wave}`, sub: `${goal.wave - wave} more wave${goal.wave - wave > 1 ? 's' : ''} · ${goal.brains ? `+${goal.brains} 🧠` : 'free gear'}`, frac: wave / goal.wave });
     if (mode === 'bossrush') {
       if (best - wave === 10) out.push({ icon: '🏆', text: `Beat your best: ${waveName(mode, best)}`, sub: 'One boss short', frac: wave / best });
     } else if (wave < best && best - wave <= 3) out.push({ icon: '🏆', text: `Beat your best: wave ${best}`, sub: `${best - wave + 1} more waves`, frac: wave / (best + 1) });

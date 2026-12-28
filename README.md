@@ -9,7 +9,8 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 - **Surprises inside a wave**: a fleeing treasure bug, a supply drop, a nest, a blackout, a stampede, a bounty.
 - **24 guns** with an upgrade tree, 22 perks, and 8 evolutions that need the right two perks.
 - **A soundtrack that follows the fight**: twelve songs, one for every map, played live by a band that knows about killing streaks, slow motion and the stages of a boss.
-- **Six ways to play**: Endless, Story (8 missions), the Daily Run (the same for everyone, new every day), Boss Rush, Hardcore, and online co-op for up to four.
+- **Seven ways to play**: Endless, Story (8 missions), the Daily Run (the same for everyone, new every day), the Weekly Run, Boss Rush, Hardcore, and online co-op for up to four.
+- **A different rule every week**: a random gun every wave, a boss in every wave, half as many zombies but giants, three saw blades and a pistol. Eight of them take turns, each week on another map.
 - Between runs you keep **brains** 🧠 for guns and training, XP levels that unlock maps and modes, gear from boss crates, daily missions and 47 badges. A run can be saved between waves and continued later.
 - Every boss kill and last stand can be saved as a video clip, and "Challenge a friend" makes a link with the same map, mode and mutators and your wave as the target.
 
@@ -50,7 +51,7 @@ To test without the internet, open two tabs with `?local` (add `&relay` to force
 Every file in `src/` starts with a line that says what it is for. The big picture:
 
 - `game.ts` – the state of a run, the update loop and the drawing. What it uses: `input.ts`, `pad.ts` (controller), `steer.ts` and `paths.ts` (how a crowd walks), `camera.ts`, `hud.ts`, `vfx.ts`, `audio.ts` (all sounds are synthesized), `world/` (the maps' floors, props and light).
-- **Balance:** `data.ts` (guns, enemies, perks), `pacing.ts` (how many, how hard), `casts.ts` (who comes in a wave), `bossPlan.ts` and `rush.ts` (which boss when), `events/` (surprises), `campaign.ts` (missions), `maps.ts`.
+- **Balance:** `data.ts` (guns, enemies, perks), `pacing.ts` (how many, how hard), `casts.ts` (who comes in a wave), `bossPlan.ts` and `rush.ts` (which boss when), `events/` (surprises), `campaign.ts` (missions), `weekly.ts` (the rule of the week), `maps.ts`.
 - **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`, `guide.ts` (the monster guide).
 - **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css.
 - **Online:** `net.ts` (co-op rooms), `leaderboard.ts` (table and rules in `supabase/leaderboard.sql`).

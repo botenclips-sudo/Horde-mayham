@@ -12,6 +12,7 @@
 //   MAXWAVE=40    stop a run that gets this far
 //   FPS=60        pictures a second: 30 is a slow phone, 120 a new one
 //   MODE / MAP    play something other than what a fresh save starts with
+//   RULE=giants   the weekly run with this rule (src/weekly.ts), on its map of the week or on MAP
 //   BRAINS=300    spent before the first run, to play as somebody who has been here a while
 //   BEST=15       and who has been this far: they get led waves (src/casts.ts) instead of introductions
 //   STORY=1       the story missions in order, RUNS tries in all: the next one opens when you win. STORY=4 starts at mission 4
@@ -32,7 +33,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
 await server.listen();
-const url = server.resolvedUrls.local[0];
+const url = `${server.resolvedUrls.local[0]}${env.RULE ? `?rule=${env.RULE}${env.MAP ? `&on=${env.MAP}` : ''}` : ''}`;
 const browser = await chromium.launch();
 const errors = [];
 
@@ -47,7 +48,7 @@ async function career(seed) {
   await shot('title');
   const out = [];
   for (let r = 1; r <= RUNS; r++) {
-    await page.evaluate((o) => window.bot.begin(o), { mode: STORY ? 'campaign' : env.MODE, map: env.MAP, story: STORY, brains: Number(env.BRAINS || 0), best: Number(env.BEST || 0) });
+    await page.evaluate((o) => window.bot.begin(o), { mode: STORY ? 'campaign' : env.RULE ? 'weekly' : env.MODE, map: env.MAP, story: STORY, brains: Number(env.BRAINS || 0), best: Number(env.BEST || 0) });
     let last = null;
     for (;;) {
       // A slice of play; screenshots land between slices.

@@ -29,8 +29,9 @@ export function perkPic(id: string): string {
 
 export interface PerkOffer {
   perk: PerkDef;
-  /** How many of it you have already. */
+  /** How many of it you have already, and how many more this card is worth. */
   have: number;
+  adds: number;
   /** What it does for the gun you hold. */
   text: string;
   /** The evolution it leads to, or what it was made of (HTML). */
@@ -51,14 +52,14 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
   dealt = performance.now();
   wantPerks();
   wrap.replaceChildren(
-    ...offers.map(({ perk, have, text, hint }, i) => {
+    ...offers.map(({ perk, have, adds, text, hint }, i) => {
       const evo = perk.rarity === 'evolution';
       const card = document.createElement('button');
       card.className = `card pk ${perk.rarity}`;
       card.style.setProperty('--c', PERK_LIGHT[perk.id] ?? '#c9d6de');
       card.style.setProperty('--i', String(i));
-      const level = evo ? '' : have ? `LV ${have} ▸ ${have + 1}` : 'NEW';
-      const pips = Array.from({ length: perk.max }, (_, n) => `<i class="${n < have || evo ? 'on' : n === have ? 'next' : ''}"></i>`).join('');
+      const level = evo ? '' : have ? `LV ${have} ▸ ${have + adds}` : adds > 1 ? `NEW · LV ${adds}` : 'NEW';
+      const pips = Array.from({ length: perk.max }, (_, n) => `<i class="${n < have || evo ? 'on' : n < have + adds ? 'next' : ''}"></i>`).join('');
       card.innerHTML =
         `<span class="pk-art">${perkPic(perk.id)}</span>` +
         `<span class="pk-top"><span class="rarity">${perk.rarity}</span>${level ? `<span class="pk-level${have ? '' : ' new'}">${level}</span>` : ''}</span>` +

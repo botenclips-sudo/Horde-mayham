@@ -12,6 +12,7 @@ import { esc } from './html';
 import './medals'; // sets --medals for results.css
 import { LEVEL_REWARDS, xpToNext } from './meta';
 import { perkPic } from './perkCards';
+import { thisWeek } from './weekly';
 
 /** How the run ended: it sets the light. */
 export type Mood = 'death' | 'lost' | 'out' | 'won';
@@ -150,7 +151,7 @@ function rewardCard(line: string): [string, string, string] {
   const cut = clean.indexOf(': ');
   const name = cut < 0 ? clean : clean.slice(0, cut);
   const rest = cut < 0 ? '' : clean.slice(cut + 2);
-  const symbol = /^Danger/.test(name) ? '☠️' : /^Challenge/.test(name) ? '⚔' : /daily/.test(name) ? '📅' : /^Missions/.test(name) ? '📋' : '⭐';
+  const symbol = /^Danger/.test(name) ? '☠️' : /^Challenge/.test(name) ? '⚔' : /^Weekly/.test(name) ? thisWeek().rule.icon : /daily/.test(name) ? '📅' : /^Missions/.test(name) ? '📋' : '⭐';
   return [symbol, name, rest];
 }
 
