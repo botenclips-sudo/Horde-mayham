@@ -23,6 +23,8 @@ export interface Settings {
   leftHanded: boolean;
   /** Touch: with the aim thumb free, the gun turns to the nearest zombie and fires by itself. */
   autoFire: boolean;
+  /** The people on the radio make a sound when they talk. */
+  voices: boolean;
   /** Phone vibration on hits, kills and big moments. */
   haptics: boolean;
   /** Shows how many pictures per second this phone manages (speed.ts). */
@@ -33,7 +35,7 @@ export interface Settings {
 
 /** Whoever asked their phone for less motion starts with soft flashes and a steady picture. */
 const CALM = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: !CALM, flashes: !CALM, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, meter: false, analytics: true };
+const DEFAULTS: Settings = { music: 100, sfx: 100, quality: 'auto', shake: !CALM, flashes: !CALM, buttonSize: 'normal', leftHanded: false, autoFire: true, voices: true, haptics: true, meter: false, analytics: true };
 
 export const BUTTON_SCALE: Record<ButtonSize, number> = { small: 0.85, normal: 1, large: 1.2 };
 
@@ -50,6 +52,7 @@ const write = kept('horde-settings', (got) => {
   if (raw.buttonSize === 'small' || raw.buttonSize === 'normal' || raw.buttonSize === 'large') s.buttonSize = raw.buttonSize;
   if (typeof raw.leftHanded === 'boolean') s.leftHanded = raw.leftHanded;
   if (typeof raw.autoFire === 'boolean') s.autoFire = raw.autoFire;
+  if (typeof raw.voices === 'boolean') s.voices = raw.voices;
   if (typeof raw.haptics === 'boolean') s.haptics = raw.haptics;
   if (typeof raw.meter === 'boolean') s.meter = raw.meter;
   if (typeof raw.analytics === 'boolean') s.analytics = raw.analytics;

@@ -18,6 +18,7 @@ import { Band, bandReady, loadBand } from './music/band';
 import { Conductor, type Cue } from './music/conductor';
 import type { Speech, Voice } from './radio';
 import { babble } from './radioVoice';
+import { settings } from './settings';
 import { Ambience, floorOf } from './sfx/ambience';
 import { kitReady, type Recording, takeOf } from './sfx/kit';
 import { RECORDED, RECORDED_LOOPS } from './sfx/recorded';
@@ -742,6 +743,7 @@ export class Sfx {
     const ctx = this.ctx;
     if (!ctx || !this.noiseBuf || this.muted || !who || !said?.sounds.length) return;
     this.play('radio', volume);
+    if (!settings.voices) return;
     this.talking = babble(ctx, this.noiseBuf, this.out(0, 0), who, said, ctx.currentTime, TALK * volume);
   }
 

@@ -20,7 +20,7 @@ import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { endingCovers, endingDue, playEnding, wantEnding } from './ending';
 import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
-import { facePic, speakerOf } from './radio';
+import { facePic, speakerOf, speech } from './radio';
 import { renderRanks, scoreRows } from './ranks';
 import { renderTraining } from './trainingPage';
 import { edgeText, FOES, guide, ROMAN, tidings } from './guide';
@@ -2966,6 +2966,7 @@ $('set-reset').addEventListener('click', () => {
   setSetting('shake', true);
   setSetting('flashes', true);
   setSetting('haptics', true);
+  setSetting('voices', true);
   setSetting('autoFire', true);
   setSetting('buttonSize', 'normal');
   setSetting('leftHanded', false);
@@ -3011,6 +3012,13 @@ function renderSettings() {
     save.addEventListener('click', () => openBase('save'));
     yours.push(linkRow('Save code', 'Back up, or move to a new phone', save));
   }
+  yours.push(
+    switchRow('Radio voices', 'A murmur while they talk', settings.voices, (v) => {
+      setSetting('voices', v);
+      sfx.unlock();
+      sfx.say(v ? 'hale' : null, speech('Good work, Sweeper.'));
+    }),
+  );
   yours.push(switchRow('Speed meter', 'FPS during a fight', settings.meter, flag('meter')));
   const mail = document.createElement('a');
   mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
