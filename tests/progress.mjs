@@ -208,5 +208,37 @@ await server.close();
 if (fails.length) {
   console.log(`PROGRESS FAILED (${fails.length})`);
   process.exit(1);
+// 9. "Only with the pistol" can be done: the minigun that the chopper lends everybody does not count against it.
+r = await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  const { WEAPONS } = await import('/src/data.ts');
+  const g = window.game;
+  const run = (other) => {
+    meta.data.badges = [];
+    g.configure('endless');
+    g.newRun();
+    g.startWave();
+    for (let i = 0; i < 900 && !g.weapons.some((w) => w.loaner); i++) g.update(1 / 60);
+    const kill = (n) => {
+      for (let i = 0; i < n; i++) g.creditKill('walker', false, g.p.x, g.p.y, 15);
+    };
+    const lent = g.weapons[g.wi].def.id;
+    kill(30);
+    g.returnBorrowed();
+    if (other) {
+      g.weapons.push(g.makeWeapon(WEAPONS.find((w) => w.id === 'shotgun')));
+      g.wi = 1;
+      kill(1);
+      g.wi = 0;
+    }
+    kill(600);
+    const { report } = g.summary();
+    return { lent, own: g.weapons[0].def.id, got: meta.unlockBadges({ ...report, wave: 15 }, 'endless').some((b) => b.id === 'pistol') };
+  };
+  meta.data.loadout = ['pistol'];
+  return { fair: run(false), other: run(true) };
+});
+check(r.fair.lent === 'minigun' && r.fair.own === 'pistol' && r.fair.got && !r.other.got, `the pistol badge forgives the gun on loan, and no other (${JSON.stringify(r)})`);
+
 }
 console.log('PROGRESS PASSED');

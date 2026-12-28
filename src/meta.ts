@@ -208,6 +208,8 @@ export interface RunReport {
   killsByWeapon: Record<string, number>;
   bosses: number;
   elites: number;
+  /** How many of those were made with a gun on loan. */
+  loanKills?: number;
   bestCombo: number;
   grenadeKills: number;
   brains: number; // collected during the run

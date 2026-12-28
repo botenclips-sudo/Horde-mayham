@@ -5763,7 +5763,8 @@ export class Game {
     z.attackCd = Math.max(z.attackCd, SPENT_T);
     this.addLight(z.x - Math.cos(z.face) * z.r * 0.6, z.y - Math.sin(z.face) * z.r * 0.6, 200, SPENT_T, '#ff8a3a');
     this.wsfx('vent', 0.9);
-    if (z.jug.told) return;
+    // Said once, and only when you can see what is meant.
+    if (z.jug.told || !this.onScreen(z.x, z.y, -20)) return;
     z.jug.told = true;
     this.showShout('OUT OF BREATH! SHOOT ITS BACK', '#ffb050', true);
   }
@@ -8094,8 +8095,9 @@ export class Game {
       this.edges[kind] = 1 + EDGE[rank];
       this.hooks.onHunt?.(kind, rank);
     }
-    const wid = this.weapons[this.wi].def.id;
-    rep.killsByWeapon[wid] = (rep.killsByWeapon[wid] ?? 0) + 1;
+    const { def, loaner } = this.weapons[this.wi];
+    rep.killsByWeapon[def.id] = (rep.killsByWeapon[def.id] ?? 0) + 1;
+    if (loaner) rep.loanKills = (rep.loanKills ?? 0) + 1;
     if (this.nadeBlast) rep.grenadeKills++;
     if (this.cause === 'train') rep.trainKills++;
     else if (this.cause === 'vent') rep.ventKills++;
