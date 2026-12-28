@@ -22,16 +22,16 @@ export const BOSS_CROWD = 0.5;
 export const MINI_CROWD = 0.75;
 
 /**
- * From here on it compounds. A build that got this far grows by a tenth a wave and used to outrun the horde for good:
- * now everyone meets the wave that is too much for them.
+ * From here on it compounds. Builds come together around the first boss, and since every perk works with every gun they
+ * would outrun the horde for good: this way everyone meets the wave that is too much for them.
  */
-const LAST_STAND = 15;
+const LAST_STAND = 12;
 const late = (wave: number, by: number) => by ** Math.max(0, wave - LAST_STAND);
 /** Walkers and runners are fodder: they toughen up slower than everything else, so a crowd melts. */
-export const hpScale = (wave: number) => (1 + 0.16 * (wave - 1) + 0.006 * (wave - 1) ** 2) * late(wave, 1.07);
-export const fodderHp = (wave: number) => (1 + 0.1 * (wave - 1) + 0.004 * (wave - 1) ** 2) * late(wave, 1.07);
+export const hpScale = (wave: number) => (1 + 0.16 * (wave - 1) + 0.008 * (wave - 1) ** 2) * late(wave, 1.09);
+export const fodderHp = (wave: number) => (1 + 0.1 * (wave - 1) + 0.0055 * (wave - 1) ** 2) * late(wave, 1.09);
 /** How hard they hit. Steeper once your build has come together, or the waves past the first boss are a stroll. */
-export const dmgScale = (wave: number) => (1 + 0.05 * (wave - 1) + 0.075 * Math.max(0, wave - 10)) * late(wave, 1.03);
+export const dmgScale = (wave: number) => (1 + 0.07 * (wave - 1) + 0.075 * Math.max(0, wave - 10)) * late(wave, 1.055);
 
 /** Share of the old special-zombie odds: with far more bodies per wave, the same number of specials stand out in a crowd of fodder. */
 export const SPECIAL_SHARE = 0.48;

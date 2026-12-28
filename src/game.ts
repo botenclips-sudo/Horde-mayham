@@ -2,7 +2,7 @@ import { place, under } from './affine';
 import { Sfx, SfxKind } from './audio';
 import { bySize, Murmur, throatOf } from './sfx/horde';
 import { crackFloor, cueCall, cueSouls, cueSpit, Entrance, Finale, type Kit, stageOf, STAGES, type Warn, warnCircle, warnCone, warnLane } from './bossShow';
-import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, PERKS, PerkDef, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
+import { baseStats, BOSS_KINDS, BOSS_NAMES, CARRY_OVER, COMBO_TIERS, DMG_UP, GUN_LEVELS, gunPower, EliteKind, ELITES, firesAs, multishot, PERKS, PerkDef, PIERCE, POWERUPS, PowerKind, RARITY_WEIGHT, RATE_UP, Stats, upgradeCost, upgradePrice, WEAPONS, WeaponDef, ZOMBIES, ZombieDef, ZombieKind } from './data';
 import { Coach, type CoachSight } from './coach';
 import type { Cue } from './music/conductor';
 import { danger } from './danger';
@@ -107,6 +107,9 @@ interface Bullet {
   canExplode: boolean;
   /** Payload perk: this round explodes on its first hit. */
   payload?: boolean;
+  /** Rockets: what Lucky Shot, Explosive Rounds and Payload made of it when it was fired. */
+  crit?: boolean;
+  twice?: boolean;
   /** Saw discs: wall bounces left (drawn as a spinning blade). */
   bounce?: number;
   /** Acid Cannon: bursts into a pool of acid that eats zombies. */
@@ -577,6 +580,21 @@ const BOONS = ['power', 'pay', 'magnet', 'frost', 'pyre', 'blades', 'halo', 'dro
 type Boons = Record<(typeof BOONS)[number], number>;
 /** How fast saw blades turn, in radians a second, and how far out. The Ice Halo swings them wider. */
 const BLADE_SPIN = 3.4;
+/** What an Assault Rifle does to one target in a second, reloads included: everything in `power` is measured against it. */
+const RIFLE = 150;
+/** Flames and beams hit so often that not every one of their bounces can be a Chain Bomb. */
+const MANY = 0.15;
+/** How hard a blast is that has bounced on. */
+const HOP = 0.4;
+/** Frost Rounds: how far around a hit it gets cold. */
+const FROST_R = 60;
+/** Ice Halo: hits of the Freeze Ray that a touch of its blades counts for (ten freeze), how far the splinters fly, and for how long. */
+const HALO_CHILL = 10;
+const SHATTER_R = 100;
+const SHATTER_T = 0.09;
+/** Railstorm: seconds between two strikes at least, and how much of what the gun did in the meantime each one does. */
+const STRIKE_T = 0.35;
+const STRIKE = 0.5;
 const bladeRadius = (halo: number) => (halo ? 92 : 78);
 const boonRow = (boons: Boons) => BOONS.map((name) => Math.round(boons[name] * 100) / 100);
 const boonsOf = (row: number[]) => Object.fromEntries(BOONS.map((name, i) => [name, Number(row?.[i]) || 0])) as Boons;
@@ -653,6 +671,10 @@ interface Grenade {
   /** Cluster Bomb: bursts into bomblets. */
   cluster?: boolean;
   bomblet?: boolean;
+  crit?: boolean;
+  twice?: boolean;
+  /** How often its blast bounces on to somebody else. */
+  ricochet?: number;
   /** Somebody else's, shown in flight only. */
   remote?: boolean;
   /** Whose it is, '' = the host's. */
@@ -721,6 +743,8 @@ interface Vortex {
   max: number;
   dmg: number;
   tick: number;
+  /** The shell it came out of. */
+  shell?: Grenade;
   /** Somebody else's, drawn for show. */
   remote?: boolean;
   by?: string;
@@ -1183,6 +1207,10 @@ export class Game {
   /** Perk rerolls left this run. */
   rerolls = 2;
   private payloadN = 0;
+  /** Multishot, for guns that fire something bigger than bullets: the part of a shot that is still owed. */
+  private moreShots = 0;
+  /** Seconds since the last lightning of a Railstorm. */
+  private strikeT = 0;
   private prismN = 0;
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
@@ -1238,6 +1266,8 @@ export class Game {
   private goos: Goo[] = [];
   private vortexes: Vortex[] = [];
   private mortars: Mortar[] = [];
+  /** Ice Halo: splinters in the air. */
+  private shards: { x: number; y: number; dmg: number; t: number; by: string }[] = [];
   private vents: Vent[] = [];
   private ventWarned = false;
   private webT = 0;
@@ -1641,7 +1671,7 @@ export class Game {
     this.levelsQueued = 0;
     this.autoTarget = null;
     this.rerolls = 2;
-    this.payloadN = 0;
+    this.payloadN = this.moreShots = this.strikeT = 0;
     this.choppersPassed = 0;
     this.chopperAt = 0;
     // Equipped gear from the base screen.
@@ -1758,6 +1788,7 @@ export class Game {
     this.goos = [];
     this.vortexes = [];
     this.mortars = [];
+    this.shards = [];
     this.ghosts = [];
     this.kills = 0;
     this.earned = 0;
@@ -2137,6 +2168,7 @@ export class Game {
     this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) : 0;
     this.quietT = 0;
     this.mortars = [];
+    this.shards = [];
     this.spikes = [];
     this.vortexes = [];
     this.novas = [];
@@ -2461,13 +2493,14 @@ export class Game {
     this.hooks.onHighlight?.(`${def.name} from the sky`);
   }
 
-  /** Roughly the damage this gun does to one target every second, reloads included. */
+  /** Roughly the damage this gun does to one target every second, reloads included: what was measured, and what your perks add. */
   private firepower(w: OwnedWeapon) {
-    const { def } = w;
-    const shots = (def.kind === 'bullet' ? def.pellets + (def.beam || def.charge ? 0 : this.stats.extraShots) : def.homing ? def.pellets : 1) * (1 + this.stats.crit * (this.stats.critMult - 1));
-    const rate = this.weaponRate(w) / (1 + (def.charge ? def.charge * def.fireRate : 0));
-    const mag = this.weaponMag(w);
-    return this.weaponDamage(w) * shots * (mag / (mag / rate + def.reload * this.stats.reload));
+    const { def, level } = w;
+    const { crit, critMult, extraShots, reload } = this.stats;
+    const shots = (rate: number, mag: number, reload: number) => mag / (mag / rate + (def.charge ?? 0) * mag + reload);
+    const quicker = shots(this.weaponRate(w), this.weaponMag(w), def.reload * reload) / shots(def.fireRate * RATE_UP(level), def.mag, def.reload);
+    const harder = (this.weaponDamage(w) / (def.damage * DMG_UP(level))) * (1 + crit * (critMult - 1));
+    return RIFLE * gunPower(def, level)[1] * quicker * harder * (1 + (extraShots * multishot(def)) / def.pellets);
   }
 
   /** Breaks the floor open around a spot. */
@@ -3596,11 +3629,13 @@ export class Game {
     if (what === 'r') this.ring({ x: n[0], y: n[1], r: 0, max: n[2], life: n[3], color: String(a[4]) }, by);
     else if (what === 'g') this.grenades.push({ ...grenadeOf(n), by });
     else if (what === 'v') this.vortexes.push({ x: n[0], y: n[1], t: HOLE_T, max: HOLE_T, dmg: 0, tick: 0, remote: true, by });
+    else if (what === 's') this.skyBolt(n, by);
+    else if (what === 'l') this.slug(n[0], n[1], n[2], n[3], by);
   }
 
-  private bolt(b: Bolt) {
+  private bolt(b: Bolt, whose = '') {
     this.bolts.push(b);
-    this.netEvent('z', Math.round(b.x1), Math.round(b.y1), Math.round(b.x2), Math.round(b.y2), b.life, b.color);
+    this.netEvent('z', Math.round(b.x1), Math.round(b.y1), Math.round(b.x2), Math.round(b.y2), b.life, b.color, whose);
   }
 
   /** Queues a world event for the next co-op snapshot (host only). */
@@ -3949,6 +3984,7 @@ export class Game {
     this.goos = [];
     this.vortexes = [];
     this.mortars = [];
+    this.shards = [];
     this.novas = [];
     this.spikes = [];
     this.pull.t = 0;
@@ -4146,6 +4182,7 @@ export class Game {
   private lifeBank = 0;
 
   private updatePlayer(dt: number) {
+    this.strikeT += dt;
     this.lifeBank = Math.min(this.stats.lifesteal * LIFESTEAL_BANK, this.lifeBank + this.stats.lifesteal * dt * (this.has('d-heal') ? 0.5 : 1));
     const p = this.p;
     const inp = this.input;
@@ -4414,26 +4451,31 @@ export class Game {
       w.ammo = Math.max(0, w.ammo - rounds);
     }
     if (w.loaner === 'heat') this.drop.heat = Math.min(1, this.drop.heat + worth / HEAT_SHOTS);
-    const dmg = this.weaponDamage(w) * worth;
     const kind = w.def.kind;
-    const n = kind === 'bullet' ? w.def.pellets + this.stats.extraShots : (w.def.homing ? w.def.pellets : 1) + (kind === 'rocket' || kind === 'grenade' || kind === 'tesla' ? Math.floor(this.stats.extraShots / 2) : 0);
+    const shot = firesAs(w.def);
+    const dmg = this.weaponDamage(w) * worth * (shot === 'lance' ? 1 + PIERCE.lance * this.through : 1);
+    // Half a rocket more is one more every second time.
+    const more = Math.floor((this.moreShots += this.stats.extraShots * multishot(w.def)) + 1e-6);
+    this.moreShots -= more;
+    const n = w.def.pellets + more;
     const { x: mx, y: my } = this.muzzle(p, p.angle, w.def.length + 4);
     const rage = this.active.rage > 0;
     this.kickGun(w.def);
     if (w.def.charge) {
-      this.railShot(mx, my, p.angle, dmg * (1 + 0.5 * Math.floor(this.stats.extraShots / 2)));
+      for (let i = 0; i < n; i++) this.railShot(mx, my, p.angle + (i - (n - 1) / 2) * 0.07, dmg, this.loaded(), i > 0);
       p.vx -= Math.cos(p.angle) * 260;
       p.vy -= Math.sin(p.angle) * 260;
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
       return;
     }
     if (w.def.beam) {
-      this.plasmaBeam(mx, my, p.angle + rand(-0.015, 0.015), dmg, w.def.beam, false);
+      this.plasmaBeam(mx, my, p.angle + rand(-0.015, 0.015), dmg, w.def.beam, this.loaded());
+      for (let i = 0; i < this.stats.extraShots; i++) this.plasmaBeam(mx, my, p.angle + (i % 2 ? -0.16 : 0.16) * (1 + (i >> 1)), dmg / 2, w.def.beam, false, true);
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
       return;
     }
     if (kind === 'tesla') {
-      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, w.def.ricochet ?? 0);
+      for (let i = 0; i < n; i++) this.teslaArc(mx, my, p.angle + (i - (n - 1) / 2) * 0.35, dmg, this.loaded());
       this.muzzleFx(mx, my, p.angle, w.def, rage, p);
       this.sfx.play('tesla');
       if (w.ammo <= 0 && this.active.ammo <= 0) this.startReload();
@@ -4443,7 +4485,9 @@ export class Game {
       for (let i = 0; i < n; i++) {
         const a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2) + (i - (n - 1) / 2) * 0.15;
         // A black hole goes over the heads of whoever is on top of you, and pulls them off.
-        this.toss({ x: mx, y: my, from: w.def.vortex ? undefined : { x: p.x, y: p.y }, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg, radius: w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110), impact: true, vortex: w.def.vortex, cluster: w.def.cluster });
+        const from = w.def.vortex ? undefined : { x: p.x, y: p.y };
+        const { dmg: d, r, crit, twice } = this.blastOf(dmg, w.def.blast ?? (w.def.vortex ? 150 : w.def.cluster ? 95 : 110));
+        this.toss({ x: mx, y: my, from, vx: Math.cos(a) * w.def.speed, vy: Math.sin(a) * w.def.speed, z: 8, vz: 160, fuse: w.def.life, dmg: d, radius: r, impact: true, vortex: w.def.vortex, cluster: w.def.cluster, crit, twice, ricochet: this.stats.ricochet });
       }
       this.muzzleFx(mx, my, p.angle, w.def, rage, p);
       this.sfx.play(w.def.vortex ? 'singularity' : w.def.cluster ? 'cluster' : 'launcher');
@@ -4454,37 +4498,41 @@ export class Game {
       let a = p.angle + rand(-w.def.spread / 2, w.def.spread / 2);
       if (w.def.pellets === 1 && n > 1) a += (i - (n - 1) / 2) * 0.1;
       if (w.def.homing) a = p.angle + (i - (n - 1) / 2) * 0.32 + rand(-0.08, 0.08);
-      const sp = w.def.speed * rand(0.92, 1.05);
-      const payload = kind === 'bullet' && this.stats.payload > 0 && ++this.payloadN % this.stats.payload === 0;
+      const jet = shot === 'jet';
+      const sp = w.def.speed * rand(0.92, 1.05) * (jet ? 1 + PIERCE.jet * this.through : 1);
+      const big = shot === 'blast' ? this.blastOf(dmg, w.def.blast ?? 115) : undefined;
+      const payload = !big && this.loaded();
       this.bullets.push({
         kind,
         payload,
+        crit: big?.crit,
+        twice: big?.twice,
         x: mx,
         y: my,
         from: { x: p.x, y: p.y },
         late,
-        vx: Math.cos(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vx * 0.5 : 0),
-        vy: Math.sin(a) * sp + (kind === 'flame' || kind === 'frost' ? p.vy * 0.5 : 0),
-        dmg,
-        life: w.def.life * (kind === 'flame' || kind === 'frost' ? rand(0.8, 1.1) : 1),
+        vx: Math.cos(a) * sp + (jet ? p.vx * 0.5 : 0),
+        vy: Math.sin(a) * sp + (jet ? p.vy * 0.5 : 0),
+        dmg: big?.dmg ?? dmg,
+        life: w.def.life * (jet ? rand(0.8, 1.1) : 1),
         max: w.def.life,
-        pierce: kind === 'flame' || kind === 'frost' ? 99 : kind === 'rocket' ? 0 : this.stats.pierce + (w.def.pierce ?? 0),
-        ricochet: kind === 'bullet' ? this.stats.ricochet + (w.def.ricochet ?? 0) : 0,
+        pierce: jet ? 99 : big ? 0 : this.stats.pierce + (w.def.pierce ?? 0),
+        ricochet: this.stats.ricochet + (w.def.ricochet ?? 0),
         hits: [],
         color: payload ? '#ff8a3a' : rage ? '#ff9a3a' : w.def.id === 'prism' ? PRISM[this.prismN++ % PRISM.length] : w.def.color,
         fx: w.def.id,
         width: payload ? 5.5 : w.def.width ?? (w.def.id === 'shotgun' ? 2.5 : w.def.id === 'minigun' ? 2.5 : w.def.id === 'sniper' ? 4 : 3),
-        canExplode: kind === 'bullet' && !w.def.goo && !w.def.boomerang && !w.def.charm,
+        canExplode: !big,
         charm: w.def.charm,
         bounce: w.def.bounce,
         goo: w.def.goo,
         homing: w.def.homing,
-        blast: w.def.blast,
+        blast: big?.r ?? w.def.blast,
         boomerang: w.def.boomerang,
         harpoon: w.def.harpoon,
       });
     }
-    if (kind === 'flame' || kind === 'frost') {
+    if (shot === 'jet') {
       if (Math.random() < 0.4) this.addLight(mx, my, 150, 0.12, kind === 'flame' ? '#ff7a20' : '#7fd8ff');
       this.nozzleFx(p, p.angle, w.def);
       this.sfx.loop(kind === 'flame' ? 'flame' : 'frost', 1);
@@ -6119,16 +6167,129 @@ export class Game {
     return max;
   }
 
+  // ---------------------------------------------------------------- what perks make of a shot
+
+  /** Piercing Rounds, for shots that go through anyway or never do: damage, reach or size instead (PIERCE in data.ts). */
+  private get through() {
+    return Math.min(this.stats.pierce, 3);
+  }
+
+  /** Payload: is it this shot's turn? Rockets are few, so theirs comes sooner. */
+  private loaded(rocket = false) {
+    const { payload } = this.stats;
+    return payload > 0 && ++this.payloadN % (rocket ? Math.ceil(payload / 3) : payload) === 0;
+  }
+
+  /** A rocket or a shell as it leaves the gun. */
+  private blastOf(dmg: number, r: number) {
+    const crit = Math.random() < this.stats.crit;
+    const twice = this.loaded(true) || Math.random() < this.stats.explode;
+    return { dmg: crit ? dmg * this.stats.critMult : dmg, r: r * (1 + PIERCE.blast * this.through), crit, twice };
+  }
+
+  /** It goes off: once more with Explosive Rounds or Payload, and on to others with Ricochet. */
+  private goOff(x: number, y: number, dmg: number, radius: number, s: Partial<Grenade>, into = this.grenades) {
+    this.explode(x, y, dmg, radius, 0, false, 'fire', s.crit);
+    const hop = (to: { x: number; y: number }, t: number, dmg: number, radius: number, ricochet = 0) =>
+      this.toss({ x, y, vx: (to.x - x) / t, vy: (to.y - y) / t, z: 4, vz: 450 * t, fuse: t, dmg, radius, bomblet: true, crit: s.crit, ricochet }, into);
+    if (s.twice) hop({ x, y }, 0.18, dmg, radius);
+    if (this.stats.storm) {
+      const z = this.nearestZombie(x, y, radius);
+      if (z) this.strike(z);
+    }
+    if (!s.ricochet || !dmg) return;
+    // To the closest one the blast has not reached.
+    const near = this.zombies.filter((z) => Math.hypot(z.x - x, z.y - y) < radius * 0.8).map((z) => z.id);
+    const next = this.nearestZombie(x, y, 380, near) ?? this.nearestZombie(x, y, radius);
+    if (next) hop(next, 0.3, dmg * (s.bomblet || this.stats.ricoBoom ? 1 : HOP), radius * (s.bomblet ? 1 : 0.85), s.ricochet - 1);
+  }
+
+  /** A shot of yours met somebody: does it explode, does lightning strike? */
+  private struck(z: Zombie, x: number, y: number, dmg: number, payload?: boolean) {
+    if (Math.random() < this.stats.explode) this.explode(x, y, dmg * 1.4, 80, 0);
+    if (payload) this.explode(x, y, dmg * 2.2 + 20 * this.stats.damage, 95, 0);
+    if (this.stats.storm) this.strike(z);
+  }
+
+  /** Is there anybody else in the way of a shot? */
+  private inItsWay(b: Bullet) {
+    const v = Math.hypot(b.vx, b.vy) || 1;
+    return this.zombies.some((z) => {
+      if (z.dead || offLimits(z) || b.hits.includes(z.id)) return false;
+      const at = ((z.x - b.x) * b.vx + (z.y - b.y) * b.vy) / v;
+      return at > 0 && at < v * b.life && Math.abs((z.y - b.y) * b.vx - (z.x - b.x) * b.vy) / v < z.r + 4;
+    });
+  }
+
+  /** Ricochet: turns a shot toward somebody it hasn't hit yet. False if there is nobody. */
+  private bounceOn(b: Bullet, jet: boolean) {
+    b.ricochet--;
+    if (!jet || Math.random() < MANY) this.bounceBoom(b.x, b.y, b.dmg);
+    const t = this.nearestZombie(b.x, b.y, jet ? 170 : 380, b.hits);
+    if (!t) return false;
+    const to = Math.atan2(t.y - b.y, t.x - b.x);
+    // Flames have lost most of their speed by now.
+    const v = Math.max(Math.hypot(b.vx, b.vy), jet ? 360 : 0);
+    b.vx = Math.cos(to) * v;
+    b.vy = Math.sin(to) * v;
+    // A glaive turns back right behind them, so it cuts through the crowd once more on its way home.
+    b.life = b.boomerang ? Math.hypot(t.x - b.x, t.y - b.y) / v + 0.03 : Math.max(b.life, jet ? 0.3 : 0.4);
+    return true;
+  }
+
+  /** Chain Bombs: where a shot bounces off somebody. */
+  private bounceBoom(x: number, y: number, dmg: number) {
+    if (this.stats.ricoBoom) this.explode(x, y, dmg * 0.9 + 10 * this.stats.damage, 70, 0);
+  }
+
+  /** Railstorm: lightning comes down on somebody you hit, and jumps on to those around. */
+  private strike(z: Zombie) {
+    if (this.strikeT < STRIKE_T) return;
+    // Slow guns get fewer of them, but harder ones.
+    const dmg = this.firepower(this.weapons[this.wi]) * Math.min(this.strikeT, 2.5) * STRIKE;
+    this.strikeT = 0;
+    const hit: number[] = [];
+    const path: number[] = [];
+    for (let cur: Zombie | null = z; cur && hit.length < 4; ) {
+      const { x, y } = cur;
+      path.push(Math.round(x), Math.round(y));
+      this.how = 'shock';
+      this.damageZombie(cur, dmg * Math.pow(0.85, hit.length), Math.atan2(y - this.p.y, x - this.p.x), false, 60);
+      this.how = undefined;
+      hit.push(cur.id);
+      cur = this.nearestZombie(x, y, 170, hit);
+    }
+    this.skyBolt(path);
+    if (this.net === 'client') this.doings.push(['s', ...path]);
+  }
+
+  /** Down on the first of these spots, and on to the others. */
+  private skyBolt([x, y, ...on]: number[], whose = '') {
+    this.bolt({ x1: x + rand(-60, 60), y1: y - 280, x2: x, y2: y, life: 0.14, color: '#ffffff' }, whose);
+    for (let i = 0, from = [x, y]; i < on.length; i += 2) {
+      const to = [on[i], on[i + 1]];
+      this.bolt({ x1: from[0], y1: from[1], x2: to[0], y2: to[1], life: 0.14, color: '#ffe27a' }, whose);
+      from = to;
+    }
+    this.addLight(x, y, 260, 0.16, '#fff2b0');
+    this.addFlash(x, y, 0, 'glint', '#fff2b0', 1.5, 0.12);
+    this.sfxAt('tesla', x, y, 0.7);
+  }
+
   // ---------------------------------------------------------------- beam guns
 
-  /** Railgun: a slug that goes through every zombie in a line, stopping at the first wall. */
-  private railShot(x: number, y: number, a: number, dmg: number) {
+  /**
+   * Railgun: a slug that goes through every zombie in a line, stopping at the first wall. `more`: not the first one of
+   * this shot. `off`: who it bounces off.
+   */
+  private railShot(x: number, y: number, a: number, dmg: number, payload: boolean, more: boolean, bounces = this.stats.ricochet, off: number[] = []) {
     const len = this.rayWall(x, y, a, 1500);
     const x2 = x + Math.cos(a) * len;
     const y2 = y + Math.sin(a) * len;
     const bx = x - Math.cos(a) * 44;
     const by = y - Math.sin(a) * 44;
-    const hits = this.zombies.filter((z) => !z.dead && !offLimits(z) && segDist(z.x, z.y, bx, by, x2, y2) < z.r + 7);
+    const wide = 7 * (1 + this.through);
+    const hits = this.zombies.filter((z) => !z.dead && !offLimits(z) && !off.includes(z.id) && segDist(z.x, z.y, bx, by, x2, y2) < z.r + wide);
     this.how = 'melt';
     hits.sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y));
     hits.forEach((z, i) => {
@@ -6136,13 +6297,28 @@ export class Game {
       this.damageZombie(z, dmg * Math.pow(0.92, i) * (crit ? this.stats.critMult : 1), a, crit, 260);
     });
     this.how = undefined;
+    if (hits.length) this.struck(hits[0], hits[0].x, hits[0].y, dmg, payload);
     for (const b of this.barrels) if (!b.dead && b.fuse <= 0 && segDist(b.x, b.y, x, y, x2, y2) < 20) this.hurtBarrel(b, 999, b.x, b.y);
-    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
-    this.railFx(x, y, a, len);
+    // Friends draw one slug for every shot by themselves.
+    this.slug(x, y, x2, y2, more ? this.myId : undefined);
+    if (more && this.net === 'client') this.doings.push(['l', ...[x, y, x2, y2].map(Math.round)]);
     this.addLight(x2, y2, 200, 0.12, '#7ae8ff');
     this.zoomKick = Math.max(this.zoomKick, 0.02);
     this.sfx.play('railgun');
     if (hits.length >= 5) this.addText(x2, y2 - 20, `x${hits.length} PIERCE`, '#7ae8ff', 16);
+    const last = hits[hits.length - 1];
+    if (!last || bounces <= 0) return;
+    this.bounceBoom(last.x, last.y, dmg);
+    const hit = [...off, ...hits.map((z) => z.id)];
+    const next = this.nearestZombie(last.x, last.y, 380, hit);
+    if (next) this.railShot(last.x, last.y, Math.atan2(next.y - last.y, next.x - last.x), dmg * 0.6, false, true, bounces - 1, hit);
+  }
+
+  /** What it leaves in the air. `whose`: friends get to see it as well. */
+  private slug(x: number, y: number, x2: number, y2: number, whose?: string) {
+    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.35, max: 0.35, color: '#7ae8ff', width: 9 });
+    this.railFx(x, y, Math.atan2(y2 - y, x2 - x), Math.hypot(x2 - x, y2 - y));
+    if (whose !== undefined) this.netEvent('sl', ...[x, y, x2, y2].map(Math.round), whose);
   }
 
   /** Railgun look: a corkscrew of light around the slug's path, a shock ring and a burst where it ends. */
@@ -6167,12 +6343,15 @@ export class Game {
     this.addLight(x, y, 260, 0.12, '#7ae8ff');
   }
 
-  /** Plasma Cutter: one tick of the beam. Staying on the same zombie heats it up. */
-  private plasmaBeam(x: number, y: number, a: number, dmg: number, range: number, ghost: boolean) {
+  /**
+   * What a beam meets, nearest first. It goes through `pierce` of them and ends at the next one, or before that at a
+   * wall, a barrel or a riot shield.
+   */
+  private traceBeam(x: number, y: number, a: number, range: number, pierce: number) {
     const c = Math.cos(a);
     const s = Math.sin(a);
     let len = this.rayWall(x, y, a, range);
-    let hit: Zombie | null = null;
+    let met: { z: Zombie; at: number }[] = [];
     for (const z of this.zombies) {
       if (z.dead || offLimits(z)) continue;
       const t = (z.x - x) * c + (z.y - y) * s;
@@ -6181,11 +6360,13 @@ export class Game {
       const off = Math.abs((z.y - y) * c - (z.x - x) * s);
       if (off > z.r + 5) continue;
       const at = Math.max(0, t - Math.sqrt(Math.max(0, (z.r + 5) ** 2 - off * off)));
-      if (at < len) {
-        len = at;
-        hit = z;
-      }
+      if (at < len) met.push({ z, at });
     }
+    met.sort((p, q) => p.at - q.at);
+    const guard = met.findIndex(({ z }) => z.def.kind === 'shield' && (z.guard ?? 1) > 0 && Math.cos(a - z.face) < -0.35);
+    const last = Math.min(pierce, guard < 0 ? Infinity : guard);
+    if (met.length > last) len = met[last].at;
+    met = met.slice(0, last + 1);
     let barrel: Barrel | null = null;
     for (const b of this.barrels) {
       if (b.dead || b.fuse > 0) continue;
@@ -6193,43 +6374,59 @@ export class Game {
       if (t < 0 || t > len) continue;
       if (Math.abs((b.y - y) * c - (b.x - x) * s) > 16) continue;
       len = t;
-      hit = null;
       barrel = b;
     }
-    const x2 = x + c * len;
-    const y2 = y + s * len;
-    const heat = hit && hit.id === this.heat.id ? this.heat.n : 0;
-    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.075, max: 0.075, color: '#ff5adc', width: 4 + heat * 0.12, plasma: heat / 30 });
+    if (barrel) met = met.filter((m) => m.at < len);
+    return { x2: x + c * len, y2: y + s * len, barrel, met: met.map((m) => m.z), shield: guard >= 0 && met.length > guard ? met[guard].z : null };
+  }
+
+  /** Plasma Cutter: one tick of the beam. Staying on the same zombie heats it up. `side`: a thin one next to it, from Multishot. */
+  private plasmaBeam(x: number, y: number, a: number, dmg: number, range: number, payload: boolean, side = false) {
+    const { x2, y2, barrel, met, shield } = this.traceBeam(x, y, a, range, this.stats.pierce);
+    const [first] = met;
+    const heat = side || (first && first.id === this.heat.id) ? this.heat.n : 0;
+    this.beams.push({ x1: x, y1: y, x2, y2, life: 0.075, max: 0.075, color: '#ff5adc', width: side ? 2.2 : 4 + heat * 0.12, plasma: heat / 30 });
     // Molten sparks spraying off the cut, a hot spot where it bites and a flare at the emitter.
-    const lite = this.liteZombies;
+    const lite = this.liteZombies || side;
     for (let i = 0; i < (lite ? 1 : 2); i++) this.spark(x2, y2, a + Math.PI + rand(-1.3, 1.3), rand(150, 380), rand(0.1, 0.22), rand(1.3, 2.2), heat > 15 ? '#ffffff' : Math.random() < 0.5 ? '#ff9aee' : '#ffd0f4', 5);
-    if (Math.random() < 0.5) this.addFlash(x2, y2, a + Math.PI, 'star', heat > 15 ? '#fff0ff' : '#ff5adc', 0.4 + Math.min(heat, 30) * 0.015, 0.06);
-    if (Math.random() < 0.5) this.addFlash(x, y, a, 'energy', '#ff5adc', 0.5, 0.05);
-    // Molten drops that stay on the floor, more of them the hotter the cut.
-    if (hit && Math.random() < (lite ? 0.1 : 0.2 + heat * 0.012)) this.spawnParticle(x2, y2, rand(-110, 110), rand(-110, 110), rand(0.25, 0.45), rand(2, 4), heat > 15 ? '#ff8ae8' : '#7a1a5a', 5, true, heat > 15);
-    if (Math.random() < 0.3) this.addLight(x2, y2, 120, 0.08, '#ff5adc');
-    if (ghost) return;
-    this.sfx.play('plasma', 0.6);
-    if (barrel) {
-      this.hurtBarrel(barrel, dmg, x2, y2);
-      return;
+    if (Math.random() < 0.5) this.addFlash(x2, y2, a + Math.PI, 'star', heat > 15 ? '#fff0ff' : '#ff5adc', (side ? 0.25 : 0.4) + Math.min(heat, 30) * 0.015, 0.06);
+    if (!side) {
+      if (Math.random() < 0.5) this.addFlash(x, y, a, 'energy', '#ff5adc', 0.5, 0.05);
+      // Molten drops that stay on the floor, more of them the hotter the cut.
+      if (first && Math.random() < (lite ? 0.1 : 0.2 + heat * 0.012)) this.spawnParticle(x2, y2, rand(-110, 110), rand(-110, 110), rand(0.25, 0.45), rand(2, 4), heat > 15 ? '#ff8ae8' : '#7a1a5a', 5, true, heat > 15);
+      if (Math.random() < 0.3) this.addLight(x2, y2, 120, 0.08, '#ff5adc');
+      this.sfx.play('plasma', 0.6);
     }
-    if (!hit) {
-      this.heat = { id: -1, n: 0 };
-      return;
-    }
-    if (hit.def.kind === 'shield' && (hit.guard ?? 1) > 0 && Math.cos(a - hit.face) < -0.35) {
+    if (barrel) this.hurtBarrel(barrel, dmg, x2, y2);
+    if (!side && !first) this.heat = { id: -1, n: 0 };
+    const burn = (z: Zombie, k: number) => {
+      const crit = Math.random() < this.stats.crit;
+      this.how = 'melt';
+      this.damageZombie(z, dmg * (1 + heat / 20) * k * (crit ? this.stats.critMult : 1), a, crit, 30, !crit && (side || heat % 4 !== 0), 0);
+      this.how = undefined;
+    };
+    met.forEach((z, i) => {
+      if (z !== shield) return burn(z, Math.pow(0.85, i));
       // The riot shield soaks the beam (and glows for it).
-      this.hitGuard(hit, dmg);
+      this.hitGuard(z, dmg);
       if (Math.random() < 0.4) this.sfx.play('clank', 0.4);
-      return;
+    });
+    if (side || !first || first === shield) return;
+    this.heat = { id: first.id, n: Math.min(30, heat + 1) };
+    if (heat === 29) this.addText(first.x, first.y - first.r - 12, 'MELTDOWN', '#ffd0f4', 13);
+    this.struck(first, first.x, first.y, dmg, payload);
+    // Ricochet: it bends, from the last one on to the next.
+    const cut = met.map((z) => z.id);
+    let from = met[met.length - 1];
+    for (let i = 0; i < this.stats.ricochet; i++) {
+      const z = this.nearestZombie(from.x, from.y, 220, cut);
+      if (!z) break;
+      this.beams.push({ x1: from.x, y1: from.y, x2: z.x, y2: z.y, life: 0.075, max: 0.075, color: '#ff5adc', width: 2.6, plasma: heat / 30 });
+      burn(z, 0.4);
+      cut.push(z.id);
+      from = z;
     }
-    this.heat = { id: hit.id, n: Math.min(30, heat + 1) };
-    const crit = Math.random() < this.stats.crit;
-    this.how = 'melt';
-    this.damageZombie(hit, dmg * (1 + heat / 20) * (crit ? this.stats.critMult : 1), a, crit, 30, !crit && heat % 4 !== 0, 0);
-    this.how = undefined;
-    if (heat === 29) this.addText(hit.x, hit.y - hit.r - 12, 'MELTDOWN', '#ffd0f4', 13);
+    if (Math.random() < MANY) this.bounceBoom(from.x, from.y, dmg);
   }
 
   // ---------------------------------------------------------------- Hive Lab
@@ -6349,7 +6546,7 @@ export class Game {
   }
 
   /** Tesla gun: an arc to the nearest zombie in front, chaining onward. */
-  private teslaArc(x: number, y: number, angle: number, dmg: number, extra = 0) {
+  private teslaArc(x: number, y: number, angle: number, dmg: number, payload: boolean) {
     const { p } = this;
     let best: Zombie | null = null;
     let bd = 390;
@@ -6372,7 +6569,7 @@ export class Game {
     const hit: number[] = [];
     let from = { x, y };
     let cur: Zombie | null = best;
-    const jumps = 4 + this.stats.ricochet * 2 + extra;
+    const jumps = 4 + this.stats.ricochet * 2 + Math.min(this.stats.pierce, 6);
     for (let i = 0; cur && i <= jumps; i++) {
       this.bolts.push({ x1: from.x, y1: from.y, x2: cur.x, y2: cur.y, life: 0.1, color: i ? '#b8ecff' : '#ffffff' });
       for (let k = 0; k < (this.liteZombies ? 1 : 3); k++) this.spark(cur.x, cur.y, rand(0, Math.PI * 2), rand(150, 340), rand(0.08, 0.16), 1.4, '#d8f4ff', 6);
@@ -6383,11 +6580,23 @@ export class Game {
       this.how = 'shock';
       this.damageZombie(cur, dmg * Math.pow(0.85, i) * (crit ? this.stats.critMult : 1), Math.atan2(cur.y - y, cur.x - x), crit, 60);
       this.how = undefined;
+      if (i === 0) this.struck(cur, cur.x, cur.y, dmg, payload);
       cur = this.nearestZombie(from.x, from.y, 170, hit);
     }
+    this.bounceBoom(from.x, from.y, dmg);
   }
 
-  private chill(z: Zombie) {
+  /** Frost Rounds: slows whoever you hit, and the ones right next to them. */
+  private frostbite(z: Zombie, alone: boolean) {
+    const cold = (o: Zombie) => {
+      if (o.def.kind !== 'electric') o.slow = Math.max(o.slow, 1.5);
+    };
+    cold(z);
+    if (!alone) for (const o of this.zombies) if (!o.dead && Math.abs(o.x - z.x) < FROST_R && Math.hypot(o.x - z.x, o.y - z.y) < FROST_R) cold(o);
+  }
+
+  /** Colder with every hit, and at ten it is a block of ice. `n`: how much this one counts. */
+  private chill(z: Zombie, n = 1) {
     if (z.def.kind === 'electric' || z.frozenT > 0) return;
     if (z.def.kind === 'icer') return; // already made of ice
     if (isBoss(z)) {
@@ -6396,10 +6605,10 @@ export class Game {
       return;
     }
     z.slow = Math.max(z.slow, 1.5);
-    z.chill += 1;
+    z.chill += n;
     if (z.chill >= 10) {
       z.chill = 0;
-      z.frozenT = 1.8;
+      z.frozenT = n > 1 ? 1.2 : 1.8;
       for (let i = 0; i < 6; i++) this.spawnParticle(z.x, z.y, rand(-80, 80), rand(-80, 80), 0.3, 3, '#dff6ff', 5, false, true);
     }
   }
@@ -6627,7 +6836,7 @@ export class Game {
         const d = Math.hypot(z.x - this.p.x, z.y - this.p.y);
         if (d < radius + z.r) {
           const a = Math.atan2(z.y - this.p.y, z.x - this.p.x);
-          this.damageZombie(z, 35 * this.stats.nova * this.stats.damage, a, false, 900);
+          this.damageZombie(z, 35 * this.stats.nova * this.ownPower, a, false, 900);
         }
       }
     }
@@ -6667,7 +6876,7 @@ export class Game {
     const p = this.p;
     const thunder = this.stats.dashNova >= 2;
     const radius = thunder ? 190 : 120;
-    const dmg = (thunder ? 60 + 20 * this.stats.nova : 30) * this.stats.damage;
+    const dmg = (thunder ? 60 + 20 * this.stats.nova : 30) * this.ownPower;
     this.ownRing({ x: p.x, y: p.y, r: 0, max: radius, life: 0.35, color: thunder ? 'rgba(255,240,120,' : 'rgba(120,200,255,' });
     this.addLight(p.x, p.y, radius * 1.4, 0.25, thunder ? '#fff07a' : '#78c8ff');
     for (const z of this.zombies) {
@@ -6824,7 +7033,7 @@ export class Game {
       // horde always makes it into view.
       if (!b.ghost && !b.boomerang && !b.homing && !this.onScreen(b.x, b.y, 24)) b.life = 0;
       if (b.life <= 0) {
-        if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+        if (b.kind === 'rocket' && !b.ghost) this.goOff(b.x, b.y, b.dmg, b.blast ?? 115, b);
         if (b.goo) this.addGoo(b.x, b.y, b.dmg, b.ghost, b.blast);
         continue;
       }
@@ -6861,7 +7070,7 @@ export class Game {
       if (!b.ghost) this.sfx.play('clank', 0.5);
       return true;
     }
-    if (b.kind === 'rocket' && !b.ghost) this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+    if (b.kind === 'rocket' && !b.ghost) this.goOff(b.x, b.y, b.dmg, b.blast ?? 115, b);
     const v = Math.hypot(b.vx, b.vy) || 1;
     if (b.goo) this.addGoo(b.x - (b.vx / v) * 14, b.y - (b.vy / v) * 14, b.dmg, b.ghost, b.blast);
     else if (b.charm) this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.5, 0.08);
@@ -6913,29 +7122,29 @@ export class Game {
         // Whoever it hits head on gets the warhead as well as the blast.
         if (!b.homing) {
           this.how = 'blast';
-          this.damageZombie(z, b.dmg * WARHEAD, a, false, 300);
+          this.damageZombie(z, b.dmg * WARHEAD, a, !!b.crit, 300);
           this.how = undefined;
         }
-        this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+        this.goOff(b.x, b.y, b.dmg, b.blast ?? 115, b);
         return 'gone';
       }
       b.hits.push(z.id);
+      const crit = Math.random() < this.stats.crit;
+      const dmg = b.dmg * (crit ? this.stats.critMult : 1);
       if (b.charm) {
         if (this.net !== 'client') this.addPsi(z);
-        this.damageZombie(z, b.dmg * (isBoss(z) ? MIND_BURN : 1), a, false, 30, false, 16);
+        this.damageZombie(z, dmg * (isBoss(z) ? MIND_BURN : 1), a, crit, 30, false, 16);
         for (let i = 0; i < 6; i++) this.spark(b.x, b.y, rand(0, Math.PI * 2), rand(120, 260), rand(0.18, 0.3), 2, '#e0b0ff', 5, 0.02);
         this.addFlash(b.x, b.y, 0, 'energy', '#c77dff', 0.8, 0.12);
         this.rings.push({ x: b.x, y: b.y, r: 6, max: 34, life: 0.25, color: 'rgba(200,130,255,' });
-        return 'gone';
-      }
-      if (b.goo) {
+      } else if (b.goo) {
         this.how = 'acid';
-        this.damageZombie(z, b.dmg, a, false, 60);
+        this.damageZombie(z, dmg, a, crit, 60);
         this.how = undefined;
-        this.addGoo(b.x, b.y, b.dmg, false, b.blast);
-        return 'gone';
-      }
-      if (z.def.kind === 'shield' && (z.guard ?? 1) > 0 && b.kind === 'bullet' && Math.cos(a - z.face) < -0.35) {
+        this.addGoo(b.x, b.y, dmg, false, b.blast);
+        // What flies on is smaller.
+        b.dmg *= 0.45;
+      } else if (z.def.kind === 'shield' && (z.guard ?? 1) > 0 && b.kind === 'bullet' && Math.cos(a - z.face) < -0.35) {
         // Bullet hit the riot shield: sparks, a clank, and it stops dead. Enough of them and the shield breaks,
         // so a thumb player who can't flank isn't stuck in a 4-minute stalemate.
         this.hitGuard(z, b.dmg);
@@ -6945,48 +7154,32 @@ export class Game {
         this.sfx.play('clank');
         if (Math.random() < 0.08) this.addText(z.x, z.y - z.r - 6, 'BLOCKED', '#c9d1d8', 11);
         return 'gone';
-      }
-      if (b.kind === 'frost') {
+      } else if (b.kind === 'frost') {
         if (this.net !== 'client') this.chill(z);
-        this.damageZombie(z, b.dmg, a, false, 10, true, 8);
-        continue;
-      }
-      if (b.kind === 'flame') {
+        this.damageZombie(z, dmg, a, crit, 10, true, 8);
+      } else if (b.kind === 'flame') {
         if (this.net !== 'client') z.burn = 2.5;
-        this.damageZombie(z, b.dmg, a, false, 20, true, 4);
-        continue;
+        this.damageZombie(z, dmg, a, crit, 20, true, 4);
+      } else {
+        this.how = fxFor(b.fx).death;
+        this.damageZombie(z, dmg, a, crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
+        this.how = undefined;
+        this.hitFx(b.x, b.y, a, b.fx, crit, bloodOf(z.def.kind));
       }
-      const crit = Math.random() < this.stats.crit;
-      this.how = fxFor(b.fx).death;
-      this.damageZombie(z, b.dmg * (crit ? this.stats.critMult : 1), a, crit, b.harpoon ? 620 : b.boomerang ? 70 : 140);
-      this.how = undefined;
-      this.hitFx(b.x, b.y, a, b.fx, crit, bloodOf(z.def.kind));
-      if (b.canExplode && Math.random() < this.stats.explode) this.explode(b.x, b.y, b.dmg * 1.4, 80, 0);
-      if (b.payload) {
-        b.payload = false;
-        this.explode(b.x, b.y, b.dmg * 2.2 + 20 * this.stats.damage, 95, 0);
-      }
-      if (b.pierce > 0) {
-        b.pierce--;
-        continue;
-      }
-      if (b.ricochet <= 0) return 'gone';
-      b.ricochet--;
-      if (this.stats.ricoBoom) this.explode(b.x, b.y, b.dmg * 0.9 + 10 * this.stats.damage, 70, 0);
-      const t = this.nearestZombie(b.x, b.y, 380, b.hits);
-      if (!t) return 'gone';
-      const to = Math.atan2(t.y - b.y, t.x - b.x);
-      const sp = Math.hypot(b.vx, b.vy);
-      b.vx = Math.cos(to) * sp;
-      b.vy = Math.sin(to) * sp;
-      b.life = Math.max(b.life, 0.4);
-      return 'turned';
+      // Flames wash over a whole row: only the first of them can set off a blast.
+      if (b.canExplode && (!spray || b.hits.length === 1)) this.struck(z, b.x, b.y, b.dmg, b.payload);
+      b.payload = false;
+      const on = b.pierce-- > 0;
+      // A shot that can bounce doesn't fly off into the dark: with nobody left in its way, it turns right here.
+      if (on && (b.ricochet <= 0 || b.back || this.inItsWay(b))) continue;
+      if (b.ricochet > 0 && !b.back && this.bounceOn(b, spray)) return 'turned';
+      if (!on) return 'gone';
     }
     const k = barrel ? end : 1;
     b.x = x + (ex - x) * k;
     b.y = y + (ey - y) * k;
     if (!barrel) return 'on';
-    if (b.kind === 'rocket') this.explode(b.x, b.y, b.dmg, b.blast ?? 115, 0);
+    if (b.kind === 'rocket') this.goOff(b.x, b.y, b.dmg, b.blast ?? 115, b);
     else this.hurtBarrel(barrel, b.dmg, b.x, b.y);
     return 'gone';
   }
@@ -7080,21 +7273,23 @@ export class Game {
       if (boom) {
         if (g.remote) continue;
         if (g.vortex) {
-          this.vortexes.push({ x: g.x, y: g.y, t: HOLE_T, max: HOLE_T, dmg: g.dmg ?? 170, tick: 0 });
+          this.vortexes.push({ x: g.x, y: g.y, t: HOLE_T, max: HOLE_T, dmg: g.dmg ?? 170, tick: 0, shell: g });
           if (this.net === 'client') this.doings.push(['v', Math.round(g.x), Math.round(g.y)]);
           this.sfx.play('vortex');
           continue;
         }
         this.nadeBlast = true;
         // Only a grenade you threw yourself can hurt you: auto-fire picks when launchers shoot.
-        this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, g.bomblet || g.impact ? 0 : 18);
+        if (g.impact || g.bomblet) this.goOff(g.x, g.y, g.dmg ?? 0, g.radius ?? 135, g, keep);
+        else this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, 18);
         this.nadeBlast = false;
         if (g.cluster) {
-          // Six bomblets scatter and go off a moment later.
-          for (let i = 0; i < 6; i++) {
-            const a = (i / 6) * Math.PI * 2 + rand(-0.3, 0.3);
+          // Six bomblets scatter and go off a moment later, or twice as many.
+          const n = g.twice ? 12 : 6;
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2 + rand(-0.3, 0.3);
             const sp = rand(170, 300);
-            this.toss({ x: g.x, y: g.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, z: 6, vz: rand(180, 260), fuse: rand(0.35, 0.6), dmg: (g.dmg ?? 85) * 0.45, radius: 72, bomblet: true }, keep);
+            this.toss({ x: g.x, y: g.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, z: 6, vz: rand(180, 260), fuse: rand(0.35, 0.6), dmg: (g.dmg ?? 85) * 0.45, radius: 72 * ((g.radius ?? 95) / 95), bomblet: true }, keep);
           }
           this.sfx.play('cluster', 0.6);
         }
@@ -7174,6 +7369,7 @@ export class Game {
       return;
     }
     this.updateMortars(dt);
+    this.updateShards(dt);
     // Barrels with a lit fuse go off (this is how chain reactions ripple).
     for (const b of this.barrels) {
       if (b.dead || b.fuse <= 0) continue;
@@ -7239,14 +7435,14 @@ export class Game {
         for (const z of this.zombies) {
           if (z.dead) continue;
           const d = Math.hypot(z.x - v.x, z.y - v.y);
-          if (d > VORTEX_R + z.r || d < 8) continue;
+          if (d > VORTEX_R * ((v.shell?.radius ?? 150) / 150) + z.r || d < 8) continue;
           this.how = 'void';
           this.damageZombie(z, v.dmg * 0.035, Math.atan2(v.y - z.y, v.x - z.x), false, 150 * (1 - (d / VORTEX_R) * 0.5), true);
           this.how = undefined;
         }
       }
       if (v.t <= 0) {
-        this.explode(v.x, v.y, v.dmg, 150, 0);
+        this.goOff(v.x, v.y, v.dmg, v.shell?.radius ?? 150, v.shell ?? {});
         this.flare('#c08aff', 0.2, v);
         continue;
       }
@@ -7303,6 +7499,33 @@ export class Game {
       this.wsfx('splat', 0.5);
     }
     this.mortars = keep;
+  }
+
+  /** Ice Halo: a frozen one bursts. */
+  private shatter(z: Zombie) {
+    this.iceBurst(z.x, z.y);
+    this.netEvent('ib', Math.round(z.x), Math.round(z.y));
+    // A whole crowd of rings would hide them.
+    if (this.rings.length < 4) this.ring({ x: z.x, y: z.y, r: 0, max: SHATTER_R, life: 0.3, color: 'rgba(190,240,255,' });
+    this.sfxAt('crack', z.x, z.y, 0.6);
+    this.shards.push({ x: z.x, y: z.y, dmg: z.maxHp * 0.5, t: SHATTER_T, by: this.killer });
+  }
+
+  /** The splinters hit whoever stands around it. One sets off the next, so the ice rolls through the crowd. */
+  private updateShards(dt: number) {
+    const landed = this.shards.filter((s) => (s.t -= dt) <= 0);
+    if (!landed.length) return;
+    this.shards = this.shards.filter((s) => s.t > 0);
+    for (const s of landed)
+      this.as(s.by, () => {
+        for (const z of this.zombies) {
+          if (z.dead || Math.hypot(z.x - s.x, z.y - s.y) > SHATTER_R + z.r) continue;
+          this.how = 'freeze';
+          this.damageZombie(z, s.dmg, Math.atan2(z.y - s.y, z.x - s.x), false, 160, true);
+          this.how = undefined;
+          if (!z.dead) this.chill(z, HALO_CHILL);
+        }
+      });
   }
 
   private iceBurst(x: number, y: number) {
@@ -7535,6 +7758,11 @@ export class Game {
     ctx.restore();
   }
 
+  /** How far a gun's shots fly (0: they don't fly). */
+  private reach(def: WeaponDef) {
+    return def.speed * def.life * (firesAs(def) === 'jet' ? 1 + PIERCE.jet * this.through : 1);
+  }
+
   /**
    * Touch aim assist: thumbs are imprecise, so the aim stick bends toward the zombie closest to where
    * you point (within a narrow cone, in range and in sight). Off with the setting or on desktop mice.
@@ -7543,7 +7771,7 @@ export class Game {
     if (!this.aimAssist) return raw;
     const p = this.p;
     const def = this.weapons[this.wi].def;
-    const range = Math.min(720, def.speed > 0 ? def.speed * def.life : 520);
+    const range = Math.min(720, this.reach(def) || 520);
     const cone = 0.3; // ~17 degrees either side
     let best: Zombie | null = null;
     let bestScore = Infinity;
@@ -7578,7 +7806,7 @@ export class Game {
   private pickAutoTarget(): Zombie | null {
     const p = this.p;
     const def = this.weapons[this.wi].def;
-    const range = Math.min(560, def.speed > 0 ? def.speed * def.life * 0.9 : 420);
+    const range = Math.min(560, this.reach(def) * 0.9 || 420);
     const ok = (z: Zombie, r: number) => {
       if (z.dead || offLimits(z) || z.lurk || intangible(z) || !this.inView(z)) return false;
       const d = Math.hypot(z.x - p.x, z.y - p.y);
@@ -7671,7 +7899,7 @@ export class Game {
     const k = knock / z.def.mass;
     z.kx += Math.cos(angle) * k;
     z.ky += Math.sin(angle) * k;
-    if (this.killerBoons.frost > 0 && z.def.kind !== 'electric') z.slow = 1.5;
+    if (this.killerBoons.frost > 0) this.frostbite(z, quiet);
     this.hitLook(z, dmg, angle, crit, quiet, fx);
     if (z.role && z.role === this.event?.kind) this.event.onHit(z, dmg);
     if (z.hp <= 0) this.killZombie(z, angle);
@@ -7751,7 +7979,8 @@ export class Game {
     if (boss) this.tellAll(news);
     else if (this.killer) this.netSend?.(this.killer, news);
     if (boss || !this.killer) this.creditKill(kind, !!z.elite, z.x, z.y, z.r);
-    const { pay, pyre } = this.killerBoons;
+    const { pay, pyre, halo } = this.killerBoons;
+    if (halo > 0 && z.frozenT > 0) this.shatter(z);
     if (pyre > 0) {
       this.ring({ x: z.x, y: z.y, r: 0, max: pyre, life: 0.3, color: 'rgba(255,140,40,' });
       for (const o of this.zombies) if (!o.dead && o !== z && Math.hypot(o.x - z.x, o.y - z.y) < pyre + o.r) o.burn = Math.max(o.burn, 2.5);
@@ -7966,14 +8195,17 @@ export class Game {
         for (let i = 0; i < (lite ? 1 : 3); i++) this.spawnParticle(z.x, z.y, rand(-20, 20), rand(-60, -20), rand(0.7, 1.2), 8, 'rgba(30,26,24,0.45)', 1.5, false, false, 26);
         stain('#0c0908', 0.6, 3.2);
         break;
-      case 'freeze':
-        bits(boss ? 50 : 14, ['#dff6ff', '#7fd8ff'], 100, 340, boss ? 10 : 6, true);
+      case 'freeze': {
+        // A whole row of them at once would be one white wall.
+        const many = this.flashes.length > 5;
+        bits(boss ? 50 : many ? 6 : 14, ['#dff6ff', '#7fd8ff'], 100, 340, boss ? 10 : 6, true);
         if (icy) bits(boss ? 40 : 10, ['#dff6ff', '#9fd8f0'], 100, 340, boss ? 10 : 6, false);
-        this.addFlash(z.x, z.y, rand(0, 6), 'glint', '#bfefff', 1.5 + z.r / 40, 0.16);
+        if (!many) this.addFlash(z.x, z.y, rand(0, 6), 'glint', '#bfefff', 1.5 + z.r / 40, 0.16);
         this.ring({ x: z.x, y: z.y, r: z.r * 0.5, max: z.r * 2.4, life: 0.22, color: 'rgba(200,240,255,' });
         stain('#aad7eb', 0.22, 3.6);
         this.sfx.play('shatter');
         break;
+      }
       case 'blast':
         blood(18, Math.PI, 2.4);
         gibs(big ? 11 : 7, 220, 560);
@@ -8078,7 +8310,7 @@ export class Game {
 
   private blastAt = new WeakMap<object, number>();
 
-  private explode(x: number, y: number, dmg: number, radius: number, playerDmg: number, barrel = false, style: 'fire' | 'toxic' = 'fire') {
+  private explode(x: number, y: number, dmg: number, radius: number, playerDmg: number, barrel = false, style: 'fire' | 'toxic' = 'fire', crit = false) {
     const toxic = style === 'toxic';
     this.explodeFx(x, y, radius, toxic);
     this.netEvent('x', Math.round(x), Math.round(y), Math.round(radius), toxic ? 1 : 0, barrel ? 1 : 0, this.seenBy);
@@ -8116,7 +8348,7 @@ export class Game {
         }
         if (!toxic) z.burn = Math.max(z.burn, 1.2);
         this.how = toxic ? 'acid' : 'blast';
-        this.damageZombie(z, dmg * (1 - (d / (radius + z.r)) * 0.4), Math.atan2(z.y - y, z.x - x), false, 420);
+        this.damageZombie(z, dmg * (1 - (d / (radius + z.r)) * 0.4), Math.atan2(z.y - y, z.x - x), crit, 420);
         this.how = undefined;
       }
     }
@@ -8221,23 +8453,28 @@ export class Game {
   }
 
 
+  /** Blades, drones and shockwaves grow with the best gun you carry: at the strength of wave 1 nobody would notice them by wave 10. */
+  private get ownPower() {
+    return this.stats.damage * DMG_UP(Math.max(...this.weapons.map((w) => (w.loaner ? 1 : w.level))));
+  }
+
   private updateOrbitals(dt: number) {
     const p = this.p;
-    const n = this.stats.blades;
+    const { blades: n, bladeFrost: halo } = this.stats;
     if (n > 0) {
       this.bladeAngle += dt * BLADE_SPIN;
       for (let i = 0; i < n; i++) {
         const a = this.bladeAngle + (i * Math.PI * 2) / n;
-        const br = bladeRadius(this.stats.bladeFrost);
+        const br = bladeRadius(halo);
         const bx = p.x + Math.cos(a) * br;
         const by = p.y + Math.sin(a) * br;
         for (const z of this.zombies) {
           if (z.dead || z.bladeCd > 0) continue;
           if (Math.hypot(z.x - bx, z.y - by) < z.r + 13) {
             z.bladeCd = 0.3;
-            if (this.stats.bladeFrost && this.net !== 'client') this.chill(z);
+            if (halo && this.net !== 'client') this.chill(z, HALO_CHILL);
             this.how = 'slice';
-            this.damageZombie(z, 28 * this.stats.damage * (this.stats.bladeFrost ? 1.5 : 1), Math.atan2(z.y - p.y, z.x - p.x), false, 220, false, this.stats.bladeFrost ? 8 : 0);
+            this.damageZombie(z, 38 * this.ownPower * (halo ? 1.5 : 1), Math.atan2(z.y - p.y, z.x - p.x), false, 220, false, halo ? 8 : 0);
             this.how = undefined;
           }
         }
@@ -8249,7 +8486,7 @@ export class Game {
       // Nothing to shoot for a while: it looks where you look.
       if (this.droneT[i] < -0.4) this.droneLook[i] = swing(this.droneLook[i] ?? p.angle, p.angle, dt * 5);
       if (this.droneT[i] > 0) continue;
-      const a = this.droneShot(this.p, i, this.stats.drones, 16 * this.stats.damage);
+      const a = this.droneShot(this.p, i, this.stats.drones, 24 * this.ownPower);
       if (a === null) continue;
       this.droneT[i] = 0.5 / this.stats.droneRate;
       this.droneLook[i] = a;
@@ -9412,12 +9649,13 @@ export class Game {
     } else if (k === 'x') {
       if (a[5] !== this.myId) this.explodeFx(n[0], n[1], n[2], !!n[3]);
     } else if (k === 'a') this.sfx.play(a[0] as SfxKind, n[1]);
-    else if (k === 'r' && a[6] && a[6] === this.myId) return;
+    else if ((k === 'r' || k === 'z') && a[6] && a[6] === this.myId) return;
     else if (k === 'r') this.rings.push({ x: n[0], y: n[1], r: n[2], max: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'z') this.bolts.push({ x1: n[0], y1: n[1], x2: n[2], y2: n[3], life: n[4], color: String(a[5]) });
     else if (k === 'b') this.showBanner(String(a[0]), String(a[1]), String(a[2]), false, String(a[3]));
     else if (k === 'h') this.showShout(String(a[0]), String(a[1]), false, true);
     else if (k === 'ib') this.iceBurst(n[0], n[1]);
+    else if (k === 'sl' && a[4] !== this.myId) this.slug(n[0], n[1], n[2], n[3]);
     else if (k === 'down') {
       const who = this.allies.find((q) => q.id === a[0]);
       if (who) this.toast(`${who.name} is down! Stand next to them to revive`);
@@ -9435,9 +9673,10 @@ export class Game {
         continue;
       }
       if (f & 4) z.burn = 2.5;
-      if (f & 8) this.chill(z);
-      if (f & 16) this.addPsi(z);
       this.how = DEATHS[(f >> 6) - 1];
+      // Frost that cuts comes from an Ice Halo.
+      if (f & 8) this.chill(z, this.how === 'slice' ? HALO_CHILL : 1);
+      if (f & 16) this.addPsi(z);
       this.damageZombie(z, dmg, ang, !!(f & 1), knock, !!(f & 2), f & 12);
     }
     this.how = undefined;
@@ -9647,8 +9886,8 @@ export class Game {
       }
       const x2 = mx + Math.cos(a.angle) * len;
       const y2 = my + Math.sin(a.angle) * len;
-      this.beams.push(def.beam ? { x1: mx, y1: my, x2, y2, life: 0.075, max: 0.075, color: def.color, width: 5, plasma: 0.2 } : { x1: mx, y1: my, x2, y2, life: 0.35, max: 0.35, color: def.color, width: 9 });
-      if (def.charge) this.railFx(mx, my, a.angle, len);
+      if (def.beam) this.beams.push({ x1: mx, y1: my, x2, y2, life: 0.075, max: 0.075, color: def.color, width: 5, plasma: 0.2 });
+      else this.slug(mx, my, x2, y2);
       this.addLight(mx, my, def.beam ? 120 : 220, 0.08, def.color);
       this.sfx.play(def.id as SfxKind, 0.3);
       return;
@@ -10149,6 +10388,7 @@ export class Game {
       }
     }
     this.unturn();
+    const iced = this.wrecks.filter((w) => w.how === 'freeze' && w.life > 0.85 * w.max).length;
     for (const w of this.wrecks) {
       const t = 1 - w.life / w.max;
       const p = w.parts[0];
@@ -10162,7 +10402,7 @@ export class Game {
       } else if (w.how === 'melt') {
         glowDot(x, y, w.r * (1.4 + t), '#ff9aee', 0.8 * (1 - t));
         glowDot(x, y, w.r * 0.8, '#ffffff', 0.9 * (1 - t) ** 2);
-      } else if (w.how === 'freeze' && t < 0.15) glowDot(x, y, w.r * 1.8, '#dff6ff', 0.8);
+      } else if (w.how === 'freeze' && t < 0.15) glowDot(x, y, w.r * 1.8, '#dff6ff', 0.8 * Math.min(1, 3 / iced));
       else if (w.how === 'shock' && t < 0.6 && Math.random() < 0.6) {
         const a = rand(0, 6.28);
         const b = a + rand(1.5, 3);

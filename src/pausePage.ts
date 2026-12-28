@@ -4,7 +4,7 @@
  */
 import './pausePage.css';
 import { goalText, star3Text } from './campaign';
-import { evolutionFor, type PerkDef, PERKS } from './data';
+import { evolutionFor, type PerkDef, PERKS, perkText, type WeaponDef } from './data';
 import { foeTile } from './foes';
 import type { Game } from './game';
 import { gearDef, gearValue, RARITY_COLOR } from './gear';
@@ -34,7 +34,7 @@ export function renderPause(el: HTMLElement, game: Game) {
     ]) +
     (game.op ? mission(game) : '') +
     (game.mode === 'bossrush' ? '<div class="ps-bosses"></div>' : '') +
-    part('Perks', game.levels ? `${game.build().length} of ${PERK_SLOTS}` : '', perks.length ? `<div class="ps-perks">${perks.map((p) => perk(p, own(p.id), own)).join('')}</div>` : '<p class="ps-none">None yet. Blue gems fill the bar for the first one.</p>') +
+    part('Perks', game.levels ? `${game.build().length} of ${PERK_SLOTS}` : '', perks.length ? `<div class="ps-perks">${perks.map((p) => perk(p, own(p.id), own, game.weapons[game.wi]?.def)).join('')}</div>` : '<p class="ps-none">None yet. Blue gems fill the bar for the first one.</p>') +
     part('Guns', '', `<div class="ps-guns">${game.weapons.map((w, i) => gun(w, i === game.wi)).join('')}</div>`) +
     worn();
   if (game.mode === 'bossrush') bosses(el.querySelector('.ps-bosses')!, game);
@@ -68,7 +68,7 @@ function bosses(el: HTMLElement, game: Game) {
   );
 }
 
-function perk(p: PerkDef, n: number, own: (id: string) => number): string {
+function perk(p: PerkDef, n: number, own: (id: string) => number, held?: WeaponDef): string {
   const evo = !!p.recipe;
   const pips = Array.from({ length: p.max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
   const e = evolutionFor(p.id);
@@ -77,7 +77,7 @@ function perk(p: PerkDef, n: number, own: (id: string) => number): string {
   return (
     `<div class="ps-perk${evo ? ' evo' : ''}" style="--c:${PERK_LIGHT[p.id]}">${perkPic(p.id)}` +
     `<b>${esc(p.name)}</b>${evo ? '<em>Evolved</em>' : ready ? `<em>${esc(e!.evo.name)} is next</em>` : `<span class="ps-pips">${pips}</span>`}` +
-    `<p>${esc(p.now?.(n) ?? p.desc)}</p></div>`
+    `<p>${esc(perkText(p, held, n))}</p></div>`
   );
 }
 

@@ -31,6 +31,8 @@ export interface PerkOffer {
   perk: PerkDef;
   /** How many of it you have already. */
   have: number;
+  /** What it does for the gun you hold. */
+  text: string;
   /** The evolution it leads to, or what it was made of (HTML). */
   hint: string;
 }
@@ -49,7 +51,7 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
   dealt = performance.now();
   wantPerks();
   wrap.replaceChildren(
-    ...offers.map(({ perk, have, hint }, i) => {
+    ...offers.map(({ perk, have, text, hint }, i) => {
       const evo = perk.rarity === 'evolution';
       const card = document.createElement('button');
       card.className = `card pk ${perk.rarity}`;
@@ -61,7 +63,7 @@ export function dealPerks(wrap: HTMLElement, offers: PerkOffer[], hero: () => Po
         `<span class="pk-art">${perkPic(perk.id)}</span>` +
         `<span class="pk-top"><span class="rarity">${perk.rarity}</span>${level ? `<span class="pk-level${have ? '' : ' new'}">${level}</span>` : ''}</span>` +
         `<span class="name">${perk.name}</span><span class="pk-pips">${pips}</span>` +
-        `<span class="desc">${perk.desc.replace(/[+-]?\d+(\.\d+)?(%|x\b)?/g, '<b>$&</b>')}</span>` +
+        `<span class="desc">${text.replace(/[+-]?\d+(\.\d+)?(%|x\b)?/g, '<b>$&</b>')}</span>` +
         `<span class="evo-hint">${hint}</span><kbd>${i + 1}</kbd>`;
       card.addEventListener('click', (e) => {
         if ((e.isTrusted || e.detail) && justDealt()) return;

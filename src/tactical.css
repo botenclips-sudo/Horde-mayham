@@ -1097,7 +1097,6 @@ button:not(:disabled):active {
 
 .num-tiles > span {
   position: relative;
-  min-width: 0;
   padding: calc(5 * var(--u)) calc(4 * var(--u)) calc(5 * var(--u)) calc(38 * var(--u));
   background: linear-gradient(180deg, rgba(27, 41, 54, 0.92), rgba(12, 20, 28, 0.92));
   border: 1px solid var(--edge);
@@ -1115,7 +1114,8 @@ button:not(:disabled):active {
 
 .num-tiles b {
   display: block;
-  font: 400 calc(18 * var(--u)) / 1.05 var(--display);
+  /* Long numbers get smaller letters on a line as high as the others', and their tile takes room from the others. */
+  font: 400 calc((18 - min(var(--long, 0), 4) * 1.9) * var(--u)) / calc(19 * var(--u)) var(--display);
   white-space: nowrap;
 }
 

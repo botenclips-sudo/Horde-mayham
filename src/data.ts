@@ -40,30 +40,43 @@ export interface WeaponDef {
   charm?: boolean; // mind ray: enough hits turn a zombie to your side
 }
 
+/**
+ * What comes out of a gun: plain bullets, bullets that go through several by themselves, flames and frost, something
+ * that blows up, lightning, a railgun's slug or a beam. Every perk has to do something for each of them (tests/perks.mjs).
+ */
+export type Fire = 'bullet' | 'lance' | 'jet' | 'blast' | 'arc' | 'slug' | 'beam';
+export const firesAs = (w: WeaponDef): Fire =>
+  w.kind === 'flame' || w.kind === 'frost' ? 'jet' : w.kind === 'rocket' || w.kind === 'grenade' ? 'blast' : w.kind === 'tesla' ? 'arc' : w.charge ? 'slug' : w.beam ? 'beam' : (w.pierce ?? 0) > 1 ? 'lance' : 'bullet';
+
+/** Piercing Rounds, for shots that have nothing more to pierce: so much more damage, reach or room each. */
+export const PIERCE = { lance: 0.2, jet: 0.15, blast: 0.15 };
+/** What one Multishot adds to each shot: a bullet, a third of a shotgun's pellets, or half a rocket (one every second time). */
+export const multishot = (w: WeaponDef) => (/^(bullet|lance)$/.test(firesAs(w)) ? Math.max(1, Math.round(w.pellets / 3)) : Math.max(0.5, w.pellets / 3));
+
 export const WEAPONS: WeaponDef[] = [
   { id: 'pistol', name: 'Pistol', kind: 'bullet', damage: 22, fireRate: 4.3, mag: 12, reload: 0.9, spread: 0.04, pellets: 1, speed: 950, life: 0.6, power: [0.75, 0.55], price: 0, upgradeBase: 80, shake: 0.12, color: '#ffe08a', length: 22 },
   { id: 'smg', name: 'SMG', kind: 'bullet', damage: 13, fireRate: 11.5, mag: 36, reload: 1.5, spread: 0.14, pellets: 1, speed: 900, life: 0.5, power: [0.85, 0.7], price: 250, upgradeBase: 140, shake: 0.08, color: '#ffd166', length: 26 },
   { id: 'shotgun', name: 'Shotgun', kind: 'bullet', damage: 15, fireRate: 1.5, mag: 6, reload: 1.9, spread: 0.42, pellets: 8, speed: 820, life: 0.38, power: [0.9, 1], price: 450, upgradeBase: 180, shake: 0.35, color: '#ffb36b', length: 30 },
   { id: 'rifle', name: 'Assault Rifle', kind: 'bullet', damage: 26, fireRate: 8.2, mag: 30, reload: 1.7, spread: 0.06, pellets: 1, speed: 1150, life: 0.6, power: [1, 1], price: 900, upgradeBase: 260, shake: 0.14, color: '#a0f0ff', length: 34 },
-  { id: 'flamer', name: 'Flamethrower', kind: 'flame', damage: 9, fireRate: 23, mag: 140, reload: 2.2, spread: 0.32, pellets: 1, speed: 430, life: 0.42, power: [1.7, 0.75], price: 1300, upgradeBase: 380, shake: 0.02, color: '#ff8a2b', length: 30 },
-  { id: 'rocket', name: 'Rocket Launcher', kind: 'rocket', damage: 160, fireRate: 1.1, mag: 4, reload: 2.4, spread: 0.02, pellets: 1, speed: 620, life: 1.4, power: [2.1, 1.35], price: 1900, upgradeBase: 520, shake: 0.4, color: '#ffcf5a', length: 36 },
-  { id: 'launcher', name: 'Grenade Launcher', kind: 'grenade', damage: 105, fireRate: 1.6, mag: 6, reload: 2.3, spread: 0.04, pellets: 1, speed: 700, life: 0.55, power: [1.85, 0.6], price: 1500, upgradeBase: 420, shake: 0.3, color: '#9fd06a', length: 32 },
+  { id: 'flamer', name: 'Flamethrower', kind: 'flame', damage: 9, fireRate: 23, mag: 140, reload: 2.2, spread: 0.32, pellets: 1, speed: 430, life: 0.42, power: [1.8, 0.8], price: 1300, upgradeBase: 380, shake: 0.02, color: '#ff8a2b', length: 30 },
+  { id: 'rocket', name: 'Rocket Launcher', kind: 'rocket', damage: 160, fireRate: 1.1, mag: 4, reload: 2.4, spread: 0.02, pellets: 1, speed: 620, life: 1.4, power: [2.2, 1.4], price: 1900, upgradeBase: 520, shake: 0.4, color: '#ffcf5a', length: 36 },
+  { id: 'launcher', name: 'Grenade Launcher', kind: 'grenade', damage: 105, fireRate: 1.6, mag: 6, reload: 2.3, spread: 0.04, pellets: 1, speed: 700, life: 0.55, power: [1.95, 0.7], price: 1500, upgradeBase: 420, shake: 0.3, color: '#9fd06a', length: 32 },
   { id: 'sniper', name: 'Sniper Rifle', kind: 'bullet', damage: 190, fireRate: 1.25, mag: 5, reload: 2.1, spread: 0, pellets: 1, speed: 2300, life: 0.75, power: [1.35, 1.15], price: 1700, upgradeBase: 460, shake: 0.32, color: '#ffffff', length: 42, pierce: 6 },
-  { id: 'freeze', name: 'Freeze Ray', kind: 'frost', damage: 13, fireRate: 20, mag: 130, reload: 2.2, spread: 0.26, pellets: 1, speed: 600, life: 0.55, power: [1.9, 0.65], price: 1900, upgradeBase: 500, shake: 0.02, color: '#9fe8ff', length: 30 },
+  { id: 'freeze', name: 'Freeze Ray', kind: 'frost', damage: 13, fireRate: 20, mag: 130, reload: 2.2, spread: 0.26, pellets: 1, speed: 600, life: 0.55, power: [2.05, 0.8], price: 1900, upgradeBase: 500, shake: 0.02, color: '#9fe8ff', length: 30 },
   { id: 'tesla', name: 'Tesla Gun', kind: 'tesla', damage: 34, fireRate: 3.8, mag: 32, reload: 2.2, spread: 0.5, pellets: 1, speed: 0, life: 0, power: [2.1, 0.8], price: 2300, upgradeBase: 600, shake: 0.08, color: '#8ad8ff', length: 30 },
   { id: 'minigun', name: 'Minigun', kind: 'bullet', damage: 17, fireRate: 20.5, mag: 180, reload: 3.2, spread: 0.17, pellets: 1, speed: 1050, life: 0.55, power: [2, 1.75], price: 2800, upgradeBase: 700, shake: 0.07, color: '#ffe9a0', length: 38, spinup: 0.7, moveSlow: 0.8, pierce: 1 },
   { id: 'crossbow', name: 'Crossbow', kind: 'bullet', damage: 95, fireRate: 1.9, mag: 8, reload: 1.6, spread: 0.01, pellets: 1, speed: 1500, life: 0.7, power: [1.45, 1], price: 1100, upgradeBase: 320, shake: 0.18, color: '#d8f0a0', length: 30, pierce: 3, width: 3.5 },
   { id: 'autoshotgun', name: 'Auto Shotgun', kind: 'bullet', damage: 14, fireRate: 3.8, mag: 16, reload: 2.4, spread: 0.36, pellets: 6, speed: 800, life: 0.34, power: [1.2, 1.4], price: 1600, upgradeBase: 430, shake: 0.24, color: '#ffb36b', length: 32, width: 2.5 },
   { id: 'ripper', name: 'Ripper', kind: 'bullet', damage: 90, fireRate: 2.4, mag: 10, reload: 2, spread: 0.03, pellets: 1, speed: 640, life: 1.5, power: [1.75, 1], price: 2100, upgradeBase: 560, shake: 0.12, color: '#dfe6ee', length: 30, pierce: 2, ricochet: 1, bounce: 3, width: 5 },
-  { id: 'acid', name: 'Acid Cannon', kind: 'bullet', damage: 30, fireRate: 2.9, mag: 14, reload: 1.9, spread: 0.08, pellets: 1, speed: 620, life: 0.6, power: [1.9, 0.9], price: 1400, upgradeBase: 400, shake: 0.12, color: '#9aff3a', length: 30, width: 6, goo: true },
-  { id: 'swarm', name: 'Swarm Launcher', kind: 'rocket', damage: 56, fireRate: 1.6, mag: 8, reload: 2.4, spread: 0.2, pellets: 3, speed: 540, life: 1.6, power: [2.4, 1.05], price: 2400, upgradeBase: 620, shake: 0.16, color: '#ff9a5a', length: 32, homing: true, blast: 72 },
+  { id: 'acid', name: 'Acid Cannon', kind: 'bullet', damage: 30, fireRate: 2.9, mag: 14, reload: 1.9, spread: 0.08, pellets: 1, speed: 620, life: 0.6, power: [2.15, 0.95], price: 1400, upgradeBase: 400, shake: 0.12, color: '#9aff3a', length: 30, width: 6, goo: true },
+  { id: 'swarm', name: 'Swarm Launcher', kind: 'rocket', damage: 56, fireRate: 1.6, mag: 8, reload: 2.4, spread: 0.2, pellets: 3, speed: 540, life: 1.6, power: [2.3, 1.1], price: 2400, upgradeBase: 620, shake: 0.16, color: '#ff9a5a', length: 32, homing: true, blast: 72 },
   { id: 'glaive', name: 'Glaive', kind: 'bullet', damage: 46, fireRate: 1.8, mag: 6, reload: 1.7, spread: 0.02, pellets: 1, speed: 780, life: 0.5, power: [1.5, 0.6], price: 1250, upgradeBase: 360, shake: 0.1, color: '#e0f4ff', length: 26, pierce: 99, width: 5, boomerang: true },
   { id: 'harpoon', name: 'Harpoon Gun', kind: 'bullet', damage: 140, fireRate: 1.3, mag: 5, reload: 1.9, spread: 0.01, pellets: 1, speed: 1300, life: 0.55, power: [1.15, 0.95], price: 1500, upgradeBase: 420, shake: 0.24, color: '#c8d0d8', length: 36, pierce: 3, width: 3, harpoon: true },
-  { id: 'cluster', name: 'Cluster Bomb', kind: 'grenade', damage: 85, fireRate: 1, mag: 4, reload: 2.4, spread: 0.04, pellets: 1, speed: 660, life: 0.55, power: [2.25, 0.8], price: 2200, upgradeBase: 600, shake: 0.28, color: '#ffcf5a', length: 32, cluster: true },
+  { id: 'cluster', name: 'Cluster Bomb', kind: 'grenade', damage: 85, fireRate: 1, mag: 4, reload: 2.4, spread: 0.04, pellets: 1, speed: 660, life: 0.55, power: [2.35, 0.85], price: 2200, upgradeBase: 600, shake: 0.28, color: '#ffcf5a', length: 32, cluster: true },
   { id: 'railgun', name: 'Railgun', kind: 'bullet', damage: 360, fireRate: 1.6, mag: 6, reload: 2.2, spread: 0, pellets: 1, speed: 0, life: 0, power: [1.75, 1.65], price: 2500, upgradeBase: 640, shake: 0.5, color: '#7ae8ff', length: 40, charge: 0.5 },
   { id: 'plasma', name: 'Plasma Cutter', kind: 'bullet', damage: 9, fireRate: 16.5, mag: 160, reload: 2.4, spread: 0, pellets: 1, speed: 0, life: 0, power: [1.15, 1.95], price: 2000, upgradeBase: 540, shake: 0.03, color: '#ff5adc', length: 32, beam: 360 },
-  { id: 'mindray', name: 'Mind Ray', kind: 'bullet', damage: 18, fireRate: 4.6, mag: 20, reload: 2, spread: 0.05, pellets: 1, speed: 560, life: 0.8, power: [1.5, 0.8], price: 1800, upgradeBase: 480, shake: 0.05, color: '#c77dff', length: 30, width: 7, charm: true },
-  { id: 'singularity', name: 'Singularity', kind: 'grenade', damage: 130, fireRate: 0.8, mag: 3, reload: 2.6, spread: 0.02, pellets: 1, speed: 640, life: 0.5, power: [2.9, 0.55], price: 2600, upgradeBase: 680, shake: 0.3, color: '#c08aff', length: 34, vortex: true },
+  { id: 'mindray', name: 'Mind Ray', kind: 'bullet', damage: 18, fireRate: 4.6, mag: 20, reload: 2, spread: 0.05, pellets: 1, speed: 560, life: 0.8, power: [1.7, 0.85], price: 1800, upgradeBase: 480, shake: 0.05, color: '#c77dff', length: 30, width: 7, charm: true },
+  { id: 'singularity', name: 'Singularity', kind: 'grenade', damage: 130, fireRate: 0.8, mag: 3, reload: 2.6, spread: 0.02, pellets: 1, speed: 640, life: 0.5, power: [3.3, 0.6], price: 2600, upgradeBase: 680, shake: 0.3, color: '#c08aff', length: 34, vortex: true },
   { id: 'prism', name: 'Prism Laser', kind: 'bullet', damage: 34, fireRate: 5, mag: 24, reload: 1.8, spread: 0, pellets: 1, speed: 2600, life: 0.5, power: [1.75, 0.85], price: 2000, upgradeBase: 520, shake: 0.06, color: '#7af0ff', length: 34, pierce: 10, width: 3, exclusive: true },
 ];
 
@@ -250,6 +263,8 @@ export interface Stats {
   bladeFrost: number;
   /** Drone Swarm: drones fire faster. */
   droneRate: number;
+  /** Railstorm: lightning strikes whoever your gun hits. */
+  storm: number;
 }
 
 export function baseStats(): Stats {
@@ -280,6 +295,7 @@ export function baseStats(): Stats {
     ricoBoom: 0,
     bladeFrost: 0,
     droneRate: 1,
+    storm: 0,
   };
 }
 
@@ -296,9 +312,19 @@ export interface PerkDef {
   apply: (s: Stats) => void;
   /** What `n` levels of it add up to (the card's text is for one). */
   now?: (n: number) => string;
+  /** What `n` levels do for guns that don't fire plain bullets. */
+  as?: Partial<Record<Fire, (n: number, gun: WeaponDef) => string>>;
   /** Evolutions: [maxed perk, other perk]. The first must be at its max, the second owned at least once. */
   recipe?: [string, string];
 }
+
+const others = (n: number) => (n > 1 ? `${n} more zombies` : 'another zombie');
+const storm = () => 'Lightning strikes whoever you hit, and jumps to 3 more';
+/** Multishot, for guns that fire something bigger than bullets. */
+const doubles = (n: number, gun: WeaponDef) => {
+  const more = multishot(gun) * n;
+  return more < 1 ? 'One more shot, every second time' : `+${more} ${gun.pellets > 1 && gun.kind === 'bullet' ? 'pellet' : 'shot'}${more > 1 ? 's' : ''} each time`;
+};
 
 export const PERKS: PerkDef[] = [
   { id: 'hollow', name: 'Hollow Points', icon: '💥', desc: '+25% damage', rarity: 'common', max: 6, now: (n) => `+${25 * n}% damage`, apply: (s) => (s.damage += 0.25) },
@@ -309,31 +335,53 @@ export const PERKS: PerkDef[] = [
   { id: 'tough', name: 'Tough Skin', icon: '❤️', desc: '+25 max HP', rarity: 'common', max: 6, now: (n) => `+${25 * n} max HP`, apply: (s) => (s.maxHp += 25) },
   { id: 'greed', name: 'Greed', icon: '💰', desc: '+35% cash from kills', rarity: 'common', max: 4, now: (n) => `+${35 * n}% cash from kills`, apply: (s) => (s.cash += 0.35) },
   { id: 'magnet', name: 'Magnet', icon: '🧲', desc: 'Coins and XP fly to you from further away', rarity: 'common', max: 3, apply: (s) => (s.magnet += 0.8) },
-  { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, now: (n) => `Bullets pass through ${n} zombie${n > 1 ? 's' : ''}`, apply: (s) => (s.pierce += 1) },
-  { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, now: (n) => `Bullets bounce ${n > 1 ? `${n} times` : 'to another zombie'}`, apply: (s) => (s.ricochet += 1) },
+  { id: 'pierce', name: 'Piercing Rounds', icon: '🏹', desc: 'Bullets pass through +1 zombie', rarity: 'rare', max: 3, now: (n) => `Bullets pass through ${n} zombie${n > 1 ? 's' : ''}`, apply: (s) => (s.pierce += 1), as: {
+    lance: (n) => `Your shots go through anyway: +${100 * PIERCE.lance * n}% damage`,
+    jet: (n) => `Your jet reaches ${100 * PIERCE.jet * n}% further`,
+    blast: (n) => `Your blasts reach ${100 * PIERCE.blast * n}% further`,
+    arc: (n) => `Your lightning jumps to ${others(n)}`,
+    slug: (n) => `Your slugs are ${n > 1 ? `${n + 1} times` : 'twice'} as wide`,
+    beam: (n) => `Your beam goes through +${n} zombie${n > 1 ? 's' : ''}`,
+  } },
+  { id: 'ricochet', name: 'Ricochet', icon: '↪️', desc: 'Bullets bounce to another zombie', rarity: 'rare', max: 3, now: (n) => `Bullets bounce ${n > 1 ? `${n} times` : 'to another zombie'}`, apply: (s) => (s.ricochet += 1), as: {
+    jet: (n) => `Your jet bounces on to ${others(n)}`,
+    blast: (n) => `Your blasts bounce on to ${others(n)}`,
+    arc: (n) => `Your lightning jumps to ${others(2 * n)}`,
+    slug: (n) => `Your slugs bounce on to ${others(n)}`,
+    beam: (n) => `Your beam bends on to ${others(n)}`,
+  } },
   { id: 'vampire', name: 'Vampire', icon: '🧛', desc: 'Kills heal you, up to 1 HP a second', rarity: 'rare', max: 3, now: (n) => `Kills heal you, up to ${n} HP a second`, apply: (s) => (s.lifesteal += 1) },
   { id: 'crit', name: 'Lucky Shot', icon: '🍀', desc: '+12% chance to crit for 2.5x', rarity: 'rare', max: 4, now: (n) => `${12 * n}% chance to crit for 2.5x`, apply: (s) => (s.crit += 0.12) },
-  { id: 'frost', name: 'Frost Rounds', icon: '❄️', desc: 'Hits slow zombies down', rarity: 'rare', max: 1, apply: (s) => (s.frost = 1) },
+  { id: 'frost', name: 'Frost Rounds', icon: '❄️', desc: 'Hits slow zombies down, and those next to them', rarity: 'rare', max: 1, apply: (s) => (s.frost = 1) },
   { id: 'nova', name: 'Shockwave', icon: '🌀', desc: 'Getting hit blasts zombies away', rarity: 'rare', max: 3, apply: (s) => (s.nova += 1) },
-  { id: 'explode', name: 'Explosive Rounds', icon: '🧨', desc: '15% chance for bullets to explode', rarity: 'epic', max: 3, now: (n) => `${15 * n}% chance for bullets to explode`, apply: (s) => (s.explode += 0.15) },
-  { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, now: (n) => `+${n} bullet${n > 1 ? 's' : ''} per shot`, apply: (s) => (s.extraShots += 1) },
+  { id: 'explode', name: 'Explosive Rounds', icon: '🧨', desc: '15% chance for bullets to explode', rarity: 'epic', max: 3, now: (n) => `${15 * n}% chance for bullets to explode`, apply: (s) => (s.explode += 0.15), as: {
+    jet: (n) => `Your jet explodes on ${15 * n}% of its hits`,
+    blast: (n) => `${15 * n}% chance for a blast to go off twice`,
+    arc: (n) => `${15 * n}% chance for lightning to explode`,
+    slug: (n) => `${15 * n}% chance for slugs to explode`,
+    beam: (n) => `Your beam explodes on ${15 * n}% of its hits`,
+  } },
+  { id: 'multi', name: 'Multishot', icon: '🔱', desc: '+1 bullet per shot', rarity: 'epic', max: 3, now: (n) => `+${n} bullet${n > 1 ? 's' : ''} per shot`, apply: (s) => (s.extraShots += 1), as: { bullet: (n, gun) => (gun.pellets > 1 ? doubles(n, gun) : `+${n} bullet${n > 1 ? 's' : ''} per shot`), jet: doubles, blast: doubles, arc: doubles, slug: doubles, beam: (n) => `+${n} side beam${n > 1 ? 's' : ''} at half power` } },
   { id: 'blades', name: 'Saw Blades', icon: '🪚', desc: 'A saw blade orbits you', rarity: 'epic', max: 4, now: (n) => (n > 1 ? `${n} saw blades orbit you` : 'A saw blade orbits you'), apply: (s) => (s.blades += 1) },
   { id: 'drone', name: 'Gun Drone', icon: '🛸', desc: 'A drone shoots nearby zombies', rarity: 'epic', max: 3, now: (n) => (n > 1 ? `${n} drones shoot nearby zombies` : 'A drone shoots nearby zombies'), apply: (s) => (s.drones += 1) },
   // Perks that change how you play, not just a number.
   { id: 'scavenger', name: 'Scavenger', icon: '🔋', desc: 'Kills have a 10% chance to refill your magazine', rarity: 'rare', max: 3, now: (n) => `Kills have a ${10 * n}% chance to refill your magazine`, apply: (s) => (s.scavenge += 0.1) },
   { id: 'blastdash', name: 'Blast Dash', icon: '💨', desc: 'Dashing sets off a shockwave', rarity: 'rare', max: 1, apply: (s) => (s.dashNova = Math.max(s.dashNova, 1)) },
-  { id: 'payload', name: 'Payload', icon: '🚀', desc: 'Every 10th bullet explodes (every 6th at 2)', rarity: 'epic', max: 2, now: (n) => `Every ${n > 1 ? '6th' : '10th'} bullet explodes`, apply: (s) => (s.payload = s.payload ? 6 : 10) },
+  { id: 'payload', name: 'Payload', icon: '🚀', desc: 'Every 10th shot explodes (every 6th at 2)', rarity: 'epic', max: 2, now: (n) => `Every ${n > 1 ? '6th' : '10th'} shot explodes`, apply: (s) => (s.payload = s.payload ? 6 : 10), as: { blast: (n) => `Every ${n > 1 ? '2nd' : '4th'} blast goes off twice` } },
   { id: 'pyre', name: 'Pyre', icon: '🔥', desc: 'Kills set nearby zombies on fire', rarity: 'epic', max: 2, apply: (s) => (s.pyre += 70) },
   // Evolutions: max the first perk, own the second, and this card shows up.
-  { id: 'chainbombs', name: 'Chain Bombs', icon: '☄️', desc: 'Every ricochet bounce explodes', rarity: 'evolution', max: 1, recipe: ['ricochet', 'explode'], apply: (s) => ((s.ricoBoom = 1), (s.ricochet += 1)) },
-  { id: 'icehalo', name: 'Ice Halo', icon: '💠', desc: 'Saw blades freeze zombies and hit 50% harder', rarity: 'evolution', max: 1, recipe: ['blades', 'frost'], apply: (s) => (s.bladeFrost = 1) },
+  { id: 'chainbombs', name: 'Chain Bombs', icon: '☄️', desc: 'Every ricochet bounce explodes', rarity: 'evolution', max: 1, recipe: ['ricochet', 'explode'], apply: (s) => ((s.ricoBoom = 1), (s.ricochet += 1)), as: { blast: () => 'Every bounce goes off at full power' } },
+  { id: 'icehalo', name: 'Ice Halo', icon: '💠', desc: 'Saw blades freeze whoever they touch, and frozen zombies burst', rarity: 'evolution', max: 1, recipe: ['blades', 'frost'], apply: (s) => (s.bladeFrost = 1) },
   { id: 'droneswarm', name: 'Drone Swarm', icon: '🛰️', desc: '+2 drones that fire twice as fast', rarity: 'evolution', max: 1, recipe: ['drone', 'multi'], apply: (s) => ((s.drones += 2), (s.droneRate = 2)) },
   { id: 'bloodlust', name: 'Bloodlust', icon: '🩸', desc: 'Kills heal up to 5 HP a second, +40 max HP', rarity: 'evolution', max: 1, recipe: ['vampire', 'tough'], apply: (s) => ((s.lifesteal += 2), (s.maxHp += 40)) },
   { id: 'headhunter', name: 'Headhunter', icon: '💀', desc: 'Crits deal 4x damage, +10% crit chance', rarity: 'evolution', max: 1, recipe: ['crit', 'hollow'], apply: (s) => ((s.critMult = 4), (s.crit += 0.1)) },
   { id: 'thunderdash', name: 'Thunder Dash', icon: '⚡', desc: 'Huge shockwave on every dash', rarity: 'evolution', max: 1, recipe: ['nova', 'sprint'], apply: (s) => (s.dashNova = 2) },
   { id: 'midas', name: 'Midas', icon: '👑', desc: '+50% cash, and cash flies to you from across the map', rarity: 'evolution', max: 1, recipe: ['greed', 'magnet'], apply: (s) => ((s.cash += 0.5), (s.magnet += 4)) },
-  { id: 'railstorm', name: 'Railstorm', icon: '🌩️', desc: 'Bullets pierce everything', rarity: 'evolution', max: 1, recipe: ['pierce', 'trigger'], apply: (s) => (s.pierce += 99) },
+  { id: 'railstorm', name: 'Railstorm', icon: '🌩️', desc: 'Shots pierce everything, and lightning strikes whoever they hit', rarity: 'evolution', max: 1, recipe: ['pierce', 'trigger'], apply: (s) => ((s.pierce += 99), (s.storm = 1)), as: { jet: storm, blast: storm, arc: storm, slug: storm, beam: storm } },
 ];
+
+/** What `n` levels of a perk do for the gun you hold. The words on a card are for one. */
+export const perkText = (p: PerkDef, gun?: WeaponDef, n = 1) => (gun && p.as?.[firesAs(gun)]?.(n, gun)) ?? (n > 1 ? p.now?.(n) : undefined) ?? p.desc;
 
 /** For a perk card: the evolution it feeds into, and what else that evolution needs. */
 export function evolutionFor(id: string): { evo: PerkDef; other: PerkDef; maxed: boolean } | null {

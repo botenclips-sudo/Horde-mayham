@@ -6,4 +6,4 @@ export const sentence = (shout: string) => shout.toLowerCase().replace(/(^|[.!?]
 
 /** Number tiles in a row (.num-tiles in tactical.css): symbol, number, what it is. */
 export const numTiles = (list: [string, string | number, string][]) =>
-  `<div class="num-tiles" style="--n:${list.length}">${list.map(([icon, v, label]) => `<span>${icon}<b>${v}</b><i>${label}</i></span>`).join('')}</div>`;
+  `<div class="num-tiles" style="--n:${list.length}">${list.map(([icon, v, label]) => `<span style="--long:${Math.max(0, String(v).length - 4)}">${icon}<b>${v}</b><i>${label}</i></span>`).join('')}</div>`;
