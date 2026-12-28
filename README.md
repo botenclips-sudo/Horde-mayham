@@ -28,7 +28,7 @@ npm run build        # production build in dist/ (installable PWA)
 npm run build:single # whole game in one HTML file in dist-single/
 npm test             # types, then every suite in tests/, each in a headless browser
 npm run playtest     # a test player plays whole runs through the real menus: how far does it get, what kills it?
-npm run measure -- guns   # or casts, bosses: how good is a gun, how dangerous are they?
+npm run measure -- guns   # or perks, casts, bosses: how good is a gun, how dangerous are they?
 ```
 
 Every file in `tests/` says at the top what it checks and which switches it takes; `npm run test:soak` for example takes `SOAK_MAPS=lot,lab` and `SOAK_WAVES=1,9`. The most important suites run on every push (`.github/workflows/test.yml`). After changing numbers that make the game easier or harder, use `playtest` and `measure`: the comments next to the numbers say what they were measured with.

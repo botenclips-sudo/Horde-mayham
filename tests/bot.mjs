@@ -514,6 +514,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
      * One wave by itself, with your health filled up all the time, to measure something in it (tests/measure.mjs).
      * `secs`: it never runs dry and stops after that long; without, it ends when it is cleared. `cast` / `boss`: who
      * comes. `target`: nobody but this boss, who never loses health. `mortal`: health runs out like it does in a run.
+     * `net`, `cash`, `xp` of the result: health lost less what healed you, in full bars, and what the wave brought in.
      */
     trial({ guns, perks, wave, map, seed, secs, cast, boss, target, mortal }) {
       s = (seed * 2654435761) >>> 0;
@@ -542,7 +543,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       for (const w of g.weapons) w.ammo = g.weaponMag(w);
       B.fresh();
       B.waveStart = { wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: 0, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0 };
-      let [t, dealt, hurt, worst, down, crowd] = [0, 0, 0, 0, 0, 0];
+      let [t, dealt, hurt, worst, down, crowd, net, xp] = [0, 0, 0, 0, 0, 0, 0, 0];
+      const purse = g.cash;
       const last = [];
       const by = {};
       const damage = (g.__damage ??= g.damageZombie);
@@ -579,8 +581,11 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         g.xp = 0;
         g.levelsQueued = 0;
         g.powers = [];
-        const hp = mortal ? g.p.hp : (g.p.hp = g.stats.maxHp);
+        // Not quite full, or nothing could heal.
+        const hp = mortal ? g.p.hp : (g.p.hp = g.stats.maxHp - 5);
         B.step();
+        xp += g.levelsQueued ? 0 : g.xp;
+        net += (hp - g.p.hp) / g.stats.maxHp;
         const lost = Math.max(0, hp - g.p.hp);
         hurt += lost;
         last.push([t, lost]);
@@ -590,7 +595,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         if (!down && t > 3 && !g.zombies.some((z) => window.bossKinds.has(z.def.kind) && !z.dead)) down = t;
         if (window.ui.open) window.ui.show(null);
       }
-      return { t, dealt: dealt / Math.max(1, t - 3), hurt, worst, down: down || t, crowd: crowd / t, by, died: g.p.hp <= 0 ? B.lastHit : '' };
+      return { t, dealt: dealt / Math.max(1, t - 3), hurt, worst, down: down || t, crowd: crowd / t, net, xp, cash: g.cash - purse, by, died: g.p.hp <= 0 ? B.lastHit : '' };
     },
   });
   for (const k of ['begin', 'play', 'answer', 'spend', 'trial']) B[k] = seeded(B[k]);

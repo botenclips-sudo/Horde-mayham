@@ -37,7 +37,7 @@ import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { speed } from './speed';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, WEAPONS, type ZombieKind } from './data';
+import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, perkText, WEAPONS, type ZombieKind } from './data';
 import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
@@ -468,7 +468,7 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     after();
     return;
   }
-  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, hint: evoHint(perk) }));
+  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, text: perkText(perk, game.weapons[game.wi]?.def), hint: evoHint(perk) }));
   const hero = () => (calm ? null : game.heroAt());
   dealPerks($('perk-cards'), offers, hero, (perk) => {
     perkPending = false;

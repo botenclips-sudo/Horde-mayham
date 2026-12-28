@@ -36,6 +36,7 @@ jobs:
       - run: npm run test:loot
       - run: npm run test:evolutions
       - run: npm run test:guns
+      - run: npm run test:perks
       - run: npm run test:kills
       - run: npm run test:paths
       - run: npm run test:walls

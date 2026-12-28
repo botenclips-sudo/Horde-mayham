@@ -4,6 +4,7 @@
 // Usage: npm run measure -- guns      what each gun does to a crowd and to a boss, next to the rifle: the `power` in src/data.ts
 //        npm run measure -- casts     what a wave led by each cast costs you, next to a mixed one (src/casts.ts)
 //        npm run measure -- bosses    what the wave of each boss costs you, next to the Abomination's (src/bossPlan.ts)
+//        npm run measure -- perks     what one pick of each perk brings, and all of its levels, next to a run without it
 //   ONLY=rifle,smg   just these
 //   WAVE=12          which wave
 //   MAP=lot
@@ -32,7 +33,7 @@ const KIT = [
   [7, 'rifle:2,shotgun:1', 'hollow:2,trigger:2,tough:1'],
   [0, 'rifle:1', 'hollow:1,trigger:1'],
 ];
-const wave = Number(env.WAVE || (what === 'guns' ? 11 : 12));
+const wave = Number(env.WAVE || (what === 'guns' ? 11 : what === 'perks' ? 9 : 12));
 const kit = KIT.find(([from]) => wave >= from);
 const [guns, perks] = [list(env.GUNS || kit[1]), list(env.PERKS || kit[2])];
 
@@ -41,7 +42,7 @@ await server.listen();
 const browser = await chromium.launch();
 const errors = [];
 const pages = await Promise.all(Array.from({ length: 4 }, () => openBot(browser, server.resolvedUrls.local[0], { seed: 1, skill: env.SKILL || 'average', errors })));
-const ids = await pages[0].evaluate(async () => ({ guns: window.dataMod.WEAPONS.map((w) => w.id), casts: (await import('/src/casts.ts')).CASTS.map((c) => [c.id, c.from]), bosses: window.dataMod.BOSS_ORDER }));
+const ids = await pages[0].evaluate(async () => ({ guns: window.dataMod.WEAPONS.map((w) => w.id), casts: (await import('/src/casts.ts')).CASTS.map((c) => [c.id, c.from]), bosses: window.dataMod.BOSS_ORDER, perks: window.dataMod.PERKS.map((p) => [p.id, p.max, p.recipe]) }));
 
 /** Runs every trial, four at a time. Results by name, in order. */
 async function fight(trials) {
@@ -70,6 +71,31 @@ if (what === 'guns') {
   const [c0, b0] = [mean(crowd.get('rifle'), 'dealt'), mean(boss.get('rifle'), 'dealt')];
   console.log(`damage per second next to the rifle, wave ${wave}, ${SEEDS.length} tries\n${''.padEnd(13)} crowd  boss`);
   for (const id of all.sort((a, b) => mean(crowd.get(b), 'dealt') - mean(crowd.get(a), 'dealt'))) console.log(id.padEnd(13), pct(mean(crowd.get(id), 'dealt'), c0), pct(mean(boss.get(id), 'dealt'), b0));
+} else if (what === 'perks') {
+  // Everybody holds the same gun and a few perks. An evolution comes on top of what it is made of, next to just that.
+  const base = list(env.PERKS || 'hollow:2,trigger:1,tough:2');
+  const gun = list(env.GUNS || 'rifle:3');
+  const plus = (...more) => [...base.filter(([id]) => !more.some(([m]) => m === id)), ...more.map(([id, n]) => [id, n + (base.find(([b]) => b === id)?.[1] ?? 0)])];
+  const rows = [['-', base]];
+  for (const [id, max, recipe] of ids.perks) {
+    if (only && !only.includes(id)) continue;
+    if (recipe) {
+      const made = recipe.map((r, i) => [r, i ? Math.max(1, base.find(([b]) => b === r)?.[1] ?? 0) : ids.perks.find(([p]) => p === r)[1]]);
+      const kit = [...base.filter(([b]) => !recipe.includes(b)), ...made];
+      rows.push([`(${recipe.join('+')})`, kit], [id, [...kit, [id, 1]], `(${recipe.join('+')})`]);
+    } else {
+      rows.push([`${id} +1`, plus([id, 1])]);
+      const left = max - (base.find(([b]) => b === id)?.[1] ?? 0);
+      if (left > 1) rows.push([`${id} +${left}`, plus([id, left])]);
+    }
+  }
+  const all = (extra) => fight(rows.map(([name, perks]) => [name, { guns: gun, perks, ...extra }]));
+  const [crowd, boss, whole] = [await all({ secs: 30 }), await all({ secs: 18, target: 'boss' }), await all({})];
+  console.log(`next to a run without it: ${gun.map((g) => g.join(' ')).join(', ')}, wave ${wave}, ${SEEDS.length} tries\n${''.padEnd(20)} damage to       health lost        time  cash   XP\n${''.padEnd(20)}  crowd   boss   crowd    wave`);
+  for (const [name, , next = '-'] of rows) {
+    const of = (res, k) => pct(mean(res.get(name), k), mean(res.get(next), k));
+    console.log(name.padEnd(20), of(crowd, 'dealt'), of(boss, 'dealt'), ' ', of(crowd, 'net'), ' ', of(whole, 'net'), ' ', of(whole, 't'), of(whole, 'cash'), of(whole, 'xp'));
+  }
 } else {
   const bosses = what === 'bosses';
   const base = bosses ? 'boss' : 'mixed';

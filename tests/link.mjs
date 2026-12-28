@@ -605,8 +605,27 @@ const stories = [
     await fire(false);
     await take('blades', 'icehalo');
     await only([92, 0], [-92, 0]);
-    await works('window.them.some((z) => z.chill > 0 || z.frozenT > 0)');
+    await works('window.them.some((z) => z.frozenT > 0)');
     await works('window.game.allies[0].boons.blades === 1 && window.game.allies[0].boons.halo === 1');
+    await only([92, 0], [160, 30]);
+    await host.page.evaluate(() => (window.them[0].hp = 1));
+    await works('window.them[0].dead && window.them[1].hp < 6e5 && window.them[1].frozenT > 0');
+    await take('railstorm');
+    await only([230, 0], [260, 60]);
+    await fire(true);
+    await works('window.game.bolts.length > 1 && window.them[1].hp < 1e6');
+    await fire(false);
+    await guest.page.evaluate(async () => {
+      const { WEAPONS } = await import('/src/data.ts');
+      const g = window.game;
+      Object.assign(g.weapons[g.wi], { def: WEAPONS.find((w) => w.id === 'railgun') });
+    });
+    await take('ricochet');
+    await only([230, 0], [230, 220]);
+    await fire(true);
+    // One slug is drawn for every shot of a friend, and one more where it bounces off.
+    await works('window.game.beams.length > 1 && window.them[1].hp < 1e6');
+    await fire(false);
     await take('blastdash');
     await only([60, 60]);
     await guest.until('window.game.zombies.length === 1');

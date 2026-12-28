@@ -23,7 +23,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ];
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'perks', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'daily', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'perks', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -63,8 +63,15 @@ const SCREENS = {
     window.ui.show('menu');
     document.getElementById('settings-btn').click();
   },
+  // The cards with the most to say, first the ones that lead to an evolution.
   perks: () => {
     window.rest(9);
+    window.deal('pierce', 'scavenger', 'frost');
+    window.ui.showPerks();
+  },
+  evolutions: () => {
+    window.rest(9);
+    window.deal('railstorm', 'icehalo', 'midas');
     window.ui.showPerks();
   },
   shop: () => {
@@ -73,6 +80,7 @@ const SCREENS = {
   },
   pause: () => {
     window.fight(9);
+    window.own('railstorm', 'icehalo', 'midas', 'pierce', 'scavenger', 'frost', 'ricochet', 'crit', 'blades', 'greed');
     window.game.pause();
   },
   extract: () => {
@@ -107,6 +115,8 @@ const boot = async (page) => {
     await document.fonts.ready;
     const { meta } = await import('/src/meta.ts');
     const { GEAR } = await import('/src/gear.ts');
+    const { PERKS, WEAPONS } = await import('/src/data.ts');
+    const perks = (ids) => ids.map((id) => PERKS.find((p) => p.id === id));
     // Somebody who has played for a while: long numbers, full lists.
     Object.assign(meta.data, { tutorial: 99, level: 14, brains: 98765, diamonds: 4321, best: 17, unlocked: ['pistol', 'rifle', 'smg', 'tesla'], loadout: ['rifle', 'smg'] });
     meta.data.totals.runs = 12;
@@ -124,6 +134,12 @@ const boot = async (page) => {
       g.drop.phase = 'done';
       g.state = 'playing';
       g.cash = 12840;
+      // What the cards say goes by the gun you hold.
+      g.weapons[g.wi].def = WEAPONS.find((w) => w.id === 'sniper');
+    };
+    window.deal = (...ids) => (window.game.rollPerks = () => perks(ids));
+    window.own = (...ids) => {
+      for (const p of perks(ids)) window.game.perkCounts.set(p.id, p.max);
     };
     window.rest = (wave) => {
       window.fight(wave);
@@ -146,6 +162,8 @@ const inspect = (fits) => {
   if (fits && scrolls && root.scrollHeight > root.clientHeight + (k < 0.6 ? 6 : 1)) out.push(`needs ${root.scrollHeight - root.clientHeight} pixels more than there are`);
   const box = (r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom });
   const over = (a, b) => [Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)];
+  for (const el of root.querySelectorAll('*'))
+    if (el !== root && /auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1 && el.checkVisibility()) out.push(`.${el.className || el.id} can be scrolled sideways`);
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode()); ) {
@@ -180,6 +198,15 @@ const inspect = (fits) => {
         }
         if (/auto|scroll/.test(overflowX + overflowY)) break;
       }
+      // Out of its own box, on the next one or on nothing.
+      for (let p = el; p && p !== root; p = p.parentElement) {
+        const { borderRightWidth, borderRightColor, borderRightStyle, display, overflowX } = getComputedStyle(p);
+        if (/auto|scroll|hidden|clip/.test(overflowX)) break;
+        if (display === 'inline' || borderRightStyle === 'none' || !parseFloat(borderRightWidth) || /, 0\)$/.test(borderRightColor)) continue;
+        const c = p.getBoundingClientRect();
+        if (Math.max(c.left - q.x0, q.x1 - c.right) > 1.5 * k) out.push(`sticks out of its box: "${s}"`);
+        break;
+      }
       texts.push(q);
     }
   }
@@ -213,6 +240,8 @@ const runs = SIZES.map(([width, height, what]) => async () => {
     if (ONLY && !ONLY.includes(name)) continue;
     await page.evaluate(open);
     await page.waitForTimeout({ over: 1500, crate: 900, room: 900 }[name] ?? 120);
+    // On a busy machine the results take longer to come up.
+    await page.waitForFunction(() => [...document.querySelectorAll('.overlay')].some((o) => !o.classList.contains('hidden')), null, { polling: 100 });
     const found = await page.evaluate(inspect, ONE_SCREEN.includes(name));
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${width}x${height}.png` });
     problems += found.length;
