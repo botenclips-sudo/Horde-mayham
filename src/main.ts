@@ -19,6 +19,7 @@ import { loadKit } from './sfx/kit';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
 import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
+import { facePic, speakerOf } from './radio';
 import { renderRanks, scoreRows } from './ranks';
 import { renderTraining } from './trainingPage';
 import { edgeText, FOES, guide, ROMAN, tidings } from './guide';
@@ -1792,6 +1793,7 @@ function renderModes() {
   row.classList.remove('hidden');
   $('danger-row').classList.add('hidden');
   $('ms-extra').replaceChildren();
+  $('ms-pics').parentElement!.classList.toggle('told', d.mode === 'campaign' && !challenge);
   const name = $('ms-name');
   const info = $('mode-info');
   const start = $<HTMLButtonElement>('start');
@@ -1827,15 +1829,17 @@ function renderModes() {
     const op = OPS[opPick];
     wantGuns();
     wantPerks();
-    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
+    const guns = op.guns.map((g) => `<span class="ms-gun">${gunPic(g)}<small>${esc(WEAPONS.find((w) => w.id === g)?.name ?? g)}</small></span>`);
+    if (op.gunLevel > 1) guns.push(`<b class="gold">Lv${op.gunLevel}</b>`);
     stagePic(op.map, false);
     name.textContent = op.name;
     info.innerHTML =
-      `<p class="ms-brief">“${esc(op.brief)}”</p>` +
+      `<div class="ms-brief"><b class="${speakerOf(op.by)}">${esc(op.by)}</b><p>“${esc(op.brief)}”</p></div>` +
       `<p>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
-      `<p class="ms-kit">${op.guns.map(gunPic).join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}</p>` +
-      `<p>${esc(guns)}${op.gunLevel > 1 ? ` <b class="gold">Lv${op.gunLevel}</b>` : ''}</p>` +
-      (vestOf(op) < 1 ? `<p><b class="gold">🛡️ Command sent a better vest: ${vestLine(op)}</b></p>` : '');
+      `<p class="ms-kit">${guns.join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}` +
+      // After a loss command sends a better one.
+      `${vestOf(op) < 1 ? `<span class="ms-gun ms-vest"><i>🛡️</i><small>Better vest</small></span>` : ''}</p>`;
+    info.querySelector('.ms-brief')!.prepend(facePic(op.by, op.brief));
   } else if (d.mode === 'daily' || d.mode === 'weekly') {
     const ds = dailySetup();
     const week = thisWeek();
@@ -2725,8 +2729,14 @@ $('again').addEventListener('click', () => {
     }
     return;
   }
+  if (opAfter && opAfter.next !== opAfter.retry) {
+    // The next one starts with why you go there and what gives stars.
+    opPick = opAfter.next;
+    openModes();
+    return;
+  }
   if (opAfter) {
-    startOp(opAfter.next);
+    startOp(opAfter.retry);
     return;
   }
   startRun();

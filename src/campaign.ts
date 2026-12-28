@@ -24,8 +24,11 @@ export interface OpDef {
   id: string;
   name: string;
   map: string;
-  /** Briefing shown before you deploy. */
+  /** Who sends you and why, on the page before you deploy. */
+  by: string;
   brief: string;
+  /** What they have to say once it is done, the first time. */
+  won: [who: string, line: string];
   goal: Goal;
   /** Who comes and how tough they are (as if it were this wave of Endless). */
   level: number;
@@ -58,7 +61,9 @@ export const OPS: OpDef[] = [
     id: 'op1',
     name: 'Lights Out',
     map: 'lab',
-    brief: 'Hive Labs went dark at 03:00. Something broke out of Zone 0 and the backup power is failing. Hold the glass chamber until the generators restart.',
+    by: HALE,
+    brief: 'Hive Labs went dark at 03:00. Something broke out of Zone 0. Hold the glass chamber until the power is back.',
+    won: [OKAFOR, 'Power is back! You just saved the only one left who knows what got out. Me.'],
     goal: { type: 'survive', time: 75 },
     level: 3,
     crowd: 20,
@@ -80,7 +85,9 @@ export const OPS: OpDef[] = [
     id: 'op2',
     name: 'Patient Files',
     map: 'lab',
+    by: OKAFOR,
     brief: "My research is on five data drives scattered around the lab. Stand by each one until it has copied. Without them there's no cure.",
+    won: [HALE, 'All five drives. Good work, Sweeper. Now we need a way out of this city.'],
     goal: { type: 'collect', n: 5, hold: 2.6 },
     level: 5,
     crowd: 26,
@@ -101,7 +108,9 @@ export const OPS: OpDef[] = [
     id: 'op3',
     name: 'Hold the Line',
     map: 'lot',
+    by: HALE,
     brief: "We're airlifting a generator into the parking lot to power the evac beacon. Dig in around it and keep the horde off it for 90 seconds.",
+    won: [HALE, 'The beacon is lit. Every chopper in range can see us now. So can everything else.'],
     goal: { type: 'defend', time: 90, hp: 1800 },
     level: 6,
     crowd: 36,
@@ -126,7 +135,9 @@ export const OPS: OpDef[] = [
     id: 'op4',
     name: 'The Nest',
     map: 'subway',
-    brief: 'The parasites are breeding under the subway. Nests push up through the floor, and every one that hatches makes it worse. Burn three before they do.',
+    by: OKAFOR,
+    brief: 'Parasites are breeding under the subway. Their nests push up through the floor. Burn three before they hatch.',
+    won: [OKAFOR, "Three nests, in a perfect circle. Parasites don't plan, Commander. Something thinks for them."],
     goal: { type: 'nests', n: 3 },
     level: 7,
     crowd: 20,
@@ -147,7 +158,9 @@ export const OPS: OpDef[] = [
     id: 'op5',
     name: 'Mind Games',
     map: 'gas',
-    brief: 'Psykers: test subjects with their brains on the outside. They yank you across the room with their minds. Put them down.',
+    by: OKAFOR,
+    brief: 'Psykers were our test subjects. They yank you across the room with their minds. I am sorry. Put them down.',
+    won: [OKAFOR, 'They all whispered the same name. Elias. He was my partner. He is Patient Zero.'],
     goal: { type: 'kill', n: 14, kind: 'psyker' },
     level: 9,
     crowd: 36,
@@ -169,7 +182,9 @@ export const OPS: OpDef[] = [
     id: 'op6',
     name: 'Mitosis',
     map: 'refinery',
-    brief: 'The refinery tanks are full of Mitosis blobs. Every one you pop splits in two, then two again. Survive 100 seconds.',
+    by: HALE,
+    brief: 'Our chopper fuel is in the refinery, and so are the Mitosis blobs. Every one you pop splits in two, then two again. Survive 100 seconds.',
+    won: [HALE, 'The fuel is ours. One more stop, Sweeper, and you are out of here.'],
     goal: { type: 'survive', time: 100 },
     level: 10,
     crowd: 36,
@@ -191,7 +206,9 @@ export const OPS: OpDef[] = [
     id: 'op7',
     name: 'Extraction',
     map: 'graveyard',
+    by: HALE,
     brief: "The evac chopper can only land in one spot and it won't wait. Fight your way to the landing zone and hold it.",
+    won: [OKAFOR, 'You made it out! But look at the scanner, Commander. Elias went home. He is back in Hive Labs.'],
     goal: { type: 'evac', after: 25, hold: 12 },
     level: 12,
     crowd: 23,
@@ -214,7 +231,9 @@ export const OPS: OpDef[] = [
     id: 'op8',
     name: 'Patient Zero',
     map: 'lab',
-    brief: "Subject Zero is back in Hive Labs and it's evolving. It changes form twice as it gets hurt. End this.",
+    by: OKAFOR,
+    brief: 'Elias is back in Hive Labs, where it all began, and he is still changing: two new forms as he gets hurt. There is no cure for him. End this.',
+    won: [OKAFOR, 'It is over. Sleep well, Elias.'],
     goal: { type: 'boss', kind: 'zero', hp: 0.85 },
     level: 14,
     crowd: 9,
@@ -227,7 +246,7 @@ export const OPS: OpDef[] = [
     star3: { type: 'time', s: 65 },
     reward: 150,
     radio: [
-      [1, OKAFOR, "That's it. That's Patient Zero. It used to be my colleague."],
+      [1, OKAFOR, "That's him. That's Patient Zero. Elias, if you can still hear me... I'm sorry."],
       [8, HALE, 'Watch the floor: red lines mean tendrils are about to burst out.'],
       [28, OKAFOR, 'The lab lasers hurt it too! Use the consoles.'],
     ],

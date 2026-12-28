@@ -112,7 +112,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.toast('🔥 Minigun overheated: sidearm out!');
       }
       if (scene === 'story') {
-        g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4 };
+        g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4, all: 5.5 };
         g.showShout('THE GENERATOR IS FAILING!', '#ff5a4a', false, true);
         g.map = { ...g.map, powercut: true };
         g.power.out = 8;

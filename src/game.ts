@@ -29,6 +29,7 @@ import { tuneWeapon } from './upgrades';
 import { EDGE, guide } from './guide';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
+import { COLORS, drawFace, mouthAt, type Said, speakerOf, speech } from './radio';
 import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
@@ -36,7 +37,7 @@ import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gor
 import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
 import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
-import { type Goal, type OpDef, OKAFOR } from './campaign';
+import type { Goal, OpDef } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
@@ -352,7 +353,9 @@ interface OpState {
   n: number;
   hits: number;
   done: boolean;
+  /** Once it is won: seconds until the results, and until the last word on the radio (0: none). */
   end: number;
+  last: number;
   radio: number;
   /** How many of the mission's surprises have come up, and when the next nest does. */
   beat: number;
@@ -1310,7 +1313,8 @@ export class Game {
   private flung = { x: 0, y: 0, t: 0 };
   private latchWarned = false;
   /** What somebody says over the radio. `brief`: on one line, when there is more to look at than words. */
-  private subtitle: { who: string; text: string; t: number; brief?: boolean } = { who: '', text: '', t: 0 };
+  /** Who is on the radio with what: `t` seconds are left of `all`. */
+  private subtitle: { who: string; text: string; t: number; all: number; brief?: boolean } = { who: '', text: '', t: 0, all: 0 };
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
   /** Share of the mission's damage that is left once command has sent better armor (campaign.ts VEST). */
@@ -1624,7 +1628,7 @@ export class Game {
   }
 
   static emptyOp(): OpState {
-    return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, beat: 0, next: 5, drives: [], gen: null, zone: null };
+    return { t: 0, n: 0, hits: 0, done: false, end: 0, last: 0, radio: 0, beat: 0, next: 5, drives: [], gen: null, zone: null };
   }
 
   /** Can a run on this map start at once: is it the current one, with its floor painted? */
@@ -2499,8 +2503,7 @@ export class Game {
       },
       arm: (who) => (who === g.p ? g.goHeavy() : g.netSend?.((who as Ally).id, { t: 'arm' })),
       say: (who, text) => {
-        g.subtitle = { who, text, t: 4, brief: true };
-        g.sfx.play('radio');
+        g.onAir(who, text, 4, true);
       },
       banner: (text, sub, color, subColor) => g.showBanner(text, sub, color, false, subColor),
       warn: (text, color) => g.showShout(text, color, false, true),
@@ -3489,12 +3492,20 @@ export class Game {
     }
   }
 
+  /** Somebody comes on the radio for so many seconds. */
+  private onAir(who: string, text: string, secs: number, brief = false) {
+    this.subtitle = { who, text, t: secs, all: secs, brief };
+    this.sfx.play('radio');
+  }
+
   /** Story mode: objective timers, pickups, radio chatter, and winning. */
   private updateOp(dt: number) {
     const op = this.op!;
     const S = this.opS;
     const g = op.goal;
     if (S.done) {
+      // The first time, somebody has something to say about it.
+      if (S.last > 0 && (S.last -= dt) <= 0) this.onAir(...op.won, S.end);
       S.end -= dt;
       if (S.end <= 0 && this.state === 'playing') this.finishOp(true);
       return;
@@ -3503,8 +3514,7 @@ export class Game {
     // Radio
     while (S.radio < op.radio.length && op.radio[S.radio][0] <= S.t) {
       const [, who, text] = op.radio[S.radio++];
-      this.subtitle = { who, text, t: 5.5 };
-      this.sfx.play('radio');
+      this.onAir(who, text, 5.5);
     }
     const beat = op.beats?.[S.beat];
     if (beat && beat[0] <= S.t && !this.event && !this.down) {
@@ -3599,7 +3609,9 @@ export class Game {
     const S = this.opS;
     if (S.done) return;
     S.done = true;
-    S.end = 2.4;
+    S.last = meta.data.campaign[this.op!.id] ? 0 : 1.4;
+    S.end = S.last ? S.last + speech(this.op!.won[1]).len + 1.2 : 2.4;
+    this.subtitle.t = 0;
     this.toSpawn = 0;
     // Area secured: the rest of the horde drops where it stands.
     for (const z of this.zombies) {
@@ -13287,63 +13299,91 @@ export class Game {
     }
   }
 
-  /** Radio lines: two short rows under the mission line. Returns where the next thing may start. */
+  /** Radio lines under the mission line, with the face of whoever talks. Returns where the next thing may start. */
   private drawRadio(top: number): number {
     const sb = this.subtitle;
     if (sb.t <= 0) return top;
     const ctx = this.ctx;
+    const who = speakerOf(sb.who);
+    const color = COLORS[who];
+    const said = { who, text: sb.text, t: sb.all - sb.t, left: sb.t, clock: this.clock };
+    ctx.textAlign = 'left';
     if (sb.brief) {
-      const color = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
+      // One line, for the surprises: the face looks out of a flat plate.
       ctx.font = `600 12.5px ${TEXT}`;
       const long = widthOf(ctx, sb.text);
       ctx.font = `10.5px ${FONT}`;
       const name = widthOf(ctx, sb.who);
-      const all = name + 10 + long + 24;
-      const k = Math.min(1, (this.w * 0.6) / all);
+      const face = 40;
+      const all = face + 9 + name + 10 + long + 13;
+      const k = Math.min(1, (this.w * 0.62) / all);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, sb.t * 3, (4 - sb.t) * 6);
+      ctx.globalAlpha = Math.min(1, sb.t * 3, said.t * 6);
       ctx.translate(this.w / 2 - (all * k) / 2, top + 1);
       ctx.scale(k, k);
-      plate(ctx, 0, 0, all, 22, color, 'rgba(8,13,19,0.66)', 5);
-      ctx.textAlign = 'left';
-      label(ctx, sb.who, 12, 11.5, 10.5, color, FONT);
+      plate(ctx, face - 6, 8, all - face + 6, 24, '', 'rgba(8,13,19,0.7)', 5);
+      this.drawSet(0, 0, face, k, said, color);
+      label(ctx, sb.who, face + 9, 20.5, 10.5, color, FONT);
       ctx.font = `600 12.5px ${TEXT}`;
       ctx.fillStyle = '#eef2e6';
-      ctx.fillText(sb.text, 22 + name, 11.5);
+      ctx.fillText(sb.text, face + 19 + name, 20.5);
       ctx.restore();
-      return top + 26;
+      return top + 44 * k;
     }
-    const maxW = Math.min(400, this.w * 0.56);
+    const maxW = Math.min(440, this.w * 0.6);
+    const face = 60;
     top = Math.max(top, this.edge.t + 54); // clear of the gun label
     ctx.font = `600 13px ${TEXT}`;
     const lines: string[] = [];
     let cur = '';
     for (const word of sb.text.split(' ')) {
       const t = cur ? `${cur} ${word}` : word;
-      if (cur && widthOf(ctx, t) > maxW - 24) {
+      if (cur && widthOf(ctx, t) > maxW - face - 22) {
         lines.push(cur);
         cur = word;
       } else cur = t;
     }
     if (cur) lines.push(cur);
-    const color = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
-    const bh = 22 + lines.length * 16;
+    const bh = Math.max(face, 26 + lines.length * 16);
     const x = this.w / 2 - maxW / 2;
-    ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
-    plate(ctx, x, top + 2, maxW, bh, color);
-    ctx.textAlign = 'left';
-    const nameW = label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
-    // Somebody is talking: a voice that moves while the line is on.
+    const tx = x + face + 10;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, sb.t * 2, said.t * 5);
+    plate(ctx, x, top + 2, maxW, bh);
+    this.drawSet(x, top + 2, face, 1, said, color);
+    const ty = top + 2 + (bh - (16 + lines.length * 16)) / 2;
+    const nameW = label(ctx, sb.who, tx, ty + 8, 11, color, FONT);
+    // The voice, as loud as the mouth is open.
     ctx.fillStyle = color;
+    const loud = [0, 0.5, 1, 0.75][mouthAt(sb.text, said.t)];
     for (let i = 0; i < 9; i++) {
-      const loud = sb.t > 1 ? 1.5 + 4 * Math.abs(Math.sin(this.clock * (7 + (i % 4) * 2.3) + i * 1.9)) : 1;
-      ctx.fillRect(x + 20 + nameW + i * 4, top + 12 - loud, 2, loud * 2);
+      const h = 1 + 5 * loud * Math.abs(Math.sin(this.clock * (9 + (i % 4) * 2.3) + i * 1.9));
+      ctx.fillRect(tx + 9 + nameW + i * 4, ty + 8 - h, 2, h * 2);
     }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
-    lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
-    ctx.globalAlpha = 1;
+    lines.forEach((l, i) => ctx.fillText(l, tx, ty + 25 + i * 16));
+    ctx.restore();
     return top + bh + 4;
+  }
+
+  /** The little screen with somebody's face on it, in a frame of their color. */
+  private drawSet(x: number, y: number, size: number, k: number, said: Said, color: string) {
+    const ctx = this.ctx;
+    const cut = 7;
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x + size, y + size);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x, y + cut);
+    ctx.closePath();
+    ctx.fillStyle = '#0a1218';
+    ctx.fill();
+    drawFace(ctx, x, y, size, this.dpr * k, said, cut);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
   }
 
   private drawHud() {
