@@ -1582,7 +1582,10 @@ export class Game {
   /** Switches the arena; takes effect for the next run and the title screen. */
   /** Switches to a map. With `later` its floor is painted in small steps instead of all at once. */
   setMap(id: string, later = false) {
-    this.map = mapById(id);
+    const map = mapById(id);
+    // What stood on the old one goes with it, and so do its pictures (world.floor).
+    if (map !== this.map) this.consoles = this.vents = [];
+    this.map = map;
     this.paths = new Paths(this.map);
     this.bossPaths = new Paths(this.map, BOSS_BODY);
     this.ground = this.buildGround(this.map, later);

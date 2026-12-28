@@ -62,11 +62,14 @@ for (const round of [1, 2])
       const g = window.game;
       document.querySelectorAll('.overlay').forEach((o) => o.classList.add('hidden'));
       g.configure('endless');
-      g.setMap(map);
-      g.newRun();
       g.state = 'menu'; // Only this test moves the clock.
+      g.setMap(map);
       for (let i = 0; i < 400 && !g.world.hd; i++) await new Promise((ok) => setTimeout(ok, 25));
       if (!g.world.hd) throw new Error(`${map}: its art never came`);
+      // Behind the loading card the new map is drawn before the run on it begins.
+      g.render(1 / 30);
+      g.newRun();
+      g.state = 'menu';
       const small = Object.keys(ZOMBIES).filter((k) => !BOSS_KINDS.has(k));
       const crowds = [small.slice(0, 11), small.slice(11, 22), small.slice(22), [g.map.boss]];
       for (const kinds of crowds) {
