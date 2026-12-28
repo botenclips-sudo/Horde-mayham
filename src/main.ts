@@ -1864,7 +1864,7 @@ function renderModes() {
     name.textContent = op.name;
     info.innerHTML =
       `<div class="ms-brief"><b class="${speakerOf(op.by)}">${esc(op.by)}</b><p>“${esc(op.brief)}”</p></div>` +
-      `<p>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
+      `<p class="ms-goals"><span>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}</span><span>⭐ ${esc(star3Text(op.star3))}</span></p>` +
       `<p class="ms-kit">${guns.join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}` +
       // After a loss command sends a better one.
       `${vestOf(op) < 1 ? `<span class="ms-gun ms-vest"><i>🛡️</i><small>Better vest</small></span>` : ''}</p>`;
@@ -3133,7 +3133,7 @@ void titleUp.then(() => {
   inTurn('sounds', FIGHT, loadKit);
   inTurn('music', SOON, () => sfx.loadMusic());
   // For the tests: here once the loading screen is out of the way.
-  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop, losses } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
   if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;

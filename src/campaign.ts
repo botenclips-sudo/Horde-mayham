@@ -253,6 +253,13 @@ export const OPS: OpDef[] = [
   },
 ];
 
+/** The first three times you come down on the rope, before you know who is who. */
+export const WELCOME: [who: string, line: string][] = [
+  [HALE, 'Sweeper One, somebody is alive down there. Go get them!'],
+  [OKAFOR, 'That one is from my team. Please, get there in time!'],
+  [HALE, 'One more survivor, Sweeper. They always know a trick or two.'],
+];
+
 /** Lose a mission and command sends better armor along for the next try: the share of the damage that is left after 1, 2, 3... losses. */
 export const VEST = [1, 0.85, 0.72, 0.6];
 

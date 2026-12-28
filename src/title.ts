@@ -63,14 +63,14 @@ function layered(bg: HTMLImageElement, hero: HTMLCanvasElement, [l, t, r, b]: re
   return el('ka-stage', el('ka-tilt ka-back', bg), ...between, el('ka-tilt ka-front', hero));
 }
 
-/** Another scene made the same way, once its three pictures are in: what is behind, the soldier, their jacket. */
-export async function sceneOf(urls: string[], box: readonly number[], tint: string): Promise<HTMLElement> {
+/** Another scene made the same way, once its pictures are in: what is behind, the soldier, their jacket. `between`: see layered. */
+export async function sceneOf(urls: string[], box: readonly number[], tint: string, between: Node[]): Promise<HTMLElement> {
   const [bg, im, jacket] = await Promise.all(urls.map((u) => load(u)));
   const hero = document.createElement('canvas');
-  dress(hero, im, jacket, tint);
+  if (im) dress(hero, im, jacket, tint);
   const behind = new Image();
   behind.src = bg.src;
-  return layered(behind, hero, box);
+  return layered(behind, hero, box, between);
 }
 
 export class TitleArt {

@@ -31,16 +31,19 @@ the game. Run it again after changing the title.
 - `logo.py` cuts the letters, makes them steel and amber, and adds the claw marks
 
 `dawn.py` is the end of the story (`src/ending.ts`): the same camera on the morning after, with the swarm on its back,
-the sun up and the helicopter from `art/chopper` in front of it. Same layers, same finish, about 15 minutes:
+the sun up and the helicopter from `art/chopper` in front of it. It hangs in the air in a layer of its own. About
+15 minutes:
 
 ```sh
 python dawn.py build dawn.blend
 export W=2000 H=900
 SMP=56 python dawn.py bg.exr dawn.blend bg
+SMP=64 python dawn.py air.exr dawn.blend air
+SMP=300 python dawn.py ghost.exr dawn.blend ghost
 SMP=72 python dawn.py hero.exr dawn.blend hero
 SMP=12 python dawn.py mask.exr dawn.blend mask
-EXPOSE=1.05 python comp.py layers bg.exr hero.exr dawn
-python pack.py dawn mask.exr - ../../src/assets dawn               # the soldier's box goes into src/ending.ts
+EXPOSE=1.05 python comp.py layers bg.exr hero.exr dawn air.exr ghost.exr
+python pack.py dawn mask.exr - ../../src/assets dawn               # both boxes go into src/ending.ts
 ```
 
 `front.py` shows the same soldier from the front, for the results screen, the skin cards and the picture

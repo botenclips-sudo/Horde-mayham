@@ -1,7 +1,11 @@
 """The end of the story: the sun comes up over the street of the title, the swarm lies there, the helicopter is here.
 
   python dawn.py build <file.blend>                          models everything once
-  python dawn.py <out.exr> <file.blend> [all|bg|hero|mask]   lights it and renders one layer
+  python dawn.py <out.exr> <file.blend> <layer>              lights it and renders one layer:
+      all     everything, for a look
+      bg      the street without the helicopter, but with its shadow and its light
+      air     the part of the sky with the helicopter in it, and `ghost` its outline: comp.py cuts it out with those
+      hero, mask   the soldier, and their jacket
 
 The same camera and the same layers as scene.py, so comp.py, pack.py and the game treat both pictures alike.
 """
@@ -170,7 +174,7 @@ def city():
 
 
 def chopper():
-    """Coming in along the street, nose to the left and a little down, its blades smeared by how fast they turn."""
+    """Coming in along the street, nose to the left and a little down. Its blades turn too fast to be seen."""
     kit._mats.clear()
     before = set(bpy.data.objects)
     model.body()
@@ -183,24 +187,25 @@ def chopper():
                 n.inputs['Radius'].default_value *= UNIT
             if n.type == 'AMBIENT_OCCLUSION':
                 n.inputs['Distance'].default_value *= UNIT
-    # Each blade is there many times, each time nearly see-through: that is what a camera sees of it.
+    # Each blade is there many times, each time nearly see-through, until they are one even disc: ending.css turns it.
     air = bpy.data.materials.new('blur')
     air.use_nodes = True
     N, L = air.node_tree.nodes, air.node_tree.links
     mix, clear, dark = N.new('ShaderNodeMixShader'), N.new('ShaderNodeBsdfTransparent'), N['Principled BSDF']
     dark.inputs['Base Color'].default_value = (0.03, 0.03, 0.035, 1)
     dark.inputs['Roughness'].default_value = 0.5
-    mix.inputs[0].default_value = 0.10
+    mix.inputs[0].default_value = env('DISC', 0.07)
     L.new(clear.outputs[0], mix.inputs[1])
     L.new(dark.outputs[0], mix.inputs[2])
     L.new(mix.outputs[0], N['Material Output'].inputs['Surface'])
     copies = []
+    n = 37
     for o in blades:
         o.data.materials.clear()
         o.data.materials.append(air)
-        for i in range(1, 15):
+        for i in range(1, n):
             q = o.copy()
-            q.rotation_euler.z += math.radians(i * 2.4)
+            q.rotation_euler.z += math.radians(i * 90 / n)
             op.link(q)
             copies.append(q)
     root = op.link(bpy.data.objects.new('chopper', None))
@@ -326,14 +331,17 @@ def shoot():
     sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces, sc.cycles.transmission_bounces = 2, 3, 4
     sc.cycles.transparent_max_bounces = 40
     sc.cycles.sample_clamp_indirect, sc.cycles.sample_clamp_direct = 4, 30
-    sc.render.film_transparent = LAYER in ('hero', 'mask')
+    sc.render.film_transparent = LAYER in ('hero', 'mask', 'ghost')
+    if LAYER in ('air', 'ghost'):
+        sc.render.use_border = True
+        sc.render.border_min_x, sc.render.border_max_x, sc.render.border_min_y, sc.render.border_max_y = 0.50, 0.95, 0.55, 0.97
     layer = {c.name: c for c in bpy.data.collections}
     for m in bpy.data.materials:
         name = m.name.split('.')[0]
         if name == 'eyeball':  # nobody is home
             m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 0
     sky()
-    if LAYER in ('all', 'bg') and env('FOG', 0.012) > 0:
+    if LAYER in ('all', 'bg', 'air') and env('FOG', 0.012) > 0:
         S.fog(env('FOG', 0.012))
         bpy.data.materials['fog'].node_tree.nodes['Volume Scatter'].inputs['Color'].default_value = (1.0, 0.86, 0.72, 1)
     d = bpy.data.lights.new('sun', 'SUN')
@@ -349,10 +357,11 @@ def shoot():
               S.lamp('AREA', (-0.9, 0.3, 2.3), HERO + Vector((0, 0, 1.2)), env('FILL', 26), 1.6, (0.70, 0.80, 1.0))):
         q.light_linking.receiver_collection = layer['hero']
     cam = op.camera(S.CAM, S.CAM + Vector((0, 5, env('TILT', 0.17))), lens=env('LENS', 26))
-    cam.data.dof.use_dof = LAYER in ('all', 'bg')
+    cam.data.dof.use_dof = LAYER not in ('hero', 'mask')
     cam.data.dof.focus_distance = 6.0
     cam.data.dof.aperture_fstop = 2.8
-    for c in {'hero': ('street', 'swarm', 'chopper'), 'mask': ('street', 'swarm', 'chopper'), 'bg': ('hero',)}.get(LAYER, ()):
+    seen = {'all': layer, 'hero': ('hero',), 'mask': ('hero',), 'bg': ('street', 'swarm'), 'air': ('street', 'swarm', 'chopper'), 'ghost': ('chopper',)}[LAYER]
+    for c in {'street', 'swarm', 'chopper', 'hero'}.difference(seen):
         for o in list(layer[c].all_objects):
             o.visible_camera = False
     if LAYER == 'mask':

@@ -243,7 +243,8 @@ export class MenuFrame {
     if (!this.at || !root.contains(this.at) || !seen(this.at) || (this.at as HTMLButtonElement).disabled) {
       const was = this.spot;
       const all = this.all(root);
-      this.at = was ? closest(all, was) : all.find((e) => e.matches(FIRST[root.id] ?? '.big')) ?? all.find((e) => e.matches('.big')) ?? all.find((e) => !e.matches('.back-btn')) ?? all[0] ?? null;
+      // Never on the way back by itself: B does that, and A may be meant for something that is about to come up.
+      this.at = was ? closest(all, was) : all.find((e) => e.matches(FIRST[root.id] ?? '.big')) ?? all.find((e) => e.matches('.big')) ?? all.find((e) => !e.matches('.back-btn')) ?? null;
       this.at?.focus({ preventScroll: true });
       if (was) this.reveal();
     }

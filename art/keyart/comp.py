@@ -1,7 +1,7 @@
 """Glow, tone curve and color for the title picture.
 
   python comp.py preview <all.exr> <out.png>
-  python comp.py layers <bg.exr> <hero.exr> <out dir>
+  python comp.py layers <bg.exr> <hero.exr> <out dir> [<air.exr> <ghost.exr>]      the last two: dawn.py's helicopter
 """
 import os
 import sys
@@ -95,3 +95,10 @@ if __name__ == '__main__':
         col = light / np.maximum(a, 1e-4) + (glow(bg * (1 - a), W) + own) * 0.55
         rgba = np.concatenate([tone(col, E), a], -1)
         save(rgba, f'{out}/hero.png')
+        if len(sys.argv) > 5:
+            # The helicopter hangs in the haze: what it adds to the picture without it, divided by how much it covers.
+            air, a = load(sys.argv[5])[..., :3], load(sys.argv[6])[..., 3:4]
+            disc = blur(a, 1.6)
+            a = np.where((a > 0.01) & (a < 0.9), disc, a)  # the rotor comes out grainy
+            col = np.clip((air - bg * (1 - a)) / np.maximum(a, 0.02), 0, 30)
+            save(np.concatenate([tone(col + glow(np.where(a > 0, air, bg), W), E), np.where(a > 0.012, a, 0)], -1), f'{out}/air.png')

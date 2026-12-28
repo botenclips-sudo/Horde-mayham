@@ -33,6 +33,16 @@ if os.path.exists(f'{layers}/bg.png'):
     s = Image.new('RGBA', a.size, (255, 255, 255, 0))
     s.putalpha(a)
     webp(s, f'{name}-jacket.webp', 60, alpha_quality=70)
+    if os.path.exists(f'{layers}/air.png'):
+        air = Image.open(f'{layers}/air.png').convert('RGBA')
+        box = air.getchannel('A').point(lambda v: 255 if v > 4 else 0).getbbox()
+        print('box in the air:', [round(v / s, 5) for v, s in zip(box, air.size * 2)])
+        webp(air.crop(box), f'{name}-air.webp', 80, alpha_quality=80)
+        # Everything in one small picture, for the build that is a single file.
+        all_ = Image.open(f'{layers}/bg.png').convert('RGBA')
+        all_.alpha_composite(air)
+        all_.alpha_composite(he)
+        webp(all_.convert('RGB').resize((1200, 1200 * he.height // he.width), Image.LANCZOS), f'{name}-small.webp', 60)
 if os.path.exists(logo):
     im = Image.open(logo).convert('RGBA')
     box = im.getbbox()

@@ -4,7 +4,7 @@
  */
 import sheetUrl from './assets/radio.webp';
 import { HALE, OKAFOR } from './campaign';
-import { picture, SOON } from './load';
+import { picture, RUN, TITLE } from './load';
 import { FACE, FACES } from './radioAtlas';
 
 type Ctx = CanvasRenderingContext2D;
@@ -15,7 +15,8 @@ export const speakerOf = (who: string): Voice => VOICES[who] ?? 'hale';
 export const COLORS: Record<Voice, string> = { hale: '#ffd23f', okafor: '#5ac8ff' };
 
 let ready = false;
-const sheet = picture(sheetUrl, SOON, () => (ready = true));
+/** The very first run begins with one of them. */
+const sheet = picture(sheetUrl, RUN, () => (ready = true));
 /** A mission doesn't start without them. */
 export const radioSheet = sheetUrl;
 
@@ -220,6 +221,7 @@ export function facePic(who: string, text: string, say: (who: Voice, said: Speec
   c.setAttribute('role', 'img');
   c.setAttribute('aria-label', who);
   const from = performance.now();
+  if (!ready) picture(sheetUrl, TITLE); // somebody is waiting for it now
   if (again || !heard.has(text)) {
     heard.add(text);
     line = { text, from };

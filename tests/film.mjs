@@ -7,9 +7,12 @@
 //   SKIP=0       play this many seconds first without taking pictures
 //   SKILL / SEED / MAP / MODE / W / H / DPR   as in the playtest; MAP and MODE film a player of level 12
 //   RULE=giants  the weekly run with this rule (src/weekly.ts), on its map of the week or on MAP
-//   OP=3         a story mission, as somebody who has won the ones before it
+//   OP=3         a story mission, as somebody who has won the ones before it; BRIEF=6 stays that long on its briefing,
+//                WIN=5 wins it after so many seconds, whatever its goal says (what comes after it is filmed too)
+//   ENDING=1     the end of the story, and nothing else
 //   WAVE=8       start there instead of wave 1, with GUNS=smg:3,shotgun (gun:level) and PERKS=hollow:3,trigger:2
 //   CAST=pack    who leads that wave (see src/casts.ts), or CAST=mixed for nobody; BOSS=reaper for a boss wave
+//   PURE=1       with WAVE: no level-ups and no badges in between, only the fight
 //   EVENT=gold   what happens in that wave (gold, supply, nest, dark, stampede, bounty)
 //   AFTER=2      with EVENT: pictures only from its start to this many seconds after its end, and how it went
 //   TITLE=8      stay this long on the title screen first (1 second otherwise)
@@ -89,7 +92,7 @@ function clock() {
 function listen() {
   const s = window.game.sfx;
   const heard = [[performance.now(), 'setMusic', [s.cue]]];
-  for (const k of ['play', 'loop', 'setMusic', 'setPlace', 'slowMotion', 'hush']) s[k] = (...a) => void heard.push([performance.now(), k, structuredClone(a)]);
+  for (const k of ['play', 'loop', 'say', 'setMusic', 'setPlace', 'slowMotion', 'hush']) s[k] = (...a) => void heard.push([performance.now(), k, structuredClone(a)]);
   window.__heard = heard;
 }
 
@@ -107,7 +110,7 @@ async function perform({ from, to }) {
   await s.loadMusic();
   const heard = window.__heard.map(([t, k, a]) => [Math.max(0.01, (t - from) / 1000 + LEAD), k, a, t]);
   // The song and its cues from before the first picture count, one-off sounds from then don't.
-  const first = heard.filter(([, k, , t]) => t < from && k !== 'play' && k !== 'loop');
+  const first = heard.filter(([, k, , t]) => t < from && !['play', 'loop', 'say'].includes(k));
   const rest = heard.filter(([, , , t]) => t >= from);
   for (const [, k, a] of first) s[k](...a);
   let i = 0;
@@ -204,7 +207,7 @@ await page.evaluate(async () => {
 });
 if (env.WAVE)
   await page.evaluate(
-    async ({ wave, map, mode, guns, perks, event, cast, boss }) => {
+    async ({ wave, map, mode, guns, perks, event, cast, boss, pure }) => {
       const { PERKS } = await import('/src/data.ts');
       const { castById } = await import('/src/casts.ts');
       const g = window.game;
@@ -222,6 +225,10 @@ if (env.WAVE)
         const [id, n] = p.split(':');
         for (let i = 0; i < Number(n || 1); i++) g.pickPerk(PERKS.find((x) => x.id === id));
       }
+      if (pure) {
+        g.xpNeed = () => Infinity;
+        window.metaMod.data.badges = (await import('/src/achievements.ts')).BADGES.map((b) => b.id);
+      }
       window.ui.show(null);
       g.wave = wave - 1;
       g.state = 'between';
@@ -230,7 +237,7 @@ if (env.WAVE)
       g.startWave();
       if (event) g.nextUp = event;
     },
-    { wave: Number(env.WAVE), map: env.MAP, mode: env.RULE ? 'weekly' : env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST, boss: env.BOSS },
+    { wave: Number(env.WAVE), map: env.MAP, mode: env.RULE ? 'weekly' : env.MODE, guns: env.GUNS, perks: env.PERKS, event: env.EVENT, cast: env.CAST, boss: env.BOSS, pure: !!env.PURE },
   );
 await page.evaluate(() => {
   window.__film();
@@ -260,12 +267,27 @@ let overFor = 0;
 let begun = -1;
 let ended = 0;
 if (env.AFTER) await page.evaluate(() => (window.game.hooks.onWaveEvent = (kind, how) => (window.__how = `${kind} ${how}`)));
-if (!env.WAVE) {
-  // The title screen first, then the buttons a player would press.
-  for (let i = 0; i < Number(env.TITLE || 1) * 60; i++) {
+const watch = async (secs) => {
+  for (let i = 0; i < secs * 60; i++) {
     await page.evaluate(() => window.__tick(1000 / 60));
     if (i % every === 0) await picture();
   }
+};
+if (env.ENDING) {
+  await page.evaluate(async () => {
+    const { OPS } = await import('/src/campaign.ts');
+    const d = window.metaMod.data;
+    Object.assign(d, { level: 12, tutorial: 99, mode: 'campaign' });
+    d.totals = { runs: 41, kills: 18234, bosses: 57 };
+    OPS.forEach((op, i) => (d.campaign[op.id] = i % 3 ? 3 : 2));
+    window.ui.openModes();
+  });
+  // That page has asked for its pictures.
+  await page.waitForTimeout(3000);
+  await page.evaluate(() => document.querySelector('.ms-end').click());
+} else if (!env.WAVE) {
+  // The title screen first, then the buttons a player would press.
+  await watch(Number(env.TITLE || 1));
   if (env.OP)
     await page.evaluate(async (n) => {
       const { OPS } = await import('/src/campaign.ts');
@@ -282,10 +304,12 @@ if (!env.WAVE) {
     }, { mode: env.MODE, map: env.MAP });
   await page.evaluate(() => document.getElementById('play').click());
   if (env.OP) await page.evaluate((n) => document.querySelectorAll('.ms-map.op')[n - 1].click(), Number(env.OP));
+  if (env.BRIEF) await watch(Number(env.BRIEF));
 }
 for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
   const over = await page.evaluate(
-    ({ every, wait }) => {
+    ({ every, wait, win }) => {
+      if (win && window.game.live && !window.game.opS.done) window.game.winOp();
       for (let k = 0; k < every; k++) {
         window.__blind = k < every - 1;
         window.__drive(1 / 60, wait);
@@ -295,7 +319,7 @@ for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
       if (!modes.classList.contains('hidden')) document.getElementById('start').click();
       return window.bot.open() === 'over';
     },
-    { every, wait },
+    { every, wait, win: env.WIN && i >= env.WIN * 60 },
   );
   if (env.AFTER) {
     const on = await page.evaluate(() => !!window.game.event);

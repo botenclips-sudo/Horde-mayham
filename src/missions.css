@@ -236,13 +236,23 @@
   margin-top: 8px;
 }
 
-/* Who sends you, face to face. The picture leaves them more room. */
+/* Who sends you, face to face. The picture leaves them more room: it only begins under the darkest part. */
+.ms-stage.told {
+  container-type: size;
+}
+
 .ms-stage.told .ms-text {
-  width: min(68%, 620px);
+  width: min(69%, 620px);
+}
+
+.ms-stage.told .ms-info {
+  font-size: clamp(13px, 1.6 * var(--vw), 18px);
 }
 
 .ms-stage.told .ms-pics img {
-  left: calc(82cqw - var(--w) * 0.48);
+  --w: max(125cqw, 285.8cqh);
+  --at: 82cqw;
+  left: min(var(--at) - var(--w) * 0.48, 23cqw);
 }
 
 .ms-stage.told .ms-pics::after {
@@ -260,7 +270,7 @@
 
 .ms-brief .rd-face {
   grid-row: span 2;
-  width: clamp(64px, 11 * var(--vw), 116px);
+  width: clamp(50px, min(11 * var(--vw), 35cqh), 116px);
 }
 
 .ms-brief b {
@@ -294,6 +304,10 @@
 
 .ms-info .ms-brief b {
   color: var(--rd);
+}
+
+.ms-goals {
+  display: grid;
 }
 
 .ms-kit {
@@ -371,9 +385,9 @@
   gap: 7px;
 }
 
-/* The story is over: see how it ended once more. In the corner of the picture, next to the briefing. */
+/* The story is over: see how it ended once more. In the corner of the picture. */
 .told .ms-extra {
-  left: auto;
+  inset: 12px 14px auto auto;
 }
 
 .ms-end {
@@ -504,6 +518,10 @@
   width: 73%;
 }
 
+.upto-720 .ms-stage.told .ms-pics img {
+  --at: 89cqw;
+}
+
 .upto-720 .ms-brief {
   margin-top: 5px;
 }
@@ -522,6 +540,21 @@
 
 .upto-720 .ms-stage.told .ms-info p {
   margin-top: 4px;
+}
+
+/* A low stage: what there is to do on one line, and the guns without their names. */
+@container (max-height: 236px) {
+  .ms-goals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+}
+
+@container (max-height: 196px) {
+  .ms-gun small {
+    display: none;
+  }
 }
 
 .upto-720 .ms-kit em {

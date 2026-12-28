@@ -98,6 +98,33 @@ check((await page.evaluate(() => Number(document.querySelector('.set-range').val
 await tap(B);
 check((await open()) === 'menu', 'B goes back', await open());
 
+// The end of the story, line by line.
+await page.evaluate(async () => {
+  const { OPS } = await import('/src/campaign.ts');
+  const { meta } = await import('/src/meta.ts');
+  for (const op of OPS) meta.data.campaign[op.id] = 1;
+  meta.data.mode = 'campaign';
+  window.ui.openModes();
+  document.querySelector('.ms-end').click();
+});
+await frames(4);
+await tap(A);
+check((await open()) === 'ending', 'A before anybody has said a word does not leave the ending', await open());
+await page.waitForSelector('.en-say');
+for (let i = 0; i < 3; i++) {
+  await page.waitForTimeout(450);
+  await tap(A);
+}
+check((await open()) === 'ending' && (await page.locator('.en-end').count()) === 1, 'A goes from line to line', await open());
+await page.waitForTimeout(450);
+await tap(A);
+check((await open()) === 'modes', 'and on from the last picture', await open());
+await page.evaluate(async () => {
+  const { meta } = await import('/src/meta.ts');
+  meta.data.campaign = {};
+  meta.data.mode = 'endless';
+});
+
 // 3. Into a fight without touching the glass.
 await page.evaluate(() => {
   window.ui.show('menu');

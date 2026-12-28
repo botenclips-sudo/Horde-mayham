@@ -23,7 +23,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ];
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -32,6 +32,8 @@ const SCREENS = {
     window.ui.openModes();
     [...document.querySelectorAll('.ms-mode')].find((b) => /story/i.test(b.textContent)).click();
   },
+  // Every briefing with all there can be on it: what the first win pays, a better vest after a loss, and the button for the ending.
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`op${n}`, (id) => window.told(Number(id.slice(2)))])),
   daily: () => {
     window.ui.openModes();
     document.querySelector('.ms-mode[data-mode=daily]').click();
@@ -99,6 +101,17 @@ const SCREENS = {
     window.rest(9, 'weekly');
     window.game.luck = 3;
     window.ui.showShop();
+  },
+  // The end of the story: the longest thing anybody says in it, and its last picture.
+  words: async () => {
+    window.told(8);
+    document.querySelector('.ms-end').click();
+    await window.line(2);
+  },
+  ending: async () => {
+    window.told(8);
+    document.querySelector('.ms-end').click();
+    await window.line(4);
   },
   pause: () => {
     window.fight(9);
@@ -168,6 +181,25 @@ const boot = async (page) => {
       document.querySelector('.ms-mode[data-mode=daily]').click();
       document.querySelector('.ms-map.event[data-event=weekly]').click();
     };
+    const { OPS } = await import('/src/campaign.ts');
+    window.told = (n) => {
+      meta.data.mode = 'campaign';
+      OPS.forEach((op, i) => {
+        meta.data.campaign[op.id] = 1 + (i % 3);
+        window.ui.losses.set(op.id, 2);
+      });
+      if (n < 8) delete meta.data.campaign[OPS[n - 1].id];
+      window.ui.openModes();
+      document.querySelectorAll('.ms-map.op')[n - 1].click();
+    };
+    /** Taps on to the nth thing the ending has to say. */
+    window.line = async (n) => {
+      for (let i = 0; i < n; i++) {
+        await new Promise((ok) => setTimeout(ok, 450));
+        document.getElementById('ending').click();
+      }
+      await new Promise((ok) => setTimeout(ok, 200));
+    };
     window.deal = (...ids) => (window.game.rollPerks = () => perks(ids));
     window.own = (...ids) => {
       for (const p of perks(ids)) window.game.perkCounts.set(p.id, p.max);
@@ -202,7 +234,9 @@ const inspect = (fits) => {
     const { left, top, right, bottom, width, height } = pic.getBoundingClientRect();
     if (Math.min(width, height) < 12 * k) out.push(`a picture of ${width.toFixed()}x${height.toFixed()} pixels in .${pic.parentElement.className || pic.parentElement.id}`);
     const stage = pic.closest('.ms-pics')?.getBoundingClientRect();
-    if (stage && (left > stage.left + 1 || top > stage.top + 1 || right < stage.right - 1 || bottom < stage.bottom - 1)) out.push('the picture of the map does not fill its stage');
+    // A briefing hides where its picture begins: the left of the stage is solid.
+    const from = pic.closest('.told') ? stage?.width * 0.24 : 0;
+    if (stage && (left > stage.left + from + 1 || top > stage.top + 1 || right < stage.right - 1 || bottom < stage.bottom - 1)) out.push('the picture of the map does not fill its stage');
   }
   // Buttons and framed faces next to each other, never on each other.
   const solid = [...root.querySelectorAll('button, .foe-tile')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => ({ e, q: box(e.getBoundingClientRect()) }));

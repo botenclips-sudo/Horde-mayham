@@ -37,7 +37,7 @@ import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gor
 import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
 import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
-import type { Goal, OpDef } from './campaign';
+import { type Goal, type OpDef, WELCOME } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
@@ -1314,8 +1314,7 @@ export class Game {
   /** Which way a boss's blow is sending you (see fling). */
   private flung = { x: 0, y: 0, t: 0 };
   private latchWarned = false;
-  /** What somebody says over the radio. `brief`: on one line, when there is more to look at than words. */
-  /** Who is on the radio with what: `t` seconds are left of `all`. */
+  /** Who is on the radio with what: `t` seconds are left of `all`. `brief`: on one line, when there is more to look at than words. */
   private subtitle: { who: string; text: string; t: number; all: number; brief?: boolean } = { who: '', text: '', t: 0, all: 0 };
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
@@ -2792,6 +2791,8 @@ export class Game {
     const mg = WEAPONS.find((w) => w.id === 'minigun');
     if (mg) this.lend({ ...mg, name: 'Borrowed Minigun', spinup: 0.3, moveSlow: 0.85 }, 'heat');
     this.placeSurvivor();
+    const word = D.dur > 2 && WELCOME[meta.data.totals.runs];
+    if (word) this.onAir(...word, D.dur - 0.1);
     const f = this.heliCam();
     this.cam = { x: f.x, y: f.y };
   }
@@ -2854,6 +2855,11 @@ export class Game {
     D.phase = 'live';
     D.at = { x: p.x, y: p.y };
     D.out = 0;
+    if (this.subtitle.t > 0) {
+      // You did not wait for the rest of it.
+      this.subtitle.t = 0;
+      this.sfx.say(null);
+    }
     this.invT = Math.max(this.invT, 1);
     this.haptics.play('blast');
     this.sfx.play('slam');
@@ -3361,6 +3367,7 @@ export class Game {
     const k = clamp(D.t / D.dur, 0, 1);
     const long = D.dur > 2;
     this.drawBars(Math.min((1 - k) * 6, D.t * 6), long ? 'HOT DROP // INSERTION' : 'HOT DROP', '#ffd23f', D.survivor && k < 0.55 ? 'SURVIVOR SPOTTED · HORDE ON THEIR HEELS' : '', '#ff8a2b', long);
+    this.drawRadio(this.h * 0.11, this.edge.l + 14);
   }
 
   /** The way home: bars once you said yes, and a fade to black as the chopper disappears. */
@@ -13303,8 +13310,8 @@ export class Game {
     }
   }
 
-  /** Radio lines under the mission line, with the face of whoever talks. Returns where the next thing may start. */
-  private drawRadio(top: number): number {
+  /** Radio lines under the mission line, with the face of whoever talks. Returns where the next thing may start. `left`: narrow, and there. */
+  private drawRadio(top: number, left?: number): number {
     const sb = this.subtitle;
     if (sb.t <= 0) return top;
     const ctx = this.ctx;
@@ -13334,7 +13341,7 @@ export class Game {
       ctx.restore();
       return top + 44 * k;
     }
-    const maxW = Math.min(440, this.w * 0.6);
+    const maxW = left === undefined ? Math.min(440, this.w * 0.6) : Math.min(290, this.w * 0.36);
     const face = 60;
     top = Math.max(top, this.edge.t + 54); // clear of the gun label
     ctx.font = `600 13px ${TEXT}`;
@@ -13349,7 +13356,7 @@ export class Game {
     }
     if (cur) lines.push(cur);
     const bh = Math.max(face, 26 + lines.length * 16);
-    const x = this.w / 2 - maxW / 2;
+    const x = left ?? this.w / 2 - maxW / 2;
     const tx = x + face + 10;
     ctx.save();
     ctx.globalAlpha = Math.min(1, sb.t * 2, said.t * 5);
