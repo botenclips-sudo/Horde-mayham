@@ -316,7 +316,8 @@ for (let i = 0; i < (SECS + SKIP) * 60; i += every) {
     ({ every, wait, win }) => {
       if (win && window.game.live && !window.game.opS.done) window.game.winOp();
       for (let k = 0; k < every; k++) {
-        window.__blind = k < every - 1;
+        // Behind a menu the game draws only now and then, and not always in the step that gets its picture taken.
+        window.__blind = k < every - 1 && window.game.live;
         window.__drive(1 / 60, wait);
         window.__tick(1000 / 60);
       }
