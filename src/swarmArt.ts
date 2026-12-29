@@ -375,7 +375,8 @@ function cut(kind: string, f: number): HTMLCanvasElement {
   return c;
 }
 
-function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
+/** The body in one frame, without wounds, tints or anything of the floor. */
+export function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
   if (!strips.get(kind)?.ready) return null;
   return kept(kind, RAW + f) ?? keep(kind, RAW + f, rimmed(cut(kind, f), rimOf(kind), sizeOf(kind) / 110));
 }

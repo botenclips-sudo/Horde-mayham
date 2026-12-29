@@ -188,6 +188,39 @@ const none = await page.evaluate(() => {
 });
 check(!none.crate && !none.deep && none.up >= 15, 'none for what hides under the floor or pretends to be a crate', none);
 
+const feet = await page.evaluate(async () => {
+  const g = window.game;
+  const { drawWreck } = await import('/src/gore.ts');
+  const { rawFrame, swarmFrame, swarmSpan } = await import('/src/swarmArt.ts');
+  window.dusk.clear();
+  const z = Object.assign(window.dusk.put('walker', 150), { bugF: 0 });
+  const size = swarmSpan('walker') * z.r;
+  const N = 200;
+  const pixels = (paint) => {
+    const c = Object.assign(document.createElement('canvas'), { width: N, height: N }).getContext('2d');
+    const k = N / (size * 1.5);
+    c.setTransform(k, 0, 0, k, N / 2, N / 2);
+    paint(c);
+    return c.getImageData(0, 0, N, N).data;
+  };
+  const whole = (im) => pixels((c) => c.drawImage(im, -size / 2, -size / 2, size, size));
+  const body = whole(rawFrame('walker', 0));
+  /** How much there is around the body, in percent of the body. */
+  const around = (d) => {
+    let [out, all] = [0, 0];
+    for (let i = 3; i < d.length; i += 4) {
+      out += Math.max(0, d[i] - body[i]);
+      all += body[i];
+    }
+    return Math.round((100 * out) / all);
+  };
+  g.wrecks = [];
+  g.addWreck(z, 'drop', 0);
+  const w = Object.assign(g.wrecks.pop(), { x: 0, y: 0, face: 0 });
+  return { alive: around(whole(swarmFrame('walker', 0, 0, 0))), dead: around(pixels((c) => drawWreck(c, w))) };
+});
+check(feet.alive >= 8 && feet.dead <= 1, `the floor around their feet is dark (${feet.alive}% of the body), and a dying body leaves that behind (${feet.dead}%)`, feet);
+
 const phones = await page.evaluate(async () => {
   const { settings } = await import('/src/settings.ts');
   const g = window.game;

@@ -46,7 +46,7 @@ import { safeArea, shrink } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
-import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmShade, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
+import { EYE_HALO, hasSwarm, loadSwarm, rawFrame, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmShade, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
 import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, rigShade, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
@@ -8514,9 +8514,11 @@ export class Game {
     const kind = z.def.kind;
     const tint = how === 'freeze' ? Tint.Icy : Tint.None;
     let img: HTMLCanvasElement | null = null;
+    let body: HTMLCanvasElement | null = null;
     let bounds: [number, number, number, number];
     if (swarmOn(kind) && hasSwarm(kind)) {
       img = swarmFrame(kind, z.bugF ?? 0, z.id % VARIANTS, tint, kind === 'blob' ? 0 : 2);
+      body = rawFrame(kind, z.bugF ?? 0);
       const span = swarmSpan(kind) * z.r;
       bounds = [-span / 2, -span / 2, span, span];
     } else {
@@ -8526,7 +8528,7 @@ export class Game {
     }
     if (!img) return;
     if (this.wrecks.length >= (this.liteZombies ? 8 : 24)) this.wrecks.shift();
-    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12, bloodOf(kind)));
+    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12, bloodOf(kind), body));
   }
 
   /** Burning and flying bodies leave smoke, embers or blood behind them. */
@@ -10504,7 +10506,8 @@ export class Game {
         lay(rig[0], wide, z.x, z.y, z.r, z.rig!.face, alpha, 1.2);
         continue;
       }
-      const own = swarmOn(kind) && hasSwarm(kind) ? swarmShade(kind, z.bugF ?? 0) : -1;
+      const ball = kind === 'roller' && z.leap?.state === 'leap';
+      const own = !ball && swarmOn(kind) && hasSwarm(kind) ? swarmShade(kind, z.bugF ?? 0) : -1;
       lay(own < 0 ? blob : own, own < 0 ? z.r * 2.8 : this.bugSize(z), z.x, z.y, z.r, z.face, alpha);
     }
     if (this.state !== 'menu' && this.state !== 'over') {
