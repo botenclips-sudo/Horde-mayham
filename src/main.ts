@@ -25,7 +25,7 @@ import { renderBadges } from './badgePage';
 import { facePic, speakerOf, speech } from './radio';
 import { renderRanks, scoreRows } from './ranks';
 import { renderTraining } from './trainingPage';
-import { edgeText, FOES, guide, ROMAN, tidings } from './guide';
+import { edgeText, FOES, guide, KINDS, ROMAN, tidings } from './guide';
 import { lookUp, renderGuide } from './guidePage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
@@ -69,6 +69,7 @@ import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
 import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
 import { Call, CALLED_OFF, MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
+import { isNew, type NewThing, readNew, renderNew, safeAndNot } from './whatsNew';
 import { BUILT } from './version';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
@@ -88,8 +89,11 @@ const sfx = new Sfx();
 
 const titleArt = new TitleArt($('menu'));
 
-const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'ending', 'over', 'settings', 'extract'];
+const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'ending', 'over', 'settings', 'whatsnew', 'extract'];
 function show(id: string | null) {
+  // A page that a card of "What's new" has opened leads back to the cards.
+  if (id === 'menu' && touring) return openNew(newFrom);
+  if (id === null) touring = false;
   if (id) track('screen', id);
   sfx.say(null);
   // Pausing is your own doing. The others can come up under a finger that was meant for the fight.
@@ -1097,6 +1101,7 @@ function refreshMenu() {
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
   // The home screen is for people who have played it and came back to the title.
   $('install-btn').classList.toggle('hidden', d.totals.runs < 1 || !mayOffer());
+  $('whatsnew-btn').classList.toggle('hidden', !isNew(d.totals.runs > 0));
 }
 
 /** A suit color for the white jacket in the title picture: same hue, never so dark that the padding drowns. */
@@ -1587,12 +1592,14 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
-$('today-run').addEventListener('click', () => {
+/** Straight to one of the modes on the deploy page. */
+function openMode(mode: string) {
   challenge = null;
-  meta.data.mode = $('today-run').dataset.mode!;
+  meta.data.mode = mode;
   meta.save();
   openModes();
-});
+}
+$('today-run').addEventListener('click', () => openMode($('today-run').dataset.mode!));
 $('next-goal').addEventListener('click', () => {
   sfx.unlock();
   sfx.play('ui');
@@ -2939,6 +2946,48 @@ function setAimAssist(on: boolean) {
 }
 sfx.setVolumes(settings.music / 100, settings.sfx / 100);
 
+// ---------------------------------------------------------------- what is new
+
+/** The screen its Back leads to, and whether one of its cards has opened the page you are on now. */
+let newFrom = 'menu';
+let touring = false;
+function openNew(from: string) {
+  newFrom = from;
+  touring = false;
+  readNew();
+  refreshMenu();
+  renderNew($('whatsnew-cards'), newThings());
+  show('whatsnew');
+}
+$('whatsnew-btn').addEventListener('click', () => openNew('menu'));
+$('whatsnew-back').addEventListener('click', () => (newFrom === 'settings' ? openSettings('menu') : show('menu')));
+
+/** The cards. With new ones comes another ISSUE in whatsNew.ts, or nobody hears about them. */
+function newThings(): NewThing[] {
+  const week = thisWeek();
+  const fight = Object.assign(new Image(), { className: 'wn-map', alt: '', src: mapPicture(week.map) });
+  const face = (who: string) => facePic(who, '', () => {});
+  const perk = (id: string) => {
+    const el = document.createElement('span');
+    el.className = 'wn-perk';
+    el.innerHTML = perkPic(id);
+    return el;
+  };
+  wantPerks();
+  const to = (go: () => void) => () => {
+    go();
+    touring = true;
+  };
+  return [
+    { id: 'weekly', name: 'Weekly run', text: `A new rule every Monday. This week: ${week.rule.name}.`, pic: [fight], go: to(() => openMode('weekly')) },
+    { id: 'guide', name: 'Monster guide', text: `All ${KINDS.length} enemies, with tips. Hunt a kind and you hit it harder.`, pic: [foePic('wraith')], go: to(() => openBase('guide')) },
+    { id: 'story', name: 'The whole story', text: 'Commander Hale and Dr. Okafor on the radio, and an ending.', pic: [face('CMDR. HALE'), face('DR. OKAFOR')], go: to(() => openMode('campaign')) },
+    { id: 'perks', name: 'Perks for every gun', text: 'Each perk now does something for rockets, flames and beams too.', pic: ['frost', 'multi', 'vampire'].map(perk), go: to(() => openBase('armory')) },
+    { id: 'coop', name: 'Co-op with one link', text: 'Send it to a friend, and they stand next to you.', pic: SUITS.slice(0, 3).map((s) => titleArt.portrait(jacketLight(s[2]))), go: to(() => openCoop()) },
+    { id: 'eyes', name: 'Color-blind mode', text: 'Danger turns yellow and goals turn blue. A switch in Settings.', pic: [safeAndNot()], go: to(() => openSettings('menu')) },
+  ];
+}
+
 // ---------------------------------------------------------------- settings screen
 /** Screen the settings were opened from (title menu or pause), so Back returns there. */
 let settingsFrom = 'menu';
@@ -3026,6 +3075,12 @@ function renderSettings() {
     b.addEventListener('click', () => void install());
     yours.push(linkRow('As an app', 'Full screen, offline', b));
   } else if (way === 'hand') yours.push(noteRow('As an app', 'In Safari tap Share, then Add to Home Screen'));
+  if (settingsFrom === 'menu') {
+    const news = document.createElement('button');
+    news.textContent = 'Show';
+    news.addEventListener('click', () => openNew('settings'));
+    yours.push(linkRow("What's new", 'The latest additions', news));
+  }
   yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
   if (ClipRecorder.supported()) yours.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
   if (settingsFrom === 'menu') {
@@ -3163,7 +3218,7 @@ void titleUp.then(() => {
   inTurn('sounds', FIGHT, loadKit);
   inTurn('music', SOON, () => sfx.loadMusic());
   // For the tests: here once the loading screen is out of the way.
-  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop, losses } });
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop, openNew: () => openNew('menu'), losses } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
   if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;

@@ -3,7 +3,8 @@
  * The tabs hang under the top bar and stay there; the cards lie straight on the key art.
  */
 #base.overlay,
-#settings.overlay {
+#settings.overlay,
+#whatsnew.overlay {
   background: rgba(6, 10, 15, 0.84);
 }
 

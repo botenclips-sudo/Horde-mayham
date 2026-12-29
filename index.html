@@ -73,12 +73,15 @@
         </div>
       </div>
       <div class="tt-top">
-        <button id="install-btn" class="tt-purse tt-install hidden">Install</button>
         <button class="tt-purse base-btn" data-tab="training" aria-label="Brains"><span class="pi">🧠</span><b id="m-brains">0</b></button>
         <button class="tt-purse dia base-btn adv" data-tab="store" aria-label="Diamonds"><span class="pi">💎</span><b id="m-diamonds">0</b><i>+</i></button>
         <button class="tt-ic base-btn adv" data-tab="badges" aria-label="Badges">🏅</button>
         <button class="tt-ic base-btn adv" data-tab="ranks" aria-label="Ranks">🏆</button>
         <button id="settings-btn" class="tt-ic" aria-label="Settings">⚙</button>
+        <div class="tt-more">
+          <button id="whatsnew-btn" class="tt-purse tt-word tt-new hidden">What's new</button>
+          <button id="install-btn" class="tt-purse tt-word tt-install hidden">Install</button>
+        </div>
       </div>
       <div class="tt-left">
         <button id="next-goal" class="next-goal"><span id="ng-icon" class="ng-icon">⭐</span><span class="ng-body"><span class="ng-line"><span class="ng-label">NEXT</span><b id="ng-text"></b></span><span id="ng-sub" class="ng-sub"></span><i class="ng-bar"><b id="ng-bar"></b></i></span></button>
@@ -348,6 +351,15 @@
           <div id="lb-box" class="lb-box hidden"></div>
         </div>
       </div>
+    </div>
+
+    <div id="whatsnew" class="overlay hidden">
+      <header class="topbar">
+        <button id="whatsnew-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
+        <div class="topbar-title"><b>NEWS</b> // What's new</div>
+        <div class="topbar-right"></div>
+      </header>
+      <div id="whatsnew-cards" class="wn"></div>
     </div>
 
     <div id="settings" class="overlay hidden">

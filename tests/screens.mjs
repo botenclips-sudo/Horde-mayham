@@ -24,7 +24,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ].filter(([w]) => !WIDTHS || WIDTHS.includes(w));
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'full', 'evolutions', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'whatsnew', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'full', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -95,6 +95,11 @@ const SCREENS = {
     window.ui.show('menu');
     document.getElementById('settings-btn').click();
   },
+  whatsnew: async () => {
+    window.ui.openNew();
+    // Faces come in through static, and pictures one after the other.
+    await new Promise((ok) => setTimeout(ok, 700));
+  },
   // The cards with the most to say, first the ones that lead to an evolution.
   perks: () => {
     window.rest(9);
@@ -162,7 +167,7 @@ const SCREENS = {
     window.game.pause();
     document.getElementById('save-exit').click();
     window.home();
-    document.getElementById('install-btn').classList.remove('hidden');
+    for (const id of ['install-btn', 'whatsnew-btn']) document.getElementById(id).classList.remove('hidden');
   },
 };
 
