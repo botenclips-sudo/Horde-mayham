@@ -1243,8 +1243,6 @@ export class Game {
   bonusPicks = 0;
   /** Seconds of fighting since a screen last came up by itself. */
   sinceStop = 0;
-  /** A level-up that nobody has been told about yet. */
-  private levelled = false;
   private xpPulse = 0;
   /** Auto-fire's current target, kept while it stays valid so the aim doesn't flicker between zombies. */
   private autoTarget: Zombie | null = null;
@@ -1722,7 +1720,6 @@ export class Game {
     this.xpLevel = 0;
     this.levelsQueued = 0;
     this.bonusPicks = 0;
-    this.levelled = false;
     // The first wave may end in a stop however short it was.
     this.sinceStop = this.op ? STOP_GAP - MISSION_STOP : STOP_GAP;
     this.autoTarget = null;
@@ -1918,8 +1915,8 @@ export class Game {
   }
 
   /**
-   * Flow runs (solo, not story): perks come from XP level-ups, which are saved up and picked together after
-   * some of the waves (stopDue), and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
+   * Flow runs (solo, not story): perks come from XP level-ups, which are saved up and picked together after some of the
+   * waves (stopDue), and the shop only opens by itself now and then (shopWave). Co-op picks a perk after every wave
    * because the host can't pause everyone's game for one player's level-up.
    */
   get flowRun() {
@@ -2064,17 +2061,17 @@ export class Game {
   private gainXp(v: number) {
     this.xp += v;
     this.xpPulse = 0.25;
+    const { xpLevel } = this;
     while (this.xp >= this.xpNeed()) {
       this.xp -= this.xpNeed();
       this.xpLevel++;
       this.levelsQueued++;
-      this.levelled = true;
     }
+    if (this.xpLevel > xpLevel) this.levelUp();
   }
 
   /** A level in the middle of a fight: you see, hear and feel it, and fight on. The perk is saved for later. */
   private levelUp() {
-    this.levelled = false;
     // Every perk maxed out: nothing to save up for, so the level pays out on the spot instead.
     if (!this.rollPerks(1).length) {
       for (; this.levelsQueued > 0; this.levelsQueued--) this.maxedLevel();
@@ -4165,7 +4162,6 @@ export class Game {
     if (this.op) this.updateOp(dt);
     if (this.state !== 'playing' || this.opS.done) return;
 
-    if (this.levelled) this.levelUp();
     this.sinceStop += dt;
     if (this.op) {
       // No waves here, so the perks come in the fight: seldom, together, and never in slow motion.

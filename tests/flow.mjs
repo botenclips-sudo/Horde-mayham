@@ -223,7 +223,7 @@ r = await page.evaluate(() => {
     g.p.hp = 40;
     g.gainXp(g.xpNeed());
     g.update(1 / 60);
-    out[mode] = Math.round(g.p.hp - 40);
+    out[mode] = Math.round((g.p.hp - 40) / g.stats.maxHp * 100);
   }
   g.configure('endless');
   return out;
