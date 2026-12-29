@@ -994,7 +994,7 @@ export interface Hooks {
   onHunt?: (kind: ZombieKind, rank: number) => void;
   /** The fight lags. Returns true if there was something to switch off that the fight doesn't need. */
   onLag?: () => boolean;
-  /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
+  /** Solo death with no Second Wind left: offer a revive (free, or an ad, a token, diamonds). Call reviveNow() or endRun(). */
   onReviveOffer?: () => void;
   /** Story mode: an op was won. The picture stays for a moment before it ends. */
   onOpWon?: (r: OpResult) => void;
@@ -1392,7 +1392,7 @@ export class Game {
   private bossGear = 0;
   private report: RunReport = Game.emptyReport();
   private reviveLeft = 0;
-  /** The one paid/ad revive per run has been offered. */
+  /** The one revive per run has been offered. */
   private reviveOffered = false;
   /** Waiting on the revive offer screen. */
   awaitingRevive = false;
@@ -7167,7 +7167,7 @@ export class Game {
     this.sfx.play('power');
   }
 
-  /** Back into the fight from the revive offer (after an ad, a token or diamonds). */
+  /** Back into the fight from the revive offer. */
   reviveNow() {
     if (!this.awaitingRevive) return;
     this.awaitingRevive = false;

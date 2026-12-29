@@ -576,6 +576,11 @@ button.rs-card {
   background: linear-gradient(90deg, rgba(85, 214, 255, 0.2), rgba(85, 214, 255, 0.07));
 }
 
+/* It leaves its place empty, so that nothing else moves. */
+#over .ad-btn.taken {
+  visibility: hidden;
+}
+
 /* ---------------------------------------------------------------- further down: showing it off */
 
 .rs-peek {
@@ -712,6 +717,13 @@ button.rs-card {
 
 .play .ad-btn {
   animation: rs-in 0.4s 2.3s backwards;
+}
+
+/* Twice the brains: the new number lands on the old one. */
+@media (prefers-reduced-motion: no-preference) {
+  .gain .twice {
+    animation: rs-stamp 0.36s cubic-bezier(0.3, 0.8, 0.4, 1.1);
+  }
 }
 
 @keyframes rs-in {

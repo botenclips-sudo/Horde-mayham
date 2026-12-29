@@ -12,8 +12,10 @@ export interface StoreKit {
   light: (color?: string) => string;
   /** A button that does something and draws the page again; `cost` in diamonds. */
   button: (label: string, cost: number | null, act: () => void) => HTMLElement;
-  /** Shows an ad and pays for it. */
-  ad: () => void;
+  /** Hands out the free diamonds. */
+  gift: () => void;
+  /** They cost an ad each, and so does a revive: only then tokens are worth something. */
+  ads: boolean;
   adNote: string;
   /** The Prism Laser on display, and what it does to crowds and bosses. */
   prism: string;
@@ -48,8 +50,11 @@ export function freeStrip(kit: StoreKit): HTMLElement {
     b.disabled = off;
     b.addEventListener('click', act);
     el.append(b);
+    return b;
   };
-  way('📺', left ? `Ad, ${left} left` : 'All watched', `${left ? `+${AD_DIAMONDS} 💎` : 'Tomorrow'}${kit.adNote ? ` <span class="test-tag">${esc(kit.adNote)}</span>` : ''}`, kit.ad, !left);
+  const gift = left ? `+${AD_DIAMONDS} 💎` : 'Tomorrow';
+  if (kit.ads) way('📺', left ? `Ad, ${left} left` : 'All watched', `${gift}${kit.adNote ? ` <span class="test-tag">${esc(kit.adNote)}</span>` : ''}`, kit.gift, !left);
+  else way('📦', left ? `Gift, ${left} left` : 'All taken', gift, kit.gift, !left).dataset.again = 'gift';
   way('📋', 'Daily mission', '4 to 12 💎', () => kit.go('missions'));
   way('🏅', 'New badge', `+${BADGE_DIAMONDS} 💎`, () => kit.go('badges'));
   way('⭐', 'Level up', `+${LEVEL_DIAMONDS} 💎`, () => kit.go('training'));
@@ -124,7 +129,7 @@ function supplies(kit: StoreKit): HTMLElement {
   row(gearPic('crate', 'elite'), '#8a5cff', 'Elite crate', 'Epic, 1 in 5 legendary', DIAMOND_PRICE.eliteCrate, kit.openCrate);
   row('🧠', '#ff5fa8', `${BRAIN_BUNDLE} brains`, 'For guns and training', DIAMOND_PRICE.brains, () => meta.buyBrains() && kit.sound('buy'));
   const full = d.reviveTokens >= REVIVE_TOKEN_MAX;
-  row('👼', '#f0b429', 'Revive token', d.reviveTokens ? `You carry ${d.reviveTokens} of ${REVIVE_TOKEN_MAX}` : 'Gets you back up', full ? null : DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && kit.sound('buy'), `${REVIVE_TOKEN_MAX} of ${REVIVE_TOKEN_MAX}`);
+  if (kit.ads) row('👼', '#f0b429', 'Revive token', d.reviveTokens ? `You carry ${d.reviveTokens} of ${REVIVE_TOKEN_MAX}` : 'Gets you back up', full ? null : DIAMOND_PRICE.reviveToken, () => meta.buyReviveToken() && kit.sound('buy'), `${REVIVE_TOKEN_MAX} of ${REVIVE_TOKEN_MAX}`);
   row('⭐', '#ffcf3a', 'Double XP', d.xpBoost ? `${d.xpBoost} runs left` : `For your next ${XP_BOOST_RUNS} runs`, DIAMOND_PRICE.xpBoost, () => meta.buyXpBoost() && kit.sound('buy'));
   row('🎒', '#86a05a', 'Bigger stash', d.stash ? `It holds ${meta.gearMax()} pieces` : `+${STASH_BONUS} places, forever`, d.stash ? null : DIAMOND_PRICE.stash, () => meta.buyStash() && kit.sound('buy'), 'Yours');
   return el;

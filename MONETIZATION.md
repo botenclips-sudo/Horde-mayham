@@ -1,18 +1,22 @@
 # Diamonds, ads and payments: setup
 
-Everything in the game already works in **test mode**: test ads (a 5 second fake ad) and test
-purchases (no money moves), both clearly labelled in the shop. To earn real money, two accounts
+Everything in the game already works without any account. **Nobody sees an ad until a real ad network
+is connected**: a revive, double brains and the free diamonds of the day are simply free, one tap each.
+Purchases are in **test mode** (no money moves) and hidden from players. To earn real money, two accounts
 need to be set up. Nothing secret ever goes in the game's code. Secret keys live only in Supabase.
+
+To see what the game looks like with ads, add `?mockads` to its address: a 5 second fake ad stands in
+for the real one.
 
 ## What's in the game
 
 | Thing | Where | What it does |
 |---|---|---|
 | 💎 Diamonds | Menu, base screen | Second currency, next to 🧠 brains |
-| Free 💎 | Missions 4-12 each, +5 per level, +3 per badge, ads +5 (5 a day) | About 20-45 a day without paying |
-| 📺 2x brains ad | Game-over screen | Watch an ad, double the brains from that run (once) |
-| 📺 Revive ad | Death screen (solo, not Hardcore) | One extra life per run: ad, revive token, or 25 💎 |
-| 💎 Shop | Menu → 💎 Shop | Prism Laser (exclusive gun), 4 skins, bigger stash, elite crate, brains, revive tokens, double XP, mission swap |
+| Free 💎 | Missions 4-12 each, +5 per level, +3 per badge, gift +5 (5 a day; an ad each with a network) | About 20-45 a day without paying |
+| 2x brains | Game-over screen | Doubles the brains from that run, once. Free; with a network for an ad |
+| Revive | Death screen (solo, not Hardcore) | One extra life per run. Free; with a network for an ad, a revive token, or 25 💎 |
+| 💎 Shop | Menu → 💎 Shop | Prism Laser (exclusive gun), 4 skins, bigger stash, elite crate, brains, double XP, mission swap; with a network also revive tokens |
 | Diamond packs | 💎 Shop | 100 / 550 / 1,200 / 2,600 for $0.99 / $4.99 / $9.99 / $19.99 |
 
 Code map: `src/diamonds.ts` (prices, rewards), `src/monetize/config.ts` (the on/off switches),
@@ -59,6 +63,9 @@ each Stripe session can only be credited once, and each purchase can only be cla
 
 ## Part 2: real rewarded ads
 
+As soon as a network is connected, the three free rewards turn into "watch an ad" by themselves, and
+revive tokens are back in the shop.
+
 **Honest warning:** Google's rewarded web ads (**H5 Games Ads**, inside AdSense) are invite-only
 and AdSense usually rejects sites on `github.io`. The realistic paths, best first:
 
@@ -79,6 +86,6 @@ and AdSense usually rejects sites on `github.io`. The realistic paths, best firs
 
 - Diamonds buy looks, time and convenience. The only power item is the **Prism Laser**, a sidegrade
   priced at 250 💎, which a free player earns in about a week or two of missions and ads.
-- The extra revive (ad / token / 💎) is once per run and off in Hardcore and co-op, so leaderboards
-  stay mostly fair. Everyone can get it for free by watching an ad.
-- Free diamond ads are capped at 5 a day so they don't feel like a chore.
+- The extra revive is once per run and off in Hardcore and co-op, so leaderboards stay mostly fair.
+  Everyone can get it without paying.
+- The free diamonds are capped at 5 times a day, so that ads won't feel like a chore.

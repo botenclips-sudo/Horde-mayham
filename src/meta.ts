@@ -61,7 +61,7 @@ export interface SaveData {
   reviveTokens: number;
   xpBoost: number; // runs left with double XP
   adDay: string;
-  adDiamonds: number; // diamond ads watched on adDay
+  adDiamonds: number; // how often free diamonds were taken on adDay
   buyer: string; // random id that ties real-money purchases to this save
   campaign: Record<string, number>; // story op id -> best stars (1..3)
 }
@@ -760,7 +760,7 @@ class Meta {
     this.save();
   }
 
-  /** Free diamond ads left today. */
+  /** How often there are free diamonds today (for an ad each, once there is a network). */
   adDiamondsLeft() {
     if (this.data.adDay !== today()) return AD_DIAMONDS_PER_DAY;
     return Math.max(0, AD_DIAMONDS_PER_DAY - this.data.adDiamonds);
