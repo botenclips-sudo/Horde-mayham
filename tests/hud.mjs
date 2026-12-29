@@ -15,7 +15,7 @@ let problems = 0;
 
 // The last two are a phone with large letters: Chrome zooms the page by the phone's font size.
 const SIZES = [[740, 360], [640, 320], [640, 360], [667, 375], [915, 412], [1280, 720], [615, 277], [533, 240]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'guide-lefty', 'manual', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
+const SCENES = process.env.ONLY?.split(',') ?? ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'down', 'guide', 'guide-lefty', 'manual', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -119,10 +119,11 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.map = { ...g.map, powercut: true };
         g.power.out = 8;
       }
-      if (scene === 'coop') {
+      if (scene === 'coop' || scene === 'down') {
         ['Maximilian', 'Rook', 'Bee'].forEach((name, i) =>
           g.allies.push(Object.assign(g.ally({ id: `a${i}`, slot: i + 1, name }, g.p.x + 90 * (i - 1), g.p.y + 70), { hp: 60, down: i === 1, revive: 0.4 })));
       }
+      if (scene === 'down') Object.assign(g, { down: true, reviveProg: 0.4 });
       if (scene.startsWith('tutorial')) {
         const tip = scene.split('-')[1] ?? 'fire';
         const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
@@ -162,7 +163,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         delete g.ahead;
       }
       // On the radio at the worst moment: friends down, left-handed, with a mouse, with the longest line of a surprise.
-      if (['coop', 'lefty', 'manual', 'mouse', 'pad', 'boss', 'banner'].includes(scene) || scene.startsWith('tutorial')) {
+      if (['coop', 'down', 'lefty', 'manual', 'mouse', 'pad', 'boss', 'banner'].includes(scene) || scene.startsWith('tutorial')) {
         g.subtitle = { who: 'CMDR. HALE', text: 'Supply bird overhead. Hold the ground it marks.', t: 3, all: 4 };
       }
       // Past the pop-in, when the text has its reading size.

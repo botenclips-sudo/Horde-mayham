@@ -13234,13 +13234,13 @@ export class Game {
     }
     ctx.textAlign = 'center';
     if (this.down && this.state === 'playing') {
-      ctx.font = `20px ${FONT}`;
-      ctx.fillStyle = '#ff5a4a';
-      ctx.fillText(this.reviveProg > 0 ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, this.h * 0.7);
-      ctx.font = `600 12px ${TEXT}`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
-      bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
+      // Above whoever is on the radio.
+      const y = Math.min(this.h * 0.7, (this.radioBox?.y ?? this.h) - 48);
+      const helped = this.reviveProg > 0;
+      dim(ctx, this.w / 2, y + 12, 320, 92);
+      label(ctx, helped ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, y, 20, helped ? '#5dff7a' : '#ff5a4a', FONT);
+      label(ctx, helped ? 'They have to stay next to you' : 'A teammate has to stand next to you', this.w / 2, y + 19, 13, '#ffffff', `600 ${TEXT}`);
+      bar(ctx, this.w / 2 - 80, y + 29, 160, 9, this.reviveProg, '#5dff7a');
     }
     if (this.hostPaused || this.hostAway) {
       const y = this.h * 0.42;
