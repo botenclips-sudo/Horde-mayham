@@ -34,7 +34,7 @@ import { DANGER, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
+import { bar, dim, evenLines, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
 import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
 import { type Goal, type OpDef, WELCOME } from './campaign';
@@ -1314,8 +1314,10 @@ export class Game {
   /** Which way a boss's blow is sending you (see fling). */
   private flung = { x: 0, y: 0, t: 0 };
   private latchWarned = false;
-  /** Who is on the radio with what: `t` seconds are left of `all`. `brief`: on one line, when there is more to look at than words. */
-  private subtitle: { who: string; text: string; t: number; all: number; brief?: boolean } = { who: '', text: '', t: 0, all: 0 };
+  /** Who is on the radio with what: `t` seconds are left of `all`. */
+  private subtitle = { who: '', text: '', t: 0, all: 0 };
+  /** Where that is on the screen, while somebody talks. */
+  private radioBox: { x: number; y: number; w: number; h: number } | null = null;
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
   /** Share of the mission's damage that is left once command has sent better armor (campaign.ts VEST). */
@@ -1351,6 +1353,8 @@ export class Game {
   private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
   /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
   private hudTop = 32;
+  /** How far the small news at the lower edge has moved up to make room. */
+  private newsUp = 0;
   /** The same, plus the message that is showing: damage numbers fade out under this line. */
   private textTop = 32;
   private cashPulse = 0;
@@ -2503,9 +2507,7 @@ export class Game {
         }
       },
       arm: (who) => (who === g.p ? g.goHeavy() : g.netSend?.((who as Ally).id, { t: 'arm' })),
-      say: (who, text) => {
-        g.onAir(who, text, 4, true);
-      },
+      say: (who, text) => g.onAir(who, text, 4),
       banner: (text, sub, color, subColor) => g.showBanner(text, sub, color, false, subColor),
       warn: (text, color) => g.showShout(text, color, false, true),
       text: (x, y, text, color, size) => void g.addText(x, y, text, color, size),
@@ -3367,7 +3369,7 @@ export class Game {
     const k = clamp(D.t / D.dur, 0, 1);
     const long = D.dur > 2;
     this.drawBars(Math.min((1 - k) * 6, D.t * 6), long ? 'HOT DROP // INSERTION' : 'HOT DROP', '#ffd23f', D.survivor && k < 0.55 ? 'SURVIVOR SPOTTED · HORDE ON THEIR HEELS' : '', '#ff8a2b', long);
-    this.drawRadio(this.h * 0.11, this.edge.l + 14);
+    this.drawRadio(true);
   }
 
   /** The way home: bars once you said yes, and a fade to black as the chopper disappears. */
@@ -3502,8 +3504,8 @@ export class Game {
   }
 
   /** Somebody comes on the radio for so many seconds. */
-  private onAir(who: string, text: string, secs: number, brief = false) {
-    this.subtitle = { who, text, t: secs, all: secs, brief };
+  private onAir(who: string, text: string, secs: number) {
+    this.subtitle = { who, text, t: secs, all: secs };
     this.sfx.say(speakerOf(who), speech(text));
   }
 
@@ -9159,7 +9161,10 @@ export class Game {
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
     this.haptics.tick(rawDt);
-    this.news.tick(rawDt, this.banner.t > 0 || this.shout.t > 0 || !!this.coach?.guiding);
+    this.news.tick(rawDt, this.banner.t > 0 || this.shout.t > 0 || this.subtitle.t > 0 || !!this.coach?.guiding);
+    // Whoever is on the radio pushes the small news up.
+    const { radioBox } = this;
+    this.newsUp += ((radioBox ? radioBox.h + 6 : 0) - this.newsUp) * (1 - Math.exp(-rawDt * 14));
     if (this.glare.t > 0) this.glare.t -= rawDt;
     if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
@@ -13266,6 +13271,8 @@ export class Game {
     // Not on the wave, the boss, or what somebody is saying.
     if (Math.abs(x - this.w / 2) < this.w * 0.28 + size) y = Math.max(y, this.hudTop + size);
     if (this.combo >= 3 && x < l + 130) y = Math.max(y, t + 90 + this.allies.length * 18 + size);
+    const talk = this.radioBox;
+    if (talk && x > talk.x - size && x < talk.x + talk.w + size) y = Math.min(y, talk.y - size);
     for (const btn of this.input.buttons) {
       const near = btn.r + size;
       if (btn.hidden || Math.abs(x - btn.x) >= near || Math.abs(y - btn.y) >= near) continue;
@@ -13310,76 +13317,64 @@ export class Game {
     }
   }
 
-  /** Radio lines under the mission line, with the face of whoever talks. Returns where the next thing may start. `left`: narrow, and there. */
-  private drawRadio(top: number, left?: number): number {
+  /**
+   * Whoever is on the radio, with their face. In a fight you have to see yourself, so it is where a film has its
+   * subtitles: at the lower edge, between your thumbs. `falling`: on the way down that is where you hang on the rope,
+   * so it goes to the upper left.
+   */
+  private drawRadio(falling = false) {
     const sb = this.subtitle;
-    if (sb.t <= 0) return top;
+    this.radioBox = null;
+    if (sb.t <= 0 || this.state !== 'playing') return;
     const ctx = this.ctx;
     const who = speakerOf(sb.who);
     const color = COLORS[who];
     const said = { who, text: sb.text, t: sb.all - sb.t, left: sb.t, clock: this.clock };
-    ctx.textAlign = 'left';
-    if (sb.brief) {
-      // One line, for the surprises: the face looks out of a flat plate.
-      ctx.font = `600 12.5px ${TEXT}`;
-      const long = widthOf(ctx, sb.text);
-      ctx.font = `10.5px ${FONT}`;
-      const name = widthOf(ctx, sb.who);
-      const face = 40;
-      const all = face + 9 + name + 10 + long + 13;
-      const k = Math.min(1, (this.w * 0.62) / all);
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, sb.t * 3, said.t * 6);
-      ctx.translate(this.w / 2 - (all * k) / 2, top + 1);
-      ctx.scale(k, k);
-      plate(ctx, face - 6, 8, all - face + 6, 24, '', 'rgba(8,13,19,0.7)', 5);
-      this.drawSet(0, 0, face, k, said, color);
-      label(ctx, sb.who, face + 9, 20.5, 10.5, color, FONT);
-      ctx.font = `600 12.5px ${TEXT}`;
-      ctx.fillStyle = '#eef2e6';
-      ctx.fillText(sb.text, face + 19 + name, 20.5);
-      ctx.restore();
-      return top + 44 * k;
+    const { l, b } = this.edge;
+    const mid = this.w / 2;
+    let [from, to] = falling ? [l + 14, l + 14 + Math.min(290, this.w * 0.36)] : [mid - 175, mid + 175];
+    if (!falling) {
+      const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
+      for (const q of this.input.buttons) if (!q.hidden && q.y + q.r > this.h - 100) keepOff(q.x, q.r + 10);
+      if (this.input.touchMode) {
+        keepOff(this.thumbX('move'), 54);
+        // With a second thumb on the glass a small phone has little room left: better a word at its edge than five lines.
+        if (!settings.autoFire) keepOff(this.thumbX('aim'), Math.min(70, Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230));
+      }
     }
-    const maxW = left === undefined ? Math.min(440, this.w * 0.6) : Math.min(290, this.w * 0.36);
-    const face = 60;
-    top = Math.max(top, this.edge.t + 54); // clear of the gun label
+    const face = 54;
+    const beside = face + 9;
     ctx.font = `600 13px ${TEXT}`;
-    const lines: string[] = [];
-    let cur = '';
-    for (const word of sb.text.split(' ')) {
-      const t = cur ? `${cur} ${word}` : word;
-      if (cur && widthOf(ctx, t) > maxW - face - 22) {
-        lines.push(cur);
-        cur = word;
-      } else cur = t;
-    }
-    if (cur) lines.push(cur);
-    const bh = Math.max(face, 26 + lines.length * 16);
-    const x = left ?? this.w / 2 - maxW / 2;
-    const tx = x + face + 10;
+    const lines = evenLines(ctx, sb.text, to - from - beside - 11);
+    const long = Math.max(...lines.map((t) => widthOf(ctx, t)));
+    const w = beside + Math.max(long, 150) + 11;
+    const h = Math.max(face, 25 + lines.length * 15);
+    const x = falling ? from : clamp(mid - w / 2, from, Math.max(from, to - w));
+    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(10, b) - h;
+    this.radioBox = { x, y, w, h };
     ctx.save();
+    ctx.textAlign = 'left';
     ctx.globalAlpha = Math.min(1, sb.t * 2, said.t * 5);
-    plate(ctx, x, top + 2, maxW, bh);
-    this.drawSet(x, top + 2, face, 1, said, color);
-    const ty = top + 2 + (bh - (16 + lines.length * 16)) / 2;
-    const nameW = label(ctx, sb.who, tx, ty + 8, 11, color, FONT);
+    plate(ctx, x, y, w, h);
+    this.drawSet(x, y, face, said, color);
+    const tx = x + beside;
+    const ty = y + (h - (15 + lines.length * 15)) / 2;
+    const nameW = label(ctx, sb.who, tx, ty + 7, 11, color, FONT);
     // The voice, as loud as the mouth is open.
     ctx.fillStyle = color;
     const loud = [0, 0.5, 1, 0.75][mouthAt(sb.text, said.t)];
     for (let i = 0; i < 9; i++) {
-      const h = 1 + 5 * loud * Math.abs(Math.sin(this.clock * (9 + (i % 4) * 2.3) + i * 1.9));
-      ctx.fillRect(tx + 9 + nameW + i * 4, ty + 8 - h, 2, h * 2);
+      const high = 1 + 5 * loud * Math.abs(Math.sin(this.clock * (9 + (i % 4) * 2.3) + i * 1.9));
+      ctx.fillRect(tx + 9 + nameW + i * 4, ty + 7 - high, 2, high * 2);
     }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
-    lines.forEach((l, i) => ctx.fillText(l, tx, ty + 25 + i * 16));
+    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * 15));
     ctx.restore();
-    return top + bh + 4;
   }
 
   /** The little screen with somebody's face on it, in a frame of their color. */
-  private drawSet(x: number, y: number, size: number, k: number, said: Said, color: string) {
+  private drawSet(x: number, y: number, size: number, said: Said, color: string) {
     const ctx = this.ctx;
     const cut = 7;
     ctx.beginPath();
@@ -13391,7 +13386,7 @@ export class Game {
     ctx.closePath();
     ctx.fillStyle = '#0a1218';
     ctx.fill();
-    drawFace(ctx, x, y, size, this.dpr * k, said, cut);
+    drawFace(ctx, x, y, size, this.dpr, said, cut);
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.stroke();
@@ -13574,7 +13569,7 @@ export class Game {
       ctx.textAlign = 'right';
       label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - r - 12, t + 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
     }
-    if (this.state === 'playing') top = this.drawRadio(top);
+    this.drawRadio();
     this.hudTop = top;
 
     this.drawTouchControls();
@@ -13657,6 +13652,12 @@ export class Game {
     }
   }
 
+  /** Where that thumb rests on the glass, clear of the buttons. */
+  private thumbX(k: 'move' | 'aim') {
+    const x = this.w * (k === 'move' ? 0.2 : 0.66);
+    return settings.leftHanded ? this.w - x : x;
+  }
+
   /** First run: a thumb on the glass shows how to move (and to aim, if the gun doesn't do that by itself). */
   private drawGuide(C: Coach) {
     const ctx = this.ctx;
@@ -13665,11 +13666,10 @@ export class Game {
     for (const [k, title, sub] of [['move', 'MOVE', settings.autoFire ? 'Your gun fires by itself' : ''], ['aim', 'AIM + SHOOT', '']] as const) {
       const { shown } = C.guide[k];
       if (shown <= 0) continue;
-      const left = (k === 'move') !== settings.leftHanded;
-      const x = this.w * (left ? 0.2 : 0.66);
+      const x = this.thumbX(k);
       ctx.globalAlpha = shown;
       dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
-      guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, left ? -1 : 1, k === 'aim');
+      guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, x < this.w / 2 ? -1 : 1, k === 'aim');
       label(ctx, title, x, y + STICK_RADIUS + 16, 18, '#ffffff', FONT);
       if (sub) label(ctx, sub, x, y + STICK_RADIUS + 35, 14, '#ffe2a0', `700 ${TEXT}`);
     }
@@ -13739,7 +13739,7 @@ export class Game {
     if (this.state === 'playing' || this.state === 'between') {
       // The break between waves has its bar down there, and nothing to shout about up here.
       if (this.calm) this.news.draw(ctx, mid, this.textTop + 4, this.w * 0.6, true);
-      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6, this.w * 0.6);
+      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6 - this.newsUp, this.w * 0.6);
     }
   }
 }

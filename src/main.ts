@@ -194,7 +194,8 @@ const game = new Game(canvas, input, sfx, {
 if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
 
 clips.onClip = (c) => {
-  if (game.state === 'playing') game.toast(`🎬 Clip saved: ${c.label}`);
+  // The first runs have enough to read. It waits for you on the results.
+  if (game.state === 'playing' && meta.data.totals.runs > 2) game.toast(`🎬 Clip saved: ${c.label}`);
   if (!$('over').classList.contains('hidden')) renderClips();
 };
 
