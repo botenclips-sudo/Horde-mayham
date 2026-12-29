@@ -77,7 +77,7 @@ const play = (s, opts = {}) =>
         const k0 = g.kills;
         g.update(1 / 60);
         if (out.firstKillAt < 0 && g.kills > k0) out.firstKillAt = g.runTime;
-        if (opts.until === 'rescue' && g.drop.survivor?.state === 'safe') break;
+        if (opts.until === 'rescue' && g.drop.survivor?.state === 'safe' && out.firstKillAt > 0) break;
         if (g.state === 'paused') break;
         if (opts.until === 'between' && g.state === 'between') break;
         if (opts.until === 'live' && g.drop.phase === 'live') break;
