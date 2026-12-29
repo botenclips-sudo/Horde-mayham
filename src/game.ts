@@ -11,7 +11,7 @@ import { BossPlan } from './bossPlan';
 import { diceOf } from './dice';
 import { type Cast, castById, Casting, faces, FIRST_WAVE, specials, voiceOf } from './casts';
 import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, STOP_GAP, STOP_PATIENCE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
@@ -1000,10 +1000,10 @@ export interface Hooks {
   onOpWon?: (r: OpResult) => void;
   /** Story mode: an op ended, won or lost. */
   onOpEnd?: (r: OpResult) => void;
-  /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
+  /** Hot Drop: the survivor made it to you. */
   onRescue?: () => void;
-  /** Flow runs: the XP bar filled mid-wave. Offer a perk pick, then set state back to 'playing'. */
-  onLevelUp?: (level: number) => void;
+  /** On a mission: time for the perks you have saved up. Offer them, then set state back to 'playing'. */
+  onPicks?: () => void;
   /** A surprise in the middle of a wave began or ended. For analytics. */
   onWaveEvent?: (kind: string, how: 'start' | 'won' | 'lost') => void;
 }
@@ -1031,8 +1031,6 @@ interface HotDrop {
   survivor: Survivor | null;
   /** Your real loadout, handed back when wave 1 ends. */
   borrowed: { weapons: OwnedWeapon[]; wi: number } | null;
-  /** Countdown from the rescue to the perk pick. */
-  perkT: number;
   /** Where you came down, and seconds since (the chopper peels away). */
   at: { x: number; y: number };
   out: number;
@@ -1162,6 +1160,7 @@ const RING = '90,225,255';
 const RING_LOW = '255,255,255';
 /** The trails of crystals and coins that fly to you. */
 const XP_TRAIL = '#3ab4ff';
+const XP_BLUE = '#5ae6ff';
 const CASH_TRAIL = '#ffc03a';
 /** The shock waves of the first waves: crits, the rescue, a new level, explosions. */
 const FIRST_SHOCKS = ['rgba(255,230,140,1)', 'rgba(93,255,122,1)', 'rgba(69,196,255,1)', 'rgba(255,170,60,1)'];
@@ -1240,6 +1239,12 @@ export class Game {
   private prismN = 0;
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
+  /** Perks you may pick for something else than a level: saving the survivor. */
+  bonusPicks = 0;
+  /** Seconds of fighting since a screen last came up by itself. */
+  sinceStop = 0;
+  /** A level-up that nobody has been told about yet. */
+  private levelled = false;
   private xpPulse = 0;
   /** Auto-fire's current target, kept while it stays valid so the aim doesn't flicker between zombies. */
   private autoTarget: Zombie | null = null;
@@ -1716,6 +1721,10 @@ export class Game {
     this.xp = 0;
     this.xpLevel = 0;
     this.levelsQueued = 0;
+    this.bonusPicks = 0;
+    this.levelled = false;
+    // The first wave may end in a stop however short it was. A mission starts with a fight.
+    this.sinceStop = this.op ? 0 : STOP_GAP;
     this.autoTarget = null;
     this.rerolls = 2;
     this.payloadN = this.moreShots = this.strikeT = 0;
@@ -1887,14 +1896,30 @@ export class Game {
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
-  /** The run level you are on, the one your badge shows: level-ups you still have to pick a perk for don't count yet. */
+  /** The run level you are on, the one your badge shows. */
   get level() {
-    return this.xpLevel - this.levelsQueued + 1;
+    return this.xpLevel + 1;
+  }
+  /** Perks you have earned and not picked yet. */
+  get picks() {
+    return this.levelsQueued + this.bonusPicks;
+  }
+  /** One of them is picked. */
+  picked() {
+    if (this.bonusPicks > 0) this.bonusPicks--;
+    else this.levelsQueued--;
+  }
+  /**
+   * May a screen come up by itself after this wave? If not, what you have earned waits for the next one, so that you get
+   * to fight for a while in between. The shop and the chopper come when they come, and then the perks come along.
+   */
+  get stopDue() {
+    return this.shopWave() || this.chopperWaiting() || this.bonusPicks > 0 || this.sinceStop >= STOP_GAP;
   }
 
   /**
-   * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
-   * wave, and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
+   * Flow runs (solo, not story): perks come from XP level-ups, which are saved up and picked together after
+   * some of the waves (stopDue), and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
    * because the host can't pause everyone's game for one player's level-up.
    */
   get flowRun() {
@@ -2033,7 +2058,7 @@ export class Game {
     const cash = 40 + 10 * this.grade;
     this.gainCash(cash);
     this.heal(this.stats.maxHp * 0.2);
-    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, '#5ae6ff', 14);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, XP_BLUE, 14);
     this.sfx.play('levelup');
   }
   private gainXp(v: number) {
@@ -2043,7 +2068,24 @@ export class Game {
       this.xp -= this.xpNeed();
       this.xpLevel++;
       this.levelsQueued++;
+      this.levelled = true;
     }
+  }
+
+  /** A level in the middle of a fight: you see, hear and feel it, and fight on. The perk is saved for later. */
+  private levelUp() {
+    this.levelled = false;
+    // Every perk maxed out: nothing to save up for, so the level pays out on the spot instead.
+    if (!this.rollPerks(1).length) {
+      for (; this.levelsQueued > 0; this.levelsQueued--) this.maxedLevel();
+      return;
+    }
+    const { x, y } = this.p;
+    this.addText(x, y - 36, `LEVEL ${this.level}! +1 PERK`, XP_BLUE, 16);
+    this.ring({ x, y, r: 10, max: 90, life: 0.45, color: 'rgba(90,230,255,' });
+    this.sfx.play('xplevel');
+    this.haptics.play('reward');
+    if (this.coach && this.xpLevel === 1) this.toast(this.op ? '⬆ Perk saved: you pick it in a moment' : '⬆ Perk saved: you pick it after the wave');
   }
 
   /** Kills give XP and XP gives perks: every run but co-op, where nobody can stop to pick a card. */
@@ -2386,7 +2428,7 @@ export class Game {
     this.waveT += dt;
     const E = this.event;
     if (!E) {
-      if (!this.nextUp || this.waveT < 2.5 || this.levelsQueued > 0 || this.down) return;
+      if (!this.nextUp || this.waveT < 2.5 || this.down) return;
       // Once the wave has got going: some of it is gone, or it has had its time.
       let left = this.toSpawn;
       for (const z of this.zombies) if (!z.dead && !z.lurk) left++;
@@ -2766,7 +2808,7 @@ export class Game {
   // ---------------------------------------------------------------- hot drop
 
   static emptyDrop(): HotDrop {
-    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
   }
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
@@ -2776,7 +2818,7 @@ export class Game {
 
   /** The survivor still needs you, or the rescue perk pick is about to open: the wave can't end yet. */
   private dropBusy() {
-    return this.drop.survivor?.state === 'run' || this.drop.perkT > 0;
+    return this.drop.survivor?.state === 'run';
   }
 
   /** Everyone the horde chases: the players, plus a fleeing survivor. */
@@ -2880,7 +2922,7 @@ export class Game {
     this.sfx.play('wave');
   }
 
-  /** After touchdown: the chase, the rescue and its perk pick, and the choppers coming and going. */
+  /** After touchdown: the chase, the rescue, and the choppers coming and going. */
   private updateDrop(dt: number) {
     const D = this.drop;
     if (D.phase === 'off') return;
@@ -2891,14 +2933,6 @@ export class Game {
     // 40s) the chopper swings by and picks them up wherever they are.
     const s = D.survivor;
     if (s && s.state === 'run' && (D.out > 40 || (this.toSpawn <= 0 && !this.zombies.some((z) => !z.dead && !z.lurk)))) this.rescueSurvivor();
-    if (D.perkT > 0) {
-      D.perkT -= dt;
-      if (D.perkT <= 0 && this.hooks.onRescue) {
-        this.state = 'paused';
-        this.input.reset();
-        this.hooks.onRescue();
-      }
-    }
   }
 
   /** The chopper is heard as long as it's in the air nearby. */
@@ -2970,7 +3004,7 @@ export class Game {
     const s = D.survivor!;
     s.state = 'safe';
     D.lift = { x: s.x, y: s.y, t: 0 };
-    D.perkT = 0.7;
+    this.bonusPicks++;
     this.invT = Math.max(this.invT, 1.5);
     this.showShout('SURVIVOR RESCUED!', '#5dff7a');
     this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
@@ -2979,6 +3013,7 @@ export class Game {
     this.haptics.play('reward');
     this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
     this.hooks.onHighlight?.('Survivor rescued');
+    this.hooks.onRescue?.();
   }
 
   /** Hands your own guns back once the loaner's wave is over (or the run ends). */
@@ -4129,22 +4164,18 @@ export class Game {
     if (this.op) this.updateOp(dt);
     if (this.state !== 'playing' || this.opS.done) return;
 
-    // A perk pick never cuts into slow motion: it waits until the boss has come apart.
-    if (this.levelsQueued > 0 && this.slowT <= 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
-      this.levelsQueued--;
-      // Every perk maxed out: no screen to show, so the level pays out on the spot instead.
-      if (!this.rollPerks(1).length) {
-        this.maxedLevel();
-        return;
+    if (this.levelled) this.levelUp();
+    this.sinceStop += dt;
+    if (this.op) {
+      // No waves here, so the perks come in the fight: seldom, together, and never in slow motion.
+      const due = this.sinceStop >= STOP_GAP && (this.quiet || this.sinceStop >= STOP_GAP + STOP_PATIENCE);
+      if (due && this.picks > 0 && this.slowT <= 0 && this.hooks.onPicks) {
+        this.state = 'paused';
+        this.input.reset();
+        this.hooks.onPicks();
       }
-      this.state = 'paused';
-      this.input.reset();
-      this.sfx.play('xplevel');
-      this.haptics.play('reward');
-      this.hooks.onLevelUp(this.level);
       return;
     }
-    if (this.op) return;
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy() && !this.event) {
       // The last one was a boss: give it the time to blow first.
       this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
@@ -13502,7 +13533,9 @@ export class Game {
     bar(ctx, left, y0, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
     label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, y0 + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.levels) bar(ctx, left - 6, y0 + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    if (this.levels) bar(ctx, left - 6, y0 + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), XP_BLUE);
+    // Perks that wait for you.
+    if (this.picks > 0) label(ctx, `+${this.picks}`, left + hw - 3, y0 + 19, this.xpPulse > 0 ? 15 : 13, XP_BLUE, FONT);
     let lx = left - 6;
     const ly = y0 + 31;
     if (!this.op) {

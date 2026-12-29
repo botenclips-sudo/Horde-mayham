@@ -939,6 +939,13 @@ button:not(:disabled):active {
   font: 400 14px var(--display);
   color: #ffd23f;
 }
+/* Perks that wait for you matter more than your money, which is in the corner as well. */
+.breather-btn #breather-perks {
+  color: #5ae6ff;
+}
+.breather-btn small:has(+ #breather-perks:not(:empty)) {
+  display: none;
+}
 .breather-btn.go {
   background: linear-gradient(165deg, #fff0c4, #f0b429 45%, #8a5a0c);
   color: #15120a;

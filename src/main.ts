@@ -185,16 +185,11 @@ const game = new Game(canvas, input, sfx, {
     keep();
     offerRevive();
   },
-  // Hot Drop: saving the survivor earns a perk pick right there, mid-wave.
-  onRescue: () => {
-    ftue('04 survivor rescued');
+  onRescue: () => ftue('04 survivor rescued'),
+  // Missions have no break between waves: what you have saved up is picked here, and straight back into it.
+  onPicks: () => {
     clips.pause(true);
-    showPerks('Survivor rescued!', resumeWave);
-  },
-  // Flow runs: the XP bar filled mid-wave. Pick a perk and straight back into it.
-  onLevelUp: (lv) => {
-    clips.pause(true);
-    showPerks(`Level ${lv}!`, resumeWave);
+    pickSaved(resumeWave);
   },
 });
 
@@ -231,7 +226,7 @@ let perkPending = false;
 /** What Save & exit would keep right now (null when this run can't be saved). */
 function currentSave(): RunSave | null {
   if (!game.canSave() || game.awaitingRevive) return null;
-  if (game.state === 'between') return game.runSave(perkPending);
+  if (game.state === 'between') return game.runSave(perkPending || game.bonusPicks > 0);
   return game.waveSave;
 }
 const inRun = () => ['playing', 'paused', 'between'].includes(game.state);
@@ -381,8 +376,8 @@ function resumeRun(s: RunSave) {
   trackValue(s.wave, 'run', 'continue', s.mode);
   clips.start();
   clips.pause(true);
-  if (s.perkPending) showPerks();
-  else if (game.levelsQueued > 0 || game.chopperWaiting()) afterClear();
+  if (s.perkPending) game.bonusPicks = 1;
+  if (game.picks > 0 || game.chopperWaiting()) afterClear(true);
   else showShop();
 }
 
@@ -393,29 +388,34 @@ function resumeWave() {
 }
 
 /**
- * Flow runs, after a wave: any level-ups still owed, then the shop after some waves (shopWave), otherwise a few
- * seconds' breather with a Shop button before the next wave rolls in by itself.
+ * Flow runs, after a wave: either a stop, with all the perks you have saved up and the shop after some waves
+ * (shopWave), or a few seconds' breather before the next wave rolls in by itself. Its button makes it a stop.
  */
-function afterClear(picks = game.levelsQueued) {
+function afterClear(stop = game.stopDue) {
   // The chopper asks first: whoever goes home has no use for a perk.
-  if (game.chopperWaiting()) {
-    showExtract();
-    return;
-  }
-  while (game.levelsQueued > 0 && !game.rollPerks(1).length) {
-    game.levelsQueued--;
+  if (game.chopperWaiting()) return showExtract();
+  if (!stop) return showBreather();
+  pickSaved(() => {
+    if (!game.shopWave()) return showBreather();
+    game.sinceStop = 0;
+    showShop();
+  });
+}
+
+/** All the perks you have saved up, one after the other. */
+function pickSaved(then: () => void, of = game.picks) {
+  while (game.picks > 0 && !game.rollPerks(1).length) {
+    game.picked();
     game.maxedLevel();
   }
-  if (game.levelsQueued > 0) {
-    sfx.play('xplevel');
-    showPerks(picks > 1 ? `Perk ${picks - game.levelsQueued + 1} of ${picks}` : `Level ${game.level + 1}!`, () => {
-      game.levelsQueued--;
-      afterClear(picks);
-    });
-    return;
-  }
-  if (game.shopWave()) showShop();
-  else showBreather();
+  if (!game.picks) return then();
+  game.sinceStop = 0;
+  sfx.play('xplevel');
+  const title = game.bonusPicks ? 'Survivor rescued!' : of > 1 ? `Perk ${of - game.picks + 1} of ${of}` : `Level ${game.level}!`;
+  showPerks(title, () => {
+    game.picked();
+    pickSaved(then, of);
+  });
 }
 
 /** Every 5th wave of an extraction run: the chopper is back. Bank the haul or stay for more. */
@@ -453,6 +453,7 @@ function showBreather(left = BREATHER_S) {
   $('breather-note').textContent = boss ? '' : cast ? sentence(cast.tip) : shop === 1 ? 'Supply drop after it' : `Supply drop in ${shop} waves`;
   $('breather-faces').replaceChildren(...faces.map((k) => foeTile(k)));
   $('breather-cash').textContent = `🪙 ${Math.floor(game.cash)}`;
+  $('breather-perks').textContent = game.picks ? `+${game.picks} ${game.picks > 1 ? 'PERKS' : 'PERK'}` : '';
   game.calm = true;
   // On a narrow phone, or with large thumb buttons, the faces shrink and move over.
   el.classList.remove('tight');
@@ -482,7 +483,7 @@ function hideBreather() {
 }
 
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
-  // In a break, or in the middle of a wave (a Hot Drop rescue, a level)?
+  // The perk of the wave just cleared, or one you have saved up?
   const calm = after === showShop || !!game.net;
   if (game.rule?.id === 'roulette' && calm) {
     // Which perk is best goes by the gun that comes next.
@@ -2835,9 +2836,10 @@ $('breather-go').addEventListener('click', () => {
   hideBreather();
   $('next-wave').click();
 });
+// Whoever stops by themselves gets everything that waits: the perks, then the shop.
 $('breather-shop').addEventListener('click', () => {
   sfx.play('ui');
-  showShop();
+  pickSaved(showShop);
 });
 $('next-wave').addEventListener('click', () => {
   sfx.unlock();

@@ -55,8 +55,17 @@ export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
 
-/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun. */
-export const FIRST_SHOP = 2;
+/**
+ * Seconds of fighting between two screens that come up by themselves (perks, shop, chopper). They only come between
+ * waves, never in a fight: level-ups are saved until then and picked in one go. On a mission, which has no waves, they
+ * wait this long too. Before this rule a screen came every 18 seconds, one in four within 10 seconds of the last.
+ */
+export const STOP_GAP = 45;
+/** On a mission a stop waits for a moment with few of them around, but not longer than this many seconds more. */
+export const STOP_PATIENCE = 12;
+
+/** The shop opens by itself after this wave and after every 5th. Early, so that nobody plays half a run with one gun, but not right after the first perks. */
+export const FIRST_SHOP = 3;
 
 /** Your first three Endless runs go easier on you: this share of the damage gets through. */
 export const ROOKIE = [0.6, 0.75, 0.9];
