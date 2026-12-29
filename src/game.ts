@@ -851,6 +851,8 @@ const MOST_SHOTS = 40;
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
+/** Seconds the gun stays where you pointed it after you let go of the aim stick. */
+const AIM_REST = 0.7;
 /** What a reload sounds like: the share of it at which the hand is there (HANDS in soldier.ts), and how far into the sound its loudest moment is. */
 const RELOAD: [SfxKind, at: number, lead: number][] = [['magout', 0.13, 0], ['magin', 0.715, 0.12], ['cock', 0.93, 0.28]];
 /** The parts of a long gun are heavier. */
@@ -903,8 +905,6 @@ const BURSTS: [number, string, string, number][] = [
 const BURST_REST = 14;
 /** What to press on a keyboard. */
 const KEYS: Record<string, string> = { dash: 'SPACE', nade: 'G', deploy: 'F' };
-/** This close, an enemy is more urgent than anything you are after. */
-const CLAWS = 62;
 
 export interface ShopItem {
   id: string;
@@ -1241,8 +1241,6 @@ export class Game {
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
   private xpPulse = 0;
-  /** Auto-fire's current target, kept while it stays valid so the aim doesn't flicker between zombies. */
-  private autoTarget: Zombie | null = null;
   weapons: OwnedWeapon[] = [];
   wi = 0;
   cash = 0;
@@ -1251,11 +1249,10 @@ export class Game {
   grenadesMax = 2;
   private grenadeCount = 2;
   private p = { x: 0, y: 0, hp: 100, angle: 0, vx: 0, vy: 0 };
-  /** Touch aim assist (see assistAim). Saved per device by the pause menu toggle. */
-  aimAssist = true;
-  /** First-run coach tips: which step is showing (-1 = off) and progress toward finishing it. */
-  /** First solo run only: tips that show up when they help. */
-  private coach: Coach | null = null;
+  /** Seconds since you last aimed yourself. */
+  private aimRest = 0;
+  /** Shows how to aim whoever doesn't, and gives tips in the first solo run. Null once it has nothing left to say. */
+  private coach: Coach | null | undefined;
   private drop: HotDrop = Game.emptyDrop();
   private ride: Ride | null = null;
   private fireCd = 0;
@@ -1694,7 +1691,7 @@ export class Game {
     this.bossPlan = new BossPlan(this.map.boss, dice('bosses'));
     this.bosses.clear();
     this.lastHitBy = '';
-    this.coach = null;
+    this.coach = undefined;
     this.drop = Game.emptyDrop();
     this.ride = null;
     this.tossed = [];
@@ -1716,7 +1713,6 @@ export class Game {
     this.xp = 0;
     this.xpLevel = 0;
     this.levelsQueued = 0;
-    this.autoTarget = null;
     this.rerolls = 2;
     this.payloadN = this.moreShots = this.strikeT = 0;
     this.choppersPassed = 0;
@@ -4230,7 +4226,7 @@ export class Game {
       this.levelsQueued += SPOILS;
     }
     this.state = 'between';
-    if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
+    if (this.coach?.tips && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
     this.hooks.onWaveCleared(this.wave);
   }
@@ -4418,22 +4414,15 @@ export class Game {
     if (aim) {
       const m = Math.hypot(aim.x, aim.y);
       if (m > 0.2) {
-        p.angle = this.assistAim(Math.atan2(aim.y, aim.x));
+        p.angle = Math.atan2(aim.y, aim.x);
         firing = m > 0.35 || !!pad?.fire;
+        this.aimRest = 0;
       }
     } else if (inp.touchMode || pad) {
-      // Auto-fire: with the aim thumb free, the gun turns to the nearest zombie in sight and shoots.
+      // Nobody aims for you. The gun stays where you pointed it while your thumb goes over to NADE, then it follows your feet.
       firing = !!pad?.fire;
-      const t = settings.autoFire || firing ? this.pickAutoTarget() : null;
-      if (t) {
-        const want = Math.atan2(t.y - p.y, t.x - p.x);
-        let diff = want - p.angle;
-        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        const turn = clamp(diff, -dt * 14, dt * 14);
-        p.angle += turn;
-        // What counts is where it points after the turn: a slow phone turns further in one picture.
-        firing = Math.abs(diff - turn) < 0.07;
-      } else if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
+      this.aimRest += dt;
+      if (this.aimRest > AIM_REST && Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
     } else {
       const s = this.toScreen(p.x, p.y);
       p.angle = Math.atan2(inp.mouse.y - s.y, inp.mouse.x - s.x);
@@ -7513,7 +7502,7 @@ export class Game {
           continue;
         }
         this.nadeBlast = true;
-        // Only a grenade you threw yourself can hurt you: auto-fire picks when launchers shoot.
+        // Only a grenade you threw yourself can hurt you: a launcher is fired into whoever stands right in front of you.
         if (g.impact || g.bomblet) this.goOff(g.x, g.y, g.dmg ?? 0, g.radius ?? 135, g, keep);
         else this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, 18);
         this.nadeBlast = false;
@@ -7927,14 +7916,21 @@ export class Game {
   }
 
   private updateCoach(dt: number) {
-    if (!this.coach) {
-      if (meta.data.tutorial || this.net !== '' || this.mode === 'campaign' || this.wave !== 1) return;
-      this.coach = new Coach();
-    }
     const { move, aim, touchMode } = this.input;
+    if (this.coach === undefined) {
+      const tips = !meta.data.tutorial && this.net === '' && this.mode !== 'campaign' && this.wave === 1;
+      if (!tips && !touchMode) return;
+      this.coach = new Coach(tips);
+    }
+    if (!this.coach) return;
     const push = (s: Stick | null) => (s ? Math.max(0.01, Math.hypot(stickVec(s).x, stickVec(s).y)) : 0);
     const early = touchMode && this.wave === 1 && this.runTime < 25;
-    this.coach.teach(dt, { move: push(move), aim: push(aim) }, { move: early, aim: early && !settings.autoFire });
+    const foe = touchMode && this.drop.phase !== 'heli' && this.zombies.some((z) => !z.dead && !z.lurk && this.inView(z));
+    this.coach.teach(dt, { move: push(move), aim: push(aim) }, early, foe);
+    if (!this.coach.tips) {
+      if (this.coach.aims) this.coach = null;
+      return;
+    }
     // Banners, shouts and the chopper get the screen to themselves, and so does the picture of the thumb.
     if (this.banner.t > 0 || this.drop.phase === 'heli' || this.coach.guiding || this.state !== 'playing') return;
     const p = this.p;
@@ -7942,7 +7938,6 @@ export class Game {
     const see: CoachSight = {
       touch: this.input.touchMode,
       key: this.input.pad?.key,
-      autoFire: settings.autoFire,
       close: near.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 150).length,
       crowd: near.length,
       dashReady: this.dashCd <= 0,
@@ -7991,80 +7986,9 @@ export class Game {
     ctx.restore();
   }
 
-  /** How far a gun's shots fly (0: they don't fly). */
-  private reach(def: WeaponDef) {
-    return def.speed * def.life * (firesAs(def) === 'jet' ? 1 + PIERCE.jet * this.through : 1);
-  }
-
-  /**
-   * Touch aim assist: thumbs are imprecise, so the aim stick bends toward the zombie closest to where
-   * you point (within a narrow cone, in range and in sight). Off with the setting or on desktop mice.
-   */
-  private assistAim(raw: number) {
-    if (!this.aimAssist) return raw;
-    const p = this.p;
-    const def = this.weapons[this.wi].def;
-    const range = Math.min(720, this.reach(def) || 520);
-    const cone = 0.3; // ~17 degrees either side
-    let best: Zombie | null = null;
-    let bestScore = Infinity;
-    let bestDiff = 0;
-    for (const z of this.zombies) {
-      if (z.dead || offLimits(z) || z.lurk) continue;
-      const dx = z.x - p.x;
-      const dy = z.y - p.y;
-      const d = Math.hypot(dx, dy);
-      if (d > range + z.r) continue;
-      let diff = Math.atan2(dy, dx) - raw;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      // Big zombies are easier to "point at": widen the cone by their size.
-      const lim = cone + Math.atan2(z.r, Math.max(d, 1));
-      if (Math.abs(diff) > lim) continue;
-      const score = Math.abs(diff) * 600 + d * 0.35;
-      if (score >= bestScore) continue;
-      if (this.rayWall(p.x, p.y, raw + diff, d) < d - z.r) continue; // behind a wall
-      best = z;
-      bestScore = score;
-      bestDiff = diff;
-    }
-    return best ? raw + bestDiff * 0.8 : raw;
-  }
-
-  /** On screen, so you can see what your gun is shooting at. */
+  /** On screen, so you can see it. */
   private inView(z: Zombie) {
     return Math.abs(z.x - this.cam.x) < this.w / 2 / this.zoom + z.r * 0.4 && Math.abs(z.y - this.cam.y) < this.h / 2 / this.zoom + z.r * 0.4;
-  }
-
-  /** Auto-fire target: the closest zombie in range and in sight, sticking with the last one while it stays valid. */
-  private pickAutoTarget(): Zombie | null {
-    const p = this.p;
-    const def = this.weapons[this.wi].def;
-    const range = Math.min(560, this.reach(def) * 0.9 || 420);
-    const ok = (z: Zombie, r: number) => {
-      if (z.dead || offLimits(z) || z.lurk || intangible(z) || !this.inView(z)) return false;
-      const d = Math.hypot(z.x - p.x, z.y - p.y);
-      return d <= r + z.r && this.rayWall(p.x, p.y, Math.atan2(z.y - p.y, z.x - p.x), d) >= d - z.r;
-    };
-    const cur = this.autoTarget;
-    const prize = this.event?.prized;
-    if (!prize && cur && this.zombies.includes(cur) && ok(cur, range * 1.1)) return cur;
-    // Nearest first; only the few closest pay for a wall check.
-    const near = this.zombies
-      .filter((z) => !z.dead && !z.lurk && this.inView(z) && Math.hypot(z.x - p.x, z.y - p.y) <= range + z.r)
-      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
-    if (prize && near.length && Math.hypot(near[0].x - p.x, near[0].y - p.y) > near[0].r + CLAWS) {
-      // What the event is about comes first, as long as nobody has their claws in you.
-      const z = near.find((o) => o.role === prize && ok(o, range));
-      if (z) return (this.autoTarget = z);
-    }
-    if (prize && cur && this.zombies.includes(cur) && !cur.role && ok(cur, range * 1.1)) return cur;
-    this.autoTarget = null;
-    for (let i = 0; i < Math.min(6, near.length); i++)
-      if (ok(near[i], range)) {
-        this.autoTarget = near[i];
-        break;
-      }
-    return this.autoTarget;
   }
 
   private nearestZombie(x: number, y: number, range: number, exclude: number[] = []): Zombie | null {
@@ -13418,24 +13342,34 @@ export class Game {
     const { l, b } = this.edge;
     const mid = this.w / 2;
     let [from, to] = falling ? [l + 14, l + 14 + Math.min(290, this.w * 0.36)] : [mid - 175, mid + 175];
+    const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
     if (!falling) {
-      const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
       for (const q of this.input.buttons) if (!q.hidden && q.y + q.r > this.h - 100) keepOff(q.x, q.r + 10);
-      if (this.input.touchMode) {
-        keepOff(this.thumbX('move'), 54);
-        // With a second thumb on the glass a small phone has little room left: better a word at its edge than five lines.
-        if (!settings.autoFire) keepOff(this.thumbX('aim'), Math.min(70, Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230));
-      }
+      if (this.input.touchMode) keepOff(this.thumbX('move'), 54);
     }
     const face = 54;
     const beside = face + 9;
     ctx.font = `600 13px ${TEXT}`;
-    const lines = evenLines(ctx, sb.text, to - from - beside - 11);
+    const wrap = () => evenLines(ctx, sb.text, to - from - beside - 11);
+    let lines = wrap();
+    if (this.input.touchMode && !falling) {
+      // The thumb you aim with gets room too, but on a small phone rather a word at its edge than so many lines that they lie on you.
+      const all = [from, to];
+      const most = Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230;
+      for (const r of [70, 45, 20]) {
+        [from, to] = all;
+        keepOff(this.thumbX('aim'), Math.min(r, most));
+        lines = wrap();
+        if (lines.length <= 4) break;
+      }
+    }
     const long = Math.max(...lines.map((t) => widthOf(ctx, t)));
     const w = beside + Math.max(long, 150) + 11;
-    const h = Math.max(face, 25 + lines.length * 15);
+    // Five lines are the most there is room for under you.
+    const line = lines.length > 4 ? 13.5 : 15;
+    const h = Math.max(face, 25 + lines.length * line);
     const x = falling ? from : clamp(mid - w / 2, from, Math.max(from, to - w));
-    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(10, b) - h;
+    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(5, b) - h;
     this.radioBox = { x, y, w, h };
     ctx.save();
     ctx.textAlign = 'left';
@@ -13443,7 +13377,7 @@ export class Game {
     plate(ctx, x, y, w, h);
     this.drawSet(x, y, face, said, color);
     const tx = x + beside;
-    const ty = y + (h - (15 + lines.length * 15)) / 2;
+    const ty = y + (h - (15 + lines.length * line)) / 2;
     const nameW = label(ctx, sb.who, tx, ty + 7, 11, color, FONT);
     // The voice, as loud as the mouth is open.
     ctx.fillStyle = color;
@@ -13454,7 +13388,7 @@ export class Game {
     }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
-    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * 15));
+    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * line));
     ctx.restore();
   }
 
@@ -13743,20 +13677,19 @@ export class Game {
     return settings.leftHanded ? this.w - x : x;
   }
 
-  /** First run: a thumb on the glass shows how to move (and to aim, if the gun doesn't do that by itself). */
+  /** A thumb on the glass shows how to move and to aim. */
   private drawGuide(C: Coach) {
     const ctx = this.ctx;
     const y = this.h * 0.68;
     ctx.textAlign = 'center';
-    for (const [k, title, sub] of [['move', 'MOVE', settings.autoFire ? 'Your gun fires by itself' : ''], ['aim', 'AIM + SHOOT', '']] as const) {
+    for (const [k, title] of [['move', 'MOVE'], ['aim', 'AIM + SHOOT']] as const) {
       const { shown } = C.guide[k];
       if (shown <= 0) continue;
       const x = this.thumbX(k);
       ctx.globalAlpha = shown;
-      dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
+      dim(ctx, x, y + STICK_RADIUS + 17, 220, 56);
       guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, x < this.w / 2 ? -1 : 1, k === 'aim');
       label(ctx, title, x, y + STICK_RADIUS + 16, 18, '#ffffff', FONT);
-      if (sub) label(ctx, sub, x, y + STICK_RADIUS + 35, 14, '#ffe2a0', `700 ${TEXT}`);
     }
     ctx.globalAlpha = 1;
   }

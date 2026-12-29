@@ -100,6 +100,28 @@ await press(1, 150, 260);
 await drag(1, 195, 262);
 let d = await walks();
 check(d > 40, `the thumb steers (${d} units in half a second)`);
+// The other thumb aims and fires, up and to the left, while the first one walks to the right. Off the glass, not a shot.
+const shots = (ms) =>
+  page.evaluate(async (ms) => {
+    const g = window.game;
+    let n = 0;
+    let was = g.weapons[g.wi].ammo;
+    for (const t = performance.now(); performance.now() < t + ms; ) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const { ammo } = g.weapons[g.wi];
+      if (ammo < was) n++;
+      was = ammo;
+    }
+    return { n, angle: g.p.angle, vx: g.p.vx };
+  }, ms);
+const quiet = await shots(700);
+await press(2, 480, 260);
+await drag(2, 450, 230);
+const loud = await shots(1500);
+await lift(2);
+await page.waitForTimeout(100);
+const after = await shots(700);
+check(!quiet.n && loud.n > 1 && !after.n && Math.abs(loud.angle + (Math.PI * 3) / 4) < 0.01 && loud.vx > 40, `the other thumb aims and fires, and nothing else does (${JSON.stringify([quiet, loud, after])})`);
 
 // 1. A level-up opens the perk cards under the resting thumb. The other finger takes one.
 await levelUp();

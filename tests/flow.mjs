@@ -1,10 +1,11 @@
-// Flow runs test: auto-fire on touch, XP gems and mid-wave level-ups, the short breather between
+// Flow runs test: the gun shoots where you aim and only then, XP gems and mid-wave level-ups, the short breather between
 // waves and the shop after wave 2 and every 5th. Usage: npm run test:flow (starts its own Vite dev server).
 // SHOTS=dir also saves phone-sized screenshots.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { tap } from './tap.mjs';
+import { thumb } from './aim.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -16,6 +17,7 @@ const page = await browser.newPage({ viewport: { width: 740, height: 360 }, isMo
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 page.on('console', (m) => m.type() === 'error' && !/supabase|Failed to load resource|net::/i.test(m.text()) && errors.push(m.text()));
+await page.addInitScript(thumb);
 await page.goto(url);
 await page.waitForFunction(() => window.ui);
 
@@ -49,16 +51,15 @@ await page.evaluate(async () => {
 });
 
 /**
- * Plays fixed steps as a thumb-on-the-move-stick-only phone player: touch mode, no aim stick, so
- * any shot is auto-fire. Takes the first card of any level-up. Stops at the end of the wave.
+ * Plays fixed steps as a phone player with both thumbs on the glass, or with `rest` only the one that moves.
+ * Takes the first card of any level-up. Stops at the end of the wave.
  */
 const play = (s, opts = {}) =>
   page.evaluate(
     ({ s, opts }) => {
       const g = window.game;
       g.input.touchMode = true;
-      g.input.aim = null;
-      const out = { shots: 0, levelUps: [], kills0: g.kills };
+      const out = { shots: 0, turned: 0, levelUps: [], kills0: g.kills };
       for (let i = 0; i < s * 60; i++) {
         if (opts.god) g.p.hp = g.stats.maxHp;
         // Late in a long wave, thin out the stragglers so the test checks flow, not the bot.
@@ -73,9 +74,13 @@ const play = (s, opts = {}) =>
           const d = Math.hypot(dx, dy) || 1;
           g.input.move = { id: 1, ox: 0, oy: 0, x: (dx / d) * 60, y: (dy / d) * 60 };
         } else g.input.move = null;
+        window.aimAt(opts.rest ? null : window.nearest());
         const ammo = g.weapons[g.wi].ammo;
+        const { angle } = g.p;
+        const landing = g.drop.phase === 'heli'; // you land facing the fight
         g.update(1 / 60);
         if (g.weapons[g.wi].ammo < ammo) out.shots++;
+        if (g.p.angle !== angle && !landing) out.turned++;
         if (g.state === 'paused') {
           const title = document.querySelector('#perks-title')?.textContent ?? '';
           if (/^Level/.test(title)) out.levelUps.push({ title, wave: g.wave, alive: g.zombies.filter((z) => !z.dead).length + g.toSpawn });
@@ -89,11 +94,16 @@ const play = (s, opts = {}) =>
     { s, opts },
   );
 
-// 1. Auto-fire: with only the move thumb down, the gun finds zombies and shoots them.
-let r = await play(6, { god: true, stopAtLevel: true, collect: true });
+// 1. Nobody aims for you: standing in the middle of them without the aim thumb, the gun neither turns nor fires.
+let r = await play(4, { god: true, rest: true });
+check(r.shots === 0 && r.turned === 0, `without the aim thumb no shot, and the gun stays where it points (${r.shots} shots, turned in ${r.turned} frames)`);
+const thumbShown = () => page.evaluate(() => window.game.coach?.guide.aim.shown ?? 0);
+const hint = await thumbShown();
+r = await play(6, { god: true, stopAtLevel: true, collect: true });
 const early = r.levelUps;
-check(r.shots > 5 && r.kills > 0, `auto-fire shoots with the aim thumb free (${r.shots} shots, ${r.kills} kills in 6s)`);
-await shot('01-auto-fire');
+check(r.shots > 5 && r.kills > 0, `with it the gun shoots (${r.shots} shots, ${r.kills} kills in 6s)`);
+check(hint > 0 && !(await thumbShown()), 'whoever stands there without aiming is shown how, also in a later run, and not any more once they do');
+await shot('01-aim');
 
 // 2. XP gems: kills fill the bar, and a full bar is a perk pick in the middle of the wave.
 if (!early.length) r = await play(40, { god: true, stopAtLevel: true, collect: true });
@@ -146,27 +156,49 @@ r = await page.evaluate(() => {
 });
 check(r.want.lv === r.got.lv && Math.abs(r.want.xp - r.got.xp) < 1e-6 && r.got.lv > 0, `save keeps XP and level (${JSON.stringify(r.got)})`);
 
-// 7. Auto-fire off: an idle aim thumb means no shooting.
+// 7. The gun points exactly where the thumb does, also right next to somebody. It stays there while the thumb goes
+// over to NADE, so the grenade flies at them and not where you walk, and then it follows your feet.
 r = await page.evaluate(async () => {
-  const { settings } = await import('/src/settings.ts');
   const g = window.game;
-  settings.autoFire = false;
   g.state = 'between';
   g.startWave();
   g.drop.t = g.drop.dur;
+  g.entrance = null;
   g.input.touchMode = true;
-  let shots = 0;
-  for (let i = 0; i < 60 * 8; i++) {
-    g.p.hp = g.stats.maxHp;
-    const ammo = g.weapons[g.wi].ammo;
-    g.update(1 / 60);
-    if (g.weapons[g.wi].ammo < ammo) shots++;
-    if (g.state === 'paused') document.querySelector('#perk-cards .card')?.click();
-  }
-  settings.autoFire = true;
-  return { shots };
+  g.levelsQueued = 0;
+  g.pickups = [];
+  window.ui.show(null);
+  g.state = 'playing';
+  const run = (s) => {
+    for (let i = 0; i < s * 60; i++) {
+      g.zombies = [];
+      g.spawnT = 9;
+      g.toSpawn = 9;
+      g.levelsQueued = 0;
+      g.p.hp = g.stats.maxHp;
+      g.update(1 / 60);
+    }
+  };
+  run(0.1);
+  const z = g.spawnZombie('walker', g.p.x + 150, g.p.y);
+  z.speed = 0;
+  window.aimAt({ x: g.p.x + 150, y: g.p.y + 30 });
+  g.updatePlayer(1 / 60);
+  const bent = g.p.angle - Math.atan2(30, 150);
+  window.aimAt(null);
+  g.input.move = { id: 1, ox: 0, oy: 0, x: -60, y: 0 };
+  run(0.3);
+  g.grenades = [];
+  g.grenadeCount = 1;
+  g.input.press('nade');
+  run(1 / 60);
+  const nade = g.grenades[0]?.vx > 0;
+  run(0.7);
+  const feet = Math.abs(g.p.angle);
+  g.input.move = null;
+  return { bent, nade, feet };
 });
-check(r.shots === 0, `auto-fire off: no shots without the aim thumb (${r.shots})`);
+check(Math.abs(r.bent) < 1e-9 && r.nade && Math.abs(r.feet - Math.PI) < 1e-6, `the gun points where the thumb does, the grenade flies there too, then it follows your feet (${JSON.stringify(r)})`);
 
 // 8. Every perk maxed: a level-up pays out cash instead of opening an empty perk screen.
 r = await page.evaluate(async () => {

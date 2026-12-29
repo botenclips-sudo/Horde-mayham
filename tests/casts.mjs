@@ -181,7 +181,6 @@ const string = await page.evaluate(() => {
   const at = [];
   let alive = 13;
   for (let i = 0; i < 300 && alive; i++) {
-    g.autoTarget = null;
     g.weapons[0].reloadT = 99;
     g.update(1 / 60);
     const now = g.zombies.filter((z) => !z.dead).length;

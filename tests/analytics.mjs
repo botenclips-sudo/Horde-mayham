@@ -55,8 +55,6 @@ async function playRun(page) {
     meta.data.tutorial = 99;
     meta.data.mode = 'endless';
     meta.data.map = 'lot';
-    const { setSetting } = await import('/src/settings.ts');
-    setSetting('autoFire', false); // a still player that shoots by itself can hold wave 2 off for ages
   });
   await page.evaluate(() => document.getElementById('start').click());
   await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
@@ -73,7 +71,7 @@ async function playRun(page) {
     document.getElementById('next-wave')?.click();
     // Wave 2: no god mode, stand still at 1 HP and let the horde win.
     g.reviveOffered = true;
-    // One hit kills (the auto-fire could otherwise hold the wave off for a long time).
+    // One hit kills (it would take a while otherwise).
     for (let i = 0; i < 60 * 240 && g.state !== 'over'; i++) {
       g.p.hp = Math.min(g.p.hp, 1);
       g.update(1 / 60);

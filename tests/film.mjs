@@ -186,7 +186,7 @@ await page.evaluate(async () => {
     }
     if (menu && menu !== 'breather') {
       menuT += dt;
-      g.input.move = null;
+      g.input.move = g.input.aim = null;
       if (menu !== 'over' && menuT > wait) {
         menuT = 0;
         B.answer();
@@ -204,6 +204,9 @@ await page.evaluate(async () => {
     }
     const d = B.dir;
     g.input.move = d.x || d.y ? { id: 1, ox: 110, oy: g.h * 0.72, x: 110 + d.x * 46, y: g.h * 0.72 + d.y * 46 } : null;
+    const a = B.aim(dt);
+    const [x, y] = [g.w * 0.66, g.h * 0.72];
+    g.input.aim = a === null ? null : { id: 2, ox: x, oy: y, x: x + Math.cos(a) * 46, y: y + Math.sin(a) * 46 };
   };
 });
 if (env.WAVE)

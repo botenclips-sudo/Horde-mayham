@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { tap } from './tap.mjs';
+import { thumb } from './aim.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -20,6 +21,7 @@ const check = (ok, what, more) => {
 };
 const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+await page.addInitScript(thumb);
 // With an ad network, or revive tokens would not be for sale (tests/rewards.mjs).
 await page.goto(server.resolvedUrls.local[0] + '?mockads');
 await page.waitForFunction(() => window.ui);
@@ -96,9 +98,9 @@ const hits = await page.evaluate(() => {
   g.fire = g.fire ?? (() => {});
   const w = g.weapons[0];
   g.input.mouse.x = 700;
-  g.autoTarget = front;
   g.p.angle = 0;
-  for (let i = 0; i < 240 && front.hp === 9000; i++) (g.p.hp = g.stats.maxHp), g.update(1 / 60);
+  for (let i = 0; i < 240 && front.hp === 9000; i++) (g.p.hp = g.stats.maxHp), window.aimAt(front), g.update(1 / 60);
+  g.input.aim = null;
   const rocket = { front: 9000 - front.hp, beside: 9000 - beside.hp, dmg: w.def.damage };
   // Ice makes them brittle.
   g.zombies = [];

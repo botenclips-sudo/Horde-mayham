@@ -3,6 +3,7 @@
 // Usage: npm run test:events. SHOTS=dir saves a picture of each.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { thumb } from './aim.mjs';
 import { mkdirSync } from 'node:fs';
 
 const SHOTS = process.env.SHOTS;
@@ -19,6 +20,7 @@ const check = (ok, what, more) => {
 const open = async () => {
   const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+  await page.addInitScript(thumb);
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.ui);
   await page.evaluate(async () => {
@@ -169,7 +171,6 @@ const ignore = async (kind, wave, map) => {
     const e = window.fight(kind, wave, map);
     let secs = 0;
     let near = 1e9;
-    g.pickAutoTarget = () => null; // the gun stays quiet
     for (; g.event && secs < 60; secs += 1 / 60) {
       if (kind === 'supply') (g.p.x = e.at.x > 1200 ? 300 : 2100), (g.p.y = e.at.y);
       if (kind === 'bounty') near = Math.min(near, Math.hypot(e.who.x - g.p.x, e.who.y - g.p.y));
@@ -198,7 +199,6 @@ const everywhere = async (kinds) => {
   const r = await page.evaluate(async ([kinds, tries]) => {
     const { MAPS } = await import('/src/maps.ts');
     const g = window.game;
-    g.pickAutoTarget = () => null;
     window.requestAnimationFrame = () => 0;
     const slow = [];
     let most = 0;
@@ -247,8 +247,10 @@ const loan = async () => {
         // Upgrades and ammo powers make it last longer: not here.
         g.xp = g.levelsQueued = g.active.ammo = 0;
         g.powers = [];
+        window.aimAt(z);
         window.step();
       }
+      window.aimAt(null);
       out.push([gun, lent === gun, +secs.toFixed(1), g.tossed.length, g.weapons.map((w) => w.def.id).join() === mine]);
       g.zombies = [];
       g.explosions = [];

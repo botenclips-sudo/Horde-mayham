@@ -19,7 +19,7 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 
 ## Controls
 
-- **Phone:** left thumb moves, the gun fires by itself. Buttons for dash, grenade, swap and reload. To aim yourself, drag on the right half (or switch auto-fire off in Settings).
+- **Phone:** left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap and reload.
 - **PC:** WASD to move, mouse to aim, left click to fire, Space or right click to dash, G for a grenade, Q / 1-4 / mouse wheel to swap, R to reload, F to put things down, P or Esc to pause.
 - **Controller:** sticks to move and aim, and every menu works with it too.
 

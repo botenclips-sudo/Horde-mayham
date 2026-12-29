@@ -25,7 +25,6 @@ let lastName = '';
 
 export class Bounty extends WaveEvent {
   readonly kind = 'bounty';
-  readonly prized = 'bounty';
   private readonly who: Beast;
   private readonly name: string;
   private seen = false;

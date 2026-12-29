@@ -15,7 +15,7 @@ let problems = 0;
 
 // The last two are a phone with large letters: Chrome zooms the page by the phone's font size.
 const SIZES = [[740, 360], [640, 320], [640, 360], [667, 375], [915, 412], [1280, 720], [615, 277], [533, 240]];
-const SCENES = process.env.ONLY?.split(',') ?? ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'down', 'guide', 'guide-lefty', 'manual', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
+const SCENES = process.env.ONLY?.split(',') ?? ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'down', 'guide', 'guide-lefty', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -35,7 +35,6 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       meta.data.totals.runs = 5;
       meta.data.tutorial = 99;
       settings.leftHanded = scene.endsWith('lefty');
-      settings.autoFire = scene !== 'manual' && !scene.startsWith('guide');
       settings.buttonSize = scene.endsWith('-large') ? 'large' : 'normal';
       const g = window.game;
       g.gameOver = () => {};
@@ -126,7 +125,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       if (scene === 'down') Object.assign(g, { down: true, reviveProg: 0.4 });
       if (scene.startsWith('tutorial')) {
         const tip = scene.split('-')[1] ?? 'fire';
-        const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
+        const text = { fire: 'DRAG YOUR OTHER THUMB TO AIM AND SHOOT', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
         g.coach = Object.assign(new Coach(), { tip, text, t: 1, update() {} });
       }
       if (scene.startsWith('event')) {
@@ -145,7 +144,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.toast('🎬 Clip saved');
       }
       if (scene.startsWith('guide')) {
-        // Both thumbs shown, as with auto-fire off.
+        // Both thumbs shown.
         g.coach = Object.assign(new Coach(), { teach() {}, update() {} });
         g.coach.guide.move.shown = g.coach.guide.aim.shown = 1;
       }
@@ -163,7 +162,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         delete g.ahead;
       }
       // On the radio at the worst moment: friends down, left-handed, with a mouse, with the longest line of a surprise.
-      if (['coop', 'down', 'lefty', 'manual', 'mouse', 'pad', 'boss', 'banner'].includes(scene) || scene.startsWith('tutorial')) {
+      if (['coop', 'down', 'lefty', 'mouse', 'pad', 'boss', 'banner'].includes(scene) || scene.startsWith('tutorial')) {
         g.subtitle = { who: 'CMDR. HALE', text: 'Supply bird overhead. Hold the ground it marks.', t: 3, all: 4 };
       }
       // Past the pop-in, when the text has its reading size.
@@ -249,7 +248,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         }
         for (const b of g.input.buttons) if (!b.hidden && far(b.x, b.y) < b.r) out.push(`the radio lies on the ${b.id} button`);
         if (g.input.touchMode && far(g.thumbX('move'), g.h * 0.68) < 45) out.push('the radio lies under the thumb you move with');
-        if (g.input.touchMode && !settings.autoFire && far(g.thumbX('aim'), g.h * 0.68) < 8) out.push('the radio lies under the thumb you aim with');
+        if (g.input.touchMode && far(g.thumbX('aim'), g.h * 0.68) < 8) out.push('the radio lies under the thumb you aim with');
         if (talk.x < 0 || talk.y < 0 || talk.x + talk.w > g.w || talk.y + talk.h > g.h) out.push('the radio runs off the screen');
       }
       // The faces of who comes next, next to a thumb button.

@@ -2967,20 +2967,6 @@ document.addEventListener('visibilitychange', () => {
   squadVisible();
   sfx.sleep(document.hidden);
 });
-// Touch aim assist, remembered per device.
-try {
-  game.aimAssist = localStorage.getItem('horde-aimassist') !== '0';
-} catch {
-  /* storage blocked: keep the default */
-}
-function setAimAssist(on: boolean) {
-  game.aimAssist = on;
-  try {
-    localStorage.setItem('horde-aimassist', on ? '1' : '0');
-  } catch {
-    /* storage blocked */
-  }
-}
 sfx.setVolumes(settings.music / 100, settings.sfx / 100);
 
 // ---------------------------------------------------------------- what is new
@@ -3062,13 +3048,11 @@ $('set-reset').addEventListener('click', () => {
   setColorBlind(false);
   setSetting('haptics', true);
   setSetting('voices', true);
-  setSetting('autoFire', true);
   setSetting('buttonSize', 'normal');
   setSetting('leftHanded', false);
   setSetting('meter', false);
   sfx.setVolumes(1, 1);
   sfx.setMuted(false);
-  setAimAssist(true);
   setSwarm(true);
   game.applyQuality();
   renderSettings();
@@ -3089,7 +3073,7 @@ function repaintFoes() {
 
 function renderSettings() {
   const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
-  const flag = (k: 'shake' | 'flashes' | 'haptics' | 'autoFire' | 'meter') => (v: boolean) => setSetting(k, v);
+  const flag = (k: 'shake' | 'flashes' | 'haptics' | 'meter') => (v: boolean) => setSetting(k, v);
   const q = (v: Quality, label: string, hint: string): Choice => ({ label, hint, on: settings.quality === v, pick: () => (setSetting('quality', v), game.applyQuality()) });
   const size = (v: ButtonSize, label: string): Choice => ({ label, hint: 'In the fight', on: settings.buttonSize === v, pick: () => setSetting('buttonSize', v) });
   const hand = (left: boolean): Choice => ({ label: left ? 'Left' : 'Right', hint: `Walk with the ${left ? 'right' : 'left'}`, on: settings.leftHanded === left, pick: () => setSetting('leftHanded', left) });
@@ -3163,8 +3147,6 @@ function renderSettings() {
     ]),
     card('Picture', picture),
     card('Controls', [
-      switchRow('Auto-fire', 'While your aim thumb rests', settings.autoFire, flag('autoFire')),
-      switchRow('Aim assist', 'Bends your shots to enemies', game.aimAssist, setAimAssist),
       choiceRow('Buttons', [size('small', 'S'), size('normal', 'M'), size('large', 'L')]),
       choiceRow('Aim with', [hand(true), hand(false)]),
     ]),
