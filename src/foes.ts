@@ -48,15 +48,15 @@ export function foePic(name: string): HTMLElement | null {
 /** Where the face is on a portrait: middle and size, in parts of the picture's width. */
 // prettier-ignore
 const FACE: Record<string, [number, number, number]> = {
-  boss: [0.68, 0.43, 0.46], juggernaut: [0.68, 0.66, 0.44], brood: [0.62, 0.25, 0.36], reaper: [0.69, 0.53, 0.44],
-  sludge: [0.72, 0.52, 0.60], titan: [0.47, 0.30, 0.38], zero: [0.60, 0.36, 0.50],
-  walker: [0.58, 0.55, 0.46], runner: [0.67, 0.48, 0.46], bloater: [0.71, 0.40, 0.46], tank: [0.62, 0.39, 0.46],
-  shield: [0.52, 0.50, 0.38], leaper: [0.58, 0.23, 0.42], webber: [0.62, 0.25, 0.46], spitter: [0.69, 0.23, 0.44],
-  bomber: [0.64, 0.27, 0.48], roller: [0.61, 0.24, 0.38], screamer: [0.64, 0.37, 0.42], crawler: [0.56, 0.20, 0.40],
-  dog: [0.49, 0.19, 0.38], necro: [0.42, 0.49, 0.34], soldier: [0.51, 0.69, 0.46], electric: [0.62, 0.35, 0.44],
-  burrower: [0.47, 0.16, 0.34], medic: [0.60, 0.37, 0.42], wraith: [0.48, 0.34, 0.42], sludger: [0.70, 0.32, 0.58],
-  icer: [0.60, 0.29, 0.46], parasite: [0.64, 0.18, 0.36], mutant: [0.41, 0.60, 0.38], blob: [0.60, 0.30, 0.58],
-  psyker: [0.73, 0.26, 0.52], mimic: [0.58, 0.56, 0.60],
+  boss: [0.68, 0.43, 0.46], juggernaut: [0.36, 0.68, 0.46], brood: [0.60, 0.35, 0.52], reaper: [0.64, 0.52, 0.54],
+  sludge: [0.62, 0.44, 0.86], titan: [0.55, 0.60, 0.52], zero: [0.34, 0.36, 0.56],
+  walker: [0.58, 0.55, 0.46], runner: [0.46, 0.24, 0.42], bloater: [0.60, 0.32, 0.62], tank: [0.60, 0.36, 0.54],
+  shield: [0.66, 0.42, 0.44], leaper: [0.36, 0.44, 0.52], webber: [0.59, 0.30, 0.44], spitter: [0.42, 0.36, 0.56],
+  bomber: [0.60, 0.42, 0.46], roller: [0.38, 0.24, 0.46], screamer: [0.58, 0.28, 0.52], crawler: [0.42, 0.24, 0.46],
+  dog: [0.74, 0.30, 0.56], necro: [0.46, 0.42, 0.44], soldier: [0.62, 0.30, 0.56], electric: [0.55, 0.26, 0.46],
+  burrower: [0.41, 0.19, 0.36], medic: [0.64, 0.30, 0.58], wraith: [0.49, 0.34, 0.46], sludger: [0.66, 0.36, 0.70],
+  icer: [0.27, 0.36, 0.42], parasite: [0.60, 0.34, 0.48], mutant: [0.36, 0.70, 0.42], blob: [0.58, 0.36, 0.70],
+  psyker: [0.46, 0.22, 0.48], mimic: [0.58, 0.56, 0.60],
 };
 
 /** The face for a boss's health bar: a square of the portrait. Null with the classic zombies, or until it has loaded. */

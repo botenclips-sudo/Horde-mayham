@@ -23,6 +23,7 @@ import build_rig as R  # noqa: E402
 import chitin as C  # noqa: E402
 import drones as D  # noqa: E402
 import faces  # noqa: E402
+import heads as H  # noqa: E402
 import stage as S  # noqa: E402
 from bosses import RIGS  # noqa: E402
 
@@ -37,24 +38,36 @@ VIEW = dict(ang=-32, up=0.72, dist=2.05, t=0.0, turn=0.4, legs=1.0, without='', 
 OWN = {
     'boss': dict(dist=2.9, up=0.9, arms={-1: (-8, -52, 0), 1: (10, -40, 0)}, shoulder=(0.35, 0.50, 0.6)),
     'reaper': dict(dist=2.9, up=1.0, arms={-1: (-6, -58, 0), 1: (12, -44, 0)}, shoulder=(0.35, 0.30, 0.7)),
-    'titan': dict(ang=-24, up=1.1, dist=3.1),
-    'juggernaut': dict(ang=-28, up=0.8, dist=2.4),
-    'brood': dict(ang=-26, up=1.0, dist=2.4),
+    'titan': dict(ang=-20, up=1.0, dist=2.7, arms={-1: (-6, -66, 0, 0.74), 1: (14, -58, 0, 0.74)}, shoulder=(0.24, 0.66, 0.6)),
+    'juggernaut': dict(ang=26, up=0.8, dist=2.5),
+    'brood': dict(ang=-18, up=0.85, dist=2.3, legs=0.74),
     'sludge': dict(ang=-28, up=0.95, dist=2.6),
-    'zero': dict(ang=-26, up=1.0, dist=2.6),
+    'zero': dict(ang=26, up=0.95, dist=2.6),
     'walker': dict(arms={-1: (-10, -42, 0), 1: (8, -20, 0)}),
-    'runner': dict(arms={-1: (-10, -46, 0, 0.86), 1: (8, -20, 0, 0.9)}),
-    'soldier': dict(arms={-1: (-10, -50, 0, 0.84), 1: (8, -24, 0, 0.9)}),
-    'shield': dict(ang=-24, dist=2.1, arms={-1: (-26, -30, 0), 1: (22, -34, 0)}, shoulder=(0.24, 0.52, 0.56)),
+    'runner': dict(ang=-34, up=0.8, dist=2.1, legs=0.72),
+    'bloater': dict(ang=-20, up=0.8, dist=2.3),
+    'spitter': dict(ang=30, up=1.05, dist=2.3, legs=0.80),
+    'screamer': dict(ang=-16, up=0.75, dist=2.4),
+    'shield': dict(ang=-20, up=0.9, dist=2.1, arms={-1: (-10, -58, 0, 0.8), 1: (14, -50, 0, 0.8)}, shoulder=(0.24, 0.62, 0.52)),
+    'necro': dict(ang=24, up=0.8, dist=2.3),
+    'tank': dict(ang=-30, up=0.75, dist=2.7),
+    'crawler': dict(ang=-32, up=0.9, dist=2.15),
+    'leaper': dict(ang=30, up=0.8, dist=2.3),
+    'soldier': dict(ang=26, up=1.15, dist=2.4, legs=0.74),
+    'electric': dict(ang=-26, up=0.85, dist=2.4),
+    'bomber': dict(ang=-20, up=0.8, dist=2.2),
+    'burrower': dict(ang=24, up=0.8, dist=2.4),
+    'medic': dict(ang=-24, up=0.85, dist=2.3),
+    'icer': dict(ang=32, up=0.8, dist=2.4),
+    'roller': dict(ang=34, up=0.8, dist=2.4),
+    'parasite': dict(ang=-20, up=1.0, dist=2.2, legs=0.70),
     'wraith': dict(ang=-14, up=0.85, dist=2.2),
-    'webber': dict(ang=-24, up=0.62, dist=2.2, legs=0.66),
-    'screamer': dict(without=r'maw\.|mt\d'),
-    'dog': dict(ang=-26, up=0.85, lid=0.25, brow=0.55, eyes=(1.17, 0.205, 0.87, 0.125)),
+    'webber': dict(ang=-18, up=0.7, dist=2.4, legs=0.72),
+    'dog': dict(ang=-30, up=0.85, dist=2.4),
     'mutant': dict(ang=30, up=0.9, dist=3.0, arms={1: (30, -58, 0, 0.72)}, shoulder=(0.22, 0.48, 0.60)),
     'mimic': dict(ang=-24, up=1.05, dist=2.7, eyes='none'),
-    'burrower': dict(ang=-34, up=0.8, dist=2.3, without='scoop'),
-    'blob': dict(ang=-24, up=0.8, dist=2.3, eyes=(0.66, 0.30, 0.66, 0.19)),
-    'psyker': dict(ang=-24, up=0.8, dist=2.3, eyes=(0.62, 0.24, 0.72, 0.145)),
+    'blob': dict(ang=-18, up=0.95, dist=2.4),
+    'psyker': dict(ang=22, up=0.8, dist=2.3),
     'sludger': dict(ang=-28, up=0.8, dist=2.4),
 }
 
@@ -93,6 +106,22 @@ def frame(cam, margin=0.035):
         cam.data.lens *= k
 
 
+def crop(cam):
+    """Where the face is in the picture, for FACE in src/foes.ts: middle and size. A first guess, look at it."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    p = []
+    for name in H.LOOK['parts']:
+        o = bpy.data.objects.get(name)
+        if o and re.match('jaw|helm|eye|skullb|ball|shroom|mouth|lips|snout|star|disc|neck', o.name):
+            e = o.evaluated_get(dg)
+            p += [world_to_camera_view(bpy.context.scene, cam, e.matrix_world @ Vector(c)) for c in e.bound_box]
+    if not p:
+        return None
+    x0, x1, y0, y1 = min(q.x for q in p), max(q.x for q in p), 1 - max(q.y for q in p), 1 - min(q.y for q in p)
+    k = min(1, max(x1 - x0, y1 - y0) * 1.12)
+    return [round(min(max(q, k / 2), 1 - k / 2), 2) for q in ((x0 + x1) / 2, (y0 + y1) / 2)] + [round(k, 2)]
+
+
 faces.wear()
 os.makedirs(OUT, exist_ok=True)
 for kind in WANT or [*D.BUGS, *RIGS]:
@@ -113,7 +142,7 @@ for kind in WANT or [*D.BUGS, *RIGS]:
         for o in [o for o in bpy.data.objects if re.match(V['without'], o.name)]:
             bpy.data.objects.remove(o)
     if V['legs'] != 1:
-        faces.swing([o for o in bpy.data.objects if re.match(r'(leg|l)\d', o.name)], (0, 0, 0.45), size=V['legs'])
+        faces.swing([o for o in bpy.data.objects if re.match(r'(leg|l)\d|(hipj|fem|fh|th|kn-?1|kneej|cap|tib|sp\d-?1|anj|toe|dew-?1)(\.|$)', o.name)], (0, 0, 0.45), size=V['legs'])
     faces.finish(kind, m)
     faces.aim(CAM)
     sc = S.cycles(SIZE, SIZE, SMP)
@@ -134,4 +163,4 @@ for kind in WANT or [*D.BUGS, *RIGS]:
     cam = S.camera(tuple(CAM), (0.25, 0, 0.5), lens=40)
     frame(cam)
     S.render(os.path.join(OUT, f'{kind}.png'))
-    print('done', kind, flush=True)
+    print('done', kind, 'face', crop(cam), flush=True)

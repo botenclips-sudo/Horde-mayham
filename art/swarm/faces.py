@@ -1,8 +1,9 @@
 """The heads of the swarm, for pictures that look them in the face (portraits.py, ../keyart/scene.py).
 
-The game only ever sees these creatures from above, so drones.py and bosses.py stop at a helmet with eyes
-on top. From the front they need more: a mouth full of teeth, brows, lids. wear() swaps the heads; after
-that the builders of drones.py and bosses.py make creatures with faces.
+Most have a face of their own, the same one as in the game (heads.py). The Drone, the Gilded one
+and the Brood Queen share the classic one: from above a helmet with eyes, from the front that needs a mouth
+full of teeth and brows. wear() swaps it in, and gives every eye a heavy lid; after that the builders of drones.py
+and bosses.py make creatures with faces.
 
     faces.wear()
     faces.SET.update(turn=-0.2)            # before building: how the next one looks
@@ -21,6 +22,7 @@ from mathutils import Matrix, Vector
 import bosses as B
 import chitin as C
 import drones as D
+import heads as H
 import stage as S
 from chitin import bell, fbm, smooth
 from drones import lerp, v
@@ -50,7 +52,7 @@ def stare(name, at, r, look, m, lid=None, side=None):
     side = side if side is not None else 0 if abs(c.y) < 0.03 else math.copysign(1, c.y)
     ball = C.ball(name, c, 1.0, m, nu=64, nv=48)
     # The lid: the upper part of a slightly bigger ball, tipped over the eye and down toward the nose.
-    skin = next(C.MATS[k] for k in ('jelly', 'slime', 'crate', 'limb') if k in C.MATS)
+    skin = lid if lid and not lid.name.startswith('pit') else next(C.MATS[k] for k in ('jelly', 'slime', 'crate', 'limb') if k in C.MATS)
     cap = C.shell(name + 'lid', c, (1.14, 1.14, 1.14), skin, steep=90, lip=0.16, nu=60, nv=26,
                   relief=lambda p, rho, ang: (fbm(p, 2.4, 3) * 0.10, {'tone': 0.5 * smooth(rho, 0.8, 1.0)}))
     ball.scale = cap.scale = (r, r, r)
@@ -89,31 +91,6 @@ def swing(objs, at, yaw=0.0, pitch=0.0, roll=0.0, size=1.0):
         o.matrix_basis = joint.matrix_world.inverted() @ w
     joint.rotation_euler = [math.radians(q) for q in (roll, pitch, yaw)]
     joint.scale = (size,) * 3
-
-
-def grin(c, w, h, m, pitch=0.0, teeth=9, gum=('#7c2a2c', '#2a0a0e', '#c56a60'), n2=8, seed=1):
-    """A mouth in a body that has no skull: a dark gash at c, w and h are half its width and height."""
-    rnd = random.Random(seed)
-    g = C.flesh('gum', *gum, rough=0.22, wet=1.0, scale=0.5)
-    maw = C.flesh('maw', '#3a0a0e', '#0a0203', '#6e1c1e', rough=0.25, wet=1.0, sss=0.0)
-    tooth = C.horn('tooth', '#6a4a30', '#e2cfa6', '#fffaf0', scale=0.35, wet=0.9, rough=0.2)
-    bow = 0.55  # how far the corners of the mouth go back
-
-    def lip(a, k=1.0):
-        y = math.sin(a) * w * k
-        return v(-bow * w * (y / w) ** 2, y, math.cos(a) * h * k + 0.22 * h * (abs(y) / w) ** 2)
-    with D.hang((0, 0, 0), move=c, pitch=pitch):
-        C.ball('gash', (-0.30 * w, 0, 0.10 * h), (0.34 * w, w * 0.94, h * 1.02), maw, lambda p: fbm(p / w, 5, 3) * 0.05 * w, nu=60, nv=40)
-        ring = [lip(a) + v(0.10 * w, 0, 0) for a in np.linspace(0, math.tau, 33)]
-        C.tube('lips', ring, [h * 0.24] * 33, g, lambda p, u, a: fbm(p / w, 7, 3) * 0.04 * w, nu=20, nv=150, depth=0.01)
-        for up in (1, -1):
-            k = teeth if up > 0 else n2
-            for i in range(k):
-                y = lerp(-0.86, 0.86, i / (k - 1)) + rnd.uniform(-0.02, 0.02)
-                b = lip(math.asin(y) if up > 0 else math.pi - math.asin(y), 0.98) + v(0.16 * w, 0, 0)
-                fang = i in ((2, k - 3) if up > 0 else (1, k - 2))
-                ln = h * (1.25 if fang else rnd.uniform(0.62, 0.95)) * (1 - 0.45 * y * y)
-                D.thorn(f'gt{up}{i}', b, b + v(0.05 * w, 0, -up * ln), h * (0.26 if fang else 0.19), tooth, bend=(0.03 * w, 0, 0))
 
 
 def face(m, x, z, r, **kw):
@@ -208,19 +185,8 @@ def skull(m, x, z, r, eyes=2, eye=0.33, horns=1, hornlen=1.0, crest=1.0, long=1.
 
 # What some of them need on top: a mouth where the game shows none, eyes in another place.
 def _blob(m):
-    grin((0.96, 0, 0.30), 0.50, 0.19, m, pitch=-0.10, teeth=11, n2=9, gum=('#0f5a4c', '#022019', '#7ae0c0'))
-
-
-def _psyker(m):
-    grin((0.76, 0, 0.42), 0.40, 0.13, m, teeth=10, gum=('#7a2a8a', '#1c0426', '#e08aff'))
-
-
-def _slug(m):
-    grin((1.14, 0, 0.27), 0.25, 0.105, m, teeth=8, n2=7, gum=('#4a6a14', '#18240a', '#c8e86a'))
-
-
-def _king(m):
-    grin((1.0, 0, 0.26), 0.24, 0.105, m, teeth=9, n2=8, gum=('#4a6a14', '#18240a', '#c8e86a'))
+    # No teeth. It has no use for them.
+    H.gulp((0.98, 0, 0.30), 0.44, 0.17, ('#1f8a78', '#032420', '#c8ffe8'), '#02120e', strings=5)
 
 
 def _crate(m):
@@ -235,7 +201,7 @@ def _moth(m):
         swing([o for o in bpy.data.objects if o.name in (f'hw{s}', f'fw{s}')], (0.0, s * 0.10, 0.78), 0, -64, s * 38, 0.80)
 
 
-MORE = {'wraith': _moth, 'blob': _blob, 'psyker': _psyker, 'sludger': _slug, 'sludge': _king, 'mimic': _crate}
+MORE = {'wraith': _moth, 'blob': _blob, 'mimic': _crate}
 
 
 def wear():
@@ -260,6 +226,7 @@ def ready(kind, **own):
     EYES.clear()
     SET.clear()
     SET.update({**PLAIN, 'soft': kind in SOFT, **own})
+    H.LOOK.update(turn=SET['turn'], close=True, parts=[])
 
 
 def finish(kind, m=None):

@@ -697,6 +697,20 @@ def eyeball(name, iris, deep='#0b0708', power=0.35, slit=True):
 
 
 @cached
+def facets(name, base, deep, light, power=0.3, scale=44):
+    """An insect's eye: hundreds of small lenses, dark in the middle, a colored shine around it. No pupil: it sees
+    everything at once."""
+    n = Nodes(name)
+    core = n.math('SUBTRACT', 1.0, n.facing(0.45))
+    net = n.ramp(n.cells(scale), 0.0, 0.10)
+    col = n.colors(core, (0.0, light), (0.35, base), (0.80, blend(base, deep, 0.75)), (1.0, deep))
+    col = n.mix(n.ramp(net, 1.0, 0.0, 0.0, 0.75), col, rgb(deep))
+    nb = n.bump(net, 0.5, 0.012)
+    n.set(Base_Color=col, Emission_Color=col, Emission_Strength=power, Roughness=0.16, Normal=nb, Coat_Weight=1.0, Coat_Roughness=0.05)
+    return n.m
+
+
+@cached
 def slime(name, base, deep, light, power=0.25, clear=0.35):
     """Thick jelly: you look a little way into it, bubbles and dark lumps hang inside, the skin is wet."""
     n = Nodes(name)

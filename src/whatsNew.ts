@@ -9,7 +9,7 @@ import { kept } from './kept';
 import { LOOKS } from './readability';
 
 /** Another one whenever the cards change (newThings in main.ts): then the title offers the page again. */
-const ISSUE = '2026-12-29';
+const ISSUE = '2026-12-30';
 
 let read = '';
 const write = kept('horde-new', (v) => (read = String(v)));
