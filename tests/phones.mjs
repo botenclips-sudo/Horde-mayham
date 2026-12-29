@@ -196,7 +196,13 @@ check(edge, 'a thumb that comes in from the edge steers, and is not "back to the
     await page.waitForTimeout(150);
     return on();
   };
-  const touch = () => page.touchscreen.tap(370, 5);
+  // Until the browser knows of the steps that the game puts on the history for it: on a busy machine a press right after
+  // the touch would be faster than those, and leave.
+  const touch = async () => {
+    await page.touchscreen.tap(370, 5);
+    await page.waitForFunction(() => history.state?.back === 5);
+    await page.waitForTimeout(100);
+  };
   const start = () =>
     page.evaluate(() => {
       window.same = true;
