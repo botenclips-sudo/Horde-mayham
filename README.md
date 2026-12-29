@@ -13,6 +13,7 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 - **A story** in eight missions, told by two people on the radio who look at you while they talk, with a morning after at the end of it.
 - **A different rule every week**: a random gun every wave, a boss in every wave, half as many zombies but giants, three saw blades and a pistol. Eight of them take turns, each week on another map.
 - Between runs you keep **brains** 🧠 for guns and training, XP levels that unlock maps and modes, gear from boss crates, daily missions and 47 badges. A run can be saved between waves and continued later.
+- **For all eyes and hands**: colors for the color-blind, soft flashes, a steady picture, left-handed controls and three sizes of buttons.
 - Every boss kill and last stand can be saved as a video clip, and "Challenge a friend" makes a link with the same map, mode and mutators and your wave as the target.
 
 ## Controls
@@ -39,7 +40,7 @@ Pushes to the default branch deploy to GitHub Pages (`.github/workflows/deploy.y
 
 ## Leaderboards
 
-Endless runs and Daily Runs can be posted to global leaderboards on Supabase. One-time setup: run `supabase/leaderboard.sql` in the Supabase SQL editor, then put the project's publishable key in `SUPABASE_KEY` in `src/leaderboard.ts` (never a secret key). Leaderboards stay hidden while the key is empty.
+Endless runs and Daily Runs can be posted to global leaderboards on Supabase. One-time setup: run `supabase/leaderboard.sql` in the Supabase SQL editor, then put the project's publishable key in `SUPABASE_KEY` in `src/leaderboard.ts` (never a secret key). Leaderboards stay hidden while the key is empty, and HQ > Ranks says "not open yet" until the SQL has been run. `npm run test:ranks` plays the table with the same rules.
 
 ## Co-op
 
@@ -55,7 +56,8 @@ Every file in `src/` starts with a line that says what it is for. The big pictur
 - **Balance:** `data.ts` (guns, enemies, perks), `pacing.ts` (how many, how hard), `casts.ts` (who comes in a wave), `bossPlan.ts` and `rush.ts` (which boss when), `events/` (surprises), `weekly.ts` (the rule of the week), `maps.ts`.
 - **The story:** `campaign.ts` (the missions and everything that is said), `radio.ts` and `radioVoice.ts` (faces and voices), `ending.ts`.
 - **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`, `guide.ts` (the monster guide).
-- **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css.
+- **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css. At an update worth telling, give `newThings` in `main.ts` its cards and `whatsNew.ts` a new `ISSUE`: then the title offers "What's new" to everybody who has played before.
+- **What a color means:** `readability.ts` (danger, goals, help, for usual and for color-blind eyes).
 - **Online:** `net.ts` (co-op rooms), `leaderboard.ts` (table and rules in `supabase/leaderboard.sql`).
 - **Pictures** are rendered in Blender by the scripts in `art/`; each folder there has a README with the commands.
 
