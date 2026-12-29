@@ -50,7 +50,7 @@ import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { Clip, ClipRecorder } from './clips';
-import { phoneBack } from './back';
+import { LINK, phoneBack } from './back';
 import { baking, spare } from './bakery';
 import { FIGHT, inTurn, LATER, SOON } from './load';
 import { booting, deploy, openTitle, prepare } from './loading';
@@ -2752,7 +2752,10 @@ setInterval(() => {
 // The game on the home screen gets every link to it. When it is open already only the end of its address changes: start
 // over with that. A run that is on waits on the title.
 window.addEventListener('hashchange', () => {
-  if (/^#(c|join|go)=/.test(location.hash)) location.reload();
+  if (!LINK.test(location.hash)) return;
+  // The invite to the room that you are in already, tapped once more.
+  if (room && location.hash === `#join=${room.code}`) history.replaceState(history.state, '', location.pathname + location.search);
+  else location.reload();
 });
 
 // Back from Stripe Checkout (or just opening the game): add any diamonds the server says are paid for.

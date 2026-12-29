@@ -8,6 +8,9 @@
  */
 const STEPS = 5;
 
+/** How the address of a link into the game ends: a friend's challenge, a co-op room, a shortcut of the icon. */
+export const LINK = /^#(c|join|go)=/;
+
 const at = () => Number(history.state?.back) || 0;
 
 /** `back` goes one step back, and says if there was one. `leaving`: there was none, and the next press leaves. */
@@ -25,6 +28,8 @@ export function phoneBack(back: () => boolean, leaving: () => void) {
   };
   for (const e of ['pointerup', 'touchend', 'keydown']) window.addEventListener(e, fill, { capture: true, passive: true });
   window.addEventListener('popstate', () => {
+    // Nobody went back: a link has come in while the game is open.
+    if (LINK.test(location.hash)) return;
     const now = at();
     const pressed = now < was;
     was = now;
