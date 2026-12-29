@@ -2,7 +2,7 @@
 
 A top-down zombie horde shooter for the phone browser, inspired by SAS: Zombie Assault 4. Play it at <https://botenclips-sudo.github.io/Horde-mayham/>.
 
-A helicopter drops you into a horde. Level up in the middle of the fight, shop between waves, and get out by chopper after a boss, or stay for more.
+A helicopter drops you into a horde. Level up in the fight, pick your perks and shop between waves, and get out by chopper after a boss, or stay for more.
 
 - **Seven maps**, each with a danger of its own (trains, exploding fuel pumps, steam, ice and blizzards, lasers) and a boss who lives there and waits at wave 10.
 - **33 enemies**, seven of them bosses with several stages. From wave 4 on many waves are led by somebody: a pack of leapers, a wall of shields, a choir. You are told who is coming, so you can shop for it.

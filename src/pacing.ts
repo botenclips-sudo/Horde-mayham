@@ -47,6 +47,13 @@ export const KILLS_PER_BRAIN = 22;
 /** XP for the next run level: the first comes in seconds, then a bit more than one a wave. */
 export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level);
 
+/**
+ * Share of your health that a level gives back on the spot. The perk itself comes later, after the wave: this keeps a
+ * level worth something in the fight, and makes up for the perks you have to do without until then. Without it and with
+ * the later shop, 15 of 48 first runs ended by wave 6 instead of 5; with both as they are now it is 8.
+ */
+export const LEVEL_HEAL = 0.15;
+
 /** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
 export const HEALTH_DROP = 0.012;
 /** On a mission, which has no shop and no break to patch you up. */
@@ -61,11 +68,13 @@ export const LIFESTEAL_BANK = 6;
  * wait this long too. Before this rule a screen came every 18 seconds, one in four within 10 seconds of the last.
  */
 export const STOP_GAP = 45;
+/** The first stop of a mission comes sooner: some are won in under a minute, and what you earned there should count. */
+export const MISSION_STOP = 25;
 /** On a mission a stop waits for a moment with few of them around, but not longer than this many seconds more. */
 export const STOP_PATIENCE = 12;
 
-/** The shop opens by itself after this wave and after every 5th. Early, so that nobody plays half a run with one gun, but not right after the first perks. */
-export const FIRST_SHOP = 3;
+/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun (with 3, four times as many first runs end in the first three waves). */
+export const FIRST_SHOP = 2;
 
 /** Your first three Endless runs go easier on you: this share of the damage gets through. */
 export const ROOKIE = [0.6, 0.75, 0.9];

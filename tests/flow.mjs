@@ -1,10 +1,10 @@
 // Flow runs test: auto-fire on touch, XP gems and level-ups that are saved up and never stop a fight, the stops
-// after some of the waves with a short breather after the others, and the shop after wave 3 and every 5th. Usage: npm run test:flow (starts its own Vite dev server).
+// after some of the waves with a short breather after the others, and the shop after wave 2 and every 5th. Usage: npm run test:flow (starts its own Vite dev server).
 // SHOTS=dir also saves phone-sized screenshots.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
-import { tap } from './tap.mjs';
+import { hold, tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -38,6 +38,7 @@ const takeLevelUps = async (most) => {
 };
 const waiting = () => page.evaluate(() => window.game.picks);
 
+await hold(page);
 // A returning player (quick drop, no tutorial) starts an Endless run on the Parking Lot.
 await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
@@ -115,15 +116,17 @@ check((await page.isVisible('#breather')) && !(await page.isVisible('#shop')), '
 await shot('04-breather');
 await tap(page, '#breather-go');
 
-// 4. A wave this soon after a stop ends without one. What you earned in it waits, and the button in the break has it.
-r = await page.evaluate(() => {
-  const g = window.game;
-  g.gainXp(g.xpNeed() - g.xp);
-  return { wave: g.wave, state: g.state };
-});
+// 4. The first shop comes early, after wave 2: nobody should lose a run without having held a second gun.
+r = await play(120, { god: true, finish: 5 });
+await takeLevelUps(9);
+check(r.wave === 2 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 2 clear opens the first shop (${r.state}, wave ${r.wave})`);
+await tap(page, '#next-wave');
+
+// 4b. A wave this soon after a stop ends without one. What you earned in it waits, and the button in the break has it.
+await page.evaluate(() => window.game.gainXp(window.game.xpNeed() - window.game.xp));
 r = await play(120, { god: true, finish: 5 });
 saved = await waiting();
-check(r.wave === 2 && saved > 0 && !(await page.isVisible('#perks')) && (await page.isVisible('#breather')), `wave 2 follows too soon for another stop: only the breather (${saved} saved)`);
+check(r.wave === 3 && saved > 0 && !(await page.isVisible('#perks')) && (await page.isVisible('#breather')), `wave 3 follows too soon for another stop: only the breather (${saved} saved)`);
 check((await page.textContent('#breather-perks')) === `+${saved} PERK${saved > 1 ? 'S' : ''}`, 'its button says how many perks are waiting');
 await shot('05-breather-with-perks');
 await tap(page, '#breather-shop');
@@ -131,13 +134,17 @@ took = await takeLevelUps(9);
 check(took === saved && (await page.isVisible('#shop')), `the button deals the perks, then opens the shop (${took} of ${saved})`);
 await tap(page, '#next-wave');
 r = await page.evaluate(() => ({ state: window.game.state, wave: window.game.wave }));
-check(r.state === 'playing' && r.wave === 3, 'next wave starts from the shop');
+check(r.state === 'playing' && r.wave === 4, 'next wave starts from the shop');
 
-// 4b. The first shop comes early, after wave 3: nobody should play half a run with one gun.
+// 4c. After 45 seconds of fighting it is time for a stop again.
+await page.evaluate(() => {
+  const g = window.game;
+  g.gainXp(g.xpNeed() - g.xp);
+  g.sinceStop = 45;
+});
 r = await play(120, { god: true, finish: 5 });
-await takeLevelUps(9);
-check(r.wave === 3 && (await page.isVisible('#shop')) && !(await page.isVisible('#breather')), `wave 3 clear opens the first shop (${r.state}, wave ${r.wave})`);
-await tap(page, '#next-wave');
+took = await takeLevelUps(9);
+check(r.wave === 4 && !r.stopped && took > 0 && (await page.isVisible('#breather')), `a wave later you pick by yourself again (${took} perks after wave ${r.wave})`);
 
 // 5. Wave 5 (the mini-boss) ends in the full shop, not the breather.
 await page.evaluate(() => {
@@ -201,6 +208,28 @@ r = await page.evaluate(async () => {
 });
 check(r.state === 'playing' && r.paid && r.lq === 0, `all perks maxed: level-up pays cash, no stall (${JSON.stringify(r)})`);
 
+// 8b. A level heals you on the spot, but not where nothing heals you.
+r = await page.evaluate(() => {
+  const g = window.game;
+  const out = {};
+  for (const mode of ['endless', 'hardcore']) {
+    g.configure(mode);
+    g.newRun();
+    g.startWave();
+    g.drop.t = g.drop.dur;
+    g.update(1 / 60);
+    g.zombies = [];
+    g.toSpawn = 9;
+    g.p.hp = 40;
+    g.gainXp(g.xpNeed());
+    g.update(1 / 60);
+    out[mode] = Math.round(g.p.hp - 40);
+  }
+  g.configure('endless');
+  return out;
+});
+check(r.endless === 15 && r.hardcore === 0, `a level gives back health, except in Hardcore (${JSON.stringify(r)})`);
+
 // 9. The first three runs go easier on you, and from the fourth on every hit counts in full.
 r = await page.evaluate(async () => {
   const { meta } = await import('/src/meta.ts');
@@ -251,7 +280,7 @@ check(r.waits && r.xp > 0 && r.hp > 0 && r.left === 0, `what drops beside the ge
 // 11. A mission has no waves to wait for: the perks come in the fight, but seldom and all together.
 r = await page.evaluate(async () => {
   const { OPS } = await import('/src/campaign.ts');
-  const { STOP_GAP, STOP_PATIENCE } = await import('/src/pacing.ts');
+  const { STOP_GAP, MISSION_STOP } = await import('/src/pacing.ts');
   const g = window.game;
   g.configureOp(OPS[0]);
   g.newRun();
@@ -261,7 +290,6 @@ r = await page.evaluate(async () => {
   let owed = 0;
   for (let i = 0; i < 60 * 130; i++) {
     g.p.hp = g.stats.maxHp;
-    g.opS.t = Math.max(g.opS.t ?? 0, 0);
     g.zombies = g.zombies.slice(0, 3);
     // A level every ten seconds.
     if (i % 600 === 599) g.gainXp(g.xpNeed() - g.xp);
@@ -276,9 +304,9 @@ r = await page.evaluate(async () => {
     for (; g.state === 'paused' && n < 20; n++) document.querySelector('#perk-cards .card').click();
     stops.push({ t: Math.round(t), n, owed, left: g.picks });
   }
-  return { stops, gap: STOP_GAP, most: STOP_GAP + STOP_PATIENCE, t: Math.round(t) };
+  return { stops, gap: STOP_GAP, first: MISSION_STOP, t: Math.round(t) };
 });
-check(r.stops.length > 0 && r.stops.every((s, i) => s.t - (r.stops[i - 1]?.t ?? 0) >= r.gap - 1 && s.n === s.owed && s.left === 0), `on a mission the perks come together, ${r.gap} s apart or more (${JSON.stringify(r.stops)} in ${r.t} s)`);
+check(r.stops.length > 1 && r.stops.every((s, i) => (i ? s.t - r.stops[i - 1].t >= r.gap - 1 : s.t >= r.first - 1) && s.n === s.owed && s.left === 0), `on a mission the perks come together, after ${r.first} s and then ${r.gap} s apart or more (${JSON.stringify(r.stops)} in ${r.t} s)`);
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
 await browser.close();

@@ -11,7 +11,7 @@ import { BossPlan } from './bossPlan';
 import { diceOf } from './dice';
 import { type Cast, castById, Casting, faces, FIRST_WAVE, specials, voiceOf } from './casts';
 import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, STOP_GAP, STOP_PATIENCE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, STOP_GAP, STOP_PATIENCE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, LEVEL_HEAL, MISSION_HEALTH, MISSION_STOP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
@@ -1723,8 +1723,8 @@ export class Game {
     this.levelsQueued = 0;
     this.bonusPicks = 0;
     this.levelled = false;
-    // The first wave may end in a stop however short it was. A mission starts with a fight.
-    this.sinceStop = this.op ? 0 : STOP_GAP;
+    // The first wave may end in a stop however short it was.
+    this.sinceStop = this.op ? STOP_GAP - MISSION_STOP : STOP_GAP;
     this.autoTarget = null;
     this.rerolls = 2;
     this.payloadN = this.moreShots = this.strikeT = 0;
@@ -2081,7 +2081,8 @@ export class Game {
       return;
     }
     const { x, y } = this.p;
-    this.addText(x, y - 36, `LEVEL ${this.level}! +1 PERK`, XP_BLUE, 16);
+    if (this.medkits && this.p.hp < this.stats.maxHp) this.heal(this.stats.maxHp * LEVEL_HEAL);
+    this.addText(x, y - 46, `LEVEL ${this.level}! +1 PERK`, XP_BLUE, 16);
     this.ring({ x, y, r: 10, max: 90, life: 0.45, color: 'rgba(90,230,255,' });
     this.sfx.play('xplevel');
     this.haptics.play('reward');

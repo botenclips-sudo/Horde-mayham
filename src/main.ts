@@ -411,7 +411,8 @@ function pickSaved(then: () => void, of = game.picks) {
   if (!game.picks) return then();
   game.sinceStop = 0;
   sfx.play('xplevel');
-  const title = game.bonusPicks ? 'Survivor rescued!' : of > 1 ? `Perk ${of - game.picks + 1} of ${of}` : `Level ${game.level}!`;
+  const nth = of > 1 ? `Perk ${of - game.picks + 1} of ${of}` : '';
+  const title = game.bonusPicks ? `Survivor rescued! ${nth}` : nth || `Level ${game.level}!`;
   showPerks(title, () => {
     game.picked();
     pickSaved(then, of);
@@ -3021,7 +3022,7 @@ function newThings(): NewThing[] {
     { id: 'weekly', name: 'Weekly run', text: `A new rule every Monday. This week: ${week.rule.name}.`, pic: [fight], go: to(() => openMode('weekly')) },
     { id: 'guide', name: 'Monster guide', text: `All ${KINDS.length} enemies, with tips. Hunt a kind and you hit it harder.`, pic: [foePic('wraith')], go: to(() => openBase('guide')) },
     { id: 'story', name: 'The whole story', text: 'Commander Hale and Dr. Okafor on the radio, and an ending.', pic: [face('CMDR. HALE'), face('DR. OKAFOR')], go: to(() => openMode('campaign')) },
-    { id: 'perks', name: 'Perks for every gun', text: 'Each perk now does something for rockets, flames and beams too.', pic: ['frost', 'multi', 'vampire'].map(perk), go: to(() => openBase('armory')) },
+    { id: 'perks', name: 'Fight without stops', text: 'A level heals you, and its perk waits until the wave is over.', pic: ['frost', 'multi', 'vampire'].map(perk), go: to(() => openBase('armory')) },
     { id: 'coop', name: 'Co-op with one link', text: 'Send it to a friend, and they stand next to you.', pic: SUITS.slice(0, 3).map((s) => titleArt.portrait(jacketLight(s[2]))), go: to(() => openCoop()) },
     { id: 'eyes', name: 'Color-blind mode', text: 'Danger turns yellow and goals turn blue. A switch in Settings.', pic: [safeAndNot()], go: to(() => openSettings('menu')) },
   ];

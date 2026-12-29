@@ -5,7 +5,7 @@
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
-import { tap } from './tap.mjs';
+import { hold, tap } from './tap.mjs';
 
 const SHOTS = process.env.SHOTS;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -105,6 +105,7 @@ const play = (s, opts = {}) =>
 // 1. A brand-new player taps PLAY: the run starts straight into the drop.
 await tap(page, '#play');
 await page.waitForFunction(() => window.game.state === 'playing'); // the deploy card may come first
+await hold(page);
 let r = await page.evaluate(() => {
   const g = window.game;
   return { phase: g.drop.phase, gun: g.weapons[0].def.name, survivor: !!g.drop.survivor, alive: g.zombies.length, dur: g.drop.dur };
@@ -157,7 +158,8 @@ let got = 0;
 for (; got < 9 && (await page.isVisible('#perks')); got++) await tap(page, '#perk-cards .card');
 check(got === owed && got > 0, `every perk you saved is dealt (${got} of ${owed})`);
 check(await page.isVisible('#breather'), 'after them the breather');
-check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens after wave 3, every 5th wave or from the breather)');
+check(!(await page.isVisible('#shop')), 'no shop after wave 1 (it opens after wave 2, every 5th wave or from the breather)');
+await hold(page, false);
 await page.waitForFunction(() => window.game.state === 'playing' && window.game.wave === 2, null, { timeout: 8000 });
 check(true, 'the next wave starts by itself after the breather');
 
