@@ -980,6 +980,8 @@ export function halveHaul(r: RunReport) {
 }
 
 export interface Hooks {
+  /** A menu lies over the fight: nothing to read may shine through it. */
+  covered: () => boolean;
   /** A wave just began (solo, or co-op host). For analytics. */
   onWaveStart?: (wave: number) => void;
   onWaveCleared: (wave: number) => void;
@@ -10400,7 +10402,7 @@ export class Game {
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
     else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
     else if (this.entrance && this.state === 'playing') this.entrance.drawCard(ctx, this.w, this.h);
-    else if (playing && this.state !== 'paused') {
+    else if (playing && this.state !== 'paused' && !this.hooks.covered()) {
       this.drawHud();
       this.drawSurvivorMarker();
       this.drawCoach();

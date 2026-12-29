@@ -26,21 +26,30 @@
   justify-content: center;
   gap: 5px;
   flex: none;
+  width: 100%;
   margin: 0;
   font: 12px var(--mono);
   letter-spacing: 1px;
   color: var(--muted);
 }
 
+/* On a small screen first the words take two lines, then the pictures get narrower. */
 .perk-build > span {
+  flex: 0 99 auto;
   margin: 0 4px;
+}
+
+.perk-build .full {
+  color: var(--accent);
 }
 
 .perk-build i {
   position: relative;
   display: grid;
   place-items: center;
-  width: 46px;
+  flex: 0 1 46px;
+  min-width: 0;
+  overflow: hidden;
   height: 34px;
   background: rgba(10, 17, 24, 0.7);
   border: 1px solid #24333f;
@@ -392,7 +401,7 @@
     padding-bottom: 6px;
   }
   .perk-build i {
-    width: 38px;
+    flex-basis: 38px;
     height: 28px;
   }
 }

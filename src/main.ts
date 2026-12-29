@@ -119,6 +119,7 @@ function pauseRun() {
 const clips: ClipRecorder = new ClipRecorder(canvas, () => sfx.recordStream(), () => game.quiet);
 
 const game = new Game(canvas, input, sfx, {
+  covered: () => !!openScreen(),
   onWaveStart: (w) => {
     keep();
     progress('start', game.mode, game.op ? game.op.id : game.map.id, w);
@@ -528,7 +529,10 @@ function renderPerkSlots() {
     const n = game.perkCounts.get(p.id)!;
     return `<i class="on" style="--c:${PERK_LIGHT[p.id]}">${perkPic(p.id)}<b class="${n >= p.max ? 'max' : ''}">${n >= p.max ? 'MAX' : n}</b></i>`;
   });
-  el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
+  // No room for a new one: only those get better.
+  const full = game.flowRun && build.length >= PERK_SLOTS;
+  el.innerHTML = `<span class="${full ? 'full' : ''}">${full ? 'BUILD FULL' : 'YOUR BUILD'}</span>${slots.join('')}`;
+  $('perks-what').textContent = full ? 'Level one up' : 'Pick a perk';
 }
 
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */

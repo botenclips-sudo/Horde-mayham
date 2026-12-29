@@ -23,7 +23,7 @@ const SIZES = [
   [1920, 1080, 'a computer'],
 ];
 /** Nothing on these has to be scrolled for. */
-const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'evolutions', 'extract', 'revive'];
+const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'full', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
@@ -85,6 +85,13 @@ const SCREENS = {
     window.rest(9);
     window.deal('pierce', 'scavenger', 'frost');
     window.ui.showPerks();
+  },
+  // With no room for a new one.
+  full: () => {
+    window.rest(9);
+    for (const id of ['hollow', 'trigger', 'hands', 'mags', 'sprint', 'tough', 'pierce', 'ricochet', 'vampire', 'crit', 'multi', 'blades']) window.game.perkCounts.set(id, 2);
+    window.deal('hollow', 'vampire', 'multi');
+    window.ui.showPerks('Perk 2 of 2');
   },
   evolutions: () => {
     window.rest(9);
@@ -219,6 +226,14 @@ const inspect = (fits) => {
   const root = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'));
   const out = [];
   if (root.scrollWidth > root.clientWidth + 1) out.push('can be scrolled sideways');
+  // The fight behind it has nothing to read: big words would shine through.
+  const g = window.game;
+  const words = [];
+  g.showBanner('WAVE CLEARED', '+100 CLEAR BONUS', '#5dff7a');
+  g.ctx.fillText = (t) => words.push(t);
+  g.render(0);
+  delete g.ctx.fillText;
+  if (words.includes('WAVE CLEARED')) out.push("the fight's big words shine through it");
   const k = Math.min(1, innerWidth / 640, innerHeight / 360);
   const scrolls = getComputedStyle(root).overflowY !== 'hidden';
   // On the tiniest page the heights of the lines, rounded up, add up to a little more.
