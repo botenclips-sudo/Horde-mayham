@@ -76,6 +76,8 @@ const play = (s, opts = {}) =>
         if (opts.finish && i > opts.finish * 60 && i % 60 === 0) for (const z of g.zombies) if (!z.dead) g.damageZombie(z, 1e6, 0, false, 0, true);
         const k0 = g.kills;
         g.update(1 / 60);
+        // The camera moves when it is drawn, and shots that leave the picture are gone.
+        if (i % 6 === 0) g.render(0.1);
         if (out.firstKillAt < 0 && g.kills > k0) out.firstKillAt = g.runTime;
         if (opts.until === 'rescue' && g.drop.survivor?.state === 'safe' && out.firstKillAt > 0) break;
         if (g.state === 'paused') break;
