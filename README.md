@@ -58,6 +58,7 @@ Every file in `src/` starts with a line that says what it is for. The big pictur
 - **Between runs:** `meta.ts` (the save), `upgrades.ts`, `gear.ts`, `achievements.ts`, `danger.ts`, `guide.ts` (the monster guide).
 - **Menus:** `main.ts` and one module per page (`settingsPage.ts`, `storePage.ts`, `gearPage.ts`, `pausePage.ts`, `results.ts` ...), each with its own css. At an update worth telling, give `newThings` in `main.ts` its cards and `whatsNew.ts` a new `ISSUE`: then the title offers "What's new" to everybody who has played before.
 - **What a color means:** `readability.ts` (danger, goals, help, for usual and for color-blind eyes).
+- **Every phone:** `safeArea.ts` (notch, large letters), `filter.ts` (Safari), `old.ts` (browsers from before 2023; `vite.config.ts` writes a plain color behind every mixed one).
 - **Online:** `net.ts` (co-op rooms), `leaderboard.ts` (table and rules in `supabase/leaderboard.sql`).
 - **Pictures** are rendered in Blender by the scripts in `art/`; each folder there has a README with the commands.
 

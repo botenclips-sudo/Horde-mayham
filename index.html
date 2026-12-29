@@ -47,7 +47,12 @@
         (e) => {
           const box = document.getElementById('boot');
           if (!box || (e.target !== window && e.target.tagName !== 'SCRIPT')) return;
-          box.querySelector('.bt-msg').textContent = navigator.onLine ? 'The game could not start. Tap to try again.' : 'No internet. Connect, then tap to try again.';
+          box.querySelector('.bt-msg').textContent =
+            e.target === window
+              ? 'The game could not start. Update your browser, or tap to try again.'
+              : navigator.onLine
+                ? 'The game could not be loaded. Tap to try again.'
+                : 'No internet. Connect, then tap to try again.';
           box.onclick = () => location.reload();
         },
         true,

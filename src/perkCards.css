@@ -189,6 +189,14 @@
   animation: pk-pop 0.42s cubic-bezier(0.2, 1.3, 0.4, 1.25) calc(var(--i) * 70ms + 90ms) backwards;
 }
 
+/* Safari before 16 has no container units. */
+@supports not (width: 1cqw) {
+  .pk-art .pk-pic {
+    width: auto;
+    height: 100%;
+  }
+}
+
 @keyframes pk-pop {
   from {
     transform: scale(0.45) rotate(-14deg);

@@ -22,6 +22,7 @@ const SIZES = [
   [841, 701, 'an open foldable'],
   [1024, 768, 'a tablet'],
   [1920, 1080, 'a computer'],
+  [667, 331, 'an iPhone 7 with its last browser', true],
 ].filter(([w]) => !WIDTHS || WIDTHS.includes(w));
 /** Nothing on these has to be scrolled for. */
 const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'whatsnew', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'full', 'evolutions', 'extract', 'revive'];
@@ -92,6 +93,14 @@ const SCREENS = {
   ranks: () => window.world('open'),
   away: () => window.world('away'),
   shut: () => window.world('shut'),
+  // As players see it: without the packs, as long as there is no real shop behind them.
+  store: async () => {
+    window.ui.openBase('store');
+    const packs = document.querySelector('.packs');
+    packs.previousElementSibling.remove();
+    packs.remove();
+    await new Promise((ok) => setTimeout(ok, 500));
+  },
   badges: () => window.ui.openBase('badges'),
   save: () => window.ui.openBase('save'),
   settings: () => {
@@ -191,6 +200,22 @@ const browser = await chromium.launch({ args: [`--font-render-hinting=${process.
 const errors = [];
 let problems = 0;
 
+/** What Safari 15 does not know: its style sheets lose every line with it, and the functions are missing. */
+const age = async (page) => {
+  await page.route(/\.css/, async (route) => {
+    const response = await route.fetch();
+    const css = await response.text();
+    const body = css.replace(/(\d)cq([wh])/g, '$1xq$2').replace(/color-mix\(|@container|container(-type)?:|subgrid|text-wrap:/g, (w) => w.replace(/[a-z]/, 'x'));
+    await route.fulfill({ response, body });
+  });
+  await page.addInitScript(() => {
+    delete CanvasRenderingContext2D.prototype.roundRect;
+    delete AbortSignal.timeout;
+    for (const f of ['toSorted', 'toReversed', 'toSpliced', 'with', 'findLast', 'findLastIndex']) delete Array.prototype[f];
+    delete Object.groupBy;
+    delete window.requestIdleCallback;
+  });
+};
 const boot = async (page) => {
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
   await page.goto(`${server.resolvedUrls.local[0]}?local`);
@@ -297,6 +322,24 @@ const inspect = (fits) => {
     number.setEnd(text, start.length);
     const [a, b] = [icon.getBoundingClientRect(), number.getBoundingClientRect()];
     if (a.width && b.width && b.top > a.bottom - 2) out.push(`an icon torn from its number: "${text.nodeValue.trim()}"`);
+  }
+  // And the other way round: a price at the end of a line and its coin on the next.
+  const block = (e) => {
+    while (/^(inline|contents)$/.test(getComputedStyle(e).display)) e = e.parentElement;
+    return e;
+  };
+  for (const icon of root.querySelectorAll('x-icon')) {
+    if (!icon.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const back = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    back.currentNode = icon;
+    let n = back.previousNode();
+    while (n && !n.nodeValue.trim()) n = back.previousNode();
+    const number = n && /\d[\d,.%]*\s*$/.exec(n.nodeValue);
+    if (!number || block(n.parentElement) !== block(icon.parentElement)) continue;
+    const range = document.createRange();
+    range.setStart(n, number.index);
+    range.setEnd(n, number.index + number[0].trim().length);
+    if (icon.getBoundingClientRect().top > range.getBoundingClientRect().bottom - 2) out.push(`"${number[0].trim()}" is torn from its picture in "${n.nodeValue.trim()}"`);
   }
   // The fight behind it has nothing to read: big words would shine through.
   const g = window.game;
@@ -428,8 +471,9 @@ const inspect = (fits) => {
   return [...new Set(out)];
 };
 
-const runs = SIZES.map(([width, height, what]) => async () => {
+const runs = SIZES.map(([width, height, what, old]) => async () => {
   const page = await browser.newPage({ viewport: { width, height }, isMobile: height < 500, hasTouch: height < 800, deviceScaleFactor: height < 500 ? 2 : 1 });
+  if (old) await age(page);
   await boot(page);
   for (const [name, open] of Object.entries(SCREENS)) {
     if (ONLY && !ONLY.includes(name)) continue;

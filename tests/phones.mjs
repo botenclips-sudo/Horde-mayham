@@ -414,6 +414,56 @@ const far = await page.evaluate(async () => {
 });
 check(Object.values(far).every((d) => d < 2.5), `an iPhone gets the same colors and glow without the browser's filters ${JSON.stringify(far)}`);
 
+// ---------------------------------------------------------------- an old browser
+// An iPhone 7 stops at iOS 15. What its Safari lacks the game brings along (src/old.ts). How its menus look: tests/screens.mjs.
+const old = await browser.newPage({ viewport: { width: 667, height: 331 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+old.on('pageerror', (e) => errors.push(`old browser: ${e.stack || e}`));
+await old.addInitScript(() => {
+  window.ownRoundRect = CanvasRenderingContext2D.prototype.roundRect;
+  delete CanvasRenderingContext2D.prototype.roundRect;
+  delete AbortSignal.timeout;
+});
+await old.goto(url);
+await old.waitForFunction(() => window.ui);
+const corners = await old.evaluate(() => {
+  const paint = (draw) => {
+    const g = Object.assign(document.createElement('canvas'), { width: 300, height: 120 }).getContext('2d');
+    for (const [x, ...rest] of [[10, 10, 80, 100, 36], [110, 10, 30, 100, [15, 15, 2, 2]], [150, 10, 100, 30, 80], [150, 60, 100, 50, 0]]) {
+      g.beginPath();
+      draw.call(g, x, ...rest);
+      g.fill();
+    }
+    return g.getImageData(0, 0, 300, 120).data;
+  };
+  const [a, b] = [window.ownRoundRect, CanvasRenderingContext2D.prototype.roundRect].map(paint);
+  return { filled: a.filter((v) => v > 128).length, off: a.filter((v, i) => Math.abs(v - b[i]) > 40).length };
+});
+check(corners.filled > 15000 && corners.off < 12, `an old browser gets the same round corners ${JSON.stringify(corners)}`);
+const played = await old.evaluate(async () => {
+  const { MAPS } = await import('/src/maps.ts');
+  const g = window.game;
+  g.gameOver = () => {};
+  for (const map of MAPS) {
+    g.configure('endless');
+    g.setMap(map.id);
+    g.newRun();
+    g.stats.maxHp = g.p.hp = 9999;
+    g.xpNeed = () => 1e9;
+    g.wave = 9;
+    g.state = 'between';
+    g.startWave();
+    window.ui.show(null);
+    for (let i = 0; i < 300; i++) {
+      Object.assign(g.input.mouse, { down: true });
+      g.update(1 / 60);
+      if (i % 30 === 0) g.render(1 / 60);
+    }
+  }
+  return MAPS.length;
+});
+check(played === 7 && !errors.length, `an old browser plays a boss wave on ${played} maps`);
+await old.close();
+
 check(errors.length === 0, `no page errors ${errors[0] ?? ''}`);
 await browser.close();
 await server.close();

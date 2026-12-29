@@ -114,6 +114,8 @@ button.buy.pay {
 
 button.buy span {
   font: 700 16px var(--mono);
+  /* The coin belongs to its price: every letter of this font is as wide as an m, the gap too. */
+  word-spacing: -0.3em;
   white-space: nowrap;
 }
 

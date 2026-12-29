@@ -135,6 +135,22 @@ for (const how of ['co-op', 'PLAY']) {
   await page.close();
 }
 
+// The code never arrives, there is no internet at all, or the browser is too old to read it. A tap tries again.
+for (const [how, says] of [['lost', 'could not be loaded'], ['offline', 'No internet'], ['old', 'Update your browser']]) {
+  const page = await browser.newPage();
+  if (how === 'offline') await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => false }));
+  let tries = 0;
+  await page.route(/\/src\/main\.ts/, (route) => (tries++, how === 'old' ? route.fulfill({ contentType: 'text/javascript', body: 'const = 1;' }) : route.abort()));
+  await page.goto(url);
+  const text = page.locator('.bt-msg');
+  await page.waitForFunction(() => document.querySelector('.bt-msg').textContent);
+  const said = await text.textContent();
+  await page.locator('#boot').click();
+  await page.waitForFunction(() => document.querySelector('.bt-msg')?.textContent);
+  check(said.includes(says) && tries === 2, `${how}: "${said}"`, tries);
+  await page.close();
+}
+
 check(!errors.length, 'no errors', errors.slice(0, 3));
 await browser.close();
 await server.close();

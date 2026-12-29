@@ -273,6 +273,27 @@
   width: clamp(50px, min(11 * var(--vw), 35cqh), 116px);
 }
 
+/* Safari before 16 has no container units. */
+@supports not (width: 1cqw) {
+  .ms-pics img,
+  .ms-stage.told .ms-pics img {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    translate: none;
+  }
+
+  .ms-stage.told .ms-pics img {
+    left: 23%;
+    width: 77%;
+  }
+
+  .ms-brief .rd-face {
+    width: clamp(50px, 9 * var(--vw), 116px);
+  }
+}
+
 .ms-brief b {
   font: 400 12px / 1.1 var(--display);
   letter-spacing: 0.6px;

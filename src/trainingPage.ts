@@ -32,7 +32,8 @@ function gain(t: TrainingDef, lv: number): string {
   const amount = /\+?\d+%?/;
   const next = esc(t.desc(lv + 1));
   const now = lv ? amount.exec(t.desc(lv))?.[0] : '';
-  return next.replace(amount, `${now ? `${now} → ` : ''}<em>$&</em>`);
+  // The coin stays with its number.
+  return next.replace(/\+?\d+%?( 🪙)?/, `${now ? `${now} → ` : ''}<em>$&</em>`);
 }
 
 /** The one that was just paid for: its new step lights up once. */
