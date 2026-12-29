@@ -1,4 +1,6 @@
-import { setSwarm, swarmOn } from './swarmArt';
+import { repaintSwarm, setSwarm, swarmOn } from './swarmArt';
+import { repaintClassic } from './zombieArt';
+import { repaintRigs } from './bossRig';
 import './fonts.css';
 import './style.css';
 import './tactical.css';
@@ -2745,11 +2747,12 @@ refreshMenu();
 /** What the screen shows may be old: another copy of the game has saved something, or a new day has begun. */
 let shownDay = today();
 function freshen() {
-  const { quality } = settings;
+  const { quality, colorBlind } = settings;
   if (!readNews() && shownDay === today()) return;
   shownDay = today();
   sfx.setVolumes(settings.music / 100, settings.sfx / 100);
   if (settings.quality !== quality) game.applyQuality();
+  if (settings.colorBlind !== colorBlind) repaintFoes();
   meta.refreshMissions();
   refreshMenu();
   if (!$('base').classList.contains('hidden')) renderBase();
@@ -2970,6 +2973,7 @@ $('set-reset').addEventListener('click', () => {
   setSetting('quality', 'auto');
   setSetting('shake', true);
   setSetting('flashes', true);
+  setColorBlind(false);
   setSetting('haptics', true);
   setSetting('voices', true);
   setSetting('autoFire', true);
@@ -2984,6 +2988,19 @@ $('set-reset').addEventListener('click', () => {
   renderSettings();
 });
 
+function setColorBlind(on: boolean) {
+  if (settings.colorBlind === on) return;
+  setSetting('colorBlind', on);
+  repaintFoes();
+}
+
+/** The outlines of the enemies are part of their pictures, so for another danger color those have to be made again. */
+function repaintFoes() {
+  repaintSwarm();
+  repaintRigs();
+  repaintClassic();
+}
+
 function renderSettings() {
   const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
   const flag = (k: 'shake' | 'flashes' | 'haptics' | 'autoFire' | 'meter') => (v: boolean) => setSetting(k, v);
@@ -2997,10 +3014,9 @@ function renderSettings() {
       { label: 'Swarm', hint: 'Alien bugs', on: swarmOn(), pick: () => setSwarm(true) },
       { label: 'Classic', hint: 'Zombies', on: !swarmOn(), pick: () => setSwarm(false) },
     ]),
+    switchRow('Color-blind mode', 'Danger yellow, goals blue', settings.colorBlind, setColorBlind),
     switchRow('Bright flashes', 'Off is easier on the eyes', settings.flashes, flag('flashes')),
   ];
-  if (ClipRecorder.supported()) picture.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
-  else picture.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
 
   const yours: HTMLElement[] = [];
   const way = settingsFrom === 'menu' ? canInstall() : null;
@@ -3010,7 +3026,8 @@ function renderSettings() {
     b.addEventListener('click', () => void install());
     yours.push(linkRow('As an app', 'Full screen, offline', b));
   } else if (way === 'hand') yours.push(noteRow('As an app', 'In Safari tap Share, then Add to Home Screen'));
-  if (ClipRecorder.supported()) yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
+  yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
+  if (ClipRecorder.supported()) yours.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
   if (settingsFrom === 'menu') {
     const save = document.createElement('button');
     save.textContent = 'Open';

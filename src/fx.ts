@@ -72,6 +72,33 @@ function cut(name: Piece, shadow: boolean): HTMLCanvasElement {
   return cv;
 }
 
+/** The same picture in one color: its dark spots stay dark and its hottest ones white. */
+function dyed(name: Piece, rgb: string): HTMLCanvasElement {
+  const key = `${name} ${rgb}`;
+  const done = cuts.get(key);
+  if (done) return done;
+  const from = cut(name, false);
+  const cv = document.createElement('canvas');
+  cv.width = from.width;
+  cv.height = from.height;
+  const c = cv.getContext('2d')!;
+  try {
+    const d = from.getContext('2d')!.getImageData(0, 0, cv.width, cv.height);
+    const to = rgb.split(',').map(Number);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const [r, g, b] = [d.data[i], d.data[i + 1], d.data[i + 2]];
+      const white = Math.min(r, g, b);
+      const strong = (Math.max(r, g, b) - white) / 255;
+      for (let k = 0; k < 3; k++) d.data[i + k] = to[k] * strong + white;
+    }
+    c.putImageData(d, 0, 0);
+  } catch {
+    c.drawImage(from, 0, 0); // no pixel access: the picture as it is
+  }
+  cuts.set(key, cv);
+  return cv;
+}
+
 /** Draws a thing around the canvas origin, pointing right, in world units. */
 export function drawPiece(c: Ctx, name: Piece, scale = 1) {
   const [, , , , dx, dy, dw, dh] = FX[name].s;
@@ -138,11 +165,11 @@ export function boneRow(put: Put, s: Line, up: number) {
 }
 
 /** The floor splitting open along a line: `far` (0 to 1) of the way there, gaping `wide` (0 to 1). */
-export function drawCrack(c: Ctx, s: Line, far: number, wide: number) {
+export function drawCrack(c: Ctx, s: Line, far: number, wide: number, rgb = '') {
   const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * far;
   if (!solid || len < 1) return;
   const [, , , , , , dw, dh] = FX.crack.s;
-  const im = cut('crack', false);
+  const im = rgb ? dyed('crack', rgb) : cut('crack', false);
   const h = dh * wide;
   under(c, along(s), () => {
     for (let at = 0; at < len; at += dw) {

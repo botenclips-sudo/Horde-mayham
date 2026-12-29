@@ -12,7 +12,7 @@
 // Coordinates while painting are in "R units": 1 = the zombie's radius, +x is
 // the way it faces, y runs across its shoulders.
 
-import { outline, rimOf, threatOf } from './readability';
+import { DANGER, hexOf, outline, rimOf, threatOf } from './readability';
 import type { ZombieDef } from './data';
 
 export interface Sprite {
@@ -32,7 +32,10 @@ export const TINTS: Record<number, [string, number]> = {
   [Tint.Hit]: ['#fff4e2', 0.62],
   [Tint.Icy]: ['#9fd8f0', 0.55],
   [Tint.Burn]: ['#1e0e04', 0.55],
-  [Tint.Windup]: ['#ff3030', 0.6],
+  /** It is about to strike. */
+  get [Tint.Windup](): [string, number] {
+    return [hexOf(DANGER.impact), 0.6];
+  },
   [Tint.Zap]: ['#d8fbff', 0.65],
   [Tint.Charm]: ['#b060ff', 0.45],
 };
@@ -2194,6 +2197,9 @@ function paintArm(ctx: Ctx, def: ZombieDef, style: ArmStyle, r: Rng) {
 // Sprite building and caching
 
 const cache = new Map<string, Sprite>();
+
+/** Throws all pictures out, so they are painted again the way they have to look now. */
+export const repaintClassic = () => cache.clear();
 
 /** Pixels per R unit for a zombie of this base radius. */
 function density(radius: number) {

@@ -60,6 +60,7 @@ const row = (name) => `.sg-row:has(.sg-name b:text-is("${name}"))`;
 const SWITCHES = { Vibration: 'haptics', 'Radio voices': 'voices', 'Bright flashes': 'flashes', 'Screen shake': 'shake', 'Auto-fire': 'autoFire', 'Share play data': 'analytics' };
 for (const name of Object.keys(SWITCHES)) await tap(page, row(name));
 await tap(page, row('Speed meter'));
+await tap(page, row('Color-blind mode'));
 await tap(page, `${row('Quality')} button:text-is("Low")`);
 await tap(page, `${row('Buttons')} button:text-is("L")`);
 await tap(page, `${row('Aim with')} button:text-is("Left")`);
@@ -72,12 +73,12 @@ const now = () =>
     const { swarmOn } = await import('/src/swarmArt.ts');
     return { ...settings, swarm: swarmOn(), assist: window.game.aimAssist };
   });
-const WANT = { music: 30, sfx: 100, quality: 'low', shake: false, flashes: false, buttonSize: 'large', leftHanded: true, autoFire: false, haptics: false, voices: false, meter: true, analytics: false, swarm: false, assist: false };
+const WANT = { music: 30, sfx: 100, quality: 'low', shake: false, flashes: false, colorBlind: true, buttonSize: 'large', leftHanded: true, autoFire: false, haptics: false, voices: false, meter: true, analytics: false, swarm: false, assist: false };
 const same = (a) => Object.entries(WANT).filter(([k, v]) => a[k] !== v).map(([k]) => `${k}: ${a[k]}`);
 let got = await now();
 check(!same(got).length, 'every switch and choice does what it says', same(got));
 const shown = await page.evaluate(() => [...document.querySelectorAll('.sg-switch')].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.querySelector('b').textContent));
-check(!shown.some((n) => n in SWITCHES || n === 'Aim assist') && shown.includes('Speed meter'), 'and shows it', shown);
+check(!shown.some((n) => n in SWITCHES || n === 'Aim assist') && shown.includes('Speed meter') && shown.includes('Color-blind mode'), 'and shows it', shown);
 await page.reload();
 await page.waitForFunction(() => window.ui);
 got = await now();
@@ -87,7 +88,7 @@ check(!same(got).length, 'it is all still set the next time', same(got));
 await page.evaluate(() => document.querySelector('#settings-btn').click());
 await tap(page, '#set-reset');
 got = await now();
-const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, voices: true, meter: false, swarm: true, assist: true };
+const fresh = { music: 100, sfx: 100, quality: 'auto', shake: true, flashes: true, colorBlind: false, buttonSize: 'normal', leftHanded: false, autoFire: true, haptics: true, voices: true, meter: false, swarm: true, assist: true };
 check(Object.entries(fresh).every(([k, v]) => got[k] === v) && got.analytics === false, 'reset puts everything back, except your choice not to share data', got);
 
 // 4. Whoever asked their phone for less motion starts without flashes and shaking.

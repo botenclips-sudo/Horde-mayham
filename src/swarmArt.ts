@@ -154,6 +154,11 @@ export function swarmDetail(d: number) {
   if (d < detail * 1.15) return;
   detail = d;
   sizes.clear();
+  repaintSwarm();
+}
+
+/** Throws all pictures out, so they are made again the way they have to look now. */
+export function repaintSwarm() {
   for (const kind of made.keys()) forget(kind);
   made.clear();
   bytes = 0;

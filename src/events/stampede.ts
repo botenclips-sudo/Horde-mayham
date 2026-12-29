@@ -1,9 +1,11 @@
 /** A stampede: the hive drives a pack straight through the arena. Get off the lane, or let them run your enemies over. */
 import { HALE, OKAFOR } from '../campaign';
 import type { ZombieKind } from '../data';
+import { DANGER, goalRgb, hexOf, paler } from '../readability';
 import { type Beast, clamp, type Ctx, dist, type Dot, type Field, joined, pay, pick, type Point, purse, rand, type Strip, TAU, WaveEvent } from './event';
 
-const RED = '#ff5a3a';
+/** The color of the lane and of everything that talks about it. */
+const hue = () => hexOf(DANGER.impact);
 /** From the first rumble to the first claw, half the width of the lane, how fast they run. */
 const WARN = 2.4;
 const HALF = 84;
@@ -37,9 +39,9 @@ export class Stampede extends WaveEvent {
     this.passes = f.wave >= 16 ? 3 : f.wave >= 9 ? 2 : 1;
     this.next();
     f.say(...pick([
-      [HALE, 'The ground is shaking. Get off that red lane!'],
+      [HALE, 'The ground is shaking. Get off that lane!'],
       [OKAFOR, 'Step aside! Let them trample their own.'],
-      [HALE, 'Stampede coming in! Clear the red lane.'],
+      [HALE, 'Stampede coming in! Clear the lane.'],
     ] as [string, string][]));
   }
 
@@ -68,7 +70,7 @@ export class Stampede extends WaveEvent {
     }
     this.lane = best!;
     f.sfx('stampede', 1, { x: (this.lane.from.x + p.x) / 2, y: (this.lane.from.y + p.y) / 2 });
-    f.warn(this.pass > 1 ? 'ANOTHER ONE!' : 'STAMPEDE!', RED);
+    f.warn(this.pass > 1 ? 'ANOTHER ONE!' : 'STAMPEDE!', hue());
     f.buzz('hurt');
   }
 
@@ -188,9 +190,9 @@ export class Stampede extends WaveEvent {
 
   strip(): Strip | null {
     const more = this.passes > 1 ? `  ${this.pass}/${this.passes}` : '';
-    if (this.sent) return { icon: '🚨', title: `STAMPEDE${more}`, note: 'HOLD ON', share: 0, color: RED };
+    if (this.sent) return { icon: '🚨', title: `STAMPEDE${more}`, note: 'HOLD ON', share: 0, color: hue() };
     const inLane = Math.abs(this.onLane(this.f.p)[1]) < HALF + 18;
-    return { icon: '🚨', title: `STAMPEDE${more}`, note: inLane ? 'GET OFF THE LANE!' : 'YOU ARE SAFE HERE', share: clamp(1 - this.age / WARN, 0, 1), color: inLane ? RED : '#5dff7a', hot: inLane };
+    return { icon: '🚨', title: `STAMPEDE${more}`, note: inLane ? 'GET OFF THE LANE!' : 'YOU ARE SAFE HERE', share: clamp(1 - this.age / WARN, 0, 1), color: inLane ? hue() : hexOf(goalRgb()), hot: inLane };
   }
 
   drawFloor(c: Ctx) {
@@ -202,13 +204,13 @@ export class Stampede extends WaveEvent {
     c.rotate(lane.a);
     c.globalAlpha = k;
     const beat = 0.5 + 0.5 * Math.sin(f.clock * (8 + 8 * (this.age / WARN)));
-    c.fillStyle = `rgba(255,60,34,${0.13 + 0.09 * beat})`;
+    c.fillStyle = `rgba(${DANGER.impact},${0.13 + 0.09 * beat})`;
     c.fillRect(0, -HALF, lane.long, HALF * 2);
-    c.fillStyle = 'rgba(255,120,80,0.85)';
+    c.fillStyle = `rgba(${paler(DANGER.impact, 0.3)},0.85)`;
     c.fillRect(0, -HALF - 2, lane.long, 3);
     c.fillRect(0, HALF - 1, lane.long, 3);
     // Chevrons run the way they will.
-    c.strokeStyle = 'rgba(255,150,110,0.8)';
+    c.strokeStyle = `rgba(${paler(DANGER.impact, 0.45)},0.8)`;
     c.lineWidth = 9;
     c.lineJoin = 'miter';
     const step = 96;
@@ -227,7 +229,7 @@ export class Stampede extends WaveEvent {
     if (this.sent) return;
     const { lane } = this;
     const k = (this.t * 1.6) % 1;
-    dot(lane.from.x + (lane.to.x - lane.from.x) * k, lane.from.y + (lane.to.y - lane.from.y) * k, HALF * 1.5, RED, 0.22 * Math.sin(k * Math.PI));
+    dot(lane.from.x + (lane.to.x - lane.from.x) * k, lane.from.y + (lane.to.y - lane.from.y) * k, HALF * 1.5, hue(), 0.22 * Math.sin(k * Math.PI));
   }
 }
 

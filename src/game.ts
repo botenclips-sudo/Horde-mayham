@@ -30,7 +30,7 @@ import { EDGE, guide } from './guide';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { COLORS, drawFace, mouthAt, type Said, speakerOf, speech } from './radio';
-import { DANGER, mapLight } from './readability';
+import { DANGER, goalRgb, helpRgb, hexOf, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
@@ -7881,15 +7881,14 @@ export class Game {
     const ctx = this.ctx;
     for (const tr of this.trains) {
       if (tr.phase === 'warn') {
+        // The signals at both ends. The lane itself is one of the warnings (drawTelegraphs).
         const on = Math.floor(this.clock * 6) % 2 === 0;
-        ctx.fillStyle = `rgba(255,40,40,${on ? 0.18 : 0.08})`;
-        ctx.fillRect(BORDER, tr.y - 50, WORLD_W - BORDER * 2, 100);
         for (const x of [BORDER + 20, WORLD_W - BORDER - 20]) {
-          ctx.fillStyle = on ? '#ff3030' : '#501010';
+          ctx.fillStyle = `rgba(${DANGER.impact},${on ? 1 : 0.3})`;
           ctx.beginPath();
           ctx.arc(x, tr.y - 60, 9, 0, Math.PI * 2);
           ctx.fill();
-          if (on) this.addLight(x, tr.y - 60, 140, 0.05, '#ff3030');
+          if (on) this.addLight(x, tr.y - 60, 140, 0.05, hexOf(DANGER.impact));
         }
       }
       if (tr.phase !== 'go') continue;
@@ -10819,8 +10818,8 @@ export class Game {
     for (const c of this.consoles) if (c.phase === 'idle' && c.cd <= 0 && this.power.out <= 0) glowDot(c.x, c.y, 70, '#ff3a5a', 0.2 + 0.1 * Math.sin(this.clock * 5));
     for (const dv of this.opS.drives) {
       // A light on its corner blinks, its glow shows you where to go.
-      glowDot(dv.x, dv.y, 70, '#5dff7a', 0.13 + 0.05 * Math.sin(this.clock * 4));
-      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, '#5dff7a', 1);
+      glowDot(dv.x, dv.y, 70, hexOf(goalRgb()), 0.13 + 0.05 * Math.sin(this.clock * 4));
+      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, hexOf(goalRgb()), 1);
     }
     for (const v of this.vents) {
       if (v.phase === 'blast') {
@@ -10890,7 +10889,7 @@ export class Game {
       if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', (0.18 + 0.08 * Math.sin(this.clock * 6 + z.id)) * haze);
       if (z.burn > 0) aura(z.x, z.y, r * 2, '#ff6a1f', 0.35);
       if (z.elite) aura(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
-      if (z.buff > 0) aura(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
+      if (z.buff > 0) aura(z.x, z.y, r * 1.8, hexOf(DANGER.impact), 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
       if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2 * haze);
       if (z.def.kind === 'electric') {
         aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), bugEyes ? '#ffd23f' : '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22 * haze);
@@ -11089,7 +11088,7 @@ export class Game {
       const l = c.axis === 'x'
         ? { x1: c.pos, x2: c.pos, y1: Math.max(BORDER, v.y - v.hh), y2: Math.min(WORLD_H - BORDER, v.y + v.hh) }
         : { y1: c.pos, y2: c.pos, x1: Math.max(BORDER, v.x - v.hw), x2: Math.min(WORLD_W - BORDER, v.x + v.hw) };
-      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, '#ff2442', this.clock);
+      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, hexOf(DANGER.impact), this.clock);
     }
     // Patient Zero's eye beam
     for (const z of this.zombies) {
@@ -11243,6 +11242,11 @@ export class Game {
       if (z.leap?.state !== 'crouch') continue;
       this.drawLane(z.x, z.y, Math.atan2(z.leap.dy, z.leap.dx), z.def.kind === 'roller' ? 560 : 300, z.r * 0.7);
     }
+    for (const tr of this.trains) {
+      if (tr.phase !== 'warn') continue;
+      const right = tr.dir > 0;
+      this.drawLane(right ? BORDER : WORLD_W - BORDER, tr.y, right ? 0 : Math.PI, WORLD_W - BORDER * 2, 50);
+    }
     for (const z of this.zombies) {
       if (z.dig?.state === 'rise' || z.fuse > 0) {
         const R = z.fuse > 0 ? 125 : 80;
@@ -11285,6 +11289,7 @@ export class Game {
     for (const v of this.vortexes) drawCore(ctx, v.x, v.y, Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? v.t / 0.2 : 1));
     this.drawPowers();
     // Tendrils: the floor splits open along a line, then bone bursts out of it.
+    const dye = settings.colorBlind ? DANGER.impact : '';
     for (const s of this.spikes) {
       if (s.t > 0) {
         const q = 1 - s.t / SPIKE_WARN;
@@ -11297,12 +11302,12 @@ export class Game {
         ctx.lineTo(s.x1 + (s.x2 - s.x1) * far, s.y1 + (s.y2 - s.y1) * far);
         ctx.stroke();
         ctx.globalAlpha = Math.min(1, 0.4 + q);
-        drawCrack(ctx, s, far, 0.45 + 0.75 * q);
+        drawCrack(ctx, s, far, 0.45 + 0.75 * q, dye);
         ctx.globalAlpha = 1;
         continue;
       }
       const up = Math.min(1, -s.t / 0.08) * Math.min(1, (SPIKE_LIFE + s.t) / 0.15);
-      drawCrack(ctx, s, 1, 0.9);
+      drawCrack(ctx, s, 1, 0.9, dye);
       boneRow(this.putPiece, s, up);
       this.unturn();
       ctx.globalAlpha = 1;
@@ -11345,7 +11350,7 @@ export class Game {
     for (const c of this.consoles) {
       if (c.phase !== 'warn') continue;
       const on = Math.floor(this.clock * 10) % 2 === 0;
-      ctx.strokeStyle = on ? 'rgba(255,40,70,0.8)' : 'rgba(255,40,70,0.25)';
+      ctx.strokeStyle = `rgba(${DANGER.impact},${on ? 0.8 : 0.25})`;
       ctx.lineWidth = 4;
       ctx.setLineDash([20, 14]);
       ctx.beginPath();
@@ -11621,18 +11626,19 @@ export class Game {
     if (Z) {
       const g = this.op.goal;
       const hold = g.type === 'evac' ? g.hold : 1;
-      ctx.fillStyle = 'rgba(93,255,122,0.08)';
+      const rgb = goalRgb();
+      ctx.fillStyle = `rgba(${rgb},0.08)`;
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(93,255,122,0.7)';
+      ctx.strokeStyle = `rgba(${rgb},0.7)`;
       ctx.lineWidth = 5;
       ctx.setLineDash([16, 12]);
       ctx.lineDashOffset = -this.clock * 30;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.lineDashOffset = 0;
-      ctx.strokeStyle = '#5dff7a';
+      ctx.strokeStyle = `rgb(${rgb})`;
       ctx.lineWidth = 9;
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r - 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, Z.hold / hold));
@@ -11648,7 +11654,7 @@ export class Game {
         const a = (i / 12) * Math.PI * 2;
         const on = 1 - ((this.clock * 1.4 + i / 12) % 1);
         ctx.globalAlpha = 0.25 + 0.75 * on * on;
-        ctx.drawImage(glowSprite('#5dff7a'), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
+        ctx.drawImage(glowSprite(hexOf(rgb)), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
       }
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
@@ -13098,13 +13104,13 @@ export class Game {
     ctx.translate(x, y);
     if (down) {
       // Knocked down: a pulsing ring to get to, and how far the rescue has come.
-      ctx.strokeStyle = `rgba(255,70,60,${0.35 + 0.25 * Math.sin(this.clock * 6)})`;
+      ctx.strokeStyle = `rgba(${helpRgb()},${0.35 + 0.25 * Math.sin(this.clock * 6)})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(0, 0, REVIVE_RANGE, 0, Math.PI * 2);
       ctx.stroke();
       if (revive > 0) {
-        ctx.strokeStyle = '#5dff7a';
+        ctx.strokeStyle = `rgb(${goalRgb()})`;
         ctx.lineWidth = 6;
         ctx.beginPath();
         ctx.arc(0, 0, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
@@ -13223,7 +13229,7 @@ export class Game {
         // Beside the readouts in the corner, not on them.
         const [ax, ay] = [cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t)];
         const at = ay < top ? Math.max(l + 192, ax) : ax;
-        pointer(ctx, at, this.clearY(at, ay), ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
+        pointer(ctx, at, this.clearY(at, ay), ang, a.down ? (Math.sin(this.clock * 8) > 0 ? hexOf(helpRgb()) : '#701010') : suit);
       }
     }
     ctx.textAlign = 'center';
@@ -13289,20 +13295,20 @@ export class Game {
     const ctx = this.ctx;
     // Off-screen arrows to objectives
     const marks: { x: number; y: number; color: string; hot?: boolean }[] = [];
-    // A boss you can't see is the one that gets you: the arrow swells and turns red when it winds up.
+    // A boss you can't see is the one that gets you: the arrow swells and turns the color of danger when it winds up.
     for (const z of this.zombies) {
       if (!isBoss(z)) continue;
       const hot = this.lookOf(z).windup || z.boss?.state === 'charge';
-      marks.push({ x: z.x, y: z.y, color: hot ? '#ff3b30' : BOSS_COLORS[z.def.kind]!, hot });
+      marks.push({ x: z.x, y: z.y, color: hot ? hexOf(DANGER.impact) : BOSS_COLORS[z.def.kind]!, hot });
     }
     if (this.op) {
       const S = this.opS;
       if (S.drives.length) {
         let best = S.drives[0];
         for (const d of S.drives) if (Math.hypot(d.x - this.p.x, d.y - this.p.y) < Math.hypot(best.x - this.p.x, best.y - this.p.y)) best = d;
-        marks.push({ x: best.x, y: best.y, color: '#5dff7a' });
+        marks.push({ x: best.x, y: best.y, color: hexOf(goalRgb()) });
       }
-      if (S.zone) marks.push({ x: S.zone.x, y: S.zone.y, color: '#5dff7a' });
+      if (S.zone) marks.push({ x: S.zone.x, y: S.zone.y, color: hexOf(goalRgb()) });
       if (S.gen) marks.push({ x: S.gen.x, y: S.gen.y, color: S.gen.hurt > 0 ? '#ff5a4a' : '#ffd23f' });
     }
     if (this.event) marks.push(...this.event.marks());

@@ -247,7 +247,7 @@ export const OPS: OpDef[] = [
     reward: 150,
     radio: [
       [1, OKAFOR, "That's him. That's Patient Zero. Elias, if you can still hear me... I'm sorry."],
-      [8, HALE, 'Watch the floor: red lines mean tendrils are about to burst out.'],
+      [8, HALE, 'Watch the floor: where it glows, tendrils are about to burst out.'],
       [28, OKAFOR, 'The lab lasers hurt it too! Use the consoles.'],
     ],
   },

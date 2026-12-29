@@ -65,6 +65,14 @@ export function loadRig(kind: string, stage: Stage = RUN): Atlas | null {
   return a;
 }
 
+/** Throws all finished parts out, so they are made again the way they have to look now. */
+export function repaintRigs() {
+  for (const [kind, a] of atlases) {
+    a.cache.clear();
+    unbake(`rig ${kind}`);
+  }
+}
+
 const wanted = new Set<string>();
 
 /** This boss comes next: gets its parts ready in quiet moments, and forgets the parts of every boss not in `keep`. */

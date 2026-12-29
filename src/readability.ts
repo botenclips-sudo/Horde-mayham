@@ -2,21 +2,46 @@
 // and the outline that keeps enemies apart from the floor.
 import type { ZombieKind } from './data';
 import { glow } from './filter';
+import { settings } from './settings';
 
 export type Danger = 'impact' | 'blast' | 'poison' | 'ice' | 'shock' | 'mind';
+
+/**
+ * Danger is red and goals are green. One man in twelve can't tell those two apart, and sees red on a dark floor as
+ * nearly black. With Settings > Color-blind mode danger is yellow and goals are blue: no two colors are further apart
+ * for them.
+ */
+export const LOOKS = {
+  usual: { impact: '255,59,48', goal: '93,255,122', help: '255,70,60' },
+  colorBlind: { impact: '255,222,30', goal: '95,185,255', help: '95,185,255' },
+};
+const look = () => LOOKS[settings.colorBlind ? 'colorBlind' : 'usual'];
+/** Where to go: a ring to stand in, an arrow to a goal, a lane that is safe. */
+export const goalRgb = () => look().goal;
+/** A friend who is down and needs you. */
+export const helpRgb = () => look().help;
 
 /**
  * What a color means when it comes from an enemy. "r,g,b" so callers can pick their own alpha.
  * Warnings, projectiles, hazard pools and enemy outlines all read from here.
  */
 export const DANGER: Record<Danger, string> = {
-  impact: '255,59,48', // a body, claw or beam is about to hit you: get out of the way
+  /** A body, claw or beam is about to hit you: get out of the way. */
+  get impact() {
+    return look().impact;
+  },
   blast: '255,140,26', // it explodes
   poison: '150,255,50', // it stays on the floor and burns
   ice: '120,215,255', // it slows or freezes you
   shock: '255,232,60', // it zaps
   mind: '225,95,255', // it grabs, summons, heals or buffs: kill it first
 };
+
+/** "r,g,b" as "#rrggbb", for what paints with hex colors only. */
+export const hexOf = (rgb: string) => `#${rgb.split(',').map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`;
+
+/** The same color mixed with white, 0..1. */
+export const paler = (rgb: string, k: number) => rgb.split(',').map((v) => Math.round(Number(v) + (255 - Number(v)) * k)).join();
 
 /** Specials wear the color of what they do. Anything not listed is plain fodder. */
 const THREAT: Partial<Record<ZombieKind, Danger>> = {
