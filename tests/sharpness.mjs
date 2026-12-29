@@ -1,5 +1,5 @@
-// Sharpness test: "Auto" starts sharp, draws fewer pixels when a fight lags, climbs again after smooth ones,
-// remembers what it found, and never takes a step up in the middle of a run. Also checks that clips stay small.
+// Sharpness test: "Auto" starts sharp, gives up the shadows and then draws fewer pixels when a fight lags, climbs again
+// after smooth ones, remembers what it found, and never takes a step up in the middle of a run. Also checks that clips stay small.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
@@ -33,6 +33,7 @@ const r = await page.evaluate(async () => {
   localStorage.removeItem('horde-sharpness');
   const s = new Sharpness();
   out.start = s.ratio;
+  out.shade = [s.shadows, fight(s, 1.6, 30, 5), s.shadows, s.ratio, new Sharpness().shadows];
   out.few = fight(s, 6, 30, 5);
   out.floor = s.ratio;
   out.horde = fight(s, 2.6, 30, 60);
@@ -48,9 +49,17 @@ const r = await page.evaluate(async () => {
   out.after = again.ratio;
   settings.quality = 'high';
   out.high = again.ratio;
+  out.shadeHigh = again.shadows;
   settings.quality = 'low';
   out.lowest = again.ratio;
+  out.shadeLow = again.shadows;
   settings.quality = 'auto';
+  // As sharp as the screen can be and still no lag: the shadows get another try, but not before many smooth fights.
+  Object.assign(again, { at: 5, top: 5, due: false, rounds: 0 });
+  fight(again, 50 * 4, 60, 60);
+  out.shadeSoon = again.shadows;
+  fight(again, 50 * 5, 60, 60);
+  out.shadeBack = [again.shadows, new Sharpness().shadows];
   // In the game: a step up waits for the loading card, and the canvas follows.
   const g = window.game;
   Object.assign(g.sharp, { at: 2, top: 5, due: false });
@@ -66,6 +75,9 @@ const r = await page.evaluate(async () => {
   return out;
 });
 check(r.start >= 1.5 && r.start <= 3, `starts sharp (${r.start})`);
+const [had, told, has, ratio, kept] = r.shade;
+check(had && !told.length && !has && ratio === r.start && !kept, `at the first lag the shadows go, and nothing else (${r.shade})`);
+check(r.shadeHigh && !r.shadeLow && !r.shadeSoon && r.shadeBack.every(Boolean), `they come back after many smooth fights; always there on High, never on Low (${[r.shadeHigh, r.shadeLow, r.shadeSoon, ...r.shadeBack]})`);
 check(r.few.length > 0 && r.few.every((x) => x === 'pixels') && r.floor === 1.5, `lag with few enemies only costs pixels (${r.few}, down to ${r.floor})`);
 check(r.horde[0] === 'lite' && r.low < 1.5, `lag with a horde also makes enemies simpler (${r.horde}, ${r.low})`);
 check(r.kept === r.low, `remembers what it found (${r.kept})`);

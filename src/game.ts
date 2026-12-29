@@ -15,6 +15,7 @@ import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, F
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
+import { castBy, drawShape, falls, round, type Shine, STANDING, standing } from './world/cast';
 import { drawTorches, type Torch, wantTorch } from './world/light';
 import { Storm } from './world/storm';
 import type { View } from './world/scene';
@@ -45,8 +46,8 @@ import { safeArea, shrink } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
-import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
-import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
+import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmShade, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
+import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, rigShade, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantLit, wantSoldier } from './soldier';
@@ -3293,6 +3294,13 @@ export class Game {
     ctx.restore();
   }
 
+  /** Rescued: how far the survivor is up on the way into the chopper, 0 to 1. */
+  private hauled(): number {
+    const { survivor, lift } = this.drop;
+    if (survivor?.state !== 'safe') return 0;
+    return lift ? clamp((lift.t - 0.9) / 0.8, 0, 1) : 1;
+  }
+
   private drawSurvivor() {
     const D = this.drop;
     const s = D.survivor;
@@ -3310,12 +3318,8 @@ export class Game {
       ctx.restore();
       return;
     }
-    // Rescued: hauled up into the chopper while it hovers.
-    let lift = 0;
-    if (s.state === 'safe') {
-      lift = D.lift ? clamp((D.lift.t - 0.9) / 0.8, 0, 1) : 1;
-      if (lift >= 1) return;
-    }
+    const lift = this.hauled();
+    if (lift >= 1) return;
     const body = this.bodyOf(-50, s.x, s.y, s.angle);
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
@@ -10284,6 +10288,7 @@ export class Game {
     for (const w of this.wrecks) drawWreck(ctx, w);
     ctx.globalAlpha = 1;
     this.entrance?.drawUnder(ctx);
+    this.drawCast();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
     this.unturn();
     this.entrance?.drawOver(this.putPiece);
@@ -10434,6 +10439,86 @@ export class Game {
     return (Math.sin(this.clock * 23 + l.x) + Math.sin(this.clock * 7.3 + l.y) > 1.6 ? 0.16 : 0.94) * on;
   };
 
+  /** The torches that are on, yours last. */
+  private torches(): Torch[] {
+    const p = this.p;
+    if (this.state === 'over') return [];
+    if (this.state === 'menu') {
+      // Sweeping searchlight on the title screen
+      const sa = this.clock * 0.6;
+      return [sa, sa + Math.PI].map((a) => ({ x: WORLD_W / 2, y: WORLD_H / 2, a, len: 900, power: 1 }));
+    }
+    const len = FLASHLIGHT * (this.has('dark') ? 0.55 : 1);
+    // Teammates carry lights too, so you can see them (and what they're fighting).
+    const lit = this.allies.filter((a) => !a.down).map((a) => ({ x: a.x, y: a.y, a: a.angle, len, power: 0.8 }));
+    // Your torch comes on when your boots hit the floor.
+    if (this.ropeHeight() === 0 && !this.down) lit.push({ x: p.x, y: p.y, a: p.angle, len: len * 1.1, power: 1 });
+    return lit;
+  }
+
+  /** The lights that throw shadows right now. */
+  private shines(): Shine[] {
+    const list: Shine[] = this.torches().map((t) => ({ x: t.x, y: t.y, a: t.a, r: t.len, power: t.power, low: 0.4 }));
+    if (this.power.out <= 0) for (const l of this.map.lamps) if (this.sees(l.x, l.y, 260)) list.push({ x: l.x, y: l.y, r: 260, power: 0.9 * this.lampLevel(l), low: 0.2 });
+    // The brightest flashes: more than a few at once would only blur into each other.
+    const bright = this.lights.filter((l) => l.r > 100 && this.sees(l.x, l.y, l.r)).sort((a, b) => b.r * b.life - a.r * a.life);
+    for (const l of bright.slice(0, 3)) list.push({ x: l.x, y: l.y, r: l.r, power: Math.min(1, (l.life / l.max) * 1.4) * soften(), low: 0.5 });
+    this.event?.lightUp((x, y, r, a) => list.push({ x, y, r, power: Math.min(1, a), low: 0.35 }));
+    return list;
+  }
+
+  /** The shadows monsters and soldiers throw in the lights around them. */
+  private drawCast() {
+    if (this.liteZombies || !this.sharp.shadows) return;
+    const shines = this.shines();
+    const ctx = this.ctx;
+    const { k, e, f } = this.base;
+    /** Puts down every shadow of one body: a shape from the sheet, or a picture of its own. */
+    const lay = (what: number | HTMLCanvasElement, size: number, x: number, y: number, r: number, face: number, alpha: number, tall = 1) => {
+      for (let i = castBy(shines, x, y, r, tall) - 1; i >= 0; i--) {
+        const { a, len, dark } = falls[i];
+        if (!dark) continue;
+        // The shape of the body, drawn out away from the light. Its near end stays under the feet.
+        const [c, s] = [Math.cos(a), Math.sin(a)];
+        const [u, v] = [Math.cos(face - a), Math.sin(face - a)];
+        const long = (1 + len / (2 * r)) * k;
+        const off = len / 2;
+        ctx.setTransform(c * long * u - s * k * v, s * long * u + c * k * v, -c * long * v - s * k * u, -s * long * v + c * k * u, (x + c * off) * k + e, (y + s * off) * k + f);
+        ctx.globalAlpha = dark * alpha;
+        if (typeof what === 'number') drawShape(ctx, what, size);
+        else ctx.drawImage(what, -size / 2, -size / 2, size, size);
+      }
+    };
+    const blob = round();
+    for (const z of this.zombies) {
+      if (z.latch || z.lurk || (z.dig && z.dig.state !== 'walk') || !this.sees(z.x, z.y, z.r * 4) || (this.entrance && isBoss(z))) continue;
+      const kind = z.def.kind;
+      const alpha = this.crawlerAlpha(z);
+      const rig = z.rig && z.rigOn ? rigShade(z.rig) : null;
+      if (rig) {
+        const wide = rig[1] * z.r * swarmVis(kind);
+        // The dark right under it: smaller ones have that in their pictures.
+        this.turnTo(z.x + 4, z.y + 6, z.rig!.face);
+        ctx.globalAlpha = 0.6 * alpha;
+        ctx.drawImage(rig[0], -wide / 2, -wide / 2, wide, wide);
+        lay(rig[0], wide, z.x, z.y, z.r, z.rig!.face, alpha, 1.2);
+        continue;
+      }
+      const own = swarmOn(kind) && hasSwarm(kind) ? swarmShade(kind, z.bugF ?? 0) : -1;
+      lay(own < 0 ? blob : own, own < 0 ? z.r * 2.8 : this.bugSize(z), z.x, z.y, z.r, z.face, alpha);
+    }
+    if (this.state !== 'menu' && this.state !== 'over') {
+      const somebody = (x: number, y: number, face: number) => lay(standing(), STANDING * HERO_SCALE, x, y, 14, face, 1, 1.5);
+      if (this.ropeHeight() === 0 && !this.down) somebody(this.p.x, this.p.y, this.p.angle);
+      for (const a of this.allies) if (!a.down) somebody(a.x, a.y, a.angle);
+      const s = this.drop.survivor;
+      if (s && s.state !== 'dead' && !(s.trip > 0) && !this.hauled()) somebody(s.x, s.y, s.angle);
+    }
+    ctx.globalAlpha = 1;
+    this.turned = true;
+    this.unturn();
+  }
+
   private drawDarkness(world: (c: CanvasRenderingContext2D, s: number) => void, zoom: number) {
     const l = this.lctx;
     const p = this.p;
@@ -10489,24 +10574,11 @@ export class Game {
     for (const z of this.zombies) {
       if (z.zero && z.zero.laserT > 0) hole(z.x + Math.cos(z.zero.laserA) * 300, z.y + Math.sin(z.zero.laserA) * 300, 260, 0.6);
     }
-    const torches: Torch[] = [];
-    if (this.state === 'menu') {
-      // Sweeping searchlight on the title screen
-      const sa = this.clock * 0.6;
-      for (const a of [sa, sa + Math.PI]) torches.push({ x: WORLD_W / 2, y: WORLD_H / 2, a, len: 900, power: 1 });
-    } else if (this.state !== 'over') {
-      const fl = FLASHLIGHT * (this.has('dark') ? 0.55 : 1);
-      // Teammates carry lights too, so you can see them (and what they're fighting).
-      for (const a of this.allies) {
-        hole(a.x, a.y, 120, 0.7);
-        if (!a.down) torches.push({ x: a.x, y: a.y, a: a.angle, len: fl, power: 0.8 });
-      }
-      // Your torch comes on when your boots hit the floor.
-      if (this.ropeHeight() === 0) {
-        hole(p.x, p.y, 190, 0.8);
-        if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
-      }
+    if (this.state !== 'menu' && this.state !== 'over') {
+      for (const a of this.allies) hole(a.x, a.y, 120, 0.7);
+      if (this.ropeHeight() === 0) hole(p.x, p.y, 190, 0.8);
     }
+    const torches = this.torches();
     const b = this.bctx;
     b.setTransform(1, 0, 0, 1, 0, 0);
     b.clearRect(0, 0, this.beam.width, this.beam.height);

@@ -8,6 +8,7 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 - **33 enemies**, seven of them bosses with several stages. From wave 4 on many waves are led by somebody: a pack of leapers, a wall of shields, a choir. You are told who is coming, so you can shop for it.
 - **Surprises inside a wave**: a fleeing treasure bug, a supply drop, a nest, a blackout, a stampede, a bounty.
 - **24 guns** with an upgrade tree, 22 perks, and 8 evolutions that need the right two perks.
+- **Light and shadow**: monsters throw long shadows in your flashlight, next to lamps and around explosions, bosses with all their limbs.
 - **A soundtrack that follows the fight**: twelve songs, one for every map, played live by a band that knows about killing streaks, slow motion and the stages of a boss.
 - **Seven ways to play**: Endless, Story, the Daily Run (the same for everyone, new every day), the Weekly Run, Boss Rush, Hardcore, and online co-op for up to four.
 - **A story** in eight missions, told by two people on the radio who look at you while they talk, with a morning after at the end of it.

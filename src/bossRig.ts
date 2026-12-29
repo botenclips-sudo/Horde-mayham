@@ -700,6 +700,36 @@ function reachOf(kind: string) {
   return far;
 }
 
+/** Pixels across the shape of a boss's shadow: soft, but its legs can be told apart. */
+const SHADE = 112;
+
+/** The shape of its shadow, all limbs where they are now, looking right: a picture and how wide it is in R units. */
+export function rigShade(st: RigState): [pic: HTMLCanvasElement, wide: number] | null {
+  const a = loadRig(st.kind);
+  if (!a?.ready) return null;
+  const sk = skeleton(st.kind);
+  const far = reachOf(st.kind);
+  const k = SHADE / 2 / far;
+  let g = pads.get(SHADE);
+  if (!g) pads.set(SHADE, (g = canvas(SHADE, SHADE).getContext('2d')!));
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, SHADE, SHADE);
+  for (const i of sk.draw) {
+    const ins = sk.insts[i];
+    if (gone(st, ins, i)) continue;
+    const p = ins.p;
+    const m = ins.side < 0 ? mul(st.world[i], MIRROR) : st.world[i];
+    g.setTransform(m[0] * k, m[1] * k, m[2] * k, m[3] * k, m[4] * k + SHADE / 2, m[5] * k + SHADE / 2);
+    g.drawImage(partCanvas(st.kind, a, ins.part, p, Tint.None, 0), p.r[0], p.r[1], p.r[2], p.r[3]);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, SHADE, SHADE);
+  g.globalCompositeOperation = 'source-over';
+  return [g.canvas, far * 2];
+}
+
 /**
  * What shines by itself (eggs, eyes, ice, weak spots), drawn after the darkness. heat = how much brighter than
  * normal (0 to 1). cracks = light that breaks out of a wounded shell: how bad (1 or 2), and how bright now.
