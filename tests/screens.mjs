@@ -127,6 +127,10 @@ const SCREENS = {
     window.week('roulette');
     window.rest(9, 'weekly');
     window.game.luck = 3;
+    // The wheel over your head has just stopped, and says what it stopped at.
+    window.game.rollGun(10);
+    window.game.banner.t = 0;
+    for (let i = 0; i < 110; i++) window.game.turnWheel(1 / 60);
     window.ui.showShop();
   },
   // The end of the story: the longest thing anybody says in it, and its last picture.
@@ -277,7 +281,7 @@ const inspect = (fits) => {
   g.ctx.fillText = (t) => words.push(t);
   g.render(0);
   delete g.ctx.fillText;
-  if (words.includes('WAVE CLEARED')) out.push("the fight's big words shine through it");
+  for (const w of new Set(words)) if (w.trim().length > 1) out.push(`the fight's "${w}" shines through it`);
   const k = Math.min(1, innerWidth / 640, innerHeight / 360);
   const scrolls = getComputedStyle(root).overflowY !== 'hidden';
   // On the tiniest page the heights of the lines, rounded up, add up to a little more.

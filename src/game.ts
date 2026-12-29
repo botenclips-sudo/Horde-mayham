@@ -3768,6 +3768,7 @@ export class Game {
 
   /** Over your head, or under your feet where there is no room for it. */
   private drawWheel() {
+    if (this.hooks.covered()) return;
     const { x, y } = this.p;
     const over = this.toScreen(x, y - 118).y > this.edge.t + 58;
     this.wheel?.draw(this.ctx, x, y + (over ? -74 : 96));

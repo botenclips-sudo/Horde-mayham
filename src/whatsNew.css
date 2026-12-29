@@ -92,6 +92,7 @@
   display: block;
   font: 500 calc(12.5 * var(--u)) / 1.22 var(--body);
   color: #cbd8df;
+  text-wrap: balance;
 }
 
 /* It leads somewhere. */
