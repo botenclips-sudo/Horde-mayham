@@ -67,7 +67,7 @@ import { renderSave } from './savePage';
 import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } from './settingsPage';
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
-import { boardFor, cleanName, lbClosed, lbHint, leaderboardsOn, placeOf, postScore, topScores } from './leaderboard';
+import { boardFor, cleanName, lbClosed, lbHint, leaderboardsOn, placeOf, postScore, samePlayer, topScores } from './leaderboard';
 import { Call, CALLED_OFF, MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
 import { isNew, type NewThing, readNew, renderNew, safeAndNot } from './whatsNew';
 import { BUILT } from './version';
@@ -1657,7 +1657,7 @@ async function renderPostScore(s: RunSummary) {
   const where = board === 'endless' ? 'in the world' : 'today';
   let line = '';
   try {
-    const rows = await topScores(board, 200);
+    const rows = await topScores(board);
     const { place, own } = placeOf(rows, s, meta.data.player);
     if (!rows.length) line = 'Nobody is on this board yet. Be the first!';
     else if (own) line = `Your wave ${own} is #${place} ${where}.`;
@@ -1684,10 +1684,10 @@ async function renderPostScore(s: RunSummary) {
     $('lb-msg').textContent = 'Posting…';
     try {
       await postScore(board, { name, wave: s.wave, kills: s.kills, map });
-      const rows = await topScores(board, 50);
-      const rank = rows.findIndex((r) => r.name.toLowerCase() === name.toLowerCase()) + 1;
+      const rows = await topScores(board);
+      const rank = rows.findIndex((r) => samePlayer(r, name)) + 1;
       $('lb-msg').textContent = rank ? `You're #${rank} ${where}.` : 'Your score is posted.';
-      $('lb-list').innerHTML = scoreRows(rows.slice(0, 5), name);
+      $('lb-list').innerHTML = scoreRows(rows, name, 5);
       box.querySelector('.lb-row')!.classList.add('hidden');
     } catch (e) {
       b.disabled = false;

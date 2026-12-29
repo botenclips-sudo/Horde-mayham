@@ -255,7 +255,7 @@ const boot = async (page) => {
       if (window.table === 'away') throw new TypeError('no connection');
       if (window.table === 'shut') return new Response('{"code":"PGRST205"}', { status: 404 });
       if (init.method === 'POST') return new Response(null, { status: 201 });
-      return new Response(JSON.stringify(Array.from({ length: 12 }, (_, i) => ({ name: i === 3 ? 'Ann' : `Commander Hal ${i}`, wave: 128 - i, kills: 45678 - i, map: 'gas' }))));
+      return new Response(JSON.stringify(Array.from({ length: 188 }, (_, i) => ({ name: i === 187 ? 'Ann' : `Commander Hal ${i}`, wave: 188 - i, kills: 45678 - i, map: 'gas' }))));
     };
     window.world = (how) => {
       window.table = how;

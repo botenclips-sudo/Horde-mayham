@@ -115,6 +115,11 @@
   color: var(--m);
 }
 
+/* Three digits. */
+.rk-list .far {
+  font-size: calc(10 * var(--u));
+}
+
 .rk-list li:nth-child(1) i {
   --m: #ffd23f;
 }
@@ -153,6 +158,11 @@
 .rk-list li.me {
   background: linear-gradient(90deg, rgba(240, 180, 41, 0.34), rgba(240, 180, 41, 0.1));
   box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent);
+}
+
+.rk-list .me i {
+  --m: #ffe3a0;
+  padding-left: calc(3 * var(--u));
 }
 
 .rk-list li.wait {

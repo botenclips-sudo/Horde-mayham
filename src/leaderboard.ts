@@ -76,8 +76,8 @@ export const lbHint = (e: unknown) => (e instanceof LeaderboardError ? e.hint : 
 // Publishable keys aren't JWTs, so they go in the apikey header only (no Authorization header).
 const headers = () => ({ apikey: SUPABASE_KEY, 'Content-Type': 'application/json' });
 
-/** Top scores on a board, one row per player name (their best). */
-export async function topScores(board: string, n = 10): Promise<Score[]> {
+/** The top of a board, one row per player name (their best). */
+export async function topScores(board: string): Promise<Score[]> {
   const q = `${SUPABASE_URL}/rest/v1/scores?select=name,wave,kills,map&board=eq.${encodeURIComponent(board)}&order=wave.desc,kills.desc&limit=200`;
   const res = await call(q, { headers: headers() });
   const rows = (await res.json()) as Score[];
@@ -88,14 +88,13 @@ export async function topScores(board: string, n = 10): Promise<Score[]> {
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(r);
-    if (out.length >= n) break;
   }
   return out;
 }
 
 type Run = Pick<Score, 'wave' | 'kills'>;
 const beats = (a: Run, b: Run) => a.wave > b.wave || (a.wave === b.wave && a.kills >= b.kills);
-const samePlayer = (r: Score, name: string) => r.name.toLowerCase() === name.toLowerCase();
+export const samePlayer = (r: Score, name: string) => r.name.toLowerCase() === name.toLowerCase();
 
 /** Where a run would stand on a board, and the wave that already stands there for you if it is the better one. */
 export function placeOf(rows: Score[], run: Run, me: string): { place: number; own?: number } {

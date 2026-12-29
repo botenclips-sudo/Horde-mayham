@@ -118,6 +118,10 @@ check(/first/.test(before) && /#1 today/.test(told.says), `a daily run goes to t
 check(world.rows === 2 && world.me === 'Annba' && /Bo.*Annba/.test(world.text), `everybody once, the best first, and you are marked (${world.text.slice(0, 40)})`);
 check(day.rows === 1 && day.me === 'Annba', "today's board has only today's");
 check(!refused.length, `the table takes what the game sends (${JSON.stringify(refused[0] ?? '')})`);
+rows.push(...Array.from({ length: 30 }, (_, i) => ({ board: 'endless', name: `Player ${i}`, wave: 40 + i, kills: 5000, map: 'lot' })));
+[mine, world, day] = await ranks();
+check(world.rows === 10 && world.me === 'Annba' && /^1 Player 29 .* 9 Player 21 .* 32 Annba 640/.test(world.text), `far down you still see yourself, with your place (...${world.text.slice(-40)})`);
+rows = rows.filter((r) => !r.name.startsWith('Player'));
 check((await over('hardcore', 9, 100)) === null, 'a mode without a board offers nothing to post');
 
 // 2. Out of reach: it can be tried again, and works once there is a connection.
