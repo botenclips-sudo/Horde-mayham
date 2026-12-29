@@ -161,3 +161,7 @@ details.credits pre {
   font: inherit;
   white-space: pre-line;
 }
+
+x-keep {
+  white-space: nowrap;
+}

@@ -226,6 +226,17 @@ const inspect = (fits) => {
   const root = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'));
   const out = [];
   if (root.scrollWidth > root.clientWidth + 1) out.push('can be scrolled sideways');
+  // An icon at the end of a line and its number on the next.
+  for (const icon of root.querySelectorAll('x-icon')) {
+    const text = icon.nextSibling;
+    const [start] = /^\s?\S*\d/.exec(text?.nodeType === 3 ? text.nodeValue : '') ?? [];
+    if (!start) continue;
+    const number = document.createRange();
+    number.setStart(text, start.length - 1);
+    number.setEnd(text, start.length);
+    const [a, b] = [icon.getBoundingClientRect(), number.getBoundingClientRect()];
+    if (a.width && b.width && b.top > a.bottom - 2) out.push(`an icon torn from its number: "${text.nodeValue.trim()}"`);
+  }
   // The fight behind it has nothing to read: big words would shine through.
   const g = window.game;
   const words = [];
