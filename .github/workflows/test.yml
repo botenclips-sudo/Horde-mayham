@@ -54,6 +54,7 @@ jobs:
       - run: npm run test:settings
       - run: npm run test:colors
       - run: npm run test:whatsnew
+      - run: npm run test:ranks
       - run: npm run test:progress
       - run: npm run test:guide
       - run: npm run test:story

@@ -88,7 +88,10 @@ const SCREENS = {
     window.ui.openBase('guide');
     document.querySelector('.gd-tile[data-kind=zero]').click();
   },
-  ranks: () => window.ui.openBase('ranks'),
+  // World ranks from a stand-in: full boards with long names, no connection, and no table for players yet.
+  ranks: () => window.world('open'),
+  away: () => window.world('away'),
+  shut: () => window.world('shut'),
   badges: () => window.ui.openBase('badges'),
   save: () => window.ui.openBase('save'),
   settings: () => {
@@ -159,11 +162,17 @@ const SCREENS = {
     window.game.hooks.onReviveOffer();
   },
   over: () => {
+    window.table = 'open';
     window.fight(9);
     window.game.kills = 321;
     window.game.report.brains = 80;
     window.game.report.killsByKind = { soldier: 99, electric: 400, burrower: 9, psyker: 1 };
     window.game.endRun();
+  },
+  // The same page once the run is posted.
+  posted: () => {
+    document.getElementById('lb-name').value = 'Ann';
+    document.getElementById('lb-post').click();
   },
   // The title again, with all there can be on it: a gun to buy, a run to go on with, a daily run, and the game as an app.
   back: () => {
@@ -238,6 +247,21 @@ const boot = async (page) => {
         document.getElementById('ending').click();
       }
       await new Promise((ok) => setTimeout(ok, 200));
+    };
+    window.table = 'open';
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      if (!String(url).includes('/rest/v1/scores')) return real(url, init);
+      if (window.table === 'away') throw new TypeError('no connection');
+      if (window.table === 'shut') return new Response('{"code":"PGRST205"}', { status: 404 });
+      if (init.method === 'POST') return new Response(null, { status: 201 });
+      return new Response(JSON.stringify(Array.from({ length: 12 }, (_, i) => ({ name: i === 3 ? 'Ann' : `Commander Hal ${i}`, wave: 128 - i, kills: 45678 - i, map: 'gas' }))));
+    };
+    window.world = (how) => {
+      window.table = how;
+      meta.data.player = 'Ann';
+      meta.data.records = Array.from({ length: 10 }, (_, i) => ({ wave: 128 - i, kills: 12345 - i, mode: ['bossrush', 'endless', 'daily'][i % 3], map: ['gas', 'graveyard', 'outpost'][i % 3], day: '' }));
+      window.ui.openBase('ranks');
     };
     /** The title, fresh. */
     window.home = () => {
@@ -337,7 +361,8 @@ const inspect = (fits) => {
         const wide = Math.max(c.left - q.x0, q.x1 - c.right);
         const high = Math.max(c.top - q.y0, q.y1 - c.bottom);
         if ((/hidden|clip/.test(overflowX) && wide > 1.5 * k) || (/hidden|clip/.test(overflowY) && high > 1.5 * k)) {
-          out.push(`cut: "${s}"`);
+          // Players may call themselves what they like: long names end in "...".
+          if (!el.matches('.rk-list b[translate]')) out.push(`cut: "${s}"`);
           if (textOverflow === 'ellipsis') q.x1 = Math.min(q.x1, c.right);
         }
         if (/auto|scroll/.test(overflowX + overflowY)) break;

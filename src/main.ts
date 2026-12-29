@@ -67,7 +67,7 @@ import { renderSave } from './savePage';
 import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } from './settingsPage';
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
-import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
+import { boardFor, cleanName, lbClosed, lbHint, leaderboardsOn, placeOf, postScore, topScores } from './leaderboard';
 import { Call, CALLED_OFF, MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
 import { isNew, type NewThing, readNew, renderNew, safeAndNot } from './whatsNew';
 import { BUILT } from './version';
@@ -1645,16 +1645,30 @@ function saveMessage(r: SaveOutcome, video: boolean) {
 
 // ------------------------------------------------------------------ leaderboards
 
-function renderPostScore(s: RunSummary) {
+let asked = 0;
+/** Offers to post the run once its board has answered, with the place it would take. No world ranks yet: not a word about them. */
+async function renderPostScore(s: RunSummary) {
   const box = $('lb-box');
   const board = game.challenge ? '' : boardFor(game.mode, game.day);
-  if (!leaderboardsOn() || !board || s.wave < 1) {
-    box.classList.add('hidden');
-    return;
+  const map = game.map.id;
+  const ask = ++asked;
+  box.classList.add('hidden');
+  if (!leaderboardsOn() || !board || s.wave < 1) return;
+  const where = board === 'endless' ? 'in the world' : 'today';
+  let line = '';
+  try {
+    const rows = await topScores(board, 200);
+    const { place, own } = placeOf(rows, s, meta.data.player);
+    if (!rows.length) line = 'Nobody is on this board yet. Be the first!';
+    else if (own) line = `Your wave ${own} is #${place} ${where}.`;
+    else if (place <= 100) line = `That would be #${place} ${where}.`;
+  } catch (e) {
+    if (lbClosed(e)) return;
   }
+  if (ask !== asked) return;
   box.classList.remove('hidden');
-  const label = board === 'endless' ? 'the Endless leaderboard' : 'the Daily leaderboard';
   box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="rk-list"></ol>`;
+  $('lb-msg').textContent = line;
   const nameEl = $<HTMLInputElement>('lb-name');
   nameEl.value = meta.data.player;
   $('lb-post').addEventListener('click', async () => {
@@ -1669,10 +1683,10 @@ function renderPostScore(s: RunSummary) {
     b.disabled = true;
     $('lb-msg').textContent = 'Posting…';
     try {
-      await postScore(board, { name, wave: s.wave, kills: s.kills, map: game.map.id });
+      await postScore(board, { name, wave: s.wave, kills: s.kills, map });
       const rows = await topScores(board, 50);
       const rank = rows.findIndex((r) => r.name.toLowerCase() === name.toLowerCase()) + 1;
-      $('lb-msg').textContent = rank ? `You're #${rank} on ${label}.` : `Posted to ${label}.`;
+      $('lb-msg').textContent = rank ? `You're #${rank} ${where}.` : 'Your score is posted.';
       $('lb-list').innerHTML = scoreRows(rows.slice(0, 5), name);
       box.querySelector('.lb-row')!.classList.add('hidden');
     } catch (e) {
@@ -1681,7 +1695,6 @@ function renderPostScore(s: RunSummary) {
     }
   });
 }
-
 
 // ------------------------------------------------------------------ clips on the game-over screen
 
