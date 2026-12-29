@@ -55,9 +55,10 @@ function swap(n: Node) {
     // The number it belongs to stays on its line: "+50 🧠", "🧠 22".
     const before = /[^\s]*\d[^\s]*\s?$/.exec(text)?.[0] ?? '';
     const after = /^\s?[^\s]*\d[^\s]*/.exec(parts[i + 1])?.[0] ?? '';
-    const keep = document.createElement('x-keep');
-    keep.append(before, iconEl(parts[i]), after);
-    box.append(text.slice(0, text.length - before.length), before || after ? keep : iconEl(parts[i]));
+    const icon = iconEl(parts[i]);
+    const keep = before || after ? document.createElement('x-keep') : icon;
+    if (keep !== icon) keep.append(before, icon, after);
+    box.append(text.slice(0, text.length - before.length), keep);
     text = parts[i + 1].slice(after.length);
   }
   box.append(text);
