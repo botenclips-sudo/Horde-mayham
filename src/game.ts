@@ -30,7 +30,7 @@ import { EDGE, guide } from './guide';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
 import { COLORS, drawFace, mouthAt, type Said, speakerOf, speech } from './radio';
-import { DANGER, goalRgb, helpRgb, hexOf, mapLight } from './readability';
+import { DANGER, floorRgb, goalRgb, helpRgb, hexOf, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
@@ -2741,7 +2741,7 @@ export class Game {
       const T = z.titan;
       if (T && T.windup > 0) {
         const reach = T.enraged ? 560 : 460;
-        warnCircle(ctx, z.x, z.y, reach, { ...w(DANGER.ice, this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
+        warnCircle(ctx, z.x, z.y, reach, { ...w(floorRgb('ice'), this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
         this.bossOver(z);
       }
       const Z = z.zero;
@@ -11261,7 +11261,7 @@ export class Game {
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
       const R = m.ice ? BOULDER_R : MORTAR_R;
-      const rgb = m.ice ? DANGER.ice : DANGER.poison;
+      const rgb = floorRgb(m.ice ? 'ice' : 'poison');
       ctx.fillStyle = `rgba(${rgb},${0.08 + 0.2 * q})`;
       ctx.strokeStyle = `rgba(${rgb},${0.5 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 3;

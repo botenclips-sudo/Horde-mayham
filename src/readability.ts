@@ -37,6 +37,12 @@ export const DANGER: Record<Danger, string> = {
   mind: '225,95,255', // it grabs, summons, heals or buffs: kill it first
 };
 
+/**
+ * A place on the floor to get out of. Where blue means "go there", frost can't warn in its pale blue, and purple is the
+ * same blue to eyes without green cones: with color-blind mode both warn in yellow like everything else.
+ */
+export const floorRgb = (d: Danger) => (settings.colorBlind && (d === 'ice' || d === 'mind') ? DANGER.impact : DANGER[d]);
+
 /** "r,g,b" as "#rrggbb", for what paints with hex colors only. */
 export const hexOf = (rgb: string) => `#${rgb.split(',').map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`;
 

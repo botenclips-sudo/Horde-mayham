@@ -1,6 +1,6 @@
 // One man in twelve can't tell red from green and sees red on a dark floor as nearly black. With Settings > Color-blind
-// mode every warning has to stand out for them at least as well as the red one does for everybody else, on dark maps and
-// on snow, and a place to go to must not look like one to get out of.
+// mode every warning has to stand out for them at least as well as the usual one does for everybody else, on dark maps and
+// on snow, and a place to go to must not look like one to get out of: only goals are blue.
 // Usage: npm run test:colors. ONLY=lot-charge,... runs some of the scenes, SHOTS=dir saves what each kind of eye sees.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -94,8 +94,14 @@ await page.evaluate(async () => {
       const where = [];
       for (let i = W * 40 * 4; i < floor.length; i += 4) if (pics.some((d) => gap(EYES.everybody, d, floor, i) > 5)) where.push(i);
       const mean = (m, d) => where.reduce((n, i) => n + gap(m, d, floor, i), 0) / where.length;
+      /** The way it turns the picture: above 0 to yellow, below to blue. */
+      const warmth = (m, d) => {
+        const at = (q, i) => lab(seen(m, q[i], q[i + 1], q[i + 2]))[2];
+        return where.reduce((n, i) => n + 100 * (at(d, i) - at(floor, i)), 0) / where.length;
+      };
       const [usual, mode] = pics.map((d) => Object.fromEntries(Object.entries(EYES).map(([name, m]) => [name, Math.round(10 * mean(m, d)) / 10])));
-      return { size: where.length, usual, mode, pics };
+      const yellow = Math.round(10 * Math.min(...Object.values(EYES).map((m) => warmth(m, pics[1])))) / 10;
+      return { size: where.length, usual, mode, yellow, pics };
     },
   };
 });
@@ -161,6 +167,18 @@ const stage = (map, scene) =>
         const c = g.consoles.find((c) => c.axis === 'x');
         Object.assign(c, { phase: scene === 'laser' ? 'warn' : 'sweep', pos: g.p.x - 120 });
         off = swap(c, 'phase', 'idle');
+      } else if (scene === 'nova') {
+        const z = Object.assign(g.spawnZombie('titan', g.p.x - 170, g.p.y - 20), { face: 0 });
+        z.titan.windup = 0.45;
+        off = swap(z.titan, 'windup', 0);
+      } else if (scene === 'boulder' || scene === 'glob') {
+        for (const [dx, dy] of [[-120, 20], [30, -90], [90, 60]]) g.mortars.push({ x: g.p.x + dx, y: g.p.y + dy, sx: g.p.x - 700, sy: g.p.y - 500, t: 0.4, max: 1.2, ice: scene === 'boulder', soft: 1 });
+        off = swap(g, 'mortars', []);
+      } else if (scene === 'call') {
+        const z = Object.assign(g.spawnZombie('boss', g.p.x - 200, g.p.y - 20), { face: 0 });
+        z.boss.summon = 0.2;
+        z.boss.holes = [0, 1, 2, 3].map((k) => ({ x: z.x + 150 * Math.cos(k * 1.57 + 0.6), y: z.y + 130 * Math.sin(k * 1.57 + 0.6) }));
+        off = swap(z.boss, 'holes', undefined);
       } else if (scene === 'tendrils') {
         for (let k = 0; k < 4; k++) g.spikes.push({ x1: g.p.x - 260 + k * 60, y1: g.p.y - 150, x2: g.p.x - 200 + k * 130, y2: g.p.y + 160, t: 0.3, hit: [], soft: 1 });
         off = swap(g, 'spikes', []);
@@ -173,30 +191,37 @@ const stage = (map, scene) =>
     [map, scene],
   );
 
-const SCENES = ['lot-charge', 'lot-stampede', 'lot-leap', 'gas-slam', 'graveyard-slam', 'refinery-charge', 'subway-train', 'lab-tendrils', 'lab-laser', 'lab-beam', 'outpost-charge', 'outpost-slam', 'outpost-stampede'];
+const SCENES = ['lot-charge', 'lot-stampede', 'lot-leap', 'gas-slam', 'graveyard-slam', 'refinery-charge', 'subway-train', 'lab-tendrils', 'lab-laser', 'lab-beam', 'outpost-charge', 'outpost-slam', 'outpost-stampede',
+  // These have a color of their own that tells what they do. In the mode only goals may be blue.
+  'outpost-nova', 'outpost-boulder', 'gas-nova', 'gas-boulder', 'refinery-glob', 'outpost-glob', 'lot-call', 'outpost-call'];
 for (const name of ONLY ?? SCENES) {
   await stage(...name.split('-'));
   // The pictures of attacks come in while you fight.
   await page.waitForTimeout(250);
   const got = await page.evaluate((shots) => {
-    const { size, usual, mode, pics } = window.eyes.measure(window.off);
-    return { size, usual, mode, shots: shots ? pics.map((d) => window.eyes.shots(d)) : [] };
+    const { pics, ...seen } = window.eyes.measure(window.off);
+    return { ...seen, shots: shots ? pics.map((d) => window.eyes.shots(d)) : [] };
   }, !!SHOTS);
   got.shots.forEach((three, i) => three.forEach((b64, k) => writeFileSync(`${SHOTS}/${name}-${i ? 'mode' : 'usual'}-${k}.jpg`, Buffer.from(b64, 'base64'))));
   const need = got.usual.everybody;
   const least = Math.min(...Object.values(got.mode));
-  check(got.size > 150 && need > 5 && least >= need, `${name}: stands out by ${need} in red, by ${least} or more in the mode`, { size: got.size, usual: got.usual, mode: got.mode });
+  const { size, usual, mode, yellow } = got;
+  // Poison keeps its green: it is as bright for every eye.
+  const share = name.endsWith('glob') ? 0.9 : 1;
+  check(size > 150 && need > 5 && least >= need * share && yellow > 1, `${name}: stands out by ${need} as usual, by ${least} or more in the mode, and never in blue`, { size, usual, mode, yellow });
 }
 
 if (!ONLY) {
   // A place to go to and a place to get out of.
   const hues = await page.evaluate(async () => {
-    const { DANGER, goalRgb } = await import('/src/readability.ts');
+    const { DANGER, floorRgb, goalRgb } = await import('/src/readability.ts');
     const { settings } = await import('/src/settings.ts');
-    const at = (on) => ((settings.colorBlind = on), window.eyes.hues(goalRgb(), DANGER.impact));
-    return { mode: at(true), usual: at(false) };
+    settings.colorBlind = true;
+    const all = Object.keys(DANGER).map((d) => [d, Math.min(...Object.values(window.eyes.hues(goalRgb(), floorRgb(d))))]);
+    settings.colorBlind = false;
+    return Object.fromEntries(all);
   });
-  check(Math.min(...Object.values(hues.mode)) >= 15, 'goals and dangers have two different colors for every eye', hues);
+  check(Object.values(hues).every((n) => n >= 15), 'goals and every kind of danger have two different colors for every eye', hues);
 
   // Enemies wear the color of what they do in their outline: it changes with the switch, at once, and back again.
   await page.evaluate(() => {

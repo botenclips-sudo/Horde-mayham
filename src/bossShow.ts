@@ -7,7 +7,7 @@ import { drawBit, moundBit } from './bugBits';
 import type { ZombieKind } from './data';
 import { drawPiece, iceRing, iceWave } from './fx';
 import { FONT, label, MONO } from './hud';
-import { DANGER } from './readability';
+import { DANGER, floorRgb } from './readability';
 import { drawShot } from './shots';
 import { Tint } from './zombieArt';
 
@@ -659,13 +659,14 @@ export function cueSpit(ctx: Ctx, z: Place, q: number, to: number, clock: number
 
 /** Somebody is digging their way up around the Abomination: the floor heaves where they will come out. */
 export function cueCall(ctx: Ctx, holes: { x: number; y: number }[], q: number, clock: number) {
+  const rgb = floorRgb('mind');
   for (const [i, h] of holes.entries()) {
     // One after the other, all of them open at the end.
     const k = clamp01(q * 1.35 - i * 0.12);
     if (k <= 0) continue;
     const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, 62);
-    g.addColorStop(0, `rgba(${DANGER.mind},${0.55 * k})`);
-    g.addColorStop(1, `rgba(${DANGER.mind},0)`);
+    g.addColorStop(0, `rgba(${rgb},${0.55 * k})`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(h.x, h.y, 62, 0, TAU);
