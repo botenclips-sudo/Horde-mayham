@@ -18,7 +18,8 @@ const check = (ok, what, more) => {
 const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
 await page.addInitScript(() => (Element.prototype.requestFullscreen = undefined));
-await page.goto(server.resolvedUrls.local[0]);
+// With an ad network, or a revive would not cost anything (tests/rewards.mjs).
+await page.goto(server.resolvedUrls.local[0] + '?mockads');
 await page.waitForFunction(() => window.ui);
 await page.evaluate(async () => {
   window.meta = (await import('/src/meta.ts')).meta;

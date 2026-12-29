@@ -20,7 +20,8 @@ const check = (ok, what, more) => {
 };
 const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
-await page.goto(server.resolvedUrls.local[0]);
+// With an ad network, or revive tokens would not be for sale (tests/rewards.mjs).
+await page.goto(server.resolvedUrls.local[0] + '?mockads');
 await page.waitForFunction(() => window.ui);
 await page.evaluate(async () => {
   window.meta = (await import('/src/meta.ts')).meta;

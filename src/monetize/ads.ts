@@ -120,4 +120,5 @@ export class H5GamesAds implements AdProvider {
   }
 }
 
-export const ads: AdProvider = ADSENSE_CLIENT && !FORCE_MOCK_ADS ? new H5GamesAds(ADSENSE_CLIENT) : new MockAds();
+/** Null as long as no ad network is connected: then nobody is shown an ad, and what one would pay for is free. */
+export const ads: AdProvider | null = FORCE_MOCK_ADS ? new MockAds() : ADSENSE_CLIENT ? new H5GamesAds(ADSENSE_CLIENT) : null;

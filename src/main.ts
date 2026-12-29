@@ -703,7 +703,7 @@ function shareLater(f: CardFacts) {
 $('over').addEventListener('scroll', sharePicture, { passive: true });
 let lastRes: RunResult | null = null;
 let lastBadges: BadgeDef[] = [];
-/** The 2x brains ad was already used on this game-over screen. */
+/** The brains of this run have been doubled. */
 let doubled = false;
 let lastRun: RunSummary | null = null;
 /** How it went, for whoever you share it with: "I survived to wave 12". */
@@ -1050,8 +1050,8 @@ function showRewards() {
   const brains = r.brainsGained * (doubled ? 2 : 1) + badges.reduce((a, b) => a + b.reward, 0);
   const dia = r.diamondsGained + badges.length * BADGE_DIAMONDS;
   const list: Gain[] = [
-    { symbol: '⭐', cls: 'xp', label: r.xpBoosted ? 'XP, doubled' : 'XP', n: r.xpGained },
-    { symbol: '🧠', cls: 'pink', label: doubled ? 'Brains, doubled' : 'Brains', n: brains },
+    { symbol: '⭐', cls: 'xp', label: r.xpBoosted ? 'XP x2' : 'XP', n: r.xpGained },
+    { symbol: '🧠', cls: doubled ? 'pink twice' : 'pink', label: doubled ? 'Brains x2' : 'Brains', n: brains },
   ];
   if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
   const loot = [...(r.prize ? [r.prize] : []), ...game.loot].map((it) => {
@@ -1214,16 +1214,17 @@ function renderStore(body: HTMLElement) {
     soldier: (color) => titleArt.portrait(jacketLight(color)),
     light: jacketLight,
     button: (label, cost, act) => (cost === null ? btn(label, null, act) : dbtn(label, cost, act)),
-    ad: async () => {
-      if (await watchAd('diamonds')) {
+    gift: async () => {
+      if (await claim('diamonds')) {
         const n = meta.rewardDiamondAd();
-        storeMsg = n ? `+${n} 💎 Thanks for watching!` : '';
+        if (n && ads) storeMsg = `+${n} 💎 Thanks for watching!`;
         sfx.play('power');
       }
       refreshMenu();
       renderBase();
     },
-    adNote: ads.test ? 'TEST ADS' : '',
+    ads: !!ads,
+    adNote: ads?.test ? 'TEST ADS' : '',
     prism: gunCase(prism),
     prismPower: powerBars(gunPower(prism), { top: TOP_POWER }),
     openCrate: () => {
@@ -1266,12 +1267,13 @@ function renderStore(body: HTMLElement) {
   body.appendChild(fine);
 }
 
-// ------------------------------------------------------------------ rewarded ads
+// ------------------------------------------------------------------ rewards for the asking
 
 let adBusy = false;
 
-/** Shows a rewarded ad. True only if the player watched it to the end. */
-async function watchAd(place: AdPlacement): Promise<boolean> {
+/** May the player have it? Without an ad network yes, at once. With one, only after watching an ad to the end. */
+async function claim(place: AdPlacement): Promise<boolean> {
+  if (!ads) return true;
   if (adBusy) return false;
   adBusy = true;
   sfx.duck(true);
@@ -1295,21 +1297,23 @@ function notice(text: string, ms = 3500) {
   noticeT = window.setTimeout(() => n.classList.add('hidden'), ms);
 }
 
-/** Game-over offer: watch an ad to double the brains from this run. */
+/** Game-over offer: twice the brains from this run. */
 function renderDoubleAd() {
   const b = $<HTMLButtonElement>('over-ad');
   const n = lastRes?.brainsGained ?? 0;
-  b.classList.toggle('hidden', doubled || n < 10);
-  b.disabled = false;
-  b.textContent = `📺 Watch an ad: double your brains, +${n} 🧠`;
+  b.classList.toggle('hidden', n < 10);
+  b.classList.toggle('taken', doubled);
+  b.disabled = doubled;
+  b.textContent = ads ? `📺 Watch an ad: double your brains, +${n} 🧠` : `Double your brains: +${n} 🧠`;
 }
 
 $('over-ad').addEventListener('click', async () => {
   if (!lastRes || doubled) return;
   const b = $<HTMLButtonElement>('over-ad');
   b.disabled = true;
-  if (await watchAd('double')) {
+  if (await claim('double')) {
     doubled = true;
+    $('over').classList.remove('play'); // or the whole page would arrive once more
     renderCloseGoals(lastRun?.wave ?? 0, game.mode, lastRun?.report);
     meta.addBrains(lastRes.brainsGained);
     sfx.play('levelup');
@@ -1327,7 +1331,7 @@ let rvTimer = 0;
 
 function offerRevive() {
   rvLeft = REVIVE_SECONDS;
-  $('rv-msg').textContent = ads.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
+  $('rv-msg').textContent = ads?.test && import.meta.env.DEV ? 'Test ads: no ad network connected yet.' : '';
   const by = deathCause(game.lastHitBy)?.by;
   setScene($('revive'), {
     mood: 'death',
@@ -1363,6 +1367,8 @@ function showReviveClock() {
 
 function renderRevive() {
   const d = meta.data;
+  $('rv-ad').textContent = ads ? '📺 WATCH AD TO REVIVE' : '❤ GET BACK UP';
+  $('rv-pay').classList.toggle('hidden', !ads); // what is free is not for sale
   const tok = $<HTMLButtonElement>('rv-token');
   tok.innerHTML = `👼<b>Revive token</b><i>You have ${d.reviveTokens}</i>`;
   tok.disabled = d.reviveTokens <= 0;
@@ -1391,7 +1397,7 @@ function giveUp() {
 
 $('rv-ad').addEventListener('click', async () => {
   sfx.unlock();
-  if (await watchAd('revive')) revived();
+  if (await claim('revive')) revived();
   else if (game.awaitingRevive) $('rv-msg').textContent = 'No reward without watching it all. You can still use a token or diamonds.';
 });
 $('rv-token').addEventListener('click', () => meta.useReviveToken() && revived());

@@ -51,6 +51,7 @@ jobs:
       - run: npm run test:phones
       - run: npm run test:pad
       - run: npm run test:shop
+      - run: npm run test:rewards
       - run: npm run test:settings
       - run: npm run test:colors
       - run: npm run test:shadows

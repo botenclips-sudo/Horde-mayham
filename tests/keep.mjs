@@ -20,12 +20,12 @@ const check = (ok, what) => {
 /** A phone of its own, with progress of its own. */
 const phone = () => browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 /** Opens the game on it. */
-async function open(ctx, time) {
+async function open(ctx, time, how = '') {
   const page = await ctx.newPage();
   if (time) await page.clock.install({ time });
   page.on('pageerror', (e) => errors.push(String(e.stack || e)));
   await page.addInitScript(() => (Element.prototype.requestFullscreen = undefined));
-  await page.goto(url);
+  await page.goto(url + how);
   await ready(page);
   return page;
 }
@@ -210,7 +210,7 @@ const parts = {
       await ctx.close();
     }
     // Revived, and then the phone closed it: the wave starts over, and so does not the offer.
-    const back = await open(await phone());
+    const back = await open(await phone(), null, '?mockads'); // with an ad network, or nobody would need a token
     await back.evaluate(() => (window.veteran({ reviveTokens: 1 }), window.fight('endless'), (window.game.p.hp = 0), window.game.gameOver()));
     await tap(back, '#rv-token');
     await again(back);
