@@ -12,6 +12,42 @@
   gap: 6px;
 }
 
+/* Gun Roulette: the gun you have, what the wheel sells, and supplies. */
+.shop-items.wheel {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.shop-item.mine {
+  --c: #ffcf5c;
+  border-color: rgba(240, 180, 41, 0.55);
+}
+
+.shop-item.mine .label,
+.shop-item.mine .sub,
+.shop-item.mine .gun-tag {
+  transition: opacity 0.2s;
+}
+
+.shop-item.spinning :is(.label, .sub, .gun-tag, .wstats) {
+  opacity: 0;
+}
+
+.shop-item.landed {
+  animation: shop-landed 0.5s ease-out;
+}
+
+@keyframes shop-landed {
+  from {
+    background: rgba(255, 210, 90, 0.5);
+    transform: scale(1.03);
+  }
+}
+
+.shop-symbol {
+  font-size: 44px;
+  line-height: 1;
+}
+
 .shop-col h3 {
   margin: 0;
   font: 400 14px var(--display);

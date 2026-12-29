@@ -34,6 +34,11 @@ export class LeaderboardError extends Error {
     super(`leaderboard ${status}${code ? ' ' + code : ''}`);
   }
 
+  /** The service answers, but the table is not there or not open to players: trying again won't help them. */
+  get closed() {
+    return [401, 403, 404].includes(this.status) || ['PGRST205', '42P01', '42501'].includes(this.code);
+  }
+
   /** Short reason shown to the player (and to the owner when something isn't set up). */
   get hint() {
     if (this.status === 0) return 'no connection';
@@ -63,14 +68,16 @@ async function call(url: string, init: RequestInit): Promise<Response> {
   return res;
 }
 
+export const lbClosed = (e: unknown) => e instanceof LeaderboardError && e.closed;
+
 /** Why a leaderboard call failed, in a few words. */
 export const lbHint = (e: unknown) => (e instanceof LeaderboardError ? e.hint : 'unexpected error');
 
 // Publishable keys aren't JWTs, so they go in the apikey header only (no Authorization header).
 const headers = () => ({ apikey: SUPABASE_KEY, 'Content-Type': 'application/json' });
 
-/** Top scores on a board, one row per player name (their best). */
-export async function topScores(board: string, n = 10): Promise<Score[]> {
+/** The top of a board, one row per player name (their best). */
+export async function topScores(board: string): Promise<Score[]> {
   const q = `${SUPABASE_URL}/rest/v1/scores?select=name,wave,kills,map&board=eq.${encodeURIComponent(board)}&order=wave.desc,kills.desc&limit=200`;
   const res = await call(q, { headers: headers() });
   const rows = (await res.json()) as Score[];
@@ -81,9 +88,19 @@ export async function topScores(board: string, n = 10): Promise<Score[]> {
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(r);
-    if (out.length >= n) break;
   }
   return out;
+}
+
+type Run = Pick<Score, 'wave' | 'kills'>;
+const beats = (a: Run, b: Run) => a.wave > b.wave || (a.wave === b.wave && a.kills >= b.kills);
+export const samePlayer = (r: Score, name: string) => r.name.toLowerCase() === name.toLowerCase();
+
+/** Where a run would stand on a board, and the wave that already stands there for you if it is the better one. */
+export function placeOf(rows: Score[], run: Run, me: string): { place: number; own?: number } {
+  const i = rows.findIndex((r) => samePlayer(r, me));
+  if (i >= 0 && beats(rows[i], run)) return { place: i + 1, own: rows[i].wave };
+  return { place: 1 + rows.filter((r) => !samePlayer(r, me) && beats(r, run)).length };
 }
 
 export async function postScore(board: string, s: Score): Promise<void> {

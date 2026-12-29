@@ -23,7 +23,8 @@ export interface BadgeDef {
 
 const count = (goal: number, of: (c: BadgeCtx) => number) => ({ goal, of, check: (c: BadgeCtx) => of(c) >= goal });
 
-const onlyGun = (r: RunReport, id: string) => Object.keys(r.killsByWeapon).every((k) => k === id);
+/** No other gun of your own. The minigun from the chopper is lent to everybody. */
+const onlyGun = (r: RunReport, id: string) => Object.entries(r.killsByWeapon).reduce((n, [k, v]) => n + (k === id ? 0 : v), 0) <= (r.loanKills ?? 0);
 
 /** Boss Rush numbers its bosses in tens: its third boss is no "wave 30" for a badge or a mission. */
 export const inWaves = (r: RunReport, mode: string): RunReport => (mode === 'bossrush' ? { ...r, wave: 0 } : r);
@@ -49,7 +50,7 @@ export const BADGES: BadgeDef[] = [
   { id: 'nade', icon: '🍍', name: 'Pineapple Express', desc: 'Kill 50 zombies with grenades in one run', reward: 50, ...count(50, (c) => c.r.grenadeKills) },
   { id: 'flawless', icon: '🕊️', name: 'Untouchable', desc: 'Clear 5 waves without a scratch in one run', reward: 50, ...count(5, (c) => c.r.flawlessWaves) },
   { id: 'revive', icon: '🧟', name: 'Not Today', desc: 'Get back up with Second Wind', reward: 20, ...count(1, (c) => c.r.revives) },
-  { id: 'pistol', icon: '🔫', name: 'Pea Shooter Pro', desc: 'Reach wave 15 killing only with the pistol', reward: 80, check: (c) => c.r.wave >= 15 && onlyGun(c.r, 'pistol') },
+  { id: 'pistol', icon: '🔫', name: 'Pea Shooter Pro', desc: 'Reach wave 15 with only the pistol. Loans are fine', reward: 80, check: (c) => c.r.wave >= 15 && onlyGun(c.r, 'pistol') },
   { id: 'elite', icon: '💀', name: 'Elite Beat Down', desc: 'Kill 10 elite zombies in one run', reward: 40, ...count(10, (c) => c.r.elites) },
   { id: 'necro', icon: '✝️', name: 'Exorcist', desc: 'Kill 5 necromancers in one run', reward: 40, ...count(5, (c) => c.r.killsByKind.necro ?? 0) },
   { id: 'reaper', icon: '⚰️', name: "Don't Fear the Reaper", desc: 'Kill The Reaper', reward: 80, ...count(1, (c) => c.r.killsByKind.reaper ?? 0) },

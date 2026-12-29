@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type { Rule, Plugin as StylePlugin } from 'postcss';
 import { defineConfig, type Plugin } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
@@ -13,6 +14,28 @@ const offline = (): Plugin => ({
   },
 });
 
+/**
+ * Browsers from before 2023 don't know color-mix() and paint nothing at all. Behind every rule with it comes one for them:
+ * borders and letters in the first color, surfaces in the second.
+ */
+const plainColors: StylePlugin = {
+  postcssPlugin: 'plain-colors',
+  Once(sheet, { AtRule }) {
+    const mixed = new Set<Rule>();
+    sheet.walkDecls((d) => void (d.value.includes('color-mix(') && mixed.add(d.parent as Rule)));
+    for (const rule of mixed) {
+      const plain = rule.clone();
+      plain.walkComments((c) => void c.remove());
+      plain.walkDecls((d) => {
+        if (!d.value.includes('color-mix(')) return void d.remove();
+        const first = /^(border|color)/.test(d.prop);
+        d.value = d.value.replace(/color-mix\(in srgb, ((?:[^(),]|\([^()]*\))+?) \d+%, ((?:[^(),]|\([^()]*\))+)\)/g, (_, a, b) => (first ? a : b));
+      });
+      rule.after(new AtRule({ name: 'supports', params: 'not (color: color-mix(in srgb, red, red))', nodes: [plain] }));
+    }
+  },
+};
+
 // `--mode single` inlines everything into one HTML file (handy for sharing a playable build).
 export default defineConfig(({ mode, command }) => ({
   base: './',
@@ -21,5 +44,6 @@ export default defineConfig(({ mode, command }) => ({
     __PWA__: JSON.stringify(mode !== 'single'),
     __BUILT__: JSON.stringify(command === 'build' ? new Date().toISOString().slice(0, 16) : ''),
   },
+  css: { postcss: { plugins: mode === 'single' ? [] : [plainColors] } },
   build: { outDir: mode === 'single' ? 'dist-single' : 'dist' },
 }));

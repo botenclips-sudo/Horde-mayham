@@ -25,7 +25,8 @@ class SpeedMeter {
 
   /** A new run starts. */
   reset() {
-    this.now = this.low = 0;
+    this.now = this.low = this.time = this.n = 0;
+    this.fresh = true;
   }
 }
 

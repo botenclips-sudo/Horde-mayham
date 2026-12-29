@@ -180,6 +180,16 @@
 .gr-odds p i {
   color: var(--c);
   font-size: calc(11.5 * var(--u));
+  white-space: nowrap;
+}
+
+.upto-759 .gr-odds p {
+  column-gap: calc(7 * var(--u));
+}
+
+.upto-759 .gr-odds p i {
+  font-size: calc(10.8 * var(--u));
+  letter-spacing: -0.1px;
 }
 
 .gr-odds p i::before {

@@ -1,4 +1,7 @@
-import { setSwarm, swarmOn } from './swarmArt';
+import './old';
+import { repaintSwarm, setSwarm, swarmOn } from './swarmArt';
+import { repaintClassic } from './zombieArt';
+import { repaintRigs } from './bossRig';
 import './fonts.css';
 import './style.css';
 import './tactical.css';
@@ -17,15 +20,21 @@ import { TitleArt } from './title';
 import { Sfx } from './audio';
 import { loadKit } from './sfx/kit';
 import { danger, DANGER_GATE, DANGER_PAY, DANGERS, MAX_DANGER } from './danger';
+import { endingCovers, endingDue, playEnding, wantEnding } from './ending';
 import { renderContracts } from './contracts';
 import { renderBadges } from './badgePage';
+import { facePic, speakerOf, speech } from './radio';
 import { renderRanks, scoreRows } from './ranks';
 import { renderTraining } from './trainingPage';
+import { edgeText, FOES, guide, KINDS, ROMAN, tidings } from './guide';
+import { lookUp, renderGuide } from './guidePage';
 import { deathCause } from './deaths';
 import { foePic, foeTile, killerOf } from './foes';
+import { othersThan, thisWeek, usual, weekly } from './weekly';
+import { weekGoals, weekInfo } from './weekPage';
 import { beaten, bossesOn, DRAFT, ROUND, waveAfter, WaveName, waveName } from './rush';
 import { FIRST_BOSS, PERK_SLOTS } from './pacing';
-import { Briefing, carriesHaul, Game, halveHaul, OpResult, RunSave, RunSummary, ShopItem, SUITS } from './game';
+import { Briefing, carriesHaul, Game, halveHaul, ONE_SITTING, OpResult, RunSave, RunSummary, ShopItem, SUITS, WEAPON_BLURB } from './game';
 import { type DueRun, dueRun, keepDue, keepSaved, leaveRun, savedRun, takeRun, whenNobodyPlays } from './runs';
 import { readNews } from './kept';
 import { clickWithAnyFinger, Input } from './input';
@@ -37,12 +46,12 @@ import { ButtonSize, Quality, setSetting, settings } from './settings';
 import { speed } from './speed';
 import { type NextGoal, type RunReport, Challenge, dailySetup, GUN_UNLOCK, meta, MODES, MUTATORS, RunResult, today, xpToNext } from './meta';
 import { MAPS, mapById } from './maps';
-import { BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, perkText, WEAPONS, type ZombieKind } from './data';
+import { BOSS_KINDS, BOSS_NAMES, evolutionFor, gunPower, gunReach, type PerkDef, perkText, WEAPONS, type ZombieKind } from './data';
 import { goalText, type OpDef, OPS, star3Text, VEST } from './campaign';
 import { type CardFacts, challengeCode, challengeLink, isFramed, LIVE_URL, makeShareCard, parseChallenge, SaveOutcome, shareCard, shareFile } from './share';
 import { BadgeCtx, BadgeDef, badgesInReach, inWaves } from './achievements';
 import { Clip, ClipRecorder } from './clips';
-import { phoneBack } from './back';
+import { LINK, phoneBack } from './back';
 import { baking, spare } from './bakery';
 import { FIGHT, inTurn, LATER, SOON } from './load';
 import { booting, deploy, openTitle, prepare } from './loading';
@@ -59,8 +68,9 @@ import { renderSave } from './savePage';
 import { card, type Choice, choiceRow, linkRow, noteRow, sliderRow, switchRow } from './settingsPage';
 import { freeStrip, renderStorePage, type StoreKit } from './storePage';
 import { ADVANCED_TILES_LEVEL, CRATE_COST } from './meta';
-import { boardFor, cleanName, lbHint, leaderboardsOn, postScore, topScores } from './leaderboard';
+import { boardFor, cleanName, lbClosed, lbHint, leaderboardsOn, placeOf, postScore, samePlayer, topScores } from './leaderboard';
 import { Call, CALLED_OFF, MAX_SQUAD, NetMsg, Room, TOO_OLD } from './net';
+import { isNew, type NewThing, readNew, renderNew, safeAndNot } from './whatsNew';
 import { BUILT } from './version';
 import { ftue, initAnalytics, progress, track, trackValue } from './analytics';
 import { ads, AdPlacement, AdResult } from './monetize/ads';
@@ -80,9 +90,13 @@ const sfx = new Sfx();
 
 const titleArt = new TitleArt($('menu'));
 
-const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'over', 'settings', 'extract'];
+const screens = ['menu', 'modes', 'coop', 'base', 'crate', 'perks', 'shop', 'pause', 'revive', 'ending', 'over', 'settings', 'whatsnew', 'extract'];
 function show(id: string | null) {
+  // A page that a card of "What's new" has opened leads back to the cards.
+  if (id === 'menu' && touring) return openNew(newFrom);
+  if (id === null) touring = false;
   if (id) track('screen', id);
+  sfx.say(null);
   // Pausing is your own doing. The others can come up under a finger that was meant for the fight.
   if (id && id !== 'pause' && screens.every((s) => $(s).classList.contains('hidden'))) opens();
   hideBreather();
@@ -112,6 +126,7 @@ function pauseRun() {
 const clips: ClipRecorder = new ClipRecorder(canvas, () => sfx.recordStream(), () => game.quiet);
 
 const game = new Game(canvas, input, sfx, {
+  covered: () => !!openScreen(),
   onWaveStart: (w) => {
     keep();
     progress('start', game.mode, game.op ? game.op.id : game.map.id, w);
@@ -152,10 +167,18 @@ const game = new Game(canvas, input, sfx, {
   onOpEnd: (r) => {
     if (r.won) trackValue(Math.round(r.time), 'op', 'won', r.op.id);
     const end = opEnd ?? settleOp(r);
-    setTimeout(() => showOpOver(end), 400);
+    const results = () => showOpOver(end);
+    // The last one, for the first time: the story ends before the counting starts.
+    setTimeout(r.won && r.op === OPS[OPS.length - 1] && endingDue() ? () => openEnding(results) : results, 400);
   },
   onPause: pauseRun,
   onHighlight: (label) => clips.mark(label),
+  // The first rank comes with nearly every kind in the first run, and a boss that falls has its own show.
+  onHunt: (kind, rank) => {
+    if (rank < 2 || BOSS_KINDS.has(kind)) return;
+    game.award({ on: 'plate', icon: '', foe: kind, what: `Hunter rank ${ROMAN[rank]}`, name: FOES[kind]![0], gain: edgeText(rank), color: '#ffc95a' });
+    sfx.play('perk');
+  },
   onLag: () => clips.giveUp(),
   onReviveOffer: () => {
     clips.pause(true);
@@ -179,7 +202,8 @@ const game = new Game(canvas, input, sfx, {
 if (import.meta.env.DEV) (window as unknown as { game: Game }).game = game;
 
 clips.onClip = (c) => {
-  if (game.state === 'playing') game.toast(`🎬 Clip saved: ${c.label}`);
+  // The first runs have enough to read. It waits for you on the results.
+  if (game.state === 'playing' && meta.data.totals.runs > 2) game.toast(`🎬 Clip saved: ${c.label}`);
   if (!$('over').classList.contains('hidden')) renderClips();
 };
 
@@ -460,6 +484,11 @@ function hideBreather() {
 function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = showShop) {
   // In a break, or in the middle of a wave (a Hot Drop rescue, a level)?
   const calm = after === showShop || !!game.net;
+  if (game.rule?.id === 'roulette' && calm) {
+    // Which perk is best goes by the gun that comes next.
+    game.wheel = null;
+    title = `Next gun: ${game.weapons[0].def.name}`;
+  }
   $('perks-title').textContent = title;
   const roll = game.rollPerks(3);
   // Every perk already maxed: nothing to pick, carry straight on.
@@ -468,7 +497,11 @@ function showPerks(title = `Wave ${game.wave} cleared!`, after: () => void = sho
     after();
     return;
   }
-  const offers = roll.map((perk) => ({ perk, have: game.perkCounts.get(perk.id) ?? 0, text: perkText(perk, game.weapons[game.wi]?.def), hint: evoHint(perk) }));
+  const offers = roll.map((perk) => {
+    const have = game.perkCounts.get(perk.id) ?? 0;
+    const adds = game.dose(perk);
+    return { perk, have, adds, text: perkText(perk, game.weapons[game.wi]?.def, adds), hint: evoHint(perk) };
+  });
   const hero = () => (calm ? null : game.heroAt());
   dealPerks($('perk-cards'), offers, hero, (perk) => {
     perkPending = false;
@@ -503,7 +536,10 @@ function renderPerkSlots() {
     const n = game.perkCounts.get(p.id)!;
     return `<i class="on" style="--c:${PERK_LIGHT[p.id]}">${perkPic(p.id)}<b class="${n >= p.max ? 'max' : ''}">${n >= p.max ? 'MAX' : n}</b></i>`;
   });
-  el.innerHTML = `<span>YOUR BUILD</span>${slots.join('')}${build.length >= PERK_SLOTS ? '<span>FULL: LEVEL IT UP</span>' : ''}`;
+  // No room for a new one: only those get better.
+  const full = game.flowRun && build.length >= PERK_SLOTS;
+  el.innerHTML = `<span class="${full ? 'full' : ''}">${full ? 'BUILD FULL' : 'YOUR BUILD'}</span>${slots.join('')}`;
+  $('perks-what').textContent = full ? 'Level one up' : 'Pick a perk';
 }
 
 /** Small print on a perk card: which evolution it builds toward, so players can plan a build. */
@@ -518,6 +554,27 @@ function evoHint(perk: PerkDef) {
 
 /** The whole gun list is unfolded in the shop. */
 let allGuns = false;
+
+/** Gun Roulette sells no guns, but these. */
+const WHEEL_PIC: Record<string, string> = { spin: '<span class="shop-symbol">🎲</span>', luck: '<span class="shop-symbol">🍀</span>' };
+
+/** Other guns run through the case, slower and slower, before yours stays in it. */
+function spinCase() {
+  if (!settings.flashes) return;
+  const box = document.querySelector('#shop .mine')!;
+  const { def } = game.weapons[0];
+  const guns = [...othersThan(def, 9), def];
+  box.classList.add('spinning');
+  guns.forEach((g, i) =>
+    setTimeout(() => {
+      if (!box.isConnected) return;
+      box.querySelector('.gunpic')!.outerHTML = gunPic(g.id);
+      const last = g === def;
+      if (last) box.classList.replace('spinning', 'landed');
+      sfx.play(last ? 'pick' : 'tick', last ? 1 : 0.5);
+    }, 45 * i + 9 * i * i),
+  );
+}
 
 /** The picture of a supply in the shop. */
 const supplyPic = (id: string) => hudPicEl(id === 'heal' ? 'medkit' : (id.replace('kit:', '') as HudPic));
@@ -544,7 +601,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
     b.disabled = !item.enabled;
     if (!item.id.startsWith('buy:')) b.dataset.again = item.id;
     const gun = /^(buy|up):/.test(item.id) ? WEAPONS.find((w) => w.id === item.id.split(':')[1]) : undefined;
-    const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${supplyPic(item.id)}</div>`;
+    const pic = gun ? gunCase(gun, item.level! > 1 ? `<span class="gun-tag">LV ${item.level}</span>` : '') : `<div class="gun-case">${WHEEL_PIC[item.id] ?? supplyPic(item.id)}</div>`;
     b.innerHTML = `<div class="shop-pic">${pic}<div class="price"></div></div><div><div class="label"></div><div class="sub"></div></div>`;
     b.classList.toggle('supply', !gun);
     b.querySelector('.label')!.textContent = item.label;
@@ -556,6 +613,7 @@ function shopColumn(wrap: HTMLElement, title: string, items: ShopItem[]) {
       if (game.buy(item.id)) {
         track('shop', 'buy', item.id.replace(':', '-'));
         showShop();
+        if (item.id === 'spin') spinCase();
       }
     });
     col.appendChild(b);
@@ -591,6 +649,16 @@ function showShop() {
   const isUp = (i: ShopItem) => i.id.startsWith('up:');
   const isGun = (i: ShopItem) => i.id.startsWith('buy:');
   const affordableFirst = (a: ShopItem, b: ShopItem) => Number(b.enabled) - Number(a.enabled);
+  const wheel = items.filter((i) => i.id in WHEEL_PIC);
+  wrap.classList.toggle('wheel', !!wheel.length);
+  if (wheel.length) {
+    const { def, level } = game.weapons[0];
+    const col = shopColumn(wrap, 'Your gun', wheel);
+    col.firstElementChild!.insertAdjacentHTML('afterend', `<div class="shop-item mine"><div class="shop-pic">${gunCase(def, `<span class="gun-tag">LV ${level}</span>`)}</div><div><div class="label">${esc(def.name)}</div><div class="sub">${esc(WEAPON_BLURB[def.id])}</div>${powerBars(gunPower(def, level), { top: usual(wave).map((v) => v * 1.5) as [number, number] })}</div></div>`);
+    shopColumn(wrap, 'Supplies', items.filter((i) => !(i.id in WHEEL_PIC)).sort(affordableFirst));
+    show('shop');
+    return;
+  }
   // The gun in your hands is the one you most likely want better.
   const held = `up:${game.weapons[game.wi].def.id}`;
   const heldFirst = (a: ShopItem, b: ShopItem) => Number(b.id === held) - Number(a.id === held);
@@ -693,7 +761,7 @@ function showGameOver(s: RunSummary, { from, res, badges }: Paid) {
     title: out ? (game.mode === 'bossrush' ? 'All seven down!' : 'Extracted!') : cause ? cause.by : 'You got eaten',
   });
   const n = game.mode === 'bossrush' ? 10 : 1;
-  markWave(s.wave / n, (meta.data.bests[game.mode] ?? 0) / n, res.newBest, n > 1 ? 'Boss' : 'Wave');
+  markWave(s.wave / n, (game.rule ? weekly.now.best : (meta.data.bests[game.mode] ?? 0)) / n, res.newBest, n > 1 ? 'Boss' : 'Wave');
   const notes: string[] = [];
   if (game.challenge) notes.push(res.challengeBeaten ? '<p class="green">⚔ Challenge beaten!</p>' : `<p class="red">⚔ Challenge failed: needed ${waveName(game.mode, waveAfter(game.mode, game.challenge.wave))}</p>`);
   if (out) notes.push(`<p class="green">🚁 Got out at ${far} with the whole haul</p>`);
@@ -709,7 +777,7 @@ function showGameOver(s: RunSummary, { from, res, badges }: Paid) {
   renderClips();
   renderPostScore(s);
   refreshMenu();
-  $('challenge-btn').classList.toggle('hidden', !!game.net);
+  $('challenge-btn').classList.toggle('hidden', !!game.net || !!game.rule);
   coopOverButtons();
   show('over');
   play(from, res);
@@ -819,6 +887,7 @@ function mapWork(map: string, wave: number, op: OpDef | null = null) {
 
 function beginOp(op: OpDef, i: number) {
   opPick = i;
+  if (i === OPS.length - 1) wantEnding();
   challenge = null;
   game.configureOp(op, vestOf(op));
   beginNew();
@@ -836,6 +905,29 @@ function beginOp(op: OpDef, i: number) {
 function overMode(r: { won: boolean; next: boolean } | null) {
   $('again').textContent = r ? (r.won && r.next ? 'NEXT MISSION ▶' : r.won ? 'PLAY AGAIN' : 'RETRY') : 'PLAY AGAIN';
   if (!r) opAfter = null;
+}
+
+/** The end of the story, and then `after`. */
+function openEnding(after: () => void) {
+  const d = meta.data;
+  const got = OPS.reduce((n, op) => n + (d.campaign[op.id] ?? 0), 0);
+  const all = OPS.length * 3;
+  show('ending');
+  game.epilogue = true;
+  playEnding({
+    tint: jacketLight(meta.skinColors()?.[0]),
+    facts: [
+      ['⭐', `${got}/${all}`, 'Stars'],
+      ['💀', d.totals.kills.toLocaleString(), 'Killed in all'],
+      ['👑', d.totals.bosses, d.totals.bosses === 1 ? 'Boss' : 'Bosses'],
+    ],
+    more: got < all ? `${all - got} ${all - got === 1 ? 'star is' : 'stars are'} still out there` : 'And every star is yours',
+    say: (who, said) => sfx.say(who, said),
+    done() {
+      game.epilogue = false;
+      after();
+    },
+  });
 }
 
 interface OpEnd extends Paid {
@@ -930,10 +1022,12 @@ function renderCloseGoals(wave: number, mode: string, r: RunReport | null = null
     ...meta.closeGoals(wave, mode, r).map((g) => {
       const el = document.createElement(g.tab ? 'button' : 'div');
       el.className = `next-goal${g.frac >= 1 ? ' ready' : ''}`;
-      el.innerHTML = `<span class="ng-icon">${goalPic(g)}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it now' : g.sub.replace('Badge: ', ''))}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      el.innerHTML = `<span class="ng-icon">${goalPic(g)}</span><span class="ng-body"><b class="ng-name">${esc(g.text)}</b><span class="ng-sub">${esc(g.frac >= 1 ? 'You can afford it' : g.sub.replace('Badge: ', ''))}</span><i class="ng-bar"><b style="width:${Math.round(Math.min(1, g.frac) * 100)}%"></b></i></span>`;
+      if (g.foe) el.querySelector('.ng-icon')!.replaceChildren(foeTile(g.foe));
       if (g.tab)
         el.addEventListener('click', () => {
           sfx.play('ui');
+          if (g.foe) lookUp(g.foe);
           leaveResults(g.tab!);
         });
       return el;
@@ -960,11 +1054,20 @@ function showRewards() {
     { symbol: '🧠', cls: 'pink', label: doubled ? 'Brains, doubled' : 'Brains', n: brains },
   ];
   if (dia) list.push({ symbol: '💎', cls: 'cyan', label: 'Diamonds', n: dia });
-  const loot = game.loot.map((it) => {
+  const loot = [...(r.prize ? [r.prize] : []), ...game.loot].map((it) => {
     const g = gearDef(it.id)!;
     return { icon: gearPic(it.id), name: g.name, rarity: it.rarity, color: RARITY_COLOR[it.rarity] };
   });
-  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot);
+  $('over-rewards').innerHTML = gains(list) + levelBar(meta.data.level, meta.data.xp) + cards(r.rewards, badges, r.missionsDone, loot, tidings(r));
+  for (const el of $('over-rewards').querySelectorAll<HTMLElement>('[data-foe]')) {
+    const kind = el.dataset.foe as ZombieKind;
+    el.prepend(foeTile(kind));
+    el.addEventListener('click', () => {
+      sfx.play('ui');
+      lookUp(kind);
+      leaveResults('guide');
+    });
+  }
 }
 
 // ------------------------------------------------------------------ base screen
@@ -999,6 +1102,7 @@ function refreshMenu() {
   $('m-missions').classList.toggle('hidden', d.missions.some((m) => m.progress > 0));
   // The home screen is for people who have played it and came back to the title.
   $('install-btn').classList.toggle('hidden', d.totals.runs < 1 || !mayOffer());
+  $('whatsnew-btn').classList.toggle('hidden', !isNew(d.totals.runs > 0));
 }
 
 /** A suit color for the white jacket in the title picture: same hue, never so dark that the padding drowns. */
@@ -1010,18 +1114,23 @@ function jacketLight(hex?: string) {
   return `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
 }
 
-/** The daily run, on the title screen: a reason to open the game today, and to come back tomorrow. */
+const playedToday = () => meta.data.daily.day === today() && meta.data.daily.runs > 0;
+
+/** The daily run on the title screen, and once that is played the weekly one: a reason to open the game today, and to come back tomorrow. */
 function renderToday() {
   const d = meta.data;
   // A first-time player has one button to press.
   $('today-run').classList.toggle('hidden', d.totals.runs < 1);
-  const ds = dailySetup();
-  const played = d.daily.day === today() && d.daily.runs > 0;
+  const played = playedToday();
+  const goal = weekly.next;
+  const week = played && !!goal;
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
   const hours = Math.max(1, Math.round((midnight.getTime() - Date.now()) / 3.6e6));
-  $('today-sub').textContent = played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(ds.map)} · +50 🧠`;
-  $('today-run').classList.toggle('fresh', !played);
+  $('today-name').textContent = week ? thisWeek().rule.name : 'Daily run';
+  $('today-sub').textContent = week ? `Wave ${goal.wave} · ${goal.brains ? `+${goal.brains} 🧠` : 'free gear'}` : played ? `wave ${d.daily.best} · new in ${hours}h` : `${mapNick(dailySetup().map)} · +50 🧠`;
+  $('today-run').classList.toggle('fresh', !played || week);
+  $('today-run').dataset.mode = week ? 'weekly' : 'daily';
 }
 
 function openBase(t: string) {
@@ -1402,6 +1511,7 @@ function renderBase() {
   $('b-brains').textContent = String(meta.data.brains);
   $('base-title').textContent = tab === 'store' ? 'Shop' : tab[0].toUpperCase() + tab.slice(1);
   $('b-diamonds').textContent = String(meta.data.diamonds);
+  $('b-guide').classList.toggle('hidden', !guide.anyNews || tab === 'guide');
   const body = $('base-body');
   body.innerHTML = '';
   const d = meta.data;
@@ -1455,6 +1565,8 @@ function renderBase() {
     });
   } else if (tab === 'missions') {
     renderContracts(body, (id) => dbtn('🎲 Swap', DIAMOND_PRICE.reroll, () => meta.rerollMission(id) && sfx.play('buy'), 'reroll'));
+  } else if (tab === 'guide') {
+    renderGuide(body, () => sfx.play('ui'));
   } else if (tab === 'ranks') {
     renderRanks(body, () => tab === 'ranks');
   } else if (tab === 'store') {
@@ -1481,12 +1593,14 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('.base-btn, #base .
       renderBase();
     }
   });
-$('today-run').addEventListener('click', () => {
+/** Straight to one of the modes on the deploy page. */
+function openMode(mode: string) {
   challenge = null;
-  meta.data.mode = 'daily';
+  meta.data.mode = mode;
   meta.save();
   openModes();
-});
+}
+$('today-run').addEventListener('click', () => openMode($('today-run').dataset.mode!));
 $('next-goal').addEventListener('click', () => {
   sfx.unlock();
   sfx.play('ui');
@@ -1532,16 +1646,30 @@ function saveMessage(r: SaveOutcome, video: boolean) {
 
 // ------------------------------------------------------------------ leaderboards
 
-function renderPostScore(s: RunSummary) {
+let asked = 0;
+/** Offers to post the run once its board has answered, with the place it would take. No world ranks yet: not a word about them. */
+async function renderPostScore(s: RunSummary) {
   const box = $('lb-box');
   const board = game.challenge ? '' : boardFor(game.mode, game.day);
-  if (!leaderboardsOn() || !board || s.wave < 1) {
-    box.classList.add('hidden');
-    return;
+  const map = game.map.id;
+  const ask = ++asked;
+  box.classList.add('hidden');
+  if (!leaderboardsOn() || !board || s.wave < 1) return;
+  const where = board === 'endless' ? 'in the world' : 'today';
+  let line = '';
+  try {
+    const rows = await topScores(board);
+    const { place, own } = placeOf(rows, s, meta.data.player);
+    if (!rows.length) line = 'Nobody is on this board yet. Be the first!';
+    else if (own) line = `Your wave ${own} is #${place} ${where}.`;
+    else if (place <= 100) line = `That would be #${place} ${where}.`;
+  } catch (e) {
+    if (lbClosed(e)) return;
   }
+  if (ask !== asked) return;
   box.classList.remove('hidden');
-  const label = board === 'endless' ? 'the Endless leaderboard' : 'the Daily leaderboard';
   box.innerHTML = `<div class="lb-row"><input id="lb-name" maxlength="16" placeholder="Your name" autocomplete="off" /><button id="lb-post" class="buy">🏆 Post wave ${s.wave}</button></div><p id="lb-msg" class="tiny"></p><ol id="lb-list" class="rk-list"></ol>`;
+  $('lb-msg').textContent = line;
   const nameEl = $<HTMLInputElement>('lb-name');
   nameEl.value = meta.data.player;
   $('lb-post').addEventListener('click', async () => {
@@ -1556,11 +1684,11 @@ function renderPostScore(s: RunSummary) {
     b.disabled = true;
     $('lb-msg').textContent = 'Posting…';
     try {
-      await postScore(board, { name, wave: s.wave, kills: s.kills, map: game.map.id });
-      const rows = await topScores(board, 50);
-      const rank = rows.findIndex((r) => r.name.toLowerCase() === name.toLowerCase()) + 1;
-      $('lb-msg').textContent = rank ? `You're #${rank} on ${label}.` : `Posted to ${label}.`;
-      $('lb-list').innerHTML = scoreRows(rows.slice(0, 5), name);
+      await postScore(board, { name, wave: s.wave, kills: s.kills, map });
+      const rows = await topScores(board);
+      const rank = rows.findIndex((r) => samePlayer(r, name)) + 1;
+      $('lb-msg').textContent = rank ? `You're #${rank} ${where}.` : 'Your score is posted.';
+      $('lb-list').innerHTML = scoreRows(rows, name, 5);
       box.querySelector('.lb-row')!.classList.add('hidden');
     } catch (e) {
       b.disabled = false;
@@ -1568,7 +1696,6 @@ function renderPostScore(s: RunSummary) {
     }
   });
 }
-
 
 // ------------------------------------------------------------------ clips on the game-over screen
 
@@ -1654,7 +1781,7 @@ function goFullscreen() {
 function runLabel() {
   const m = MODES.find((x) => x.id === game.mode)!;
   const muts = MUTATORS.filter((x) => game.mutators.has(x.id)).map((x) => x.name);
-  return [m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
+  return [game.rule?.name ?? m.name, ...(game.danger ? [`Danger ${game.danger}`] : []), game.map.name, ...muts].join(' · ');
 }
 
 // ------------------------------------------------------------------ mode & map picker
@@ -1663,8 +1790,9 @@ function openModes() {
   sfx.unlock();
   peek = '';
   $('ch-row').classList.add('hidden');
-  renderModes();
+  // In this order: a new page cuts off who is talking, and the briefing starts to talk.
   show('modes');
+  renderModes();
 }
 
 /** A locked map the player tapped to look at. */
@@ -1693,22 +1821,28 @@ function renderModes() {
   const d = meta.data;
   const cards = $('mode-cards');
   cards.innerHTML = '';
+  const pick = (mode: string) => {
+    challenge = null;
+    peek = '';
+    d.mode = mode;
+    meta.save();
+    game.configure(mode);
+    renderModes();
+  };
   for (const m of MODES) {
     if (m.hidden) continue;
+    // The daily and the weekly run share a card.
+    const events = m.id === 'daily';
     const locked = d.level < m.unlock;
     const b = document.createElement('button');
-    b.className = `ms-mode${d.mode === m.id && !challenge ? ' on' : ''}`;
+    b.className = `ms-mode${(d.mode === m.id || (events && d.mode === 'weekly')) && !challenge ? ' on' : ''}`;
+    b.dataset.mode = m.id;
     b.disabled = locked;
-    const best = d.bests[m.id] ? `Best: ${waveName(m.id, d.bests[m.id])}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
-    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : best}</small></span>`;
-    b.addEventListener('click', () => {
-      challenge = null;
-      peek = '';
-      d.mode = m.id;
-      meta.save();
-      game.configure(m.id);
-      renderModes();
-    });
+    const best = events ? `Daily, ${thisWeek().rule.name}` : d.bests[m.id] ? `Best: ${waveName(m.id, d.bests[m.id])}` : m.id === 'campaign' ? `${Object.keys(d.campaign).length} of ${OPS.length} done` : 'Not played yet';
+    b.innerHTML = `<span class="mi">${m.icon}</span><span class="mt"><b>${events ? 'Events' : esc(m.name)}</b><small>${locked ? `Unlocks at level ${m.unlock}` : esc(best)}</small></span>`;
+    // Whoever has played today's run gets to see the week's.
+    const weeklyFirst = events && (d.mode === 'weekly' || (d.mode !== 'daily' && playedToday() && !!weekly.next));
+    b.addEventListener('click', () => pick(weeklyFirst ? 'weekly' : m.id));
     cards.appendChild(b);
   }
   const row = $('map-row');
@@ -1716,6 +1850,7 @@ function renderModes() {
   row.classList.remove('hidden');
   $('danger-row').classList.add('hidden');
   $('ms-extra').replaceChildren();
+  $('ms-pics').parentElement!.classList.toggle('told', d.mode === 'campaign' && !challenge);
   const name = $('ms-name');
   const info = $('mode-info');
   const start = $<HTMLButtonElement>('start');
@@ -1751,20 +1886,47 @@ function renderModes() {
     const op = OPS[opPick];
     wantGuns();
     wantPerks();
-    const guns = op.guns.map((g) => WEAPONS.find((w) => w.id === g)?.name ?? g).join(' + ');
+    const guns = op.guns.map((g) => `<span class="ms-gun">${gunPic(g)}<small>${esc(WEAPONS.find((w) => w.id === g)?.name ?? g)}</small></span>`);
+    if (op.gunLevel > 1) guns.push(`<b class="gold">Lv${op.gunLevel}</b>`);
     stagePic(op.map, false);
     name.textContent = op.name;
     info.innerHTML =
-      `<p class="ms-brief">“${esc(op.brief)}”</p>` +
-      `<p>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}<br>⭐ ${esc(star3Text(op.star3))}</p>` +
-      `<p class="ms-kit">${op.guns.map(gunPic).join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}</p>` +
-      `<p>${esc(guns)}${op.gunLevel > 1 ? ` <b class="gold">Lv${op.gunLevel}</b>` : ''}</p>` +
-      (vestOf(op) < 1 ? `<p><b class="gold">🛡️ Command sent a better vest: ${vestLine(op)}</b></p>` : '');
-  } else if (d.mode === 'daily') {
+      `<div class="ms-brief"><b class="${speakerOf(op.by)}">${esc(op.by)}</b><p>“${esc(op.brief)}”</p></div>` +
+      `<p class="ms-goals"><span>🎯 ${esc(goalText(op.goal))}${d.campaign[op.id] ? '' : ` · +${op.reward} 🧠`}</span><span>⭐ ${esc(star3Text(op.star3))}</span></p>` +
+      `<p class="ms-kit">${guns.join('')}${(op.kit ?? []).map(hudPicEl).join('')}${[...new Set(op.perks)].map((id) => perkPic(id)).join('')}` +
+      // After a loss command sends a better one.
+      `${vestOf(op) < 1 ? `<span class="ms-gun ms-vest"><i>🛡️</i><small>Better vest</small></span>` : ''}</p>`;
+    info.querySelector('.ms-brief')!.prepend(facePic(op.by, op.brief, (who, said) => sfx.say(who, said)));
+    if (d.campaign[OPS[OPS.length - 1].id]) {
+      wantEnding();
+      const again = document.createElement('button');
+      again.className = 'ms-code ms-end';
+      again.textContent = '▶ Ending';
+      again.addEventListener('click', () => openEnding(openModes));
+      $('ms-extra').append(again);
+    }
+  } else if (d.mode === 'daily' || d.mode === 'weekly') {
     const ds = dailySetup();
+    const week = thisWeek();
+    const event = (mode: string, map: string, when: string, what: string) => {
+      const b = document.createElement('button');
+      b.className = `ms-map event${d.mode === mode ? ' on' : ''}`;
+      b.dataset.event = mode;
+      b.innerHTML = `${mapPic(map)}<span>${when}<b>${esc(what)}</b></span>`;
+      b.addEventListener('click', () => pick(mode));
+      row.appendChild(b);
+    };
+    event('daily', ds.map, 'Today', 'Daily run');
+    event('weekly', week.map, 'This week', week.rule.name);
+    if (d.mode === 'weekly') {
+      stagePic(week.map, false);
+      name.textContent = week.rule.name;
+      info.innerHTML = weekInfo(week);
+      $('ms-extra').innerHTML = weekGoals();
+      return;
+    }
     const muts = ds.mutators.map((id) => MUTATORS.find((x) => x.id === id)!);
     const played = d.daily.day === today() ? d.daily : { best: 0, runs: 0 };
-    row.classList.add('hidden');
     stagePic(ds.map, false);
     name.textContent = mapById(ds.map).name;
     info.innerHTML =
@@ -1880,14 +2042,15 @@ function startRun() {
   // Fall back if a saved choice is no longer unlocked (e.g. after loading a save code).
   if (d.level < (MODES.find((m) => m.id === d.mode)?.unlock ?? 1)) d.mode = 'endless';
   if (d.level < mapById(d.map).unlock) d.map = 'lot';
-  if ((challenge || !['campaign', 'daily'].includes(d.mode)) && askEnd()) return;
+  if ((challenge || !ONE_SITTING.includes(d.mode)) && askEnd()) return;
   goFullscreen();
   if (d.mode === 'campaign' && !challenge) {
     startOp(opPick);
     return;
   }
-  const map = challenge ? challenge.map : d.mode === 'daily' ? dailySetup().map : d.map;
-  const name = MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
+  const week = !challenge && d.mode === 'weekly' ? thisWeek() : null;
+  const map = challenge ? challenge.map : week ? week.map : d.mode === 'daily' ? dailySetup().map : d.map;
+  const name = week ? week.rule.name : MODES.find((m) => m.id === (challenge?.mode ?? d.mode))!.name;
   const mode = challenge ? `Challenge · ${name}` : d.mode === 'endless' && danger.pick ? `${name} · danger ${danger.pick}` : name;
   void deploy({ map, mode, ...mapWork(map, (challenge?.mode ?? d.mode) === 'bossrush' ? 10 : 1), go: beginRun });
 }
@@ -1899,7 +2062,7 @@ function beginRun() {
     game.modeLabel = `CHALLENGE · ${MODES.find((m) => m.id === challenge!.mode)!.name.toUpperCase()}`;
   } else {
     game.configure(d.mode);
-    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : MODES.find((m) => m.id === d.mode)!.name.toUpperCase();
+    game.modeLabel = d.mode === 'endless' ? (game.danger ? `DANGER ${game.danger}` : '') : (game.rule ?? MODES.find((m) => m.id === d.mode)!).name.toUpperCase();
   }
   beginNew();
   runBadges = [];
@@ -2394,6 +2557,7 @@ function beginCoopRun({ news, run = news && backWith }: { news?: Briefing; run?:
   goFullscreen();
   challenge = null;
   game.mode = 'coop';
+  game.rule = null;
   game.challenge = null;
   game.mutators = new Set();
   game.setMap(coopMap, true);
@@ -2577,6 +2741,23 @@ setInterval(() => {
   }
   void backToSquad(invite);
 }
+// The shortcuts of the game's icon on the home screen (public/manifest.webmanifest).
+{
+  const go = location.hash.match(/go=(daily|campaign|coop)$/)?.[1];
+  if (go) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (go === 'coop') openCoop();
+    else openMode(go);
+  }
+}
+// The game on the home screen gets every link to it. When it is open already only the end of its address changes: start
+// over with that. A run that is on waits on the title.
+window.addEventListener('hashchange', () => {
+  if (!LINK.test(location.hash)) return;
+  // The invite to the room that you are in already, tapped once more.
+  if (room && location.hash === `#join=${room.code}`) history.replaceState(history.state, '', location.pathname + location.search);
+  else location.reload();
+});
 
 // Back from Stripe Checkout (or just opening the game): add any diamonds the server says are paid for.
 async function claimPurchases() {
@@ -2604,11 +2785,12 @@ refreshMenu();
 /** What the screen shows may be old: another copy of the game has saved something, or a new day has begun. */
 let shownDay = today();
 function freshen() {
-  const { quality } = settings;
+  const { quality, colorBlind } = settings;
   if (!readNews() && shownDay === today()) return;
   shownDay = today();
   sfx.setVolumes(settings.music / 100, settings.sfx / 100);
   if (settings.quality !== quality) game.applyQuality();
+  if (settings.colorBlind !== colorBlind) repaintFoes();
   meta.refreshMissions();
   refreshMenu();
   if (!$('base').classList.contains('hidden')) renderBase();
@@ -2630,8 +2812,14 @@ $('again').addEventListener('click', () => {
     }
     return;
   }
+  if (opAfter && opAfter.next !== opAfter.retry) {
+    // The next one starts with why you go there and what gives stars.
+    opPick = opAfter.next;
+    openModes();
+    return;
+  }
   if (opAfter) {
-    startOp(opAfter.next);
+    startOp(opAfter.retry);
     return;
   }
   startRun();
@@ -2789,6 +2977,48 @@ function setAimAssist(on: boolean) {
 }
 sfx.setVolumes(settings.music / 100, settings.sfx / 100);
 
+// ---------------------------------------------------------------- what is new
+
+/** The screen its Back leads to, and whether one of its cards has opened the page you are on now. */
+let newFrom = 'menu';
+let touring = false;
+function openNew(from: string) {
+  newFrom = from;
+  touring = false;
+  readNew();
+  refreshMenu();
+  renderNew($('whatsnew-cards'), newThings());
+  show('whatsnew');
+}
+$('whatsnew-btn').addEventListener('click', () => openNew('menu'));
+$('whatsnew-back').addEventListener('click', () => (newFrom === 'settings' ? openSettings('menu') : show('menu')));
+
+/** The cards. With new ones comes another ISSUE in whatsNew.ts, or nobody hears about them. */
+function newThings(): NewThing[] {
+  const week = thisWeek();
+  const fight = Object.assign(new Image(), { className: 'wn-map', alt: '', src: mapPicture(week.map) });
+  const face = (who: string) => facePic(who, '', () => {});
+  const perk = (id: string) => {
+    const el = document.createElement('span');
+    el.className = 'wn-perk';
+    el.innerHTML = perkPic(id);
+    return el;
+  };
+  wantPerks();
+  const to = (go: () => void) => () => {
+    go();
+    touring = true;
+  };
+  return [
+    { id: 'weekly', name: 'Weekly run', text: `A new rule every Monday. This week: ${week.rule.name}.`, pic: [fight], go: to(() => openMode('weekly')) },
+    { id: 'guide', name: 'Monster guide', text: `All ${KINDS.length} enemies, with tips. Hunt a kind and you hit it harder.`, pic: [foePic('wraith')], go: to(() => openBase('guide')) },
+    { id: 'story', name: 'The whole story', text: 'Commander Hale and Dr. Okafor on the radio, and an ending.', pic: [face('CMDR. HALE'), face('DR. OKAFOR')], go: to(() => openMode('campaign')) },
+    { id: 'perks', name: 'Perks for every gun', text: 'Each perk now does something for rockets, flames and beams too.', pic: ['frost', 'multi', 'vampire'].map(perk), go: to(() => openBase('armory')) },
+    { id: 'coop', name: 'Co-op with one link', text: 'Send it to a friend, and they stand next to you.', pic: SUITS.slice(0, 3).map((s) => titleArt.portrait(jacketLight(s[2]))), go: to(() => openCoop()) },
+    { id: 'eyes', name: 'Color-blind mode', text: 'Danger turns yellow and goals turn blue. A switch in Settings.', pic: [safeAndNot()], go: to(() => openSettings('menu')) },
+  ];
+}
+
 // ---------------------------------------------------------------- settings screen
 /** Screen the settings were opened from (title menu or pause), so Back returns there. */
 let settingsFrom = 'menu';
@@ -2823,7 +3053,9 @@ $('set-reset').addEventListener('click', () => {
   setSetting('quality', 'auto');
   setSetting('shake', true);
   setSetting('flashes', true);
+  setColorBlind(false);
   setSetting('haptics', true);
+  setSetting('voices', true);
   setSetting('autoFire', true);
   setSetting('buttonSize', 'normal');
   setSetting('leftHanded', false);
@@ -2835,6 +3067,19 @@ $('set-reset').addEventListener('click', () => {
   game.applyQuality();
   renderSettings();
 });
+
+function setColorBlind(on: boolean) {
+  if (settings.colorBlind === on) return;
+  setSetting('colorBlind', on);
+  repaintFoes();
+}
+
+/** The outlines of the enemies are part of their pictures, so for another danger color those have to be made again. */
+function repaintFoes() {
+  repaintSwarm();
+  repaintRigs();
+  repaintClassic();
+}
 
 function renderSettings() {
   const vol = () => sfx.setVolumes(settings.music / 100, settings.sfx / 100);
@@ -2849,10 +3094,9 @@ function renderSettings() {
       { label: 'Swarm', hint: 'Alien bugs', on: swarmOn(), pick: () => setSwarm(true) },
       { label: 'Classic', hint: 'Zombies', on: !swarmOn(), pick: () => setSwarm(false) },
     ]),
+    switchRow('Color-blind mode', 'Danger yellow, goals blue', settings.colorBlind, setColorBlind),
     switchRow('Bright flashes', 'Off is easier on the eyes', settings.flashes, flag('flashes')),
   ];
-  if (ClipRecorder.supported()) picture.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
-  else picture.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
 
   const yours: HTMLElement[] = [];
   const way = settingsFrom === 'menu' ? canInstall() : null;
@@ -2862,13 +3106,27 @@ function renderSettings() {
     b.addEventListener('click', () => void install());
     yours.push(linkRow('As an app', 'Full screen, offline', b));
   } else if (way === 'hand') yours.push(noteRow('As an app', 'In Safari tap Share, then Add to Home Screen'));
-  if (ClipRecorder.supported()) yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
+  if (settingsFrom === 'menu') {
+    const news = document.createElement('button');
+    news.textContent = 'Show';
+    news.addEventListener('click', () => openNew('settings'));
+    yours.push(linkRow("What's new", 'The latest additions', news));
+  }
+  yours.push(switchRow('Screen shake', 'Blasts, recoil and hits', settings.shake, flag('shake')));
+  if (ClipRecorder.supported()) yours.push(switchRow('Highlight clips', clips.resting ? 'Off by itself: they slowed your fights' : 'Films your best moments', clips.enabled && !clips.resting, (v) => clips.setEnabled(v)));
   if (settingsFrom === 'menu') {
     const save = document.createElement('button');
     save.textContent = 'Open';
     save.addEventListener('click', () => openBase('save'));
     yours.push(linkRow('Save code', 'Back up, or move to a new phone', save));
   }
+  yours.push(
+    switchRow('Radio voices', 'A murmur while they talk', settings.voices, (v) => {
+      setSetting('voices', v);
+      sfx.unlock();
+      sfx.say(v ? 'hale' : null, speech('Good work, Sweeper.'));
+    }),
+  );
   yours.push(switchRow('Speed meter', 'FPS during a fight', settings.meter, flag('meter')));
   const mail = document.createElement('a');
   mail.href = 'mailto:lowtorchgames.support@gmail.com?subject=Horde%20Mayhem%20support';
@@ -2964,7 +3222,7 @@ function frame(now: number) {
   const dt = Math.min(0.05, real);
   last = now;
   pad.poll(dt);
-  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || booting();
+  const covered = titleArt.frame(game.state === 'menu', dt) || sceneCovers() || endingCovers() || booting();
   game.update(dt);
   tickBreather(dt);
   tellBusy();
@@ -2991,7 +3249,7 @@ void titleUp.then(() => {
   inTurn('sounds', FIGHT, loadKit);
   inTurn('music', SOON, () => sfx.loadMusic());
   // For the tests: here once the loading screen is out of the way.
-  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop } });
+  if (import.meta.env.DEV) Object.assign(window, { game, clips, pad, coop: () => room, ui: { show, showBreather, showPerks, showShop, openBase, openModes, openCoop, openNew: () => openNew('menu'), losses } });
   // Keep the whole game on the phone (see pwa/sw.js), once nothing else needs the connection.
   if (!import.meta.env.PROD || !__PWA__ || !('serviceWorker' in navigator) || !isSecureContext) return;
   const thrifty = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;

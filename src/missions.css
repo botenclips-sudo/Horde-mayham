@@ -148,8 +148,8 @@
   --w: max(100cqw, 285.8cqh);
   position: absolute;
   top: 50%;
-  left: clamp(100cqw - var(--vw), 64cqw - var(--vw) * 0.48, 0px);
-  width: var(--vw);
+  left: clamp(100cqw - var(--w), 64cqw - var(--w) * 0.48, 0px);
+  width: var(--w);
   height: auto;
   max-width: none;
   translate: 0 -50%;
@@ -236,8 +236,99 @@
   margin-top: 8px;
 }
 
+/* Who sends you, face to face. The picture leaves them more room: it only begins under the darkest part. */
+.ms-stage.told {
+  container-type: size;
+}
+
+.ms-stage.told .ms-text {
+  width: min(69%, 620px);
+}
+
+.ms-stage.told .ms-info {
+  font-size: clamp(13px, 1.6 * var(--vw), 18px);
+}
+
+.ms-stage.told .ms-pics img {
+  --w: max(125cqw, 285.8cqh);
+  --at: 82cqw;
+  left: min(var(--at) - var(--w) * 0.48, 23cqw);
+}
+
+.ms-stage.told .ms-pics::after {
+  background:
+    linear-gradient(90deg, rgb(5, 10, 16) 24%, rgba(5, 10, 16, 0.86) 48%, transparent 82%),
+    linear-gradient(0deg, rgba(5, 10, 16, 0.85) 0, transparent 34%);
+}
+
 .ms-brief {
+  display: grid;
+  grid-template: auto 1fr / auto 1fr;
+  gap: 3px 11px;
+  margin-top: 8px;
+}
+
+.ms-brief .rd-face {
+  grid-row: span 2;
+  width: clamp(50px, min(11 * var(--vw), 35cqh), 116px);
+}
+
+/* Safari before 16 has no container units. */
+@supports not (width: 1cqw) {
+  .ms-pics img,
+  .ms-stage.told .ms-pics img {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    translate: none;
+  }
+
+  .ms-stage.told .ms-pics img {
+    left: 23%;
+    width: 77%;
+  }
+
+  .ms-brief .rd-face {
+    width: clamp(50px, 9 * var(--vw), 116px);
+  }
+}
+
+.ms-brief b {
+  font: 400 12px / 1.1 var(--display);
+  letter-spacing: 0.6px;
+}
+
+.ms-info .ms-brief p {
+  margin: 0;
   font-style: italic;
+}
+
+.rd-face {
+  display: block;
+  align-self: start;
+  height: auto;
+  aspect-ratio: 1;
+  border: 1.5px solid var(--rd);
+  background: #0a1218;
+}
+
+.rd-face.hale,
+.ms-brief .hale {
+  --rd: #ffd23f;
+}
+
+.rd-face.okafor,
+.ms-brief .okafor {
+  --rd: #5ac8ff;
+}
+
+.ms-info .ms-brief b {
+  color: var(--rd);
+}
+
+.ms-goals {
+  display: grid;
 }
 
 .ms-kit {
@@ -249,6 +340,24 @@
 
 .ms-kit em {
   font-style: normal;
+}
+
+/* A gun and its name below it. */
+.ms-gun {
+  flex: none;
+  display: grid;
+  justify-items: center;
+}
+
+.ms-gun small {
+  font-size: clamp(11px, 1.45 * var(--vw), 14px);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ms-vest i {
+  font-size: 26px;
+  line-height: 1.1;
 }
 
 .ms-kit .gunpic {
@@ -295,6 +404,16 @@
   bottom: 10px;
   display: flex;
   gap: 7px;
+}
+
+/* The story is over: see how it ended once more. In the corner of the picture. */
+.told .ms-extra {
+  inset: 12px 14px auto auto;
+}
+
+.ms-end {
+  width: auto;
+  background: rgba(9, 15, 23, 0.86);
 }
 
 /* Who lives on the map. */
@@ -414,6 +533,49 @@
 
 .upto-720 .ms-text {
   width: 62%;
+}
+
+.upto-720 .ms-stage.told .ms-text {
+  width: 73%;
+}
+
+.upto-720 .ms-stage.told .ms-pics img {
+  --at: 89cqw;
+}
+
+.upto-720 .ms-brief {
+  margin-top: 5px;
+}
+
+.upto-720 .ms-kit {
+  gap: 6px;
+}
+
+.upto-720 .ms-vest i {
+  font-size: 20px;
+}
+
+.upto-720 .ms-kit .gunpic {
+  width: 50px;
+}
+
+.upto-720 .ms-stage.told .ms-info p {
+  margin-top: 4px;
+}
+
+/* A low stage: what there is to do on one line, and the guns without their names. */
+@container (max-height: 236px) {
+  .ms-goals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+}
+
+@container (max-height: 196px) {
+  .ms-gun small {
+    display: none;
+  }
 }
 
 .upto-720 .ms-kit em {

@@ -50,7 +50,18 @@ function swap(n: Node) {
   if (parts.length === 1) return;
   // One box around text and icons, so a flex button still sees a single label.
   const box = document.createElement('x-label');
-  box.append(...parts.map((p, i) => (i % 2 ? iconEl(p) : p)));
+  let text = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    // The number it belongs to stays on its line: "+50 🧠", "🧠 22".
+    const before = /[^\s]*\d[^\s]*\s?$/.exec(text)?.[0] ?? '';
+    const after = /^\s?[^\s]*\d[^\s]*/.exec(parts[i + 1])?.[0] ?? '';
+    const icon = iconEl(parts[i]);
+    const keep = before || after ? document.createElement('x-keep') : icon;
+    if (keep !== icon) keep.append(before, icon, after);
+    box.append(text.slice(0, text.length - before.length), keep);
+    text = parts[i + 1].slice(after.length);
+  }
+  box.append(text);
   (n as Text).replaceWith(box);
 }
 

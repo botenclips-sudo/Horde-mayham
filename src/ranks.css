@@ -94,12 +94,12 @@
 
 .rk-list li {
   display: grid;
-  grid-template-columns: calc(30 * var(--u)) minmax(0, 1fr) auto calc(38 * var(--u));
+  grid-template-columns: calc(23 * var(--u)) minmax(0, 1fr) auto calc(31 * var(--u));
   align-items: center;
-  column-gap: calc(8 * var(--u));
+  column-gap: calc(5 * var(--u));
   height: calc(27 * var(--u));
   padding: 0 calc(8 * var(--u)) 0 0;
-  font: 500 calc(12 * var(--u)) / 1 var(--body);
+  font: 500 calc(11.5 * var(--u)) / 1 var(--body);
   color: var(--muted);
 }
 
@@ -113,6 +113,11 @@
   font: 400 calc(16 * var(--u)) / 1 var(--display);
   text-align: center;
   color: var(--m);
+}
+
+/* Three digits. */
+.rk-list .far {
+  font-size: calc(10 * var(--u));
 }
 
 .rk-list li:nth-child(1) i {
@@ -129,15 +134,15 @@
 
 .rk-list b {
   overflow: hidden;
-  font: 600 calc(14 * var(--u)) / 1.2 var(--body);
+  font: 600 calc(13 * var(--u)) / 1.2 var(--body);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #fff;
 }
 
 .rk-list b x-icon {
-  width: calc(16 * var(--u));
-  height: calc(16 * var(--u));
+  width: calc(13 * var(--u));
+  height: calc(13 * var(--u));
 }
 
 .rk-list em {
@@ -153,6 +158,11 @@
 .rk-list li.me {
   background: linear-gradient(90deg, rgba(240, 180, 41, 0.34), rgba(240, 180, 41, 0.1));
   box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent);
+}
+
+.rk-list .me i {
+  --m: #ffe3a0;
+  padding-left: calc(3 * var(--u));
 }
 
 .rk-list li.wait {
@@ -189,7 +199,7 @@
 }
 
 .rk-list .rk-free {
-  grid-template-columns: calc(30 * var(--u)) minmax(0, 1fr);
+  grid-template-columns: calc(23 * var(--u)) minmax(0, 1fr);
 }
 
 .rk-list .rk-free i,
@@ -207,3 +217,38 @@
   margin: calc(4 * var(--u)) 0 0;
 }
 
+/* Instead of both boards while there is no table for players. */
+.rk-shut {
+  grid-column: span 2;
+  align-items: center;
+  justify-content: center;
+  gap: calc(6 * var(--u));
+  padding: calc(14 * var(--u));
+  line-height: 1.35;
+  text-align: center;
+  background: radial-gradient(circle at 50% 30%, rgba(240, 180, 41, 0.16), transparent 60%) rgba(12, 20, 28, 0.86);
+}
+
+.rk-shut span {
+  font-size: calc(52 * var(--u));
+  line-height: 1.1;
+}
+
+.rk-shut b {
+  font: 400 calc(18 * var(--u)) / 1.1 var(--display);
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.rk-shut p {
+  max-width: 34em;
+  margin: 0;
+  font: 500 calc(13 * var(--u)) / 1.4 var(--body);
+  text-wrap: balance;
+  color: var(--text, #dbe6ec);
+}
+
+.rk-shut small {
+  font: 500 calc(11 * var(--u)) / 1.2 var(--body);
+  color: var(--muted);
+}

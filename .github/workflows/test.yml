@@ -52,7 +52,14 @@ jobs:
       - run: npm run test:pad
       - run: npm run test:shop
       - run: npm run test:settings
+      - run: npm run test:colors
+      - run: npm run test:shadows
+      - run: npm run test:whatsnew
+      - run: npm run test:ranks
       - run: npm run test:progress
+      - run: npm run test:guide
+      - run: npm run test:story
+      - run: npm run test:weekly
       - run: npm run test:analytics
       - run: npm run test:coop
       - run: npm run test:link

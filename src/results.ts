@@ -7,10 +7,12 @@ import './results.css';
 import './revive.css';
 import type { BadgeDef } from './achievements';
 import { drawFiltered } from './filter';
+import type { ZombieKind } from './data';
 import { esc } from './html';
 import './medals'; // sets --medals for results.css
 import { LEVEL_REWARDS, xpToNext } from './meta';
 import { perkPic } from './perkCards';
+import { thisWeek } from './weekly';
 
 /** How the run ended: it sets the light. */
 export type Mood = 'death' | 'lost' | 'out' | 'won';
@@ -149,7 +151,7 @@ function rewardCard(line: string): [string, string, string] {
   const cut = clean.indexOf(': ');
   const name = cut < 0 ? clean : clean.slice(0, cut);
   const rest = cut < 0 ? '' : clean.slice(cut + 2);
-  const symbol = /^Danger/.test(name) ? '☠️' : /^Challenge/.test(name) ? '⚔' : /daily/.test(name) ? '📅' : /^Missions/.test(name) ? '📋' : '⭐';
+  const symbol = /^Danger/.test(name) ? '☠️' : /^Challenge/.test(name) ? '⚔' : /^Weekly/.test(name) ? thisWeek().rule.icon : /daily/.test(name) ? '📅' : /^Missions/.test(name) ? '📋' : '⭐';
   return [symbol, name, rest];
 }
 
@@ -160,14 +162,23 @@ export interface Loot {
   color: string;
 }
 
-/** Everything you got besides the numbers: unlocks first, then medals, missions and gear. */
-export function cards(rewards: string[], badges: BadgeDef[], missions: { text: string; reward: number; diamonds: number }[], loot: Loot[]): string {
+/** News about one of them (guide.ts). */
+export interface Tiding {
+  kind: ZombieKind;
+  name: string;
+  sub: string;
+}
+
+/** Everything you got besides the numbers: unlocks first, then medals, missions, gear, and what the guide has to add. */
+export function cards(rewards: string[], badges: BadgeDef[], missions: { text: string; reward: number; diamonds: number }[], loot: Loot[], foes: Tiding[] = []): string {
   const out: string[] = [];
   const add = (kind: 'medal' | 'plate', pic: string, name: string, sub: string, color?: string) => out.push(card(kind, pic, name, sub, out.length, color));
   for (const [pic, name, sub] of rewards.map(rewardCard).sort((a, b) => +b[0].startsWith('<') - +a[0].startsWith('<'))) add('plate', pic, name, sub);
   for (const b of badges) add('medal', b.icon, b.name, `+${b.reward} 🧠`);
   for (const m of missions) add('plate', '📋', m.text, `+${m.reward} 🧠${m.diamonds ? ` +${m.diamonds} 💎` : ''}`);
   for (const l of loot) add('plate', l.icon, l.name, l.rarity, l.color);
+  // Whoever shows these puts the face on (main.ts).
+  for (const f of foes) out.push(`<button class="rs-card" data-foe="${f.kind}" style="--i:${out.length}"><b>${esc(f.name)}</b><i>${f.sub}</i></button>`);
   return out.length ? `<div class="rs-cards">${out.join('')}</div>` : '';
 }
 

@@ -272,7 +272,7 @@ export function parseChallenge(code: string): Challenge | null {
     const [mode, map, muts, wave, kills] = unb64(m[1]).split('|');
     // A Daily Challenge from another day is replayed as an endless run with that day's setup.
     const md = mode === 'daily' ? 'endless' : mode;
-    if (!MODES.some((x) => x.id === md) || !MAPS.some((x) => x.id === map)) return null;
+    if (!MODES.some((x) => x.id === md && !x.hidden) || !MAPS.some((x) => x.id === map)) return null;
     const w = Number(wave);
     if (!(w >= 1 && w < 1000)) return null;
     return { mode: md, map, muts: (muts ? muts.split('+') : []).filter((id) => MUTATORS.some((x) => x.id === id)), wave: w, kills: Number(kills) || 0 };

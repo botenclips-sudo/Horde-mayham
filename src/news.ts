@@ -3,13 +3,16 @@
  * you just got, on its medal. One medal at a time; the rest wait their turn.
  */
 import { dim, FONT, label, labelWidth, TEXT } from './hud';
+import { faceBadge } from './hudArt';
 import { drawMedal, type Medal } from './medals';
 import { glintSprite } from './vfx';
 
 export interface Award {
   on: Medal;
-  /** The symbol on the medal. */
+  /** The symbol on the medal, */
   icon: string;
+  /** or the face of one of them instead of a medal. */
+  foe?: string;
   /** What kind of thing it is: "Badge earned". */
   what: string;
   name: string;
@@ -88,7 +91,13 @@ export class News {
     const x = -w / 2;
     // The medal lands with a bounce and catches the light.
     const size = MEDAL_SIZE * (1 + 0.55 * (1 - pop) - 0.08 * Math.sin(Math.min(1, a.t / 0.4) * Math.PI));
-    drawMedal(ctx, a.on, x + MEDAL_SIZE / 2, 0, size, a.icon);
+    if (a.foe) {
+      ctx.save();
+      ctx.translate(x + MEDAL_SIZE / 2, 0);
+      ctx.scale(size / MEDAL_SIZE, size / MEDAL_SIZE);
+      faceBadge(ctx, a.foe, 0, 0, MEDAL_SIZE / 2, a.color);
+      ctx.restore();
+    } else drawMedal(ctx, a.on, x + MEDAL_SIZE / 2, 0, size, a.icon);
     const g = Math.sin(Math.max(0, Math.min(1, (a.t - 0.2) / 0.45)) * Math.PI);
     if (g > 0) {
       ctx.save();

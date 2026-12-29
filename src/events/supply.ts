@@ -4,11 +4,13 @@
  */
 import { HALE, OKAFOR } from '../campaign';
 import { type Chopper, passing } from '../chopper';
+import { goalRgb, hexOf } from '../readability';
 import { drawPiece } from './art';
 import { clamp, type Ctx, dist, type Dot, type Field, type Hole, pick, type Point, rand, spotFor, type Strip, TAU, WaveEvent } from './event';
 import { standHere } from './ring';
 
-const GREEN = '#5dff7a';
+/** The color of a place to go to. */
+const hue = () => hexOf(goalRgb());
 const AMBER = '#ffc84a';
 /** When the chopper is right above the spot, how long the pod falls, and when it has flown out of earshot. */
 const OVER = 1.9;
@@ -83,7 +85,7 @@ export class SupplyDrop extends WaveEvent {
   private smoke(dt: number) {
     const { f, at } = this;
     if (Math.random() < dt * (f.lite ? 9 : 22)) f.puff(at.x + rand(-8, 8), at.y + rand(-8, 8), rand(-14, 34), rand(-52, -16), rand(1, 1.9), rand(9, 16), pick(['rgba(70,200,96,0.34)', 'rgba(110,235,130,0.26)']), 20);
-    if (Math.random() < dt * 5) f.light(at.x, at.y, 120, 0.3, GREEN);
+    if (Math.random() < dt * 5) f.light(at.x, at.y, 120, 0.3, hue());
   }
 
   private land() {
@@ -151,13 +153,13 @@ export class SupplyDrop extends WaveEvent {
 
   strip(): Strip | null {
     if (this.phase === 'open' || this.phase === 'lost') return null;
-    if (this.phase !== 'hold') return { icon: '📦', title: 'SUPPLY DROP', note: 'GET TO THE SMOKE', share: 0, color: GREEN };
+    if (this.phase !== 'hold') return { icon: '📦', title: 'SUPPLY DROP', note: 'GET TO THE SMOKE', share: 0, color: hue() };
     const left = WAIT - this.age;
-    return { icon: '📦', title: 'SUPPLY DROP', note: this.inside ? 'HOLD IT!' : left < 10 ? `LOCKS IN ${Math.max(1, Math.ceil(left))}s` : 'STAND IN THE RING', share: this.held / HOLD, color: GREEN, hot: !this.inside && left < 10 };
+    return { icon: '📦', title: 'SUPPLY DROP', note: this.inside ? 'HOLD IT!' : left < 10 ? `LOCKS IN ${Math.max(1, Math.ceil(left))}s` : 'STAND IN THE RING', share: this.held / HOLD, color: hue(), hot: !this.inside && left < 10 };
   }
 
   marks() {
-    return this.phase === 'open' || this.phase === 'lost' ? [] : [{ ...this.at, color: GREEN }];
+    return this.phase === 'open' || this.phase === 'lost' ? [] : [{ ...this.at, color: hue() }];
   }
 
   chopper(): { c: Chopper; spot: Point } | null {
@@ -226,8 +228,8 @@ export class SupplyDrop extends WaveEvent {
     if (this.phase === 'hold') {
       const k = this.held / HOLD;
       const on = 0.2 + 0.2 * Math.sin(f.clock * (4 + 14 * k));
-      dot(at.x, at.y - 21, 17 + 9 * k, GREEN, on);
-      dot(at.x, at.y + 21, 17 + 9 * k, GREEN, on);
+      dot(at.x, at.y - 21, 17 + 9 * k, hue(), on);
+      dot(at.x, at.y + 21, 17 + 9 * k, hue(), on);
     } else if (this.phase === 'open') {
       const k = Math.max(0, 1 - this.age / 1.6);
       dot(at.x, at.y, 120, AMBER, 0.7 * k);

@@ -17,6 +17,7 @@ import { drawFiltered, glow } from './filter';
 import { LATER, picture, RUN, type Stage } from './load';
 import { SWARM_EYES, SWARM_FRAMES, SWARM_META, SWARM_WOUNDS } from './swarmMeta';
 import { outline, rimOf, threatOf } from './readability';
+import { shape } from './world/cast';
 import { paintWounds, woundsReady } from './wounds';
 import { Tint, TINTS } from './zombieArt';
 
@@ -154,6 +155,11 @@ export function swarmDetail(d: number) {
   if (d < detail * 1.15) return;
   detail = d;
   sizes.clear();
+  repaintSwarm();
+}
+
+/** Throws all pictures out, so they are made again the way they have to look now. */
+export function repaintSwarm() {
   for (const kind of made.keys()) forget(kind);
   made.clear();
   bytes = 0;
@@ -208,6 +214,7 @@ function* walking(kind: string): Recipe {
   for (let f = 0; f < SWARM_FRAMES; f++) {
     yield rawFrame(kind, f);
     yield swarmGlow(kind, f, false);
+    yield swarmShade(kind, f);
     for (let v = 0; v < looks; v++) yield swarmFrame(kind, f, v, Tint.None);
   }
 }
@@ -280,6 +287,14 @@ function paintEyes(x: CanvasRenderingContext2D, kind: string, f: number, eye: st
   // Wide enough to find on a phone, however small the bug.
   const s = Math.max(0.15, 2.2 / ZOMBIES[kind as ZombieKind].radius);
   for (const [px, py] of SWARM_EYES[kind].at[f]) spot(px, py, s, [[0, eye], [0.35, `${eye}cc`], [1, `${eye}00`]], 0.75);
+}
+
+/** The shape of its shadow in this frame (see world/cast.ts), or -1 until it has loaded. */
+export function swarmShade(kind: string, f: number): number {
+  const s = strips.get(kind);
+  if (!s?.ready) return -1;
+  const cell = SWARM_META[kind][1];
+  return shape(kind + f, (c, wide) => c.drawImage(s.img, f * cell, 0, cell, cell, -wide / 2, -wide / 2, wide, wide));
 }
 
 /** Only the glowing eyes, for weak phones: a picture EYE_HALO R units around the point between them. */
@@ -360,7 +375,8 @@ function cut(kind: string, f: number): HTMLCanvasElement {
   return c;
 }
 
-function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
+/** The body in one frame, without wounds, tints or anything of the floor. */
+export function rawFrame(kind: string, f: number): HTMLCanvasElement | null {
   if (!strips.get(kind)?.ready) return null;
   return kept(kind, RAW + f) ?? keep(kind, RAW + f, rimmed(cut(kind, f), rimOf(kind), sizeOf(kind) / 110));
 }
@@ -383,10 +399,15 @@ export function swarmFrame(kind: string, f: number, variant: number, tint: Tint,
   if (tint !== Tint.None) {
     const [color, alpha] = TINTS[tint];
     g.drawImage(base, 0, 0);
-    g.globalCompositeOperation = 'source-atop';
+    // Only the body takes the color, not the dark on the floor around it.
+    const skin = canvas(base.width);
+    const x = skin.getContext('2d')!;
+    x.drawImage(rawFrame(kind, f)!, 0, 0);
+    x.globalCompositeOperation = 'source-in';
+    x.fillStyle = color;
+    x.fillRect(0, 0, out.width, out.height);
     g.globalAlpha = alpha;
-    g.fillStyle = color;
-    g.fillRect(0, 0, out.width, out.height);
+    g.drawImage(skin, 0, 0);
   } else if (h > 0) {
     g.drawImage(base, 0, 0);
     const k = out.width / SWARM_META[kind][0];
@@ -396,6 +417,10 @@ export function swarmFrame(kind: string, f: number, variant: number, tint: Tint,
     // Specials keep a hard outline even on low graphics, where the glow pass is skipped. Drawn after
     // the look filter, which would shift the danger color.
     if (threatOf(kind)) g.drawImage(rimFrame(kind, f), 0, 0);
+    // The floor right around its feet is dark, or it would float.
+    g.globalCompositeOperation = 'destination-over';
+    g.globalAlpha = 0.7;
+    glow(g, base, '0,0,0', out.width * 0.035);
   }
   return keep(kind, slot, out);
 }

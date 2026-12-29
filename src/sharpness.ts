@@ -1,8 +1,8 @@
 /**
  * How sharp the game is drawn, in canvas pixels per pixel of the page (on a phone with room for the menus as they are,
- * see safeArea.ts). "Auto" looks for the sharpest picture this phone can keep up with: it starts with a guess, draws
- * fewer pixels the moment a fight lags, and after a run without any lag it tries one step more. What it found out is
- * remembered on the device.
+ * see safeArea.ts). "Auto" looks for the sharpest picture this phone can keep up with: it starts with a guess, gives up
+ * the moving shadows and then draws fewer pixels the moment a fight lags, and after a run without any lag it tries one
+ * step more. What it found out is remembered on the device.
  */
 import { shrink } from './safeArea';
 import { settings } from './settings';
@@ -32,12 +32,15 @@ export class Sharpness {
   private steady = 0;
   private saving = false;
   private quick = 0;
+  /** The shadows that move with the lights were too much for this phone. */
+  private flat = false;
 
   constructor() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
       const ok = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < STEPS.length;
       if (ok(s.at) && ok(s.top)) [this.at, this.top, this.due] = [Math.min(s.at, s.top), s.top, !!s.due];
+      this.flat = !!s.flat;
     } catch {
       /* no storage, or a broken entry: the guess will do */
     }
@@ -45,6 +48,11 @@ export class Sharpness {
 
   get ratio(): number {
     return Math.min(window.devicePixelRatio || 1, (settings.quality === 'low' ? 1 : settings.quality === 'high' ? 3 : STEPS[this.at]) / shrink);
+  }
+
+  /** Do monsters and soldiers throw shadows in the lights around them? */
+  get shadows(): boolean {
+    return settings.quality === 'high' || (settings.quality === 'auto' && !this.flat);
   }
 
   /** A frame of a menu. There is next to nothing to do then, so it shows how fast this screen goes at best. */
@@ -74,6 +82,14 @@ export class Sharpness {
         this.rest();
         return '';
       }
+      // The shadows go before the picture gets worse.
+      if (!this.flat) {
+        this.flat = true;
+        this.rounds = 0;
+        this.save();
+        this.rest();
+        return '';
+      }
       this.at = Math.max(0, this.at - 1);
       this.top = this.at;
       this.due = false;
@@ -96,7 +112,14 @@ export class Sharpness {
 
   private praise() {
     this.smooth = 0;
-    if (this.due || STEPS[this.at] / shrink >= (window.devicePixelRatio || 1)) return;
+    if (this.due) return;
+    if (STEPS[this.at] / shrink >= (window.devicePixelRatio || 1)) {
+      // As sharp as this screen can be, and still time to spare: the shadows get another try.
+      if (!this.flat || ++this.rounds < AGAIN) return;
+      this.flat = false;
+      this.rounds = 0;
+      return this.save();
+    }
     if (this.at >= this.top) {
       if (++this.rounds < AGAIN || this.at >= STEPS.length - 1) return;
       this.top++;
@@ -121,7 +144,7 @@ export class Sharpness {
 
   private save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ at: this.at, top: this.top, due: this.due }));
+      localStorage.setItem(KEY, JSON.stringify({ at: this.at, top: this.top, due: this.due, flat: this.flat }));
     } catch {
       /* it will find out again next time */
     }

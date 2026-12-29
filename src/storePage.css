@@ -281,6 +281,16 @@
   filter: drop-shadow(0 0 14px rgba(122, 240, 255, 0.5));
 }
 
+/* Safari before 16 has no container units. */
+@supports not (width: 1cqw) {
+  .st-prism .gunpic {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 92%;
+  }
+}
+
 .st-prism > span {
   font: 600 calc(12.5 * var(--u)) / 1.2 var(--body);
   color: #c4d3dc;
@@ -355,6 +365,11 @@
   width: calc(78 * var(--u));
   min-height: 0;
   padding: 0;
+}
+
+.upto-759 .st-row em,
+.upto-759 .st-page .st-row button.buy {
+  width: calc(64 * var(--u));
 }
 
 /* The thumb may land in the gap between two rows. */

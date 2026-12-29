@@ -47,7 +47,12 @@
         (e) => {
           const box = document.getElementById('boot');
           if (!box || (e.target !== window && e.target.tagName !== 'SCRIPT')) return;
-          box.querySelector('.bt-msg').textContent = navigator.onLine ? 'The game could not start. Tap to try again.' : 'No internet. Connect, then tap to try again.';
+          box.querySelector('.bt-msg').textContent =
+            e.target === window
+              ? 'The game could not start. Update your browser, or tap to try again.'
+              : navigator.onLine
+                ? 'The game could not be loaded. Tap to try again.'
+                : 'No internet. Connect, then tap to try again.';
           box.onclick = () => location.reload();
         },
         true,
@@ -73,12 +78,15 @@
         </div>
       </div>
       <div class="tt-top">
-        <button id="install-btn" class="tt-purse tt-install hidden">Install</button>
         <button class="tt-purse base-btn" data-tab="training" aria-label="Brains"><span class="pi">🧠</span><b id="m-brains">0</b></button>
         <button class="tt-purse dia base-btn adv" data-tab="store" aria-label="Diamonds"><span class="pi">💎</span><b id="m-diamonds">0</b><i>+</i></button>
         <button class="tt-ic base-btn adv" data-tab="badges" aria-label="Badges">🏅</button>
         <button class="tt-ic base-btn adv" data-tab="ranks" aria-label="Ranks">🏆</button>
         <button id="settings-btn" class="tt-ic" aria-label="Settings">⚙</button>
+        <div class="tt-more">
+          <button id="whatsnew-btn" class="tt-purse tt-word tt-new hidden">What's new</button>
+          <button id="install-btn" class="tt-purse tt-word tt-install hidden">Install</button>
+        </div>
       </div>
       <div class="tt-left">
         <button id="next-goal" class="next-goal"><span id="ng-icon" class="ng-icon">⭐</span><span class="ng-body"><span class="ng-line"><span class="ng-label">NEXT</span><b id="ng-text"></b></span><span id="ng-sub" class="ng-sub"></span><i class="ng-bar"><b id="ng-bar"></b></i></span></button>
@@ -92,7 +100,7 @@
       </div>
       <div class="tt-right">
         <div class="play-row">
-          <button id="today-run" class="today-run hidden"><b>Daily run</b><span id="today-sub" class="today-sub"></span></button>
+          <button id="today-run" class="today-run hidden"><b id="today-name">Daily run</b><span id="today-sub" class="today-sub"></span></button>
           <button id="coop-btn" class="big coop-btn">👥 CO-OP</button>
           <button id="continue" class="big continue-btn hidden"><span class="c-main">▶ CONTINUE</span><span id="continue-sub" class="c-sub"></span></button>
           <button id="play" class="big">PLAY</button>
@@ -177,6 +185,7 @@
           <button data-tab="gear"><span class="ti">🎒</span>Gear</button>
           <button data-tab="store"><span class="ti">🛒</span>Shop</button>
           <button data-tab="badges"><span class="ti">🏅</span>Badges</button>
+          <button data-tab="guide"><span class="ti">🧟</span>Guide<span id="b-guide" class="dot hidden"></span></button>
           <button data-tab="ranks"><span class="ti">🏆</span>Ranks</button>
           <button data-tab="save"><span class="ti">💾</span>Save</button>
         </nav>
@@ -196,7 +205,7 @@
     <div id="perks" class="overlay hidden">
       <header class="topbar">
         <button id="perks-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
-        <div class="topbar-title"><b id="perks-title">Wave cleared!</b> // Pick a perk</div>
+        <div class="topbar-title"><b id="perks-title">Wave cleared!</b> // <span id="perks-what">Pick a perk</span></div>
         <div class="topbar-right"><button id="perk-reroll" class="reroll-btn hidden">🎲 REROLL</button></div>
       </header>
       <p id="perk-build" class="perk-build"></p>
@@ -301,6 +310,14 @@
       </div>
     </div>
 
+    <div id="ending" class="overlay hidden">
+      <div class="en-pic" aria-hidden="true"></div>
+      <header class="topbar">
+        <button id="ending-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
+      </header>
+      <div class="en-box" aria-live="polite"></div>
+    </div>
+
     <div id="over" class="overlay hidden">
       <canvas class="rs-back" aria-hidden="true"></canvas>
       <header class="topbar">
@@ -341,6 +358,15 @@
       </div>
     </div>
 
+    <div id="whatsnew" class="overlay hidden">
+      <header class="topbar">
+        <button id="whatsnew-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
+        <div class="topbar-title"><b>NEWS</b> // What's new</div>
+        <div class="topbar-right"></div>
+      </header>
+      <div id="whatsnew-cards" class="wn"></div>
+    </div>
+
     <div id="settings" class="overlay hidden">
       <header class="topbar">
         <button id="settings-back" class="back-btn" aria-label="Back"><span class="chev" aria-hidden="true"></span><span class="back-label">BACK</span></button>
@@ -352,7 +378,7 @@
         <button id="set-reset" class="ghost set-reset">Reset to defaults</button>
         <p class="credits">Icon shapes by Lorc, Delapouite, Skoll and others at <a href="https://game-icons.net" target="_blank" rel="noopener">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, turned into 3D for this game.</p>
         <details id="licences" class="credits">
-          <summary>Instruments from Fluid (R3) by Frank Wen, sounds by Kenney, Freedoom and others. All licences</summary>
+          <summary>Instruments from Fluid (R3) by Frank Wen, sounds by Kenney, Freedoom and others, heads from MakeHuman. All licences</summary>
         </details>
         <p id="built" class="credits"></p>
       </div>

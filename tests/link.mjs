@@ -592,6 +592,20 @@ const stories = [
     const fire = (on) => guest.page.evaluate((on) => Object.assign(window.game.weapons[window.game.wi], on ? { ammo: 999, reloadT: 0 } : { ammo: 0, reloadT: 999 }), on);
     const broken = [];
     const works = async (what, ms = 4000) => (await host.until(what, ms)) || broken.push(what);
+    // Whoever knows a kind from the guide hits it harder, but only with their own shots.
+    await fire(false);
+    await only([130, 0]);
+    await guest.until('window.game.zombies.length === 1');
+    await guest.page.evaluate(async () => {
+      const { goalsOf, guide } = await import('/src/guide.ts');
+      const g = window.game;
+      guide.add({ walker: goalsOf('walker')[2] }, { best: 0, badges: [] });
+      g.edges = {};
+      g.damageZombie(g.zombies[0], 1000, 0, false, 0, true);
+    });
+    await works('Math.abs(window.them[0].hp - (1e6 - 1100)) < 1');
+    await host.page.evaluate(() => window.game.damageZombie(window.them[0], 1000, 0, false, 0, true));
+    await works('Math.abs(window.them[0].hp - (1e6 - 2100)) < 1', 500);
     await fire(true);
     await only([130, 0]);
     await wait(800);
@@ -737,6 +751,29 @@ const stories = [
     const end = await guest.page.evaluate(() => window.end);
     check(end?.[0] === 'blast' && Math.abs(end[1] - Math.PI / 4) < 0.05, "a zombie dies on the friend's phone the way it died on the host's", end);
     await close(host, guest);
+  },
+
+  // 17. The game on the home screen gets every link to it, also when it is open. A thumb lands on the invite in the chat
+  // once more, the host's and the friend's. Then somebody taps it whose game is open in a menu.
+  async () => {
+    const { host, guest, code } = await pair();
+    const follow = async (me) => {
+      // Whoever has touched the screen has steps on the history, for the phone's back button.
+      await me.page.touchscreen.tap(370, 5);
+      await me.until('history.state?.back === 5', 2000);
+      await me.page.goto(`${url}#join=${code}`);
+      await wait(900);
+    };
+    await follow(host);
+    await follow(guest);
+    const now = await Promise.all([host, guest].map((p) => p.page.evaluate(inRoom(2)).catch(() => 'loading')));
+    check(now.every((x) => x === true) && (await host.text('co-codeview')) === code, 'a thumb lands on the invite in the chat again: nobody leaves the room', now);
+    const third = await phone('third');
+    await follow(third);
+    await third.until(`window.ui && document.getElementById('co-code').value === '${code}' && !document.getElementById('coop').classList.contains('hidden')`, 20000);
+    await third.tap('co-join');
+    check((await host.until(inRoom(3))) && (await third.until(inRoom(3))), 'and somebody whose game was open already gets in with it', await third.text('co-msg'));
+    await close(host, guest, third);
   },
 ];
 

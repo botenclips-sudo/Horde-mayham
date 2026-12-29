@@ -32,6 +32,32 @@ function remember(key: string, measure: () => number): number {
 /** How wide `text` is in the current font. */
 export const widthOf = (ctx: Ctx, text: string) => remember(`${ctx.font}|${text}`, () => ctx.measureText(text).width);
 
+let cutLast = { key: '', lines: [''] };
+/** A sentence over as few lines of at most `max` as it needs, all about as long: never one word alone on the last. */
+export function evenLines(ctx: Ctx, text: string, max: number): string[] {
+  const key = `${ctx.font}|${max.toFixed()}|${text}`;
+  if (cutLast.key === key) return cutLast.lines;
+  const cut = (room: number) => {
+    const lines: string[] = [];
+    for (const word of text.split(' ')) {
+      const longer = `${lines[lines.length - 1]} ${word}`;
+      if (lines.length && ctx.measureText(longer).width <= room) lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    return lines;
+  };
+  let lines = cut(max);
+  // The narrowest that needs no more lines than that.
+  for (let [lo, hi] = [max / 2, max]; hi - lo > 2; ) {
+    const room = (lo + hi) / 2;
+    const tried = cut(room);
+    if (tried.length > lines.length) lo = room;
+    else (hi = room), (lines = tried);
+  }
+  if (document.fonts.status === 'loaded') cutLast = { key, lines };
+  return lines;
+}
+
 /** Text width at 20px. */
 const width20 = (ctx: Ctx, text: string, family: string) =>
   remember(family + text, () => {

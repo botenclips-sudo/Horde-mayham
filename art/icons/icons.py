@@ -43,7 +43,7 @@ ICONS = {
     '🕸': ('spider-web', BONE), '🧊': ('ice-cube', ICE), '📌': ('pin', RED), '♨': ('steam-blast', BONE),
     '🦾': ('mechanical-arm', STEEL), '🚨': ('siren', RED), '🧬': ('dna2', GREEN), '🔴': ('laser-warning', RED),
     '🪳': ('leeching-worm', PINK), '🫧': ('bubbles', VIOLET), '🔁': ('cycle', AMBER), '🧮': ('abacus', BROWN),
-    '🪲': ('beetle-shell', VIOLET),
+    '🪲': ('beetle-shell', VIOLET), '💊': ('pill', TEAL),
     # the coin you pick up, from ../loot (no paint: pack.py takes its picture from there)
     '🪙': ('coin', None),
 }

@@ -10,6 +10,7 @@ import { iconSheet } from './icons';
 import { fetchAll, picture, RUN, share } from './load';
 import { mapPicture } from './mapPics';
 import { mapById } from './maps';
+import { radioSheet } from './radio';
 import { soldierSheets } from './soldier';
 import { swarmOn, swarmPictures, wantSwarm } from './swarmArt';
 import { titlePictures } from './title';
@@ -118,7 +119,7 @@ export const booting = () => !!document.getElementById('boot');
 /** Starts a run: at once if its map is ready, otherwise behind a card with the map's picture. */
 export async function deploy(d: Deployment) {
   if (busy) return;
-  const urls = runPictures(d.map);
+  const urls = [...runPictures(d.map), ...(d.mission ? [radioSheet] : [])];
   if (d.built && share(urls) === 1 && !d.squad) return d.go();
   busy = true;
   const card = $('deploy');

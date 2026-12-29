@@ -23,6 +23,8 @@ interface Piece {
 export interface Wreck {
   how: Death;
   img: HTMLCanvasElement;
+  /** Only the body, when `img` has some of the floor around it as well: that stays where it is. */
+  body: HTMLCanvasElement | null;
   /** Sprite bounds around the zombie's center, in world units. */
   bx: number;
   by: number;
@@ -45,10 +47,10 @@ const TIME: Record<Death, number> = { drop: 0.6, throw: 0.7, burn: 1.15, freeze:
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-export function makeWreck(how: Death, img: HTMLCanvasElement, bounds: [number, number, number, number], x: number, y: number, r: number, face: number, angle: number, lite: boolean, blood: string): Wreck {
+export function makeWreck(how: Death, img: HTMLCanvasElement, bounds: [number, number, number, number], x: number, y: number, r: number, face: number, angle: number, lite: boolean, blood: string, body: HTMLCanvasElement | null = null): Wreck {
   const [bx, by, bw, bh] = bounds;
   const life = TIME[how] * rand(0.9, 1.15) * (lite ? 0.75 : 1);
-  const w: Wreck = { how, img, bx, by, bw, bh, x, y, r, face, life, max: life, parts: [], seed: Math.random() * 100, blood };
+  const w: Wreck = { how, img, body, bx, by, bw, bh, x, y, r, face, life, max: life, parts: [], seed: Math.random() * 100, blood };
   const c = Math.cos(face);
   const s = Math.sin(face);
   /** Cuts one rectangle out of the body and throws it: `push` along the shot, `burst` away from the middle. */
@@ -128,7 +130,7 @@ const shades: { img: HTMLCanvasElement; wash: string; c: HTMLCanvasElement }[] =
 const SHADES = 32;
 
 /** The same sprite under a flat wash of color (charred, dead-gray, glowing). Every kill brings another one, so old canvases are painted over. */
-function shaded(img: HTMLCanvasElement, wash: string): HTMLCanvasElement {
+function shaded(img: HTMLCanvasElement, body: HTMLCanvasElement | null, wash: string): HTMLCanvasElement {
   const known = shades.findIndex((s) => s.img === img && s.wash === wash);
   if (known >= 0) {
     const [s] = shades.splice(known, 1);
@@ -140,6 +142,10 @@ function shaded(img: HTMLCanvasElement, wash: string): HTMLCanvasElement {
   c.height = img.height;
   const x = c.getContext('2d')!;
   x.drawImage(img, 0, 0);
+  if (body) {
+    x.globalCompositeOperation = 'destination-in';
+    x.drawImage(body, 0, 0);
+  }
   x.globalCompositeOperation = 'source-atop';
   x.fillStyle = wash;
   x.fillRect(0, 0, c.width, c.height);
@@ -164,7 +170,7 @@ const WASH: Record<Death, string> = {
 
 export function drawWreck(ctx: CanvasRenderingContext2D, w: Wreck) {
   const t = 1 - w.life / w.max;
-  const img = shaded(w.img, WASH[w.how]);
+  const img = shaded(w.img, w.body, WASH[w.how]);
   let sx = 1;
   let sy = 1;
   let alpha = Math.min(1, (1 - t) * 2.6);

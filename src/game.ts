@@ -15,6 +15,7 @@ import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, F
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
+import { castBy, drawShape, falls, round, type Shine, STANDING, standing } from './world/cast';
 import { drawTorches, type Torch, wantTorch } from './world/light';
 import { Storm } from './world/storm';
 import type { View } from './world/scene';
@@ -26,16 +27,18 @@ export { WORLD_H, WORLD_W };
 
 import { Input, STICK_RADIUS, type Stick, stickVec, type TouchButton } from './input';
 import { tuneWeapon } from './upgrades';
+import { EDGE, guide } from './guide';
 import { FLASH_H, FLASH_OX, FLASH_W, flashSprite, type FlashStyle, fxFor, glintSprite, lightSprite, PRISM, RING_BOX, RING_R, ringSprite, TRACER_HEAD, tracerSprite, wantFlash } from './vfx';
 import { BUTTON_SCALE, settings } from './settings';
-import { DANGER, mapLight } from './readability';
+import { COLORS, drawFace, mouthAt, type Said, speakerOf, speech } from './radio';
+import { DANGER, floorRgb, goalRgb, helpRgb, hexOf, mapLight } from './readability';
 import { BIG_BLAST, CameraRig } from './camera';
 import { Haptics } from './haptics';
 import { type Death, drawWreck, makeWreck, updateWreck, type Wreck } from './gore';
-import { bar, dim, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
+import { bar, dim, evenLines, FONT, HUD_AMBER, label, labelWidth, lifeBar, line, MONO, TEXT, topShade, trailing, warningStrip, widthOf } from './hud';
 import { badge, disc, faceBadge, guideStick, gunPlate, hudPic, hudPixels, keyCap, mateBadge, plate, pointer, stick, timeRing } from './hudArt';
 import type { NetMsg } from './net';
-import { type Goal, type OpDef, OKAFOR } from './campaign';
+import { type Goal, type OpDef, WELCOME } from './campaign';
 import { ballBit, bitsReady, drawBit, drawBitGlow, drawEliteRing, drawStars, drawSwayed, eggBit, moundBit, SCUTES, shieldBit } from './bugBits';
 import { bloodOf, chipPic, dropPic, Shed, wantGibs } from './gibs';
 import { chase, COIN_ROUND, type Drop, drawLoot, drawLootShadow, eachCoin, heapUp, type Loot, lootBeam, lootGlint, lootHeight } from './loot';
@@ -43,8 +46,8 @@ import { safeArea, shrink } from './safeArea';
 import { Sharpness } from './sharpness';
 import { speed } from './speed';
 import { drawShot, type Shot } from './shots';
-import { EYE_HALO, hasSwarm, loadSwarm, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
-import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, RigState, updateRig, wantRig } from './bossRig';
+import { EYE_HALO, hasSwarm, loadSwarm, rawFrame, swarmDetail, swarmEyes, swarmEyeSpot, swarmFrame, swarmGlow, swarmOn, swarmShade, swarmSpan, swarmVis, swarmWalk, SWARM_WALK, wantSwarm } from './swarmArt';
+import { drawRig, drawRigGlow, hasRig, hitRig, loadRig, newRig, RIG_GOO, rigEyes, rigReady, rigShade, RigState, updateRig, wantRig } from './bossRig';
 import { LATER } from './load';
 import { arriving, drawBeam, drawChopper, drawChopperGround, drawPool, drawRope, hoistOf, hovering, leaving, loadChopper, ROPE, type Chopper } from './chopper';
 import { type Act, type Body, drawDowned, drawRunner, drawSoldier, ghostOf, GHOST_UNITS, IDLE, loadSoldier, type Look, MAG_OUT, newBody, soldierDetail, soldierReady, walk, wantLit, wantSoldier } from './soldier';
@@ -62,6 +65,8 @@ import { PERK_LIGHT } from './perkAtlas';
 import { Paths } from './paths';
 import { bend, freeWay, gaitOf, smooth, type Gait } from './steer';
 import { crowdShare, shareLight } from './crowd';
+import { othersThan, type Rule, spinGun, thisWeek } from './weekly';
+import { Wheel } from './wheel';
 import { ARM_FRAMES, armsSprite, bodySprite, eggSprite, eyeSpot, hasFeet, stamp, Tint, VARIANTS, warmZombieArt } from './zombieArt';
 
 /** The painted floor of a map, for as long as its HD one is not there. */
@@ -226,6 +231,8 @@ interface Zombie {
   stun?: number; // roller: dizzy after rolling into a wall (takes extra damage)
   pin?: number; // harpooned: seconds left in which a wall slam hurts
   pinDmg?: number;
+  /** Pinball: seconds until it can be sent flying again. */
+  flung?: number;
   /** Co-op: who hit it last ('' = you). When a fire, a wall or a train finishes it, the kill is theirs. */
   by?: string;
   gen?: number; // Mitosis blob: 0 = full size, splits twice
@@ -347,7 +354,9 @@ interface OpState {
   n: number;
   hits: number;
   done: boolean;
+  /** Once it is won: seconds until the results, and until the last word on the radio (0: none). */
   end: number;
+  last: number;
   radio: number;
   /** How many of the mission's surprises have come up, and when the next nest does. */
   beat: number;
@@ -852,6 +861,14 @@ const ARM = 10;
 const RUN_IN = 200;
 /** How much room a boss needs between walls. Its legs reach over them, or half the gaps on the maps would stop it. */
 const BOSS_BODY = 44;
+/** Pinball: how hard a hit sends them off, how long before it can happen to them again, and what a wall or another body does to them, as a share of their health. */
+const FLUNG = 800;
+const FLUNG_REST = 1.1;
+const BONK = 0.3;
+/** What the small boss of a parade wave pays next to a real one: there are five times as many of them. */
+const SIDE_PAY = 0.2;
+/** The widest body that gets everywhere walkers do: an elite Tank. */
+const WIDEST = 31;
 /** How fast the Juggernaut turns, radians a second: it is heavy, and slower at it than you are at running round it. */
 const JUG_TURN = 0.9;
 /** What a rocket adds to its blast for the one it hits head on. */
@@ -951,6 +968,9 @@ export interface RunSave {
   xw?: number;
 }
 
+/** Modes that are played in one sitting: they can't be continued, and they leave the run alone that waits to be. */
+export const ONE_SITTING = ['campaign', 'daily', 'weekly'];
+
 /** The modes where brains are only safe on the chopper. */
 export const carriesHaul = (mode: string, challenge: Challenge | null) => (mode === 'endless' || mode === 'hardcore') && !challenge;
 /** No chopper: half of the brains stay behind. */
@@ -961,6 +981,8 @@ export function halveHaul(r: RunReport) {
 }
 
 export interface Hooks {
+  /** A menu lies over the fight: nothing to read may shine through it. */
+  covered: () => boolean;
   /** A wave just began (solo, or co-op host). For analytics. */
   onWaveStart?: (wave: number) => void;
   onWaveCleared: (wave: number) => void;
@@ -968,6 +990,8 @@ export interface Hooks {
   onPause: () => void;
   /** A moment worth clipping just happened (boss kill, massacre, big combo). */
   onHighlight?: (label: string) => void;
+  /** The kill that makes you a better hunter of this kind. */
+  onHunt?: (kind: ZombieKind, rank: number) => void;
   /** The fight lags. Returns true if there was something to switch off that the fight doesn't need. */
   onLag?: () => boolean;
   /** Solo death with no Second Wind left: offer a revive (ad, token, diamonds). Call reviveNow() or endRun(). */
@@ -1045,7 +1069,7 @@ interface Ride {
 
 export type State = 'menu' | 'playing' | 'between' | 'paused' | 'over';
 
-const WEAPON_BLURB: Record<string, string> = {
+export const WEAPON_BLURB: Record<string, string> = {
   pistol: 'Small and quick',
   smg: 'Good on the run',
   shotgun: 'Deadly up close',
@@ -1166,6 +1190,8 @@ export class Game {
   state: State = 'menu';
   /** How the run ended: you got out, or finished the mission. */
   private won = false;
+  /** The end of the story is on the screen (ending.ts): the song for it, and the helicopter that hangs there. */
+  epilogue = false;
   private ctx: CanvasRenderingContext2D;
   private w = 0;
   private h = 0;
@@ -1291,8 +1317,10 @@ export class Game {
   /** Which way a boss's blow is sending you (see fling). */
   private flung = { x: 0, y: 0, t: 0 };
   private latchWarned = false;
-  /** What somebody says over the radio. `brief`: on one line, when there is more to look at than words. */
-  private subtitle: { who: string; text: string; t: number; brief?: boolean } = { who: '', text: '', t: 0 };
+  /** Who is on the radio with what: `t` seconds are left of `all`. */
+  private subtitle = { who: '', text: '', t: 0, all: 0 };
+  /** Where that is on the screen, while somebody talks. */
+  private radioBox: { x: number; y: number; w: number; h: number } | null = null;
   /** Story mode op being played (null in every other mode). */
   op: OpDef | null = null;
   /** Share of the mission's damage that is left once command has sent better armor (campaign.ts VEST). */
@@ -1328,6 +1356,8 @@ export class Game {
   private shout = { text: '', t: 0, color: '#ffd23f', warn: false };
   /** Bottom of the readouts at the top middle: messages start below it and damage numbers fade out under it. */
   private hudTop = 32;
+  /** How far the small news at the lower edge has moved up to make room. */
+  private newsUp = 0;
   /** The same, plus the message that is showing: damage numbers fade out under this line. */
   private textTop = 32;
   private cashPulse = 0;
@@ -1439,6 +1469,8 @@ export class Game {
   private plateW = 0;
   /** The guest whose shot, turret or fire is being worked out right now (host only). */
   private killer = '';
+  /** How much harder you hit each kind, as far as it has come up in this run (guide.ts). */
+  private edges: Partial<Record<ZombieKind, number>> = {};
   /** The guest who has already seen the next explosion: it was their rocket. */
   private seenBy = '';
   private netT = 0;
@@ -1550,11 +1582,15 @@ export class Game {
     return g;
   }
 
+  /** The rule of a weekly run (weekly.ts). */
+  rule: Rule | null = null;
+
   /** Picks the mode (and with it the map and mutators) for the next run. */
   configure(mode: string, challenge: Challenge | null = null) {
     this.mode = mode;
     this.challenge = challenge;
     this.op = null;
+    this.rule = null;
     if (challenge) {
       this.mutators = new Set(challenge.muts);
       this.setMap(challenge.map);
@@ -1563,6 +1599,11 @@ export class Game {
       const d = dailySetup(this.day);
       this.mutators = new Set(d.mutators);
       this.setMap(d.map);
+    } else if (mode === 'weekly') {
+      const { rule, map } = thisWeek();
+      this.rule = rule;
+      this.mutators = new Set();
+      this.setMap(map);
     } else {
       this.mutators = new Set(mode === 'endless' ? danger.muts(danger.pick) : []);
       this.setMap(meta.data.map);
@@ -1571,6 +1612,11 @@ export class Game {
 
   has(m: string) {
     return this.mutators.has(m);
+  }
+
+  /** Is there anything here to patch you up with? */
+  get medkits() {
+    return this.mode !== 'hardcore' && this.rule?.id !== 'blood';
   }
 
   /** Danger level of this run (0 to 5). */
@@ -1583,13 +1629,14 @@ export class Game {
     this.mode = 'campaign';
     this.vest = vest;
     this.challenge = null;
+    this.rule = null;
     this.mutators = new Set();
     this.op = op;
     this.setMap(op.map);
   }
 
   static emptyOp(): OpState {
-    return { t: 0, n: 0, hits: 0, done: false, end: 0, radio: 0, beat: 0, next: 5, drives: [], gen: null, zone: null };
+    return { t: 0, n: 0, hits: 0, done: false, end: 0, last: 0, radio: 0, beat: 0, next: 5, drives: [], gen: null, zone: null };
   }
 
   /** Can a run on this map start at once: is it the current one, with its floor painted? */
@@ -1684,11 +1731,15 @@ export class Game {
     this.loot = [];
     this.kit = [];
     this.deploys = [];
-    // Story ops hand out their own field kit.
-    const loadout = this.op ? this.op.guns : meta.data.loadout.slice(0, meta.slots());
+    // Story ops hand out their own field kit, and some weeks there is only one gun.
+    const loadout = this.op ? this.op.guns : this.rule?.gun ? [this.rule.gun] : meta.data.loadout.slice(0, meta.slots());
     this.weapons = loadout.map((id) => this.makeWeapon(WEAPONS.find((w) => w.id === id) ?? WEAPONS[0]));
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.wi = 0;
+    this.luck = this.respins = this.blood = 0;
+    this.spun = [];
+    this.wheel = null;
+    if (this.rule?.id === 'roulette') this.rollGun(1);
     this.cash = 75 * t('cash');
     this.armor = 0.03 * t('armor') + g.dr;
     this.wave = 0;
@@ -1709,15 +1760,10 @@ export class Game {
     if (this.op) {
       this.kit = [...(this.op.kit ?? [])];
       for (const w of this.weapons) w.level = this.op.gunLevel;
-      for (const id of this.op.perks ?? []) {
-        const perk = PERKS.find((x) => x.id === id);
-        if (!perk) continue;
-        perk.apply(this.stats);
-        this.perkCounts.set(id, (this.perkCounts.get(id) ?? 0) + 1);
-      }
-      for (const w of this.weapons) w.ammo = this.weaponMag(w);
+      this.givePerks(this.op.perks);
       this.cash = 0;
     }
+    this.givePerks(this.rule?.perks);
     // Boss Rush opens on a draft and the shop, so you never meet a boss with a bare pistol.
     if (this.rush) {
       this.cash += PURSE;
@@ -1746,6 +1792,7 @@ export class Game {
     this.blizzard = { phase: 'calm', t: rand(18, 26), dir: 0 };
     this.blizzardWarned = false;
     this.report = Game.emptyReport();
+    this.edges = {};
     this.report.coop = !!this.net;
     this.corpses = [];
     this.bolts = [];
@@ -1818,6 +1865,17 @@ export class Game {
     this.dctx.clearRect(0, 0, this.decals.width, this.decals.height);
   }
 
+  /** Perks you have from the start. */
+  private givePerks(ids: string[] = []) {
+    for (const id of ids) {
+      const perk = PERKS.find((x) => x.id === id);
+      if (!perk) continue;
+      perk.apply(this.stats);
+      this.perkCounts.set(id, (this.perkCounts.get(id) ?? 0) + 1);
+    }
+    for (const w of this.weapons) w.ammo = this.weaponMag(w);
+  }
+
   private resetBarrels() {
     this.barrels = this.map.barrels.map((b) => ({ x: b.x, y: b.y, hp: b.big ? 60 : 30, fuse: 0, dead: false, big: !!b.big }));
   }
@@ -1868,19 +1926,19 @@ export class Game {
     const wave = this.nextWave();
     const boss = this.bossOf(wave);
     const cast = this.castOf(wave);
-    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: wave % 10 === 5, cast, faces: boss ? [boss] : cast ? faces(cast, wave, this.map.natives) : [] };
+    return { wave, kind: boss, boss: boss && BOSS_NAMES[boss]!, mini: !!boss && wave % 10 > 0, cast, faces: boss ? [boss] : cast ? faces(cast, wave, this.map.natives) : [] };
   }
   /** Who leads a wave, or null when everyone comes. Settled the first time anybody asks. */
   castOf(wave: number): Cast | null {
     if (this.op || this.rush) return null;
     let cast = this.casts.get(wave);
-    // In co-op the host decides. The Daily Run introduces nobody: its waves are the same for beginners and veterans.
-    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, this.mode === 'daily' ? Infinity : meta.data.best, this.map.natives)));
+    // In co-op the host decides. The daily and the weekly run introduce nobody: their waves are the same for beginners and veterans.
+    if (cast === undefined) this.casts.set(wave, (cast = this.net === 'client' ? null : this.casting.next(wave, this.mode === 'daily' || this.rule ? Infinity : meta.data.best, this.map.natives)));
     return cast;
   }
   /** The boss or mini-boss of a wave, if it has one. Settled the first time anybody asks, too. */
   private bossOf(wave: number): ZombieKind | '' {
-    if (wave % 5) return '';
+    if (wave % 5 && !this.parade) return '';
     if (this.rush) return bossesOn(this.map.boss)[(wave / 10 - 1) % ROUND];
     let kind = this.bosses.get(wave);
     if (!kind && this.net !== 'client') this.bosses.set(wave, (kind = this.bossPlan.next(wave)));
@@ -1993,9 +2051,9 @@ export class Game {
     return !this.net;
   }
 
-  /** Solo runs in these modes can be saved and continued (co-op, story ops and the daily are one sitting). */
+  /** Can this run be saved and continued? */
   get savable() {
-    return !this.net && !this.op && this.mode !== 'daily';
+    return !this.net && !ONE_SITTING.includes(this.mode);
   }
   canSave() {
     return this.savable && this.wave > 0 && this.state !== 'over' && this.state !== 'menu';
@@ -2046,6 +2104,7 @@ export class Game {
     this.reviveLeft = s.reviveLeft;
     this.reviveOffered = s.reviveOffered;
     this.report = { ...Game.emptyReport(), ...s.report };
+    this.edges = {};
     this.bossPlan = new BossPlan(this.map.boss, Math.random, Object.keys(this.report.killsByKind));
     this.kills = s.kills;
     this.earned = s.earned;
@@ -2075,9 +2134,24 @@ export class Game {
     return this.mode === 'bossrush';
   }
 
+  /** A week with a small boss in every wave. */
+  private get parade() {
+    return this.rule?.id === 'parade';
+  }
+
   /** A solo run's first full boss (see FIRST_BOSS). */
   private get firstBoss() {
     return this.flowRun && this.wave === FIRST_BOSS.wave;
+  }
+
+  /** A boss of the parade, who comes on top of the ones there always are. */
+  private get sideBoss() {
+    return this.parade && this.wave % 5 > 0;
+  }
+
+  /** This week's horde next to a normal one, by heads. Each of them pays that much less, or more. */
+  private get many() {
+    return this.rule?.many ?? 1;
   }
 
   /** How hard a wave is, as the wave of a normal run it compares to: `wave` only says which one it is. */
@@ -2094,15 +2168,15 @@ export class Game {
     this.wave = this.nextWave();
     const boss = this.wave % 10 === 0;
     // Halfway between two bosses: a smaller one.
-    const miniBoss = !boss && this.wave % 10 === 5;
+    const miniBoss = !boss && (this.wave % 10 === 5 || this.parade);
     this.toSpawn = waveSize(this.grade);
     if (boss) this.toSpawn = Math.round(this.toSpawn * (this.rush ? 0.3 : BOSS_CROWD));
     // The first mini-boss is most players' first boss fight: keep the crowd thin so it's a duel, not a pile-on.
-    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 ? 0.45 : MINI_CROWD));
+    if (miniBoss) this.toSpawn = Math.round(this.toSpawn * (this.wave === 5 && !this.parade ? 0.45 : MINI_CROWD));
     if (this.has('horde')) this.toSpawn = Math.round(this.toSpawn * 1.5);
     if (this.has('d-crowd')) this.toSpawn = Math.round(this.toSpawn * 1.3);
     const cast = this.castOf(this.wave);
-    this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1));
+    this.toSpawn = Math.round(this.toSpawn * (cast?.crowd ?? 1) * this.many);
     // More players, more zombies.
     if (this.net === 'host') this.toSpawn = Math.round(this.toSpawn * (1 + 0.6 * this.mates));
     this.beginWave();
@@ -2163,9 +2237,10 @@ export class Game {
 
   /** Resets the arena for a new wave (shared by the host and co-op guests). */
   private beginWave() {
+    this.wheel?.stop();
     this.callOffEvent();
     this.spawnT = this.op ? 1.2 : 0;
-    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) : 0;
+    this.addsLeft = this.wave % 5 === 0 ? waveSize(this.grade) * this.many : this.parade ? waveSize(this.grade) * 0.2 : 0;
     this.quietT = 0;
     this.mortars = [];
     this.shards = [];
@@ -2435,10 +2510,7 @@ export class Game {
         }
       },
       arm: (who) => (who === g.p ? g.goHeavy() : g.netSend?.((who as Ally).id, { t: 'arm' })),
-      say: (who, text) => {
-        g.subtitle = { who, text, t: 4, brief: true };
-        g.sfx.play('radio');
-      },
+      say: (who, text) => g.onAir(who, text, 4),
       banner: (text, sub, color, subColor) => g.showBanner(text, sub, color, false, subColor),
       warn: (text, color) => g.showShout(text, color, false, true),
       text: (x, y, text, color, size) => void g.addText(x, y, text, color, size),
@@ -2670,7 +2742,7 @@ export class Game {
       const T = z.titan;
       if (T && T.windup > 0) {
         const reach = T.enraged ? 560 : 460;
-        warnCircle(ctx, z.x, z.y, reach, { ...w(DANGER.ice, this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
+        warnCircle(ctx, z.x, z.y, reach, { ...w(floorRgb('ice'), this.warnQ(z, 'nova', T.windup, 1), d < reach), dim: 0.34 });
         this.bossOver(z);
       }
       const Z = z.zero;
@@ -2724,6 +2796,8 @@ export class Game {
     const mg = WEAPONS.find((w) => w.id === 'minigun');
     if (mg) this.lend({ ...mg, name: 'Borrowed Minigun', spinup: 0.3, moveSlow: 0.85 }, 'heat');
     this.placeSurvivor();
+    const word = D.dur > 2 && WELCOME[meta.data.totals.runs];
+    if (word) this.onAir(...word, D.dur - 0.1);
     const f = this.heliCam();
     this.cam = { x: f.x, y: f.y };
   }
@@ -2786,6 +2860,11 @@ export class Game {
     D.phase = 'live';
     D.at = { x: p.x, y: p.y };
     D.out = 0;
+    if (this.subtitle.t > 0) {
+      // You did not wait for the rest of it.
+      this.subtitle.t = 0;
+      this.sfx.say(null);
+    }
     this.invT = Math.max(this.invT, 1);
     this.haptics.play('blast');
     this.sfx.play('slam');
@@ -2796,7 +2875,8 @@ export class Game {
     }
     // Touchdown shoves back anything already on the drop zone.
     for (const z of this.zombies) if (!z.dead && Math.hypot(z.x - p.x, z.y - p.y) < 150) this.damageZombie(z, 40, Math.atan2(z.y - p.y, z.x - p.x), false, 420);
-    this.showBanner('HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
+    if (this.rule) this.toast(`${this.rule.icon} ${this.rule.desc}`);
+    this.showBanner(this.rule?.name.toUpperCase() ?? 'HOT DROP', D.survivor ? 'SAVE THE SURVIVOR' : 'SURVIVE THE NIGHT', '#ffd23f', false, '#ff8a2b');
     this.sfx.play('wave');
   }
 
@@ -3214,6 +3294,13 @@ export class Game {
     ctx.restore();
   }
 
+  /** Rescued: how far the survivor is up on the way into the chopper, 0 to 1. */
+  private hauled(): number {
+    const { survivor, lift } = this.drop;
+    if (survivor?.state !== 'safe') return 0;
+    return lift ? clamp((lift.t - 0.9) / 0.8, 0, 1) : 1;
+  }
+
   private drawSurvivor() {
     const D = this.drop;
     const s = D.survivor;
@@ -3231,12 +3318,8 @@ export class Game {
       ctx.restore();
       return;
     }
-    // Rescued: hauled up into the chopper while it hovers.
-    let lift = 0;
-    if (s.state === 'safe') {
-      lift = D.lift ? clamp((D.lift.t - 0.9) / 0.8, 0, 1) : 1;
-      if (lift >= 1) return;
-    }
+    const lift = this.hauled();
+    if (lift >= 1) return;
     const body = this.bodyOf(-50, s.x, s.y, s.angle);
     ctx.save();
     ctx.translate(s.x, s.y - ROPE * lift);
@@ -3292,6 +3375,7 @@ export class Game {
     const k = clamp(D.t / D.dur, 0, 1);
     const long = D.dur > 2;
     this.drawBars(Math.min((1 - k) * 6, D.t * 6), long ? 'HOT DROP // INSERTION' : 'HOT DROP', '#ffd23f', D.survivor && k < 0.55 ? 'SURVIVOR SPOTTED · HORDE ON THEIR HEELS' : '', '#ff8a2b', long);
+    this.drawRadio(true);
   }
 
   /** The way home: bars once you said yes, and a fade to black as the chopper disappears. */
@@ -3425,12 +3509,20 @@ export class Game {
     }
   }
 
+  /** Somebody comes on the radio for so many seconds. */
+  private onAir(who: string, text: string, secs: number) {
+    this.subtitle = { who, text, t: secs, all: secs };
+    this.sfx.say(speakerOf(who), speech(text));
+  }
+
   /** Story mode: objective timers, pickups, radio chatter, and winning. */
   private updateOp(dt: number) {
     const op = this.op!;
     const S = this.opS;
     const g = op.goal;
     if (S.done) {
+      // The first time, somebody has something to say about it.
+      if (S.last > 0 && (S.last -= dt) <= 0) this.onAir(...op.won, S.end);
       S.end -= dt;
       if (S.end <= 0 && this.state === 'playing') this.finishOp(true);
       return;
@@ -3439,8 +3531,7 @@ export class Game {
     // Radio
     while (S.radio < op.radio.length && op.radio[S.radio][0] <= S.t) {
       const [, who, text] = op.radio[S.radio++];
-      this.subtitle = { who, text, t: 5.5 };
-      this.sfx.play('radio');
+      this.onAir(who, text, 5.5);
     }
     const beat = op.beats?.[S.beat];
     if (beat && beat[0] <= S.t && !this.event && !this.down) {
@@ -3535,7 +3626,9 @@ export class Game {
     const S = this.opS;
     if (S.done) return;
     S.done = true;
-    S.end = 2.4;
+    S.last = meta.data.campaign[this.op!.id] ? 0 : 1.4;
+    S.end = S.last ? S.last + speech(this.op!.won[1]).len + 1.2 : 2.4;
+    this.subtitle.t = 0;
     this.toSpawn = 0;
     // Area secured: the rest of the horde drops where it stands.
     for (const z of this.zombies) {
@@ -3643,6 +3736,105 @@ export class Game {
     if (this.net === 'host' && this.netEv.length < 60) this.netEv.push(e);
   }
 
+  // ---------------------------------------------------------------- the weekly rules (weekly.ts)
+
+  /** Gun Roulette: levels you have bought for every gun to come, the last guns there were, and how often you spun again in this break. */
+  private luck = 0;
+  private spun: string[] = [];
+  private respins = 0;
+  /** It turns over your head after a wave. */
+  wheel: Wheel | null = null;
+
+  /** Puts the gun for a wave in your hands. */
+  private rollGun(wave: number) {
+    const { def, level } = spinGun(wave, this.luck, this.spun);
+    this.wheel = this.wave ? new Wheel([...othersThan(def, 11), def], level) : null;
+    this.spun = [def.id, ...this.spun].slice(0, 7);
+    const w = this.makeWeapon(def);
+    w.level = level;
+    w.ammo = this.weaponMag(w);
+    this.weapons = [w];
+    this.wi = this.charge = this.spin = 0;
+  }
+
+  /** Once the big words are gone: they would stand in each other's way. */
+  private turnWheel(dt: number) {
+    const { wheel, p } = this;
+    if (!wheel || (wheel.waiting && this.banner.t > 0)) return;
+    const came = wheel.tick(dt);
+    if (came === 'next') this.sfx.play('tick', 0.5);
+    if (came === 'yours') {
+      this.sfx.play('pick');
+      this.rings.push({ x: p.x, y: p.y, r: 0, max: 90, life: 0.45, color: rgbOf('#ffd45a') });
+    }
+    if (wheel.done) this.wheel = null;
+  }
+
+  /** Over your head, or under your feet where there is no room for it. */
+  private drawWheel() {
+    if (this.hooks.covered()) return;
+    const { x, y } = this.p;
+    const over = this.toScreen(x, y - 118).y > this.edge.t + 58;
+    this.wheel?.draw(this.ctx, x, y + (over ? -74 : 96));
+  }
+
+  /** Bloodthirst: how much blood is there to drink right now, as a share of your health. */
+  private blood = 0;
+
+  /** You run dry while there is a fight. It never kills you by itself. */
+  private thirst(dt: number) {
+    if (this.rule?.id !== 'blood') return;
+    this.blood = Math.min(0.3, this.blood + 0.065 * dt);
+    if (this.down || this.drop.phase === 'heli') return;
+    this.p.hp = Math.max(Math.min(1, this.p.hp), this.p.hp - this.stats.maxHp * 0.028 * dt);
+  }
+
+  /** A kill, or a hit on a boss, gives some of it back. */
+  private feed(share: number) {
+    if (this.rule?.id !== 'blood' || this.down) return;
+    const sip = Math.min(share, this.blood);
+    this.blood -= sip;
+    this.p.hp = Math.min(this.stats.maxHp, this.p.hp + sip * this.stats.maxHp);
+  }
+
+  private get pinball() {
+    return this.rule?.id === 'pinball';
+  }
+
+  /** Off the wall it goes, with most of its speed. `nx, ny`: how far the wall pushed it back. */
+  private bounceOff(z: Zombie, nx: number, ny: number) {
+    const l = Math.hypot(nx, ny);
+    if (l > 0) {
+      const into = (z.kx * nx + z.ky * ny) / l;
+      if (into < 0) {
+        z.kx -= (1.75 * into * nx) / l;
+        z.ky -= (1.75 * into * ny) / l;
+      }
+    }
+    // The next wall hurts less.
+    z.pinDmg = (z.pinDmg ?? 0) * 0.5;
+    this.addFlash(z.x - (nx / (l || 1)) * z.r, z.y - (ny / (l || 1)) * z.r, rand(0, 6), 'glint', '#ffe08a', 0.8 + z.r / 30, 0.14);
+    this.wsfx('crack', 0.5);
+  }
+
+  /** A body in flight tumbles, and knocks over whoever is in its way: they fly on with some of its speed. */
+  private bowl(z: Zombie, dt: number) {
+    const v = Math.hypot(z.kx, z.ky);
+    if (v < 220) return;
+    z.face += dt * 13;
+    for (const o of this.zombies) {
+      if (o === z || o.dead || o.lurk || isBoss(o) || (o.flung ?? 0) > 0 || intangible(o)) continue;
+      const dx = o.x - z.x;
+      const dy = o.y - z.y;
+      if (dx * dx + dy * dy > (z.r + o.r) ** 2) continue;
+      this.cause = 'pin';
+      this.damageZombie(o, o.maxHp * BONK, Math.atan2(dy, dx), false, v * 0.8);
+      this.cause = '';
+      z.kx *= 0.75;
+      z.ky *= 0.75;
+    }
+  }
+
   // ---------------------------------------------------------------- perks & shop
 
   /** What a gun's level makes of its damage and of its fire rate. */
@@ -3694,10 +3886,17 @@ export class Game {
     return out;
   }
 
+  /** How many levels of a perk one pick is worth. */
+  dose(p: PerkDef) {
+    return Math.min(this.rule?.id === 'double' ? 2 : 1, p.max - (this.perkCounts.get(p.id) ?? 0));
+  }
+
   pickPerk(p: PerkDef) {
     const oldMax = this.stats.maxHp;
-    p.apply(this.stats);
-    this.perkCounts.set(p.id, (this.perkCounts.get(p.id) ?? 0) + 1);
+    for (let n = this.dose(p); n > 0; n--) {
+      p.apply(this.stats);
+      this.perkCounts.set(p.id, (this.perkCounts.get(p.id) ?? 0) + 1);
+    }
     this.p.hp += this.stats.maxHp - oldMax;
     for (const w of this.weapons) w.ammo = this.weaponMag(w);
     this.sfx.play(p.rarity === 'evolution' ? 'evolve' : 'pick');
@@ -3718,7 +3917,7 @@ export class Game {
     const items: ShopItem[] = [];
     const heal = 30 + this.grade * 6;
     const missing = this.stats.maxHp - this.p.hp;
-    if (this.mode !== 'hardcore') items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
+    if (this.medkits) items.push({ id: 'heal', label: 'Medkit', sub: `Heal to full (${Math.ceil(this.p.hp)}/${this.stats.maxHp})`, price: heal, enabled: missing > 0.5 && this.cash >= heal });
     const armorLvl = Math.round((this.armor - 0.03 * meta.train('armor') - this.gear.dr) / 0.08);
     if (armorLvl < 5) {
       const price = 150 * (armorLvl + 1);
@@ -3734,8 +3933,15 @@ export class Game {
         const have = this.kit.filter((x) => x === k).length;
         items.push({ id: `kit:${k}`, label: d.name, sub: `${d.desc}${have ? ` · ${have} in kit` : ''}`, price, enabled: this.cash >= price });
       }
+    if (this.rule?.id === 'roulette') {
+      const [again, luck] = [Math.round((40 + 20 * this.grade) * 1.5 ** this.respins), Math.round(160 * 1.45 ** this.luck)];
+      items.push({ id: 'spin', label: 'Spin again', sub: 'Swap your gun for another one', price: again, enabled: this.cash >= again });
+      items.push({ id: 'luck', label: this.luck ? `Luck ${this.luck}` : 'Luck', sub: 'Every gun comes one level higher', price: luck, enabled: this.cash >= luck });
+      return items;
+    }
     for (const def of WEAPONS) {
       const owned = this.weapons.find((w) => w.def.id === def.id);
+      if (!owned && this.rule?.gun) continue;
       if (!owned && (!def.price || (def.exclusive && !meta.data.unlocked.includes(def.id)))) continue;
       if (!owned) {
         items.push({ id: `buy:${def.id}`, label: def.name, sub: WEAPON_BLURB[def.id], price: def.price, enabled: this.cash >= def.price, level: this.startLevel(def) });
@@ -3774,6 +3980,14 @@ export class Game {
     if (id === 'heal') this.p.hp = this.stats.maxHp;
     else if (id === 'armor') this.armor = Math.round((this.armor + 0.08) * 100) / 100;
     else if (id === 'nade') this.grenadesMax++;
+    else if (id === 'spin') {
+      this.respins++;
+      this.rollGun(this.nextWave());
+    } else if (id === 'luck') {
+      this.luck++;
+      const [w] = this.weapons;
+      w.level = Math.min(GUN_LEVELS, w.level + 1);
+    }
     else if (id.startsWith('kit:')) this.kit.push(id.slice(4) as DeployKind);
     else if (id.startsWith('buy:')) {
       const def = WEAPONS.find((w) => w.id === id.slice(4))!;
@@ -3825,6 +4039,7 @@ export class Game {
       this.input.clearPressed();
       return;
     }
+    this.turnWheel(rawDt);
     const calm = this.state === 'between';
     const client = this.net === 'client';
     if (client && (this.hostPaused || this.hostAway)) {
@@ -4003,8 +4218,12 @@ export class Game {
     this.sweep();
     if (this.drop.borrowed) this.toast(`🔫 The ${this.weapons[0].def.name.replace('Borrowed ', '')} was a loan. Back to your own gun`);
     this.returnBorrowed();
+    if (this.rule?.id === 'roulette') {
+      this.respins = 0;
+      this.rollGun(this.nextWave());
+    }
     // Flow runs skip the shop (and its medkit) most waves: patch the player up a bit instead.
-    if (this.flowRun && this.wave % 5 && this.mode !== 'hardcore') this.heal(this.stats.maxHp * 0.25);
+    if (this.flowRun && this.wave % 5 && this.medkits) this.heal(this.stats.maxHp * 0.25);
     if (this.rush) {
       this.heal(this.stats.maxHp);
       this.xpLevel += SPOILS;
@@ -4020,6 +4239,7 @@ export class Game {
   private updateMusic() {
     this.sfx.slowMotion(this.state === 'playing' && this.slowT > 0 && !this.net);
     this.sfx.hush(this.state === 'paused');
+    if (this.epilogue) this.sfx.loop('rotor', 0.2);
     this.sfx.setPlace(this.state === 'menu' || this.state === 'over' ? '' : this.map.id, { calm: 0, warn: 0.3, blow: 1 }[this.blizzard.phase]);
     if (this.state === 'paused') return;
     const cue = this.musicCue();
@@ -4032,7 +4252,8 @@ export class Game {
 
   private musicCue(): Cue {
     const cue: Cue = { mood: 'menu', place: this.map.id, phase: 0, heat: 0, streak: 0 };
-    if (this.state === 'over') cue.mood = this.won ? 'win' : 'lose';
+    if (this.epilogue) cue.mood = 'win';
+    else if (this.state === 'over') cue.mood = this.won ? 'win' : 'lose';
     else if (this.state === 'between') cue.mood = 'calm';
     if (this.state !== 'playing') return cue;
     cue.mood = 'fight';
@@ -4183,6 +4404,7 @@ export class Game {
 
   private updatePlayer(dt: number) {
     this.strikeT += dt;
+    if (this.state === 'playing') this.thirst(dt);
     this.lifeBank = Math.min(this.stats.lifesteal * LIFESTEAL_BANK, this.lifeBank + this.stats.lifesteal * dt * (this.has('d-heal') ? 0.5 : 1));
     const p = this.p;
     const inp = this.input;
@@ -4646,7 +4868,7 @@ export class Game {
     this.spawnT = 0.7;
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
-    const n = Math.min(3, this.addsLeft, Math.floor(bossAdds(this.grade) * surge(this.runTime)) - alive);
+    const n = Math.min(3, Math.ceil(this.addsLeft), Math.floor(bossAdds(this.grade) * this.many * surge(this.runTime)) - alive);
     if (n <= 0) return;
     const at = this.spawnPoint();
     for (let i = 0; i < n; i++) this.spawnZombie(this.grade > 10 && Math.random() < 0.3 ? 'runner' : 'walker', at.x + rand(-14, 14), at.y + rand(-14, 14));
@@ -4666,7 +4888,7 @@ export class Game {
     let want = (this.op ? this.opCrowd(this.op) : crowdSize(this.grade) * (bossUp ? BOSS_CROWD : (cast?.crowd ?? 1))) * surge(this.runTime) * (1 + 0.35 * this.mates);
     if (this.has('horde')) want *= 1.4;
     if (this.has('d-crowd')) want *= 1.3;
-    const cap = Math.min(want, 95);
+    const cap = Math.min(want * this.many, 95);
     let alive = 0;
     for (const z of this.zombies) if (!z.dead && !z.lurk) alive++;
     if (alive >= cap) return;
@@ -4826,7 +5048,11 @@ export class Game {
     // Mitosis blobs: each split is smaller, weaker and quicker.
     const gen = opts.gen ?? 0;
     if (gen) hp *= [1, 0.45, 0.22][gen];
-    const r = def.radius * (elite ? 1.15 : 1) * (mini ? 0.72 : 1) * [1, 0.72, 0.52][gen];
+    let r = def.radius * (elite ? 1.15 : 1) * (mini ? 0.72 : 1) * [1, 0.72, 0.52][gen];
+    // The horde of a week with its own size. Bosses, eggs and the one with the gold stay as they are.
+    const as = BOSS_KINDS.has(kind) || !def.speed ? null : this.rule;
+    if (as?.hp) hp *= as.hp;
+    if (as?.size) r = Math.min(r * as.size, Math.max(r, WIDEST));
     const z: Zombie = {
       id: this.nextId++,
       def,
@@ -4836,8 +5062,8 @@ export class Game {
       ky: 0,
       hp,
       maxHp: hp,
-      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen],
-      dmg: def.damage * dmgScale(wv) * (elite ? 1.25 : 1),
+      speed: def.speed * spScale * rand(0.9, 1.1) * (elite === 'fast' ? 1.55 : 1) * (mini ? 1.15 : 1) * (this.has('fast') ? 1.25 : 1) * (this.has('d-speed') ? 1.12 : 1) * [1, 1.2, 1.45][gen] * (as?.speed ?? 1),
+      dmg: def.damage * dmgScale(wv) * (elite ? 1.25 : 1) * (as?.dmg ?? 1),
       r,
       flash: 0,
       slow: 0,
@@ -5566,6 +5792,7 @@ export class Game {
         vy += Math.sin(this.blizzard.dir) * WIND * 0.55;
       }
       if ((z.pin ?? 0) > 0) z.pin! -= dt;
+      if ((z.flung ?? 0) > 0) z.flung! -= dt;
       let face = Math.atan2(z.boss?.state === 'charge' ? z.boss.dy : dy, z.boss?.state === 'charge' ? z.boss.dx : dx);
       if (z.leap && z.leap.state !== 'walk') face = Math.atan2(z.leap.dy, z.leap.dx);
       if (z.reap && z.reap.windup > 0) face = z.reap.aim;
@@ -5592,6 +5819,7 @@ export class Game {
       const oy = z.y;
       z.x += (vx + z.kx) * dt;
       z.y += (vy + z.ky) * dt;
+      const [hx, hy] = [z.x, z.y];
       const phasing = intangible(z);
       if (!phasing && this.collideWalls(z, isBoss(z) ? BOSS_BODY : z.r)) {
         if (kind === 'roller' && z.leap?.state === 'leap') {
@@ -5608,10 +5836,13 @@ export class Game {
         if ((z.pin ?? 0) > 0 && Math.hypot(z.kx, z.ky) > 100) {
           // Harpooned into a wall.
           const dmg = z.pinDmg ?? 0;
-          z.pin = 0;
-          z.kx = z.ky = 0;
-          this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
-          this.wsfx('crack');
+          if (this.pinball) this.bounceOff(z, z.x - hx, z.y - hy);
+          else {
+            z.pin = 0;
+            z.kx = z.ky = 0;
+            this.addText(z.x, z.y - z.r - 10, 'PINNED!', '#c8d0d8', 15);
+            this.wsfx('crack');
+          }
           this.cause = 'pin';
           this.as(this.whose(z), () => this.damageZombie(z, dmg, z.face + Math.PI, false, 0));
           this.cause = '';
@@ -5627,6 +5858,8 @@ export class Game {
         const want = (vx * cx + vy * cy) * dt;
         if (want > 0 && (z.x - ox) * cx + (z.y - oy) * cy < want * 0.4) this.crash(z);
       }
+      if (this.pinball && (z.pin ?? 0) > 0) this.bowl(z, dt);
+      if (z.dead) continue;
       if (block && !phasing) this.pushOut(z, z.r, block);
       if (!phasing && !isBoss(z) && kind !== 'egg' && z.leap?.state !== 'leap') this.offYourBack(z, p);
       if (z.attackCd > 0) z.attackCd -= dt;
@@ -5756,7 +5989,8 @@ export class Game {
     z.attackCd = Math.max(z.attackCd, SPENT_T);
     this.addLight(z.x - Math.cos(z.face) * z.r * 0.6, z.y - Math.sin(z.face) * z.r * 0.6, 200, SPENT_T, '#ff8a3a');
     this.wsfx('vent', 0.9);
-    if (z.jug.told) return;
+    // Said once, and only when you can see what is meant.
+    if (z.jug.told || !this.onScreen(z.x, z.y, -20)) return;
     z.jug.told = true;
     this.showShout('OUT OF BREATH! SHOOT ITS BACK', '#ffb050', true);
   }
@@ -7652,15 +7886,14 @@ export class Game {
     const ctx = this.ctx;
     for (const tr of this.trains) {
       if (tr.phase === 'warn') {
+        // The signals at both ends. The lane itself is one of the warnings (drawTelegraphs).
         const on = Math.floor(this.clock * 6) % 2 === 0;
-        ctx.fillStyle = `rgba(255,40,40,${on ? 0.18 : 0.08})`;
-        ctx.fillRect(BORDER, tr.y - 50, WORLD_W - BORDER * 2, 100);
         for (const x of [BORDER + 20, WORLD_W - BORDER - 20]) {
-          ctx.fillStyle = on ? '#ff3030' : '#501010';
+          ctx.fillStyle = `rgba(${DANGER.impact},${on ? 1 : 0.3})`;
           ctx.beginPath();
           ctx.arc(x, tr.y - 60, 9, 0, Math.PI * 2);
           ctx.fill();
-          if (on) this.addLight(x, tr.y - 60, 140, 0.05, '#ff3030');
+          if (on) this.addLight(x, tr.y - 60, 140, 0.05, hexOf(DANGER.impact));
         }
       }
       if (tr.phase !== 'go') continue;
@@ -7855,6 +8088,8 @@ export class Game {
       return;
     }
     z.regenT = 0;
+    // A friend's hits come with what the friend knows about them.
+    if (!this.killer) dmg *= this.edgeOn(z.def.kind);
     if (z.rigOn && z.rig && !quiet) this.rigHitFx(z, angle, dmg);
     if (this.net === 'client') {
       this.netHit(z, dmg, angle, crit, knock, quiet, fx);
@@ -7868,10 +8103,16 @@ export class Game {
     if (fx & 4 && (z.def.kind === 'titan' || z.def.kind === 'icer')) dmg *= 1.6;
     if ((z.stun ?? 0) > 0) dmg *= 1.5;
     if (z.frozenT > 0) dmg *= BRITTLE;
+    // Pinball: whoever you hit takes off, once they have landed from the last time.
+    const flies = this.pinball && !isBoss(z) && knock > 0 && (!quiet || fx > 0) && (z.flung ?? 0) <= 0;
+    if (flies) {
+      z.flung = FLUNG_REST;
+      knock = Math.max(knock, FLUNG);
+    }
     // A harpoon-strength shove: slam them into a wall soon and it hurts.
     if (knock >= 500 && !isBoss(z)) {
       z.pin = 0.7;
-      z.pinDmg = dmg * 0.8;
+      z.pinDmg = Math.max(dmg * 0.8, flies ? z.maxHp * BONK : 0);
     }
     if (z.def.kind === 'juggernaut') {
       // Armored front, glowing weak spot on the back.
@@ -7896,6 +8137,7 @@ export class Game {
     }
     z.hp -= dmg;
     z.flash = 0.07;
+    if (!this.killer && isBoss(z)) this.feed((0.6 * dmg) / z.maxHp);
     const k = knock / z.def.mass;
     z.kx += Math.cos(angle) * k;
     z.ky += Math.sin(angle) * k;
@@ -7903,6 +8145,11 @@ export class Game {
     this.hitLook(z, dmg, angle, crit, quiet, fx);
     if (z.role && z.role === this.event?.kind) this.event.onHit(z, dmg);
     if (z.hp <= 0) this.killZombie(z, angle);
+  }
+
+  /** Whoever has killed many of a kind hits it harder. */
+  private edgeOn(kind: ZombieKind) {
+    return (this.edges[kind] ??= 1 + EDGE[guide.rank(kind, this.report.killsByKind[kind])]);
   }
 
   /** Everything you see and hear when a hit lands: flash, a shove, blood and the damage number. */
@@ -8011,7 +8258,9 @@ export class Game {
 
     // Kills count double in the dark: as XP, or in co-op as coins.
     const boost = E?.xpBoost ?? 1;
-    const value = z.def.cash * (boss ? 1 : KILL_CASH) * pay * (1 + 0.06 * (this.wave - 1)) * (this.active.cash > 0 ? 2 : 1) * (this.levels ? 1 : boost);
+    // A wave is worth the same however many share it, and a boss that comes on top of it is a small change to that.
+    const share = boss ? (this.sideBoss ? SIDE_PAY : 1) : 1 / this.many;
+    const value = z.def.cash * (boss ? 1 : KILL_CASH) * pay * share * (1 + 0.06 * (this.wave - 1)) * (this.active.cash > 0 ? 2 : 1) * (this.levels ? 1 : boost);
     // There is no shop on a mission, so no coins either.
     const coins = this.op ? 0 : boss ? 20 : kind === 'tank' || kind === 'shield' || kind === 'mutant' || z.elite ? 4 : 1;
     for (let i = 0; i < coins; i++) {
@@ -8025,17 +8274,17 @@ export class Game {
       for (let i = 0; i < gems; i++) {
         const a = rand(0, Math.PI * 2);
         const s = gems > 1 ? rand(80, 200) : rand(10, 40);
-        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * boost) / gems, pulled: false });
+        this.pickups.push({ x: z.x, y: z.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, kind: 'xp', value: (xp * boost * share) / gems, pulled: false });
       }
     }
-    const healthChance = this.mode === 'hardcore' ? 0 : boss ? 1 : kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP;
+    const healthChance = !this.medkits ? 0 : boss ? share : (kind === 'tank' || kind === 'shield' ? 0.25 : z.elite ? 0.3 : this.op ? MISSION_HEALTH : HEALTH_DROP) * share;
     if (Math.random() < healthChance) this.pickups.push({ x: z.x, y: z.y, vx: rand(-40, 40), vy: rand(-40, 40), kind: 'health', value: 25, pulled: false });
-    if (this.state === 'playing' && (boss || (Math.random() < POWER_DROP && this.powers.length < 2))) {
+    if (this.state === 'playing' && (boss || this.powers.length < 2) && Math.random() < (boss ? 1 : POWER_DROP) * share) {
       const kinds: PowerKind[] = boss ? ['rage'] : POWER_KINDS.filter((k) => k !== 'cash' || !this.op);
       this.powers.push({ x: z.x, y: z.y, kind: kinds[Math.floor(Math.random() * kinds.length)], life: 14 });
     }
     // Loot crates: always from bosses, rarely from elites.
-    if (boss || (z.elite && Math.random() < 0.03)) this.pickups.push({ x: z.x, y: z.y, vx: rand(-60, 60), vy: rand(-60, 60), kind: 'crate', value: boss ? 1 : 0, pulled: false });
+    if ((boss && !this.sideBoss) || (z.elite && Math.random() < 0.03)) this.pickups.push({ x: z.x, y: z.y, vx: rand(-60, 60), vy: rand(-60, 60), kind: 'crate', value: boss ? 1 : 0, pulled: false });
     if (kind === 'tank' || kind === 'shield' || boss) this.hitstop = boss ? 0.12 : 0.05;
     if (kind === 'bloater') this.explode(z.x, z.y, 60 * this.stats.damage, 95, 18, false, 'toxic');
     if (kind === 'bomber') this.explode(z.x, z.y, 90 * this.stats.damage, 125, 24 * (1 + 0.03 * this.grade));
@@ -8074,9 +8323,15 @@ export class Game {
     this.kills++;
     const boss = BOSS_KINDS.has(kind);
     const rep = this.report;
-    rep.killsByKind[kind] = (rep.killsByKind[kind] ?? 0) + 1;
-    const wid = this.weapons[this.wi].def.id;
-    rep.killsByWeapon[wid] = (rep.killsByWeapon[wid] ?? 0) + 1;
+    const n = (rep.killsByKind[kind] = (rep.killsByKind[kind] ?? 0) + 1);
+    const rank = guide.rank(kind, n);
+    if (rank > guide.rank(kind, n - 1)) {
+      this.edges[kind] = 1 + EDGE[rank];
+      this.hooks.onHunt?.(kind, rank);
+    }
+    const { def, loaner } = this.weapons[this.wi];
+    rep.killsByWeapon[def.id] = (rep.killsByWeapon[def.id] ?? 0) + 1;
+    if (loaner) rep.loanKills = (rep.loanKills ?? 0) + 1;
     if (this.nadeBlast) rep.grenadeKills++;
     if (this.cause === 'train') rep.trainKills++;
     else if (this.cause === 'vent') rep.ventKills++;
@@ -8088,11 +8343,12 @@ export class Game {
     this.countBurst(x, y, bloodOf(kind));
     if (boss) {
       rep.bosses++;
-      this.gainBrains(25 + this.grade, x, y - r - 20);
+      this.gainBrains(Math.round((25 + this.grade) * (this.sideBoss ? SIDE_PAY : 1)), x, y - r - 20);
     } else if (elite) {
       rep.elites++;
       this.gainBrains(3, x, y - r - 10);
-    } else if (this.kills % KILLS_PER_BRAIN === 0) this.gainBrains(1);
+    } else if (this.kills % Math.round(KILLS_PER_BRAIN * this.many) === 0) this.gainBrains(1);
+    this.feed(boss ? 0.2 : elite || r >= 24 ? 0.05 : 0.0125 / this.many);
     this.combo++;
     this.comboT = COMBO_TIME;
     this.comboPop = 0.15;
@@ -8258,9 +8514,11 @@ export class Game {
     const kind = z.def.kind;
     const tint = how === 'freeze' ? Tint.Icy : Tint.None;
     let img: HTMLCanvasElement | null = null;
+    let body: HTMLCanvasElement | null = null;
     let bounds: [number, number, number, number];
     if (swarmOn(kind) && hasSwarm(kind)) {
       img = swarmFrame(kind, z.bugF ?? 0, z.id % VARIANTS, tint, kind === 'blob' ? 0 : 2);
+      body = rawFrame(kind, z.bugF ?? 0);
       const span = swarmSpan(kind) * z.r;
       bounds = [-span / 2, -span / 2, span, span];
     } else {
@@ -8270,7 +8528,7 @@ export class Game {
     }
     if (!img) return;
     if (this.wrecks.length >= (this.liteZombies ? 8 : 24)) this.wrecks.shift();
-    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12, bloodOf(kind)));
+    this.wrecks.push(makeWreck(how, img, bounds, z.x, z.y, z.r, z.face, angle, this.liteZombies || this.wrecks.length > 12, bloodOf(kind), body));
   }
 
   /** Burning and flying bodies leave smoke, embers or blood behind them. */
@@ -8911,7 +9169,10 @@ export class Game {
     if (this.comboPop > 0) this.comboPop -= rawDt;
     if (this.burstT > 0) this.burstT -= rawDt;
     this.haptics.tick(rawDt);
-    this.news.tick(rawDt, this.banner.t > 0 || this.shout.t > 0 || !!this.coach?.guiding);
+    this.news.tick(rawDt, this.banner.t > 0 || this.shout.t > 0 || this.subtitle.t > 0 || !!this.coach?.guiding);
+    // Whoever is on the radio pushes the small news up.
+    const { radioBox } = this;
+    this.newsUp += ((radioBox ? radioBox.h + 6 : 0) - this.newsUp) * (1 - Math.exp(-rawDt * 14));
     if (this.glare.t > 0) this.glare.t -= rawDt;
     if (this.perkFx.t > 0 && (this.perkFx.t -= rawDt) <= 0) this.perkLands();
   }
@@ -10029,6 +10290,7 @@ export class Game {
     for (const w of this.wrecks) drawWreck(ctx, w);
     ctx.globalAlpha = 1;
     this.entrance?.drawUnder(ctx);
+    this.drawCast();
     for (const z of this.zombies) if (!z.latch) this.drawZombie(z);
     this.unturn();
     this.entrance?.drawOver(this.putPiece);
@@ -10136,6 +10398,7 @@ export class Game {
       // Parasites riding you sit on top of you.
       for (const z of this.zombies) if (z.latch) this.drawZombie(z);
       this.unturn();
+      this.drawWheel();
     }
     if (playing && this.state !== 'over') this.drawAllyTags();
 
@@ -10146,7 +10409,7 @@ export class Game {
     if (playing && this.drop.phase === 'heli') this.drawDropOverlay();
     else if (this.ride && this.ride.off < 0) this.drawRideOverlay();
     else if (this.entrance && this.state === 'playing') this.entrance.drawCard(ctx, this.w, this.h);
-    else if (playing && this.state !== 'paused') {
+    else if (playing && this.state !== 'paused' && !this.hooks.covered()) {
       this.drawHud();
       this.drawSurvivorMarker();
       this.drawCoach();
@@ -10177,6 +10440,88 @@ export class Game {
     if (!l.flicker) return on;
     return (Math.sin(this.clock * 23 + l.x) + Math.sin(this.clock * 7.3 + l.y) > 1.6 ? 0.16 : 0.94) * on;
   };
+
+  /** The torches that are on, yours last. */
+  private torches(): Torch[] {
+    const p = this.p;
+    if (this.state === 'over') return [];
+    if (this.state === 'menu') {
+      // Sweeping searchlight on the title screen
+      const sa = this.clock * 0.6;
+      return [sa, sa + Math.PI].map((a) => ({ x: WORLD_W / 2, y: WORLD_H / 2, a, len: 900, power: 1 }));
+    }
+    const len = FLASHLIGHT * (this.has('dark') ? 0.55 : 1);
+    // Teammates carry lights too, so you can see them (and what they're fighting).
+    const lit = this.allies.filter((a) => !a.down).map((a) => ({ x: a.x, y: a.y, a: a.angle, len, power: 0.8 }));
+    // Your torch comes on when your boots hit the floor.
+    if (this.ropeHeight() === 0 && !this.down) lit.push({ x: p.x, y: p.y, a: p.angle, len: len * 1.1, power: 1 });
+    return lit;
+  }
+
+  /** The lights that throw shadows right now. */
+  private shines(): Shine[] {
+    const list: Shine[] = this.torches().map((t) => ({ x: t.x, y: t.y, a: t.a, r: t.len, power: t.power, low: 0.4 }));
+    if (this.power.out <= 0) for (const l of this.map.lamps) if (this.sees(l.x, l.y, 260)) list.push({ x: l.x, y: l.y, r: 260, power: 0.9 * this.lampLevel(l), low: 0.2 });
+    // The brightest flashes: more than a few at once would only blur into each other.
+    const bright = this.lights.filter((l) => l.r > 100 && this.sees(l.x, l.y, l.r)).sort((a, b) => b.r * b.life - a.r * a.life);
+    for (const l of bright.slice(0, 3)) list.push({ x: l.x, y: l.y, r: l.r, power: Math.min(1, (l.life / l.max) * 1.4) * soften(), low: 0.5 });
+    this.event?.lightUp((x, y, r, a) => list.push({ x, y, r, power: Math.min(1, a), low: 0.35 }));
+    return list;
+  }
+
+  /** The shadows monsters and soldiers throw in the lights around them. */
+  private drawCast() {
+    if (this.liteZombies || !this.sharp.shadows) return;
+    const shines = this.shines();
+    const ctx = this.ctx;
+    const { k, e, f } = this.base;
+    /** Puts down every shadow of one body: a shape from the sheet, or a picture of its own. */
+    const lay = (what: number | HTMLCanvasElement, size: number, x: number, y: number, r: number, face: number, alpha: number, tall = 1) => {
+      for (let i = castBy(shines, x, y, r, tall) - 1; i >= 0; i--) {
+        const { a, len, dark } = falls[i];
+        // Nobody would see it.
+        if (dark < 0.04) continue;
+        // The shape of the body, drawn out away from the light. Its near end stays under the feet.
+        const [c, s] = [Math.cos(a), Math.sin(a)];
+        const [u, v] = [Math.cos(face - a), Math.sin(face - a)];
+        const long = (1 + len / (2 * r)) * k;
+        const off = len / 2;
+        ctx.setTransform(c * long * u - s * k * v, s * long * u + c * k * v, -c * long * v - s * k * u, -s * long * v + c * k * u, (x + c * off) * k + e, (y + s * off) * k + f);
+        ctx.globalAlpha = dark * alpha;
+        if (typeof what === 'number') drawShape(ctx, what, size);
+        else ctx.drawImage(what, -size / 2, -size / 2, size, size);
+      }
+    };
+    const blob = round();
+    for (const z of this.zombies) {
+      if (z.latch || z.lurk || (z.dig && z.dig.state !== 'walk') || !this.sees(z.x, z.y, z.r * 4) || (this.entrance && isBoss(z))) continue;
+      const kind = z.def.kind;
+      const alpha = this.crawlerAlpha(z);
+      const rig = z.rig && z.rigOn ? rigShade(z.rig) : null;
+      if (rig) {
+        const wide = rig[1] * z.r * swarmVis(kind);
+        // The dark right under it: smaller ones have that in their pictures.
+        this.turnTo(z.x + 4, z.y + 6, z.rig!.face);
+        ctx.globalAlpha = 0.6 * alpha;
+        ctx.drawImage(rig[0], -wide / 2, -wide / 2, wide, wide);
+        lay(rig[0], wide, z.x, z.y, z.r, z.rig!.face, alpha, 1.2);
+        continue;
+      }
+      const ball = kind === 'roller' && z.leap?.state === 'leap';
+      const own = !ball && swarmOn(kind) && hasSwarm(kind) ? swarmShade(kind, z.bugF ?? 0) : -1;
+      lay(own < 0 ? blob : own, own < 0 ? z.r * 2.8 : this.bugSize(z), z.x, z.y, z.r, z.face, alpha);
+    }
+    if (this.state !== 'menu' && this.state !== 'over') {
+      const somebody = (x: number, y: number, face: number) => lay(standing(), STANDING * HERO_SCALE, x, y, 14, face, 1, 1.5);
+      if (this.ropeHeight() === 0 && !this.down) somebody(this.p.x, this.p.y, this.p.angle);
+      for (const a of this.allies) if (!a.down) somebody(a.x, a.y, a.angle);
+      const s = this.drop.survivor;
+      if (s && s.state !== 'dead' && !(s.trip > 0) && !this.hauled()) somebody(s.x, s.y, s.angle);
+    }
+    ctx.globalAlpha = 1;
+    this.turned = true;
+    this.unturn();
+  }
 
   private drawDarkness(world: (c: CanvasRenderingContext2D, s: number) => void, zoom: number) {
     const l = this.lctx;
@@ -10233,24 +10578,11 @@ export class Game {
     for (const z of this.zombies) {
       if (z.zero && z.zero.laserT > 0) hole(z.x + Math.cos(z.zero.laserA) * 300, z.y + Math.sin(z.zero.laserA) * 300, 260, 0.6);
     }
-    const torches: Torch[] = [];
-    if (this.state === 'menu') {
-      // Sweeping searchlight on the title screen
-      const sa = this.clock * 0.6;
-      for (const a of [sa, sa + Math.PI]) torches.push({ x: WORLD_W / 2, y: WORLD_H / 2, a, len: 900, power: 1 });
-    } else if (this.state !== 'over') {
-      const fl = FLASHLIGHT * (this.has('dark') ? 0.55 : 1);
-      // Teammates carry lights too, so you can see them (and what they're fighting).
-      for (const a of this.allies) {
-        hole(a.x, a.y, 120, 0.7);
-        if (!a.down) torches.push({ x: a.x, y: a.y, a: a.angle, len: fl, power: 0.8 });
-      }
-      // Your torch comes on when your boots hit the floor.
-      if (this.ropeHeight() === 0) {
-        hole(p.x, p.y, 190, 0.8);
-        if (!this.down) torches.push({ x: p.x, y: p.y, a: p.angle, len: fl * 1.1, power: 1 });
-      }
+    if (this.state !== 'menu' && this.state !== 'over') {
+      for (const a of this.allies) hole(a.x, a.y, 120, 0.7);
+      if (this.ropeHeight() === 0) hole(p.x, p.y, 190, 0.8);
     }
+    const torches = this.torches();
     const b = this.bctx;
     b.setTransform(1, 0, 0, 1, 0, 0);
     b.clearRect(0, 0, this.beam.width, this.beam.height);
@@ -10563,8 +10895,8 @@ export class Game {
     for (const c of this.consoles) if (c.phase === 'idle' && c.cd <= 0 && this.power.out <= 0) glowDot(c.x, c.y, 70, '#ff3a5a', 0.2 + 0.1 * Math.sin(this.clock * 5));
     for (const dv of this.opS.drives) {
       // A light on its corner blinks, its glow shows you where to go.
-      glowDot(dv.x, dv.y, 70, '#5dff7a', 0.13 + 0.05 * Math.sin(this.clock * 4));
-      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, '#5dff7a', 1);
+      glowDot(dv.x, dv.y, 70, hexOf(goalRgb()), 0.13 + 0.05 * Math.sin(this.clock * 4));
+      if (Math.floor(this.clock * 4) % 2) glowDot(dv.x + 9.2, dv.y, 9, hexOf(goalRgb()), 1);
     }
     for (const v of this.vents) {
       if (v.phase === 'blast') {
@@ -10634,7 +10966,7 @@ export class Game {
       if (z.def.kind === 'bloater') aura(z.x, z.y, r * 1.8, '#9aff3a', (0.18 + 0.08 * Math.sin(this.clock * 6 + z.id)) * haze);
       if (z.burn > 0) aura(z.x, z.y, r * 2, '#ff6a1f', 0.35);
       if (z.elite) aura(z.x, z.y, r * 2.2, ELITES[z.elite].color, 0.22);
-      if (z.buff > 0) aura(z.x, z.y, r * 1.8, '#ff3050', 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
+      if (z.buff > 0) aura(z.x, z.y, r * 1.8, hexOf(DANGER.impact), 0.3 + 0.1 * Math.sin(this.clock * 14 + z.id));
       if (z.def.kind === 'necro') aura(z.x, z.y, r * 2.4, '#5dffb0', 0.2 * haze);
       if (z.def.kind === 'electric') {
         aura(z.x, z.y, r * (z.zapT > 0 ? 3.2 : 2), bugEyes ? '#ffd23f' : '#8ad8ff', z.zapT > 0 ? 0.5 : 0.22 * haze);
@@ -10833,7 +11165,7 @@ export class Game {
       const l = c.axis === 'x'
         ? { x1: c.pos, x2: c.pos, y1: Math.max(BORDER, v.y - v.hh), y2: Math.min(WORLD_H - BORDER, v.y + v.hh) }
         : { y1: c.pos, y2: c.pos, x1: Math.max(BORDER, v.x - v.hw), x2: Math.min(WORLD_W - BORDER, v.x + v.hw) };
-      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, '#ff2442', this.clock);
+      drawBeamOf(ctx, l, 58 + Math.sin(this.clock * 50) * 4, hexOf(DANGER.impact), this.clock);
     }
     // Patient Zero's eye beam
     for (const z of this.zombies) {
@@ -10987,6 +11319,11 @@ export class Game {
       if (z.leap?.state !== 'crouch') continue;
       this.drawLane(z.x, z.y, Math.atan2(z.leap.dy, z.leap.dx), z.def.kind === 'roller' ? 560 : 300, z.r * 0.7);
     }
+    for (const tr of this.trains) {
+      if (tr.phase !== 'warn') continue;
+      const right = tr.dir > 0;
+      this.drawLane(right ? BORDER : WORLD_W - BORDER, tr.y, right ? 0 : Math.PI, WORLD_W - BORDER * 2, 50);
+    }
     for (const z of this.zombies) {
       if (z.dig?.state === 'rise' || z.fuse > 0) {
         const R = z.fuse > 0 ? 125 : 80;
@@ -11000,7 +11337,7 @@ export class Game {
     for (const m of this.mortars) {
       const q = 1 - m.t / m.max;
       const R = m.ice ? BOULDER_R : MORTAR_R;
-      const rgb = m.ice ? DANGER.ice : DANGER.poison;
+      const rgb = floorRgb(m.ice ? 'ice' : 'poison');
       ctx.fillStyle = `rgba(${rgb},${0.08 + 0.2 * q})`;
       ctx.strokeStyle = `rgba(${rgb},${0.5 + 0.3 * Math.sin(this.clock * 30)})`;
       ctx.lineWidth = 3;
@@ -11029,6 +11366,7 @@ export class Game {
     for (const v of this.vortexes) drawCore(ctx, v.x, v.y, Math.min(1, (v.max - v.t) * 4) * (v.t < 0.2 ? v.t / 0.2 : 1));
     this.drawPowers();
     // Tendrils: the floor splits open along a line, then bone bursts out of it.
+    const dye = settings.colorBlind ? DANGER.impact : '';
     for (const s of this.spikes) {
       if (s.t > 0) {
         const q = 1 - s.t / SPIKE_WARN;
@@ -11041,12 +11379,12 @@ export class Game {
         ctx.lineTo(s.x1 + (s.x2 - s.x1) * far, s.y1 + (s.y2 - s.y1) * far);
         ctx.stroke();
         ctx.globalAlpha = Math.min(1, 0.4 + q);
-        drawCrack(ctx, s, far, 0.45 + 0.75 * q);
+        drawCrack(ctx, s, far, 0.45 + 0.75 * q, dye);
         ctx.globalAlpha = 1;
         continue;
       }
       const up = Math.min(1, -s.t / 0.08) * Math.min(1, (SPIKE_LIFE + s.t) / 0.15);
-      drawCrack(ctx, s, 1, 0.9);
+      drawCrack(ctx, s, 1, 0.9, dye);
       boneRow(this.putPiece, s, up);
       this.unturn();
       ctx.globalAlpha = 1;
@@ -11089,7 +11427,7 @@ export class Game {
     for (const c of this.consoles) {
       if (c.phase !== 'warn') continue;
       const on = Math.floor(this.clock * 10) % 2 === 0;
-      ctx.strokeStyle = on ? 'rgba(255,40,70,0.8)' : 'rgba(255,40,70,0.25)';
+      ctx.strokeStyle = `rgba(${DANGER.impact},${on ? 0.8 : 0.25})`;
       ctx.lineWidth = 4;
       ctx.setLineDash([20, 14]);
       ctx.beginPath();
@@ -11365,18 +11703,19 @@ export class Game {
     if (Z) {
       const g = this.op.goal;
       const hold = g.type === 'evac' ? g.hold : 1;
-      ctx.fillStyle = 'rgba(93,255,122,0.08)';
+      const rgb = goalRgb();
+      ctx.fillStyle = `rgba(${rgb},0.08)`;
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(93,255,122,0.7)';
+      ctx.strokeStyle = `rgba(${rgb},0.7)`;
       ctx.lineWidth = 5;
       ctx.setLineDash([16, 12]);
       ctx.lineDashOffset = -this.clock * 30;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.lineDashOffset = 0;
-      ctx.strokeStyle = '#5dff7a';
+      ctx.strokeStyle = `rgb(${rgb})`;
       ctx.lineWidth = 9;
       ctx.beginPath();
       ctx.arc(Z.x, Z.y, Z.r - 12, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, Z.hold / hold));
@@ -11392,7 +11731,7 @@ export class Game {
         const a = (i / 12) * Math.PI * 2;
         const on = 1 - ((this.clock * 1.4 + i / 12) % 1);
         ctx.globalAlpha = 0.25 + 0.75 * on * on;
-        ctx.drawImage(glowSprite('#5dff7a'), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
+        ctx.drawImage(glowSprite(hexOf(rgb)), Z.x + Math.cos(a) * Z.r - 17, Z.y + Math.sin(a) * Z.r - 17, 34, 34);
       }
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
@@ -12745,13 +13084,14 @@ export class Game {
     const ctx = this.ctx;
     const p = this.p;
     const w = this.weapons[this.wi];
+    const held = this.wheel?.gun ?? w.def;
     const body = this.bodyOf(-1, p.x, p.y, p.angle);
     const fx = fxFor(w.def.id);
     const heat = w.loaner === 'heat' ? this.drop.heat : 0;
     const since = this.clock - this.tossAt;
     const act: Act = {
-      gun: w.def.id,
-      length: w.def.length,
+      gun: held.id,
+      length: held.length,
       kick: this.kick * this.kick * fx.recoil.back,
       twist: this.kickTwist * this.kick,
       draw: this.swapT > 0 ? 1 - this.swapT / SWAP_T : 1,
@@ -12761,7 +13101,7 @@ export class Game {
       glow: fx.glow,
       hit: this.hurtFlash > 0 && settings.flashes && Math.floor(this.hurtFlash * 30) % 2 === 0,
       lite: this.liteZombies,
-      extra: w.def.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
+      extra: held.id === 'minigun' ? () => this.drawSpin(w.def, this.spin, heat) : undefined,
     };
     if (this.ghosts.length && soldierReady()) {
       const size = GHOST_UNITS * HERO_SCALE;
@@ -12841,13 +13181,13 @@ export class Game {
     ctx.translate(x, y);
     if (down) {
       // Knocked down: a pulsing ring to get to, and how far the rescue has come.
-      ctx.strokeStyle = `rgba(255,70,60,${0.35 + 0.25 * Math.sin(this.clock * 6)})`;
+      ctx.strokeStyle = `rgba(${helpRgb()},${0.35 + 0.25 * Math.sin(this.clock * 6)})`;
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.arc(0, 0, REVIVE_RANGE, 0, Math.PI * 2);
       ctx.stroke();
       if (revive > 0) {
-        ctx.strokeStyle = '#5dff7a';
+        ctx.strokeStyle = `rgb(${goalRgb()})`;
         ctx.lineWidth = 6;
         ctx.beginPath();
         ctx.arc(0, 0, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * revive);
@@ -12966,18 +13306,18 @@ export class Game {
         // Beside the readouts in the corner, not on them.
         const [ax, ay] = [cx + Math.cos(ang) * t, Math.max(70, cy + Math.sin(ang) * t)];
         const at = ay < top ? Math.max(l + 192, ax) : ax;
-        pointer(ctx, at, this.clearY(at, ay), ang, a.down ? (Math.sin(this.clock * 8) > 0 ? '#ff5a4a' : '#701010') : suit);
+        pointer(ctx, at, this.clearY(at, ay), ang, a.down ? (Math.sin(this.clock * 8) > 0 ? hexOf(helpRgb()) : '#701010') : suit);
       }
     }
     ctx.textAlign = 'center';
     if (this.down && this.state === 'playing') {
-      ctx.font = `20px ${FONT}`;
-      ctx.fillStyle = '#ff5a4a';
-      ctx.fillText(this.reviveProg > 0 ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, this.h * 0.7);
-      ctx.font = `600 12px ${TEXT}`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText('A teammate has to stand next to you', this.w / 2, this.h * 0.7 + 20);
-      bar(ctx, this.w / 2 - 80, this.h * 0.7 + 32, 160, 9, this.reviveProg, '#5dff7a');
+      // Above whoever is on the radio.
+      const y = Math.min(this.h * 0.7, (this.radioBox?.y ?? this.h) - 48);
+      const helped = this.reviveProg > 0;
+      dim(ctx, this.w / 2, y + 12, 320, 92);
+      label(ctx, helped ? 'GETTING REVIVED…' : "YOU'RE DOWN", this.w / 2, y, 20, helped ? '#5dff7a' : '#ff5a4a', FONT);
+      label(ctx, helped ? 'They have to stay next to you' : 'A teammate has to stand next to you', this.w / 2, y + 19, 13, '#ffffff', `600 ${TEXT}`);
+      bar(ctx, this.w / 2 - 80, y + 29, 160, 9, this.reviveProg, '#5dff7a');
     }
     if (this.hostPaused || this.hostAway) {
       const y = this.h * 0.42;
@@ -13016,6 +13356,8 @@ export class Game {
     // Not on the wave, the boss, or what somebody is saying.
     if (Math.abs(x - this.w / 2) < this.w * 0.28 + size) y = Math.max(y, this.hudTop + size);
     if (this.combo >= 3 && x < l + 130) y = Math.max(y, t + 90 + this.allies.length * 18 + size);
+    const talk = this.radioBox;
+    if (talk && x > talk.x - size && x < talk.x + talk.w + size) y = Math.min(y, talk.y - size);
     for (const btn of this.input.buttons) {
       const near = btn.r + size;
       if (btn.hidden || Math.abs(x - btn.x) >= near || Math.abs(y - btn.y) >= near) continue;
@@ -13030,20 +13372,20 @@ export class Game {
     const ctx = this.ctx;
     // Off-screen arrows to objectives
     const marks: { x: number; y: number; color: string; hot?: boolean }[] = [];
-    // A boss you can't see is the one that gets you: the arrow swells and turns red when it winds up.
+    // A boss you can't see is the one that gets you: the arrow swells and turns the color of danger when it winds up.
     for (const z of this.zombies) {
       if (!isBoss(z)) continue;
       const hot = this.lookOf(z).windup || z.boss?.state === 'charge';
-      marks.push({ x: z.x, y: z.y, color: hot ? '#ff3b30' : BOSS_COLORS[z.def.kind]!, hot });
+      marks.push({ x: z.x, y: z.y, color: hot ? hexOf(DANGER.impact) : BOSS_COLORS[z.def.kind]!, hot });
     }
     if (this.op) {
       const S = this.opS;
       if (S.drives.length) {
         let best = S.drives[0];
         for (const d of S.drives) if (Math.hypot(d.x - this.p.x, d.y - this.p.y) < Math.hypot(best.x - this.p.x, best.y - this.p.y)) best = d;
-        marks.push({ x: best.x, y: best.y, color: '#5dff7a' });
+        marks.push({ x: best.x, y: best.y, color: hexOf(goalRgb()) });
       }
-      if (S.zone) marks.push({ x: S.zone.x, y: S.zone.y, color: '#5dff7a' });
+      if (S.zone) marks.push({ x: S.zone.x, y: S.zone.y, color: hexOf(goalRgb()) });
       if (S.gen) marks.push({ x: S.gen.x, y: S.gen.y, color: S.gen.hurt > 0 ? '#ff5a4a' : '#ffd23f' });
     }
     if (this.event) marks.push(...this.event.marks());
@@ -13060,63 +13402,79 @@ export class Game {
     }
   }
 
-  /** Radio lines: two short rows under the mission line. Returns where the next thing may start. */
-  private drawRadio(top: number): number {
+  /**
+   * Whoever is on the radio, with their face. In a fight you have to see yourself, so it is where a film has its
+   * subtitles: at the lower edge, between your thumbs. `falling`: on the way down that is where you hang on the rope,
+   * so it goes to the upper left.
+   */
+  private drawRadio(falling = false) {
     const sb = this.subtitle;
-    if (sb.t <= 0) return top;
+    this.radioBox = null;
+    if (sb.t <= 0 || this.state !== 'playing') return;
     const ctx = this.ctx;
-    if (sb.brief) {
-      const color = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
-      ctx.font = `600 12.5px ${TEXT}`;
-      const long = widthOf(ctx, sb.text);
-      ctx.font = `10.5px ${FONT}`;
-      const name = widthOf(ctx, sb.who);
-      const all = name + 10 + long + 24;
-      const k = Math.min(1, (this.w * 0.6) / all);
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, sb.t * 3, (4 - sb.t) * 6);
-      ctx.translate(this.w / 2 - (all * k) / 2, top + 1);
-      ctx.scale(k, k);
-      plate(ctx, 0, 0, all, 22, color, 'rgba(8,13,19,0.66)', 5);
-      ctx.textAlign = 'left';
-      label(ctx, sb.who, 12, 11.5, 10.5, color, FONT);
-      ctx.font = `600 12.5px ${TEXT}`;
-      ctx.fillStyle = '#eef2e6';
-      ctx.fillText(sb.text, 22 + name, 11.5);
-      ctx.restore();
-      return top + 26;
+    const who = speakerOf(sb.who);
+    const color = COLORS[who];
+    const said = { who, text: sb.text, t: sb.all - sb.t, left: sb.t, clock: this.clock };
+    const { l, b } = this.edge;
+    const mid = this.w / 2;
+    let [from, to] = falling ? [l + 14, l + 14 + Math.min(290, this.w * 0.36)] : [mid - 175, mid + 175];
+    if (!falling) {
+      const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
+      for (const q of this.input.buttons) if (!q.hidden && q.y + q.r > this.h - 100) keepOff(q.x, q.r + 10);
+      if (this.input.touchMode) {
+        keepOff(this.thumbX('move'), 54);
+        // With a second thumb on the glass a small phone has little room left: better a word at its edge than five lines.
+        if (!settings.autoFire) keepOff(this.thumbX('aim'), Math.min(70, Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230));
+      }
     }
-    const maxW = Math.min(400, this.w * 0.56);
-    top = Math.max(top, this.edge.t + 54); // clear of the gun label
+    const face = 54;
+    const beside = face + 9;
     ctx.font = `600 13px ${TEXT}`;
-    const lines: string[] = [];
-    let cur = '';
-    for (const word of sb.text.split(' ')) {
-      const t = cur ? `${cur} ${word}` : word;
-      if (cur && widthOf(ctx, t) > maxW - 24) {
-        lines.push(cur);
-        cur = word;
-      } else cur = t;
-    }
-    if (cur) lines.push(cur);
-    const color = sb.who === OKAFOR ? '#5ac8ff' : '#ffd23f';
-    const bh = 22 + lines.length * 16;
-    const x = this.w / 2 - maxW / 2;
-    ctx.globalAlpha = Math.min(1, sb.t * 2, (5.5 - sb.t) * 5);
-    plate(ctx, x, top + 2, maxW, bh, color);
+    const lines = evenLines(ctx, sb.text, to - from - beside - 11);
+    const long = Math.max(...lines.map((t) => widthOf(ctx, t)));
+    const w = beside + Math.max(long, 150) + 11;
+    const h = Math.max(face, 25 + lines.length * 15);
+    const x = falling ? from : clamp(mid - w / 2, from, Math.max(from, to - w));
+    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(10, b) - h;
+    this.radioBox = { x, y, w, h };
+    ctx.save();
     ctx.textAlign = 'left';
-    const nameW = label(ctx, sb.who, x + 12, top + 12, 11, color, FONT);
-    // Somebody is talking: a voice that moves while the line is on.
+    ctx.globalAlpha = Math.min(1, sb.t * 2, said.t * 5);
+    plate(ctx, x, y, w, h);
+    this.drawSet(x, y, face, said, color);
+    const tx = x + beside;
+    const ty = y + (h - (15 + lines.length * 15)) / 2;
+    const nameW = label(ctx, sb.who, tx, ty + 7, 11, color, FONT);
+    // The voice, as loud as the mouth is open.
     ctx.fillStyle = color;
+    const loud = [0, 0.5, 1, 0.75][mouthAt(sb.text, said.t)];
     for (let i = 0; i < 9; i++) {
-      const loud = sb.t > 1 ? 1.5 + 4 * Math.abs(Math.sin(this.clock * (7 + (i % 4) * 2.3) + i * 1.9)) : 1;
-      ctx.fillRect(x + 20 + nameW + i * 4, top + 12 - loud, 2, loud * 2);
+      const high = 1 + 5 * loud * Math.abs(Math.sin(this.clock * (9 + (i % 4) * 2.3) + i * 1.9));
+      ctx.fillRect(tx + 9 + nameW + i * 4, ty + 7 - high, 2, high * 2);
     }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
-    lines.forEach((l, i) => ctx.fillText(l, x + 12, top + 28 + i * 16));
-    ctx.globalAlpha = 1;
-    return top + bh + 4;
+    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * 15));
+    ctx.restore();
+  }
+
+  /** The little screen with somebody's face on it, in a frame of their color. */
+  private drawSet(x: number, y: number, size: number, said: Said, color: string) {
+    const ctx = this.ctx;
+    const cut = 7;
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x + size, y + size);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x, y + cut);
+    ctx.closePath();
+    ctx.fillStyle = '#0a1218';
+    ctx.fill();
+    drawFace(ctx, x, y, size, this.dpr, said, cut);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
   }
 
   private drawHud() {
@@ -13248,7 +13606,8 @@ export class Game {
     const w = this.weapons[this.wi];
     const right = this.w - r - 66;
     const canSwap = this.weapons.length > 1;
-    const wName = `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`.toUpperCase();
+    const turning = this.wheel?.turning ? this.wheel.gun : null;
+    const wName = (turning ? turning.name : `${w.def.name}${w.level > 1 ? ` Lv${w.level}` : ''}`).toUpperCase();
     ctx.font = `12px ${FONT}`;
     const nameW = Math.min(widthOf(ctx, wName), this.w * 0.2);
     const swap = touch && canSwap ? 20 : 0;
@@ -13259,7 +13618,7 @@ export class Game {
       ctx.textAlign = 'left';
       label(ctx, '⇄', right + 15 - boxW, t + 16, 15, HUD_AMBER);
     }
-    drawGunSide(ctx, w.def.id, right - boxW + 48, t + 32, 70);
+    drawGunSide(ctx, (turning ?? w.def).id, right - boxW + 48, t + 32, 70);
     ctx.textAlign = 'right';
     label(ctx, wName, right, t + 15, 12, '#fff', FONT, nameW);
     const mag = this.weaponMag(w);
@@ -13295,7 +13654,7 @@ export class Game {
       ctx.textAlign = 'right';
       label(ctx, `⚡ POWER OUT ${Math.ceil(this.power.out)}s`, this.w - r - 12, t + 66, 12, Math.sin(this.clock * 8) > 0 ? '#ff6a5a' : '#a8443a', FONT);
     }
-    if (this.state === 'playing') top = this.drawRadio(top);
+    this.drawRadio();
     this.hudTop = top;
 
     this.drawTouchControls();
@@ -13378,6 +13737,12 @@ export class Game {
     }
   }
 
+  /** Where that thumb rests on the glass, clear of the buttons. */
+  private thumbX(k: 'move' | 'aim') {
+    const x = this.w * (k === 'move' ? 0.2 : 0.66);
+    return settings.leftHanded ? this.w - x : x;
+  }
+
   /** First run: a thumb on the glass shows how to move (and to aim, if the gun doesn't do that by itself). */
   private drawGuide(C: Coach) {
     const ctx = this.ctx;
@@ -13386,11 +13751,10 @@ export class Game {
     for (const [k, title, sub] of [['move', 'MOVE', settings.autoFire ? 'Your gun fires by itself' : ''], ['aim', 'AIM + SHOOT', '']] as const) {
       const { shown } = C.guide[k];
       if (shown <= 0) continue;
-      const left = (k === 'move') !== settings.leftHanded;
-      const x = this.w * (left ? 0.2 : 0.66);
+      const x = this.thumbX(k);
       ctx.globalAlpha = shown;
       dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
-      guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, left ? -1 : 1, k === 'aim');
+      guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, x < this.w / 2 ? -1 : 1, k === 'aim');
       label(ctx, title, x, y + STICK_RADIUS + 16, 18, '#ffffff', FONT);
       if (sub) label(ctx, sub, x, y + STICK_RADIUS + 35, 14, '#ffe2a0', `700 ${TEXT}`);
     }
@@ -13460,7 +13824,7 @@ export class Game {
     if (this.state === 'playing' || this.state === 'between') {
       // The break between waves has its bar down there, and nothing to shout about up here.
       if (this.calm) this.news.draw(ctx, mid, this.textTop + 4, this.w * 0.6, true);
-      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6, this.w * 0.6);
+      else this.news.draw(ctx, mid, this.h - Math.max(10, this.edge.b) - 6 - this.newsUp, this.w * 0.6);
     }
   }
 }

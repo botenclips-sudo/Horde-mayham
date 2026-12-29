@@ -91,8 +91,11 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         B.spend();
       }
       // The buttons a player would press.
-      if (!$('over').classList.contains('hidden')) $('again').click();
-      else {
+      if (!$('over').classList.contains('hidden')) {
+        $('again').click();
+        // The next mission is told first.
+        if (!$('modes').classList.contains('hidden')) $('start').click();
+      } else {
         $('play').click();
         if (story) document.querySelectorAll('.ms-map.op')[story - 1].click();
         if (!$('modes').classList.contains('hidden')) $('start').click();
@@ -172,7 +175,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         }
         if (!B.waveStart || B.waveStart.wave !== g.wave) {
           B.closeWave();
-          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0 };
+          B.waveStart = { wave: g.wave, t: 0, dmg: 0, minHp: 1, quiet: 0, lv: 0, peak: 0, sum: 0, alive: 0, off: 0, kills: g.kills, live: 0, slow: 0, shouts: 0, loot: 0, chase: 0, arm: g.bestPower().map((n) => +n.toFixed(2)) };
         }
         B.step();
       }
@@ -450,7 +453,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           const gun = liked[Math.floor(rnd() * (g.mode === 'bossrush' ? liked.length : 1))];
           if (gun && price(gun) > gunVal * 1.3 && g.weapons.length < 4) gun.click();
           else {
-            const up = document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
+            // Gun Roulette sells no upgrades, only luck.
+            const up = pick(/^Luck/) ?? document.querySelector(`#shop-items .shop-item[data-id="up:${g.weapons[g.wi].def.id}"]:not([disabled])`) ?? pick(/Armor|turret/i);
             if (!up) break;
             up.click();
           }
@@ -468,6 +472,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       // The death screen waits on a real-time timer; bank the run now by letting it fire.
       return new Promise((res) => {
         const go = () => {
+          // The story has seen its end before anything is counted.
+          if (!$('ending').classList.contains('hidden')) $('ending-back').click();
           if ($('over').classList.contains('hidden')) return setTimeout(go, 50);
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
@@ -476,6 +482,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.goalShare(), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,
+            kinds: rep.killsByKind,
             missionSet: m.missionSet ?? 1,
             // How close the nearest thing on the end screen is (1 = can be bought right now).
             close: m.closeGoals?.(g.wave, m.data.mode).map((x) => +x.frac.toFixed(2)) ?? [],

@@ -293,8 +293,9 @@ h1.tt-logo {
   color: inherit;
 }
 
+/* Short enough for the best wave to end before your soldier begins. */
 .title .profile .xpbar {
-  flex: 1;
+  flex: 0 0 calc(62 * var(--u));
   height: calc(7 * var(--u));
   background: rgba(200, 225, 240, 0.2);
 }
@@ -367,26 +368,41 @@ h1.tt-logo {
   font: 700 calc(16 * var(--u)) / 1 var(--body);
 }
 
-/* "Put it on your home screen": an arrow into a tray, in a row of its own so that nothing has to move for it. */
-.title .tt-install {
+/* A row of its own under the others, so that nothing has to move for what comes and goes. */
+.title .tt-more {
   position: absolute;
   top: calc(100% + 7 * var(--u));
   right: 0;
+  display: flex;
+  gap: calc(7 * var(--u));
+}
+
+.title .tt-word {
   padding: 0 calc(13 * var(--u)) 0 calc(10 * var(--u));
   font: 600 calc(16 * var(--u)) var(--body);
   color: var(--accent);
+  white-space: nowrap;
 }
 
-.title .tt-install.hidden {
+.title .tt-word.hidden {
   display: none;
 }
 
-.title .tt-install::before {
+.title .tt-word::before {
   content: '';
   width: calc(17 * var(--u));
   height: calc(17 * var(--u));
   background: currentColor;
+}
+
+/* "Put it on your home screen": an arrow into a tray. */
+.title .tt-install::before {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M7 0h3v6h4l-5.5 6L3 6h4zM0 10h2.4v4.4h12.2V10H17v7H0z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* What has come since the last time: two sparks. */
+.title .tt-new::before {
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M7 1l1.9 5.1L14 8l-5.1 1.9L7 15l-1.9-5.1L0 8l5.1-1.9zM14 10l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1L11 13l2.1-.9z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* ---------------------------------------------------------------- HQ */
@@ -420,6 +436,17 @@ h1.tt-logo {
 .title .ng-icon {
   width: calc(46 * var(--u));
   font-size: calc(27 * var(--u));
+}
+
+/* A gun is long and dark: more room, and a light behind it. */
+.title .next-goal:has(.gunpic) .ng-icon {
+  width: calc(58 * var(--u));
+}
+
+.title .ng-icon .gunpic {
+  width: 100%;
+  margin: 0;
+  filter: brightness(1.4) drop-shadow(0 0 calc(5 * var(--u)) rgba(150, 205, 235, 0.45));
 }
 
 .title .ng-line {
@@ -549,7 +576,8 @@ h1.tt-logo {
   margin: 0;
   padding: 0 calc(8 * var(--u));
   font-size: calc(18 * var(--u));
-  letter-spacing: 1px;
+  letter-spacing: var(--u);
+  white-space: nowrap;
 }
 
 .title .play-row > button.coop-btn {

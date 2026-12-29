@@ -62,7 +62,8 @@
 .ps-help {
   margin-top: auto;
   padding: 6px 0;
-  font: 500 calc(11 * var(--u)) / 1.2 var(--body);
+  /* The column stops growing before the letters do. */
+  font: 500 min(13px, calc(10.6 * var(--u))) / 1.2 var(--body);
   color: #9db1bd;
   text-decoration: none;
   white-space: nowrap;

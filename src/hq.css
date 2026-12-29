@@ -3,7 +3,8 @@
  * The tabs hang under the top bar and stay there; the cards lie straight on the key art.
  */
 #base.overlay,
-#settings.overlay {
+#settings.overlay,
+#whatsnew.overlay {
   background: rgba(6, 10, 15, 0.84);
 }
 
@@ -33,7 +34,7 @@
   z-index: 4;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(max-content, 1fr);
   gap: 0;
   margin: 0 0 8px;
   /* Covers what scrolls under it, right up to the screen's edges. */
@@ -62,6 +63,14 @@
 .base .tabs .ti {
   font-size: 20px;
   line-height: 1;
+}
+
+/* Something new behind it. */
+.base .tabs .dot {
+  width: 8px;
+  height: 8px;
+  margin-left: -1px;
+  background: var(--accent);
 }
 
 .base .tabs button.on {
@@ -105,6 +114,8 @@ button.buy.pay {
 
 button.buy span {
   font: 700 16px var(--mono);
+  /* The coin belongs to its price: every letter of this font is as wide as an m, the gap too. */
+  word-spacing: -0.3em;
   white-space: nowrap;
 }
 

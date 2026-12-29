@@ -15,7 +15,7 @@ let problems = 0;
 
 // The last two are a phone with large letters: Chrome zooms the page by the phone's font size.
 const SIZES = [[740, 360], [640, 320], [640, 360], [667, 375], [915, 412], [1280, 720], [615, 277], [533, 240]];
-const SCENES = ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'guide', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
+const SCENES = process.env.ONLY?.split(',') ?? ['fight', 'boss', 'shout', 'warning', 'banner', 'hotdrop', 'story', 'coop', 'down', 'guide', 'guide-lefty', 'manual', 'tutorial', 'tutorial-dash', 'tutorial-nade', 'lefty', 'between', 'between-cast', 'between-boss', 'between-cast-large', 'between-boss-large', 'event-supply', 'event-stampede', 'event-bounty', 'mouse', 'pad'];
 
 // One page per screen size, all at once.
 await Promise.all(SIZES.map(async ([width, height]) => {
@@ -34,7 +34,8 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       const { castById } = await import('/src/casts.ts');
       meta.data.totals.runs = 5;
       meta.data.tutorial = 99;
-      settings.leftHanded = scene === 'lefty';
+      settings.leftHanded = scene.endsWith('lefty');
+      settings.autoFire = scene !== 'manual' && !scene.startsWith('guide');
       settings.buttonSize = scene.endsWith('-large') ? 'large' : 'normal';
       const g = window.game;
       g.gameOver = () => {};
@@ -56,6 +57,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
       g.input.touchMode = scene !== 'mouse' && scene !== 'pad';
       g.input.pad = scene === 'pad' ? { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, fire: false, key: (what) => ({ dash: 'A', nade: 'RB', deploy: 'START' })[what] ?? 'BACK' } : null;
       g.drop.phase = 'off';
+      g.entrance = null; // a small boss walks in at wave 25, and nothing else is drawn meanwhile
       g.banner.t = g.shout.t = g.subtitle.t = 0;
       g.coach = null;
       g.news.clear();
@@ -112,15 +114,16 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.toast('🔥 Minigun overheated: sidearm out!');
       }
       if (scene === 'story') {
-        g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4 };
+        g.subtitle = { who: 'DR. OKAFOR', text: 'The generator is the only thing keeping the lab doors shut. Keep them off it until the chopper lands, soldier.', t: 4, all: 5.5 };
         g.showShout('THE GENERATOR IS FAILING!', '#ff5a4a', false, true);
         g.map = { ...g.map, powercut: true };
         g.power.out = 8;
       }
-      if (scene === 'coop') {
+      if (scene === 'coop' || scene === 'down') {
         ['Maximilian', 'Rook', 'Bee'].forEach((name, i) =>
           g.allies.push(Object.assign(g.ally({ id: `a${i}`, slot: i + 1, name }, g.p.x + 90 * (i - 1), g.p.y + 70), { hp: 60, down: i === 1, revive: 0.4 })));
       }
+      if (scene === 'down') Object.assign(g, { down: true, reviveProg: 0.4 });
       if (scene.startsWith('tutorial')) {
         const tip = scene.split('-')[1] ?? 'fire';
         const text = { fire: 'YOUR GUN FIRES BY ITSELF: JUST MOVE', dash: 'SWARMED? TAP DASH', nade: 'BIG CROWD: TAP NADE' }[tip];
@@ -141,7 +144,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.coach = Object.assign(new Coach(), { tip, text: scene === 'pad' ? 'SWARMED? PRESS A TO DASH' : 'SWARMED? PRESS SPACE TO DASH', t: 1, update() {} });
         g.toast('🎬 Clip saved');
       }
-      if (scene === 'guide') {
+      if (scene.startsWith('guide')) {
         // Both thumbs shown, as with auto-fire off.
         g.coach = Object.assign(new Coach(), { teach() {}, update() {} });
         g.coach.guide.move.shown = g.coach.guide.aim.shown = 1;
@@ -158,6 +161,10 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         g.ahead = () => next;
         window.ui.showBreather();
         delete g.ahead;
+      }
+      // On the radio at the worst moment: friends down, left-handed, with a mouse, with the longest line of a surprise.
+      if (['coop', 'down', 'lefty', 'manual', 'mouse', 'pad', 'boss', 'banner'].includes(scene) || scene.startsWith('tutorial')) {
+        g.subtitle = { who: 'CMDR. HALE', text: 'Supply bird overhead. Hold the ground it marks.', t: 3, all: 4 };
       }
       // Past the pop-in, when the text has its reading size.
       if (g.banner.t > 0) g.banner.t = 2;
@@ -209,6 +216,7 @@ await Promise.all(SIZES.map(async ([width, height]) => {
         seen.push({ s: `<${el.textContent.trim().replace(/\s+/g, ' ')}>`, hud: true, x0: q.left / u, y0: q.top / u, x1: q.right / u, y1: q.bottom / u });
       }
       const out = [];
+      if (!seen.some((r) => r.s === '12840' || r.s.startsWith('KILL PATIENT'))) out.push('the display was not drawn, so nothing was checked');
       for (const r of seen) if (r.hud && (r.x0 < 0 || r.y0 < 0 || r.x1 > g.w || r.y1 > g.h)) out.push(`off screen: "${r.s}"`);
       for (let i = 0; i < seen.length; i++)
         for (let j = i + 1; j < seen.length; j++) {
@@ -227,6 +235,23 @@ await Promise.all(SIZES.map(async ([width, height]) => {
           const inside = r.x0 > b.x - b.r - 14 && r.x1 < b.x + b.r + 14 && r.y0 > b.y - b.r - 14 && r.y1 < b.y + b.r + 14;
           if (!inside && Math.hypot(dx, dy) < b.r - 2) out.push(`under ${b.id} button: "${r.s}"`);
         }
+      // Whoever is on the radio must not hide you, wherever you aim, nor your thumb and its buttons.
+      const talk = g.radioBox;
+      if (g.subtitle.t > 0 && !talk) out.push('somebody talks and nobody sees who');
+      if (talk && g.subtitle.t > 0) {
+        const far = (x, y) => Math.hypot(Math.max(talk.x - x, 0, x - talk.x - talk.w), Math.max(talk.y - y, 0, y - talk.y - talk.h));
+        for (let a = 0; a < 6.28; a += 0.1) {
+          const near = far(g.w / 2 + Math.cos(a) * g.w * 0.135, g.h / 2 + Math.sin(a) * g.h * 0.15) - 28;
+          if (near < 0) {
+            out.push(`the radio lies on you by ${Math.round(-near)} when you aim at ${a.toFixed(1)}`);
+            break;
+          }
+        }
+        for (const b of g.input.buttons) if (!b.hidden && far(b.x, b.y) < b.r) out.push(`the radio lies on the ${b.id} button`);
+        if (g.input.touchMode && far(g.thumbX('move'), g.h * 0.68) < 45) out.push('the radio lies under the thumb you move with');
+        if (g.input.touchMode && !settings.autoFire && far(g.thumbX('aim'), g.h * 0.68) < 8) out.push('the radio lies under the thumb you aim with');
+        if (talk.x < 0 || talk.y < 0 || talk.x + talk.w > g.w || talk.y + talk.h > g.h) out.push('the radio runs off the screen');
+      }
       // The faces of who comes next, next to a thumb button.
       const plate = document.querySelector('#breather.led:not(.hidden) .breather-next')?.getBoundingClientRect();
       if (plate)

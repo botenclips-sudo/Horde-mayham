@@ -50,9 +50,9 @@ export function freeStrip(kit: StoreKit): HTMLElement {
     el.append(b);
   };
   way('📺', left ? `Ad, ${left} left` : 'All watched', `${left ? `+${AD_DIAMONDS} 💎` : 'Tomorrow'}${kit.adNote ? ` <span class="test-tag">${esc(kit.adNote)}</span>` : ''}`, kit.ad, !left);
-  way('📋', 'A daily mission', '4 to 12 💎', () => kit.go('missions'));
-  way('🏅', 'A new badge', `+${BADGE_DIAMONDS} 💎`, () => kit.go('badges'));
-  way('⭐', 'A level up', `+${LEVEL_DIAMONDS} 💎`, () => kit.go('training'));
+  way('📋', 'Daily mission', '4 to 12 💎', () => kit.go('missions'));
+  way('🏅', 'New badge', `+${BADGE_DIAMONDS} 💎`, () => kit.go('badges'));
+  way('⭐', 'Level up', `+${LEVEL_DIAMONDS} 💎`, () => kit.go('training'));
   return el;
 }
 

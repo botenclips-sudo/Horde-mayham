@@ -1,16 +1,19 @@
 /** Leaderboards on screen: HQ > Ranks (yours, the world's, today's), and the top five after posting a score. */
 import './ranks.css';
 import { esc } from './html';
-import { lbHint, leaderboardsOn, type Score, topScores } from './leaderboard';
+import { lbClosed, lbHint, leaderboardsOn, samePlayer, type Score, topScores } from './leaderboard';
 import { mapNick, mapPic } from './mapPics';
 import { dailySetup, meta, MODES, MUTATORS, today } from './meta';
 
-/** The rows of a list, best first. `me` = the player's own name, to find yourself. */
-export function scoreRows(rows: Score[], me = ''): string {
-  return rows
+/** The first `places` rows of a board, best first. When you stand further down, the last of them is yours. */
+export function scoreRows(rows: Score[], me: string, places: number): string {
+  const mine = rows.findIndex((r) => samePlayer(r, me));
+  const shown = rows.slice(0, places).map((r, i) => ({ r, i }));
+  if (mine >= places) shown[places - 1] = { r: rows[mine], i: mine };
+  return shown
     .map(
-      (r, i) =>
-        `<li${me && r.name.toLowerCase() === me.toLowerCase() ? ' class="me"' : ''}><i>${i + 1}</i><b translate="no">${esc(r.name)}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`,
+      ({ r, i }) =>
+        `<li${i === mine ? ' class="me"' : ''}><i${i > 98 ? ' class="far"' : ''}>${i + 1}</i><b translate="no">${esc(r.name)}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`,
     )
     .join('');
 }
@@ -48,12 +51,23 @@ function ownRuns(wrap: HTMLElement) {
   const list = frame(wrap, '🏆', 'Your best', 'On this phone');
   list.innerHTML =
     records
-      .map((r, i) => `<li><i>${i + 1}</i><b>${esc(mapNick(r.map))}${r.mode === 'endless' ? '' : ` ${MODES.find((m) => m.id === r.mode)?.icon ?? ''}`}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`)
+      .map((r, i) => `<li><i>${i + 1}</i><b>${MODES.find((m) => m.id === r.mode)?.icon ?? '♾️'} ${esc(mapNick(r.map))}</b><em>${r.kills.toLocaleString('en-US')} 💀</em><strong>${r.wave}</strong></li>`)
       .join('') + free(records.length, records.length ? '' : 'Your first run goes here');
+}
+
+/** No table for players yet: one plain word about it in place of both boards, and what there is to do instead. */
+function shut(wrap: HTMLElement, why: string) {
+  wrap.querySelectorAll('.rk-world').forEach((b) => b.remove());
+  if (wrap.querySelector('.rk-shut')) return;
+  const el = document.createElement('section');
+  el.className = 'rk-board rk-shut';
+  el.innerHTML = `<span>🏆</span><b>World ranks are not open yet</b><p>Your own bests are safe on this phone. Until then, beat a friend: after a run, "Challenge a friend" sends them your map, your rules and the wave to beat.</p><small>${esc(why)}</small>`;
+  wrap.append(el);
 }
 
 function board(wrap: HTMLElement, id: string, pic: string, title: string, sub: string, open: () => boolean) {
   const list = frame(wrap, pic, title, sub);
+  list.parentElement!.classList.add('rk-world');
   const say = (head: string, line: string, again: boolean) => {
     list.innerHTML = `<li class="rk-none"><b>${head}</b><span>${esc(line)}</span></li>`;
     if (!again) return;
@@ -66,12 +80,14 @@ function board(wrap: HTMLElement, id: string, pic: string, title: string, sub: s
   const load = async () => {
     list.innerHTML = waiting;
     try {
-      const rows = await topScores(id, 10);
+      const rows = await topScores(id);
       if (!open()) return;
-      if (rows.length) list.innerHTML = scoreRows(rows, meta.data.player) + free(rows.length);
+      if (rows.length) list.innerHTML = scoreRows(rows, meta.data.player, PLACES) + free(rows.length);
       else say('Nobody yet', 'Post a score after a run and this board is yours.', false);
     } catch (e) {
-      if (open()) say("Can't reach the leaderboard", `Your own bests are safe on this phone (${lbHint(e)}).`, true);
+      if (!open()) return;
+      if (lbClosed(e)) shut(wrap, lbHint(e));
+      else say("Can't reach the leaderboard", `Your own bests are safe on this phone (${lbHint(e)}).`, true);
     }
   };
   void load();

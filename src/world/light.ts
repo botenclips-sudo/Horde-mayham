@@ -11,29 +11,33 @@ const LEN = 256;
 const HALF = 230;
 let beamCv: HTMLCanvasElement | null = null;
 
+const ss = (a: number, b: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** How bright a torch is `a` off its middle and `r` of its reach away, 0 to 1. */
+export function beamAt(a: number, r: number): number {
+  const core = 1 - ss(0.2, 0.56, a);
+  const skirt = 1 - ss(0.4, 1.0, a);
+  // A real torch has a brighter ring near the edge of its hot spot.
+  const ring = 0.12 * Math.exp(-(((a - 0.27) / 0.07) ** 2));
+  const reach = (1 - ss(0.35, 1, r)) * ss(0, 0.05, r);
+  return Math.min(1, (core * 0.92 + ring) * reach + skirt * 0.36 * (1 - ss(0.2, 0.85, r)));
+}
+
 /** The beam pointing right from (0, HALF): bright core, soft skirt, fading with distance. */
 function beam(): HTMLCanvasElement {
   if (beamCv) return beamCv;
   const [c, x] = canvas(LEN, HALF * 2);
   const pic = x.createImageData(LEN, HALF * 2);
   const d = pic.data;
-  const ss = (a: number, b: number, v: number) => {
-    const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-  };
   // The lower half is the upper half, mirrored.
   for (let y = 0; y <= HALF; y++) {
     const up = (HALF - y) * LEN * 4;
     const low = y < HALF ? (HALF + y) * LEN * 4 : up;
     for (let i = 0; i < LEN; i++) {
-      const r = Math.sqrt(i * i + y * y) / LEN;
-      const a = Math.atan2(y, i + 0.01);
-      const core = 1 - ss(0.2, 0.56, a);
-      const skirt = 1 - ss(0.4, 1.0, a);
-      // A real torch has a brighter ring near the edge of its hot spot.
-      const ring = 0.12 * Math.exp(-(((a - 0.27) / 0.07) ** 2));
-      const reach = (1 - ss(0.35, 1, r)) * ss(0, 0.05, r);
-      const v = Math.min(1, (core * 0.92 + ring) * reach + skirt * 0.36 * (1 - ss(0.2, 0.85, r)));
+      const v = beamAt(Math.atan2(y, i + 0.01), Math.sqrt(i * i + y * y) / LEN);
       const k = i * 4;
       d[up + k] = d[low + k] = 255;
       d[up + k + 1] = d[low + k + 1] = 240;

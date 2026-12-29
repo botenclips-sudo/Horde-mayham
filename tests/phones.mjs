@@ -196,7 +196,13 @@ check(edge, 'a thumb that comes in from the edge steers, and is not "back to the
     await page.waitForTimeout(150);
     return on();
   };
-  const touch = () => page.touchscreen.tap(370, 5);
+  // Until the browser knows of the steps that the game puts on the history for it: on a busy machine a press right after
+  // the touch would be faster than those, and leave.
+  const touch = async () => {
+    await page.touchscreen.tap(370, 5);
+    await page.waitForFunction(() => history.state?.back === 5);
+    await page.waitForTimeout(100);
+  };
   const start = () =>
     page.evaluate(() => {
       window.same = true;
@@ -240,6 +246,53 @@ const full = await page.evaluate(async () => {
   return g.state;
 });
 check(full === 'paused', `in full screen it ends that first, and the fight waits (${full})`);
+
+// ---------------------------------------------------------------- a link while the game is open
+// The game on the home screen gets every link to it. When it is running already, only the end of its address changes.
+{
+  const { page } = await open([740, 360]);
+  const follow = async (end) => {
+    await page.touchscreen.tap(370, 5);
+    await page.evaluate(() => (window.same = true));
+    await page.goto(url + end);
+    await page.waitForFunction(() => !window.same && window.ui && !document.getElementById('boot'), null, { polling: 100, timeout: 8000 }).catch(() => {});
+    return page.evaluate(async () => {
+      const { meta } = await import('/src/meta.ts');
+      const screen = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'))?.id ?? 'fight';
+      return [screen, { coop: document.getElementById('co-code').value, modes: meta.data.mode }[screen] ?? '', location.hash, !!localStorage.getItem('horde-run-save')].join(' ').trim();
+    });
+  };
+  // A friend calls in the middle of a run: it waits on the title.
+  await page.evaluate(() => {
+    const g = window.game;
+    window.fight(6);
+    window.ui.show(null);
+    g.state = 'playing';
+  });
+  const joined = await follow('#join=WXYZ');
+  check(joined === 'coop WXYZ  true', `an invite works in a game that is open, and the run is kept (${joined})`);
+  const went = [];
+  for (const to of ['daily', 'campaign', 'coop']) went.push(await follow(`#go=${to}`));
+  check(went.join() === 'modes daily  true,modes campaign  true,coop   true', `and so do the shortcuts of its icon (${went})`);
+  // The window that asks whether to install: Chrome leaves out pictures that are not what they say they are.
+  const cdp = await page.context().newCDPSession(page);
+  const said = (await cdp.send('Page.getAppManifest')).errors.map((e) => e.message);
+  said.push(
+    ...(await page.evaluate(async () => {
+      const m = await (await fetch('manifest.webmanifest')).json();
+      const wrong = [];
+      for (const p of [...m.icons, ...m.screenshots, ...m.shortcuts.flatMap((s) => s.icons)]) {
+        const { width, height } = await createImageBitmap(await (await fetch(p.src)).blob());
+        const [short, long] = [Math.min(width, height), Math.max(width, height)];
+        if (p.sizes !== `${width}x${height}`) wrong.push(`${p.src} is ${width}x${height}`);
+        if (m.screenshots.includes(p) && (short < 320 || long > 3840 || long > short * 2.3)) wrong.push(`${p.src} has a shape that Chrome doesn't show`);
+      }
+      return wrong;
+    })),
+  );
+  check(!said.length, `the install window gets its pictures and shortcuts (${said})`);
+  await page.close();
+}
 
 // ---------------------------------------------------------------- large letters
 // Chrome zooms the page by the phone's font size: at 150% this phone has 533 x 240 pixels, and its notch 40.
@@ -360,6 +413,56 @@ const far = await page.evaluate(async () => {
   return worst;
 });
 check(Object.values(far).every((d) => d < 2.5), `an iPhone gets the same colors and glow without the browser's filters ${JSON.stringify(far)}`);
+
+// ---------------------------------------------------------------- an old browser
+// An iPhone 7 stops at iOS 15. What its Safari lacks the game brings along (src/old.ts). How its menus look: tests/screens.mjs.
+const old = await browser.newPage({ viewport: { width: 667, height: 331 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+old.on('pageerror', (e) => errors.push(`old browser: ${e.stack || e}`));
+await old.addInitScript(() => {
+  window.ownRoundRect = CanvasRenderingContext2D.prototype.roundRect;
+  delete CanvasRenderingContext2D.prototype.roundRect;
+  delete AbortSignal.timeout;
+});
+await old.goto(url);
+await old.waitForFunction(() => window.ui);
+const corners = await old.evaluate(() => {
+  const paint = (draw) => {
+    const g = Object.assign(document.createElement('canvas'), { width: 300, height: 120 }).getContext('2d');
+    for (const [x, ...rest] of [[10, 10, 80, 100, 36], [110, 10, 30, 100, [15, 15, 2, 2]], [150, 10, 100, 30, 80], [150, 60, 100, 50, 0]]) {
+      g.beginPath();
+      draw.call(g, x, ...rest);
+      g.fill();
+    }
+    return g.getImageData(0, 0, 300, 120).data;
+  };
+  const [a, b] = [window.ownRoundRect, CanvasRenderingContext2D.prototype.roundRect].map(paint);
+  return { filled: a.filter((v) => v > 128).length, off: a.filter((v, i) => Math.abs(v - b[i]) > 40).length };
+});
+check(corners.filled > 15000 && corners.off < 12, `an old browser gets the same round corners ${JSON.stringify(corners)}`);
+const played = await old.evaluate(async () => {
+  const { MAPS } = await import('/src/maps.ts');
+  const g = window.game;
+  g.gameOver = () => {};
+  for (const map of MAPS) {
+    g.configure('endless');
+    g.setMap(map.id);
+    g.newRun();
+    g.stats.maxHp = g.p.hp = 9999;
+    g.xpNeed = () => 1e9;
+    g.wave = 9;
+    g.state = 'between';
+    g.startWave();
+    window.ui.show(null);
+    for (let i = 0; i < 300; i++) {
+      Object.assign(g.input.mouse, { down: true });
+      g.update(1 / 60);
+      if (i % 30 === 0) g.render(1 / 60);
+    }
+  }
+  return MAPS.length;
+});
+check(played === 7 && !errors.length, `an old browser plays a boss wave on ${played} maps`);
+await old.close();
 
 check(errors.length === 0, `no page errors ${errors[0] ?? ''}`);
 await browser.close();

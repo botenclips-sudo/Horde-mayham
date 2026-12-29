@@ -1,0 +1,196 @@
+/* "What's new" (whatsNew.ts): two columns of cards with a picture on the left. --c is the light of a card. */
+
+.wn {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(calc(78 * var(--u)), 1fr);
+  gap: calc(9 * var(--u));
+  width: 100%;
+  max-width: calc(860 * var(--u));
+  /* All of them on one screen, whatever its height. */
+  height: calc(100vh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 24 * var(--u));
+  max-height: calc(330 * var(--u));
+  margin: auto;
+}
+
+@supports (height: 100dvh) {
+  .wn {
+    height: calc(100dvh / var(--zoom) - var(--topbar-h) - var(--notch-t) - var(--notch-b) - 24 * var(--u));
+  }
+}
+
+.wn-card {
+  --c: #7fc4ff;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 26%, #0a121b), rgba(12, 20, 29, 0.94) 46%, rgba(8, 13, 20, 0.94));
+  border: 1px solid color-mix(in srgb, var(--c) 34%, transparent);
+  border-left: calc(3 * var(--u)) solid var(--c);
+}
+
+.wn-card:active {
+  filter: brightness(1.25);
+}
+
+.wn-card.weekly {
+  --c: #f0b429;
+}
+
+.wn-card.guide {
+  --c: #ff6a4a;
+}
+
+.wn-card.story {
+  --c: #5ac8ff;
+}
+
+.wn-card.perks {
+  --c: #b06aff;
+}
+
+.wn-card.coop {
+  --c: #5dff7a;
+}
+
+.wn-card.eyes {
+  --c: #ffde1e;
+}
+
+.wn-pic {
+  position: relative;
+  flex: none;
+  width: calc(118 * var(--u));
+  overflow: hidden;
+}
+
+.wn-text {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  padding: calc(4 * var(--u)) calc(26 * var(--u)) calc(4 * var(--u)) calc(11 * var(--u));
+}
+
+.wn-text b {
+  display: block;
+  margin: 0 0 calc(3 * var(--u));
+  font: 400 calc(16.5 * var(--u)) / 1.08 var(--display);
+  letter-spacing: 0.3px;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+.wn-text small {
+  display: block;
+  font: 500 calc(12.5 * var(--u)) / 1.22 var(--body);
+  color: #cbd8df;
+  text-wrap: balance;
+}
+
+/* It leads somewhere. */
+.wn-go {
+  position: absolute;
+  right: calc(12 * var(--u));
+  top: 50%;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+  margin-top: calc(-5 * var(--u));
+  border: solid var(--c);
+  border-width: calc(2.5 * var(--u)) calc(2.5 * var(--u)) 0 0;
+  transform: rotate(45deg);
+}
+
+/* ---------------------------------------------------------------- the pictures */
+
+/* A fight on this week's map, fading into the card. */
+.wn-map {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 62% 50%;
+  mask: linear-gradient(90deg, #000 62%, transparent);
+}
+
+.wn-pic .foe {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 118%;
+  height: auto;
+  translate: -50% -47%;
+  filter: drop-shadow(0 calc(5 * var(--u)) calc(5 * var(--u)) rgba(0, 0, 0, 0.7));
+}
+
+.wn-pic .rd-face {
+  position: absolute;
+  top: 50%;
+  left: calc(8 * var(--u));
+  width: calc(58 * var(--u));
+  height: calc(58 * var(--u));
+  translate: 0 -58%;
+}
+
+.wn-pic .rd-face + .rd-face {
+  left: calc(54 * var(--u));
+  translate: 0 -38%;
+}
+
+/* Three of them, dealt like cards. */
+.wn-perk {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(82 * var(--u));
+  translate: -50% -50%;
+  filter: drop-shadow(0 calc(3 * var(--u)) calc(4 * var(--u)) rgba(0, 0, 0, 0.75));
+}
+
+.wn-perk:nth-child(1) {
+  transform: translate(calc(-29 * var(--u)), calc(-5 * var(--u))) rotate(-10deg) scale(0.82);
+}
+
+.wn-perk:nth-child(2) {
+  transform: translate(calc(29 * var(--u)), calc(-5 * var(--u))) rotate(10deg) scale(0.82);
+}
+
+.wn-perk .pk-pic {
+  display: block;
+  width: 100%;
+}
+
+/* A squad, shoulder to shoulder. */
+.wn-pic .portrait {
+  position: absolute;
+  top: calc(7 * var(--u));
+  height: calc(140 * var(--u));
+  width: auto;
+}
+
+.wn-pic .portrait:nth-child(1) {
+  left: calc(-34 * var(--u));
+}
+
+.wn-pic .portrait:nth-child(2) {
+  left: calc(4 * var(--u));
+}
+
+.wn-pic .portrait:nth-child(3) {
+  left: calc(42 * var(--u));
+}
+
+.wn-zones {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 98%;
+  width: auto;
+  translate: -50% -50%;
+}
