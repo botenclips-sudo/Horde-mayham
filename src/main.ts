@@ -2740,6 +2740,20 @@ setInterval(() => {
   }
   void backToSquad(invite);
 }
+// The shortcuts of the game's icon on the home screen (public/manifest.webmanifest).
+{
+  const go = location.hash.match(/go=(daily|campaign|coop)$/)?.[1];
+  if (go) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (go === 'coop') openCoop();
+    else openMode(go);
+  }
+}
+// The game on the home screen gets every link to it. When it is open already only the end of its address changes: start
+// over with that. A run that is on waits on the title.
+window.addEventListener('hashchange', () => {
+  if (/^#(c|join|go)=/.test(location.hash)) location.reload();
+});
 
 // Back from Stripe Checkout (or just opening the game): add any diamonds the server says are paid for.
 async function claimPurchases() {

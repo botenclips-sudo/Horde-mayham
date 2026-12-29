@@ -247,6 +247,53 @@ const full = await page.evaluate(async () => {
 });
 check(full === 'paused', `in full screen it ends that first, and the fight waits (${full})`);
 
+// ---------------------------------------------------------------- a link while the game is open
+// The game on the home screen gets every link to it. When it is running already, only the end of its address changes.
+{
+  const { page } = await open([740, 360]);
+  const follow = async (end) => {
+    await page.touchscreen.tap(370, 5);
+    await page.evaluate(() => (window.same = true));
+    await page.goto(url + end);
+    await page.waitForFunction(() => !window.same && window.ui && !document.getElementById('boot'), null, { polling: 100, timeout: 8000 }).catch(() => {});
+    return page.evaluate(async () => {
+      const { meta } = await import('/src/meta.ts');
+      const screen = [...document.querySelectorAll('.overlay')].find((o) => !o.classList.contains('hidden'))?.id ?? 'fight';
+      return [screen, { coop: document.getElementById('co-code').value, modes: meta.data.mode }[screen] ?? '', location.hash, !!localStorage.getItem('horde-run-save')].join(' ').trim();
+    });
+  };
+  // A friend calls in the middle of a run: it waits on the title.
+  await page.evaluate(() => {
+    const g = window.game;
+    window.fight(6);
+    window.ui.show(null);
+    g.state = 'playing';
+  });
+  const joined = await follow('#join=WXYZ');
+  check(joined === 'coop WXYZ  true', `an invite works in a game that is open, and the run is kept (${joined})`);
+  const went = [];
+  for (const to of ['daily', 'campaign', 'coop']) went.push(await follow(`#go=${to}`));
+  check(went.join() === 'modes daily  true,modes campaign  true,coop   true', `and so do the shortcuts of its icon (${went})`);
+  // The window that asks whether to install: Chrome leaves out pictures that are not what they say they are.
+  const cdp = await page.context().newCDPSession(page);
+  const said = (await cdp.send('Page.getAppManifest')).errors.map((e) => e.message);
+  said.push(
+    ...(await page.evaluate(async () => {
+      const m = await (await fetch('manifest.webmanifest')).json();
+      const wrong = [];
+      for (const p of [...m.icons, ...m.screenshots, ...m.shortcuts.flatMap((s) => s.icons)]) {
+        const { width, height } = await createImageBitmap(await (await fetch(p.src)).blob());
+        const [short, long] = [Math.min(width, height), Math.max(width, height)];
+        if (p.sizes !== `${width}x${height}`) wrong.push(`${p.src} is ${width}x${height}`);
+        if (m.screenshots.includes(p) && (short < 320 || long > 3840 || long > short * 2.3)) wrong.push(`${p.src} has a shape that Chrome doesn't show`);
+      }
+      return wrong;
+    })),
+  );
+  check(!said.length, `the install window gets its pictures and shortcuts (${said})`);
+  await page.close();
+}
+
 // ---------------------------------------------------------------- large letters
 // Chrome zooms the page by the phone's font size: at 150% this phone has 533 x 240 pixels, and its notch 40.
 {
