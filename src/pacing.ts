@@ -50,7 +50,8 @@ export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level
 /**
  * Share of your health that a level gives back on the spot. The perk itself comes later, after the wave: this keeps a
  * level worth something in the fight, and makes up for the perks you have to do without until then. Without it and with
- * the later shop, 15 of 48 first runs ended by wave 6 instead of 5; with both as they are now it is 8.
+ * the later shop, 15 of 48 first runs ended by wave 6 instead of 5; with both as they are now it is 6 to 8, and whole runs
+ * get as far as before (mean wave 13.7 and 18.3 in the first and second run, it was 12.3 and 18.3).
  */
 export const LEVEL_HEAL = 0.15;
 
@@ -73,7 +74,7 @@ export const MISSION_STOP = 25;
 /** On a mission a stop waits for a moment with few of them around, but not longer than this many seconds more. */
 export const STOP_PATIENCE = 12;
 
-/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun (with 3, four times as many first runs end in the first three waves). */
+/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun (with 3, 6 of 48 first runs ended in the first three waves instead of 1 or 2). */
 export const FIRST_SHOP = 2;
 
 /** Your first three Endless runs go easier on you: this share of the damage gets through. */
