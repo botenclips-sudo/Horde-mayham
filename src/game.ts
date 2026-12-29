@@ -10479,7 +10479,8 @@ export class Game {
     const lay = (what: number | HTMLCanvasElement, size: number, x: number, y: number, r: number, face: number, alpha: number, tall = 1) => {
       for (let i = castBy(shines, x, y, r, tall) - 1; i >= 0; i--) {
         const { a, len, dark } = falls[i];
-        if (!dark) continue;
+        // Nobody would see it.
+        if (dark < 0.04) continue;
         // The shape of the body, drawn out away from the light. Its near end stays under the feet.
         const [c, s] = [Math.cos(a), Math.sin(a)];
         const [u, v] = [Math.cos(face - a), Math.sin(face - a)];

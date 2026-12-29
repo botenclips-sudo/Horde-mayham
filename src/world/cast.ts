@@ -59,6 +59,13 @@ export function castBy(shines: Shine[], x: number, y: number, r: number, tall = 
     }
     if (w < 0.06) continue;
     all += w;
+    // Two lights on the same side, like your torch and the flash of your gun, make one shadow.
+    let same = -1;
+    for (let i = 0; i < n; i++) if (Math.cos(falls[i].a - a) > 0.97) same = i;
+    if (same >= 0) {
+      falls[same].dark += w;
+      continue;
+    }
     let at = n;
     if (n < falls.length) n++;
     else {
