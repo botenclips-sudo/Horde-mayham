@@ -1035,6 +1035,10 @@ button:not(:disabled):active {
   width: 46px;
   height: auto;
 }
+/* Stands in until the perks' pictures are there. */
+.ng-icon .pk-icon {
+  font-size: 1em;
+}
 .ng-body {
   display: flex;
   flex-direction: column;

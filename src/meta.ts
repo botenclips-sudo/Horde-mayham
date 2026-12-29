@@ -1025,9 +1025,9 @@ class Meta {
     const d = this.data;
     const lockedGuns = WEAPONS.filter((w) => w.id in GUN_UNLOCK && !d.unlocked.includes(w.id)).sort((a, b) => GUN_UNLOCK[a.id] - GUN_UNLOCK[b.id]);
     const gun = lockedGuns[0];
-    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `You have 🧠 ${d.brains} · it costs ${GUN_UNLOCK[gun.id]}`, tab: 'armory', frac: 1 };
+    if (gun && d.brains >= GUN_UNLOCK[gun.id]) return { icon: '🔫', gun: gun.id, text: `Unlock the ${gun.name}`, sub: `🧠 ${GUN_UNLOCK[gun.id]} · you can afford it`, tab: 'armory', frac: 1 };
     const train = TRAINING.filter((t) => this.train(t.id) < t.max).sort((a, b) => trainingCost(a, this.train(a.id)) - trainingCost(b, this.train(b.id)))[0];
-    if (train && d.brains >= trainingCost(train, this.train(train.id))) return { icon: train.icon, text: `Train ${train.name}`, sub: `You have 🧠 ${d.brains} · next level costs ${trainingCost(train, this.train(train.id))}`, tab: 'training', frac: 1 };
+    if (train && d.brains >= trainingCost(train, this.train(train.id))) return { icon: train.icon, text: `Train ${train.name}`, sub: `🧠 ${trainingCost(train, this.train(train.id))} · you can afford it`, tab: 'training', frac: 1 };
     // Next level that unlocks something: a perk, a loadout slot or a map.
     const unlocks: { level: number; what: string }[] = [
       ...LEVEL_REWARDS.map((r) => ({ level: r.level, what: r.text })),

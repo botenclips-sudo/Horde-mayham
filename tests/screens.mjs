@@ -1,13 +1,14 @@
 // Every menu on every kind of phone: reads the box of every text and fails when one lies on another or under a button,
 // is cut, or runs off the screen, and when a page that should fit on one screen has to be scrolled.
 // Chrome on Android zooms the page by the phone's font size, so large letters look to the game like a tiny screen.
-// HINT=none for letters as phones set them, ONLY=modes,perks picks screens, SHOTS=dir also saves a picture of each, REPORT=1 lists problems without failing.
+// HINT=none for letters as phones set them, ONLY=modes,perks picks screens, WIDTHS=640,400 sizes, SHOTS=dir also saves a picture of each, REPORT=1 lists problems without failing.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
 const { SHOTS, REPORT } = process.env;
 const ONLY = process.env.ONLY?.split(',');
+const WIDTHS = process.env.WIDTHS?.split(',').map(Number);
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
 const SIZES = [
@@ -21,12 +22,26 @@ const SIZES = [
   [841, 701, 'an open foldable'],
   [1024, 768, 'a tablet'],
   [1920, 1080, 'a computer'],
-];
+].filter(([w]) => !WIDTHS || WIDTHS.includes(w));
 /** Nothing on these has to be scrolled for. */
 const ONE_SCREEN = ['modes', 'story', 'op1', 'op2', 'op3', 'op4', 'op5', 'op6', 'op7', 'op8', 'words', 'ending', 'daily', 'roulette', 'parade', 'giants', 'double', 'saws', 'tiny', 'blood', 'pinball', 'coop', 'room', 'crate', 'bench', 'training', 'missions', 'guide', 'shadow', 'perks', 'full', 'evolutions', 'extract', 'revive'];
 
 const SCREENS = {
   title: () => window.ui.show('menu'),
+  // For somebody who has played for a while: the longest thing there is to aim for.
+  aim: async () => {
+    const { meta } = await import('/src/meta.ts');
+    const { level, brains } = meta.data;
+    meta.data.brains = 0;
+    const long = Array.from({ length: 30 }, (_, i) => i + 5).sort((a, b) => text(b) - text(a))[0];
+    function text(n) {
+      meta.data.level = n;
+      return meta.nextGoal().text.length;
+    }
+    meta.data.level = long;
+    window.home();
+    Object.assign(meta.data, { level, brains });
+  },
   modes: () => window.ui.openModes(),
   story: () => {
     window.ui.openModes();
@@ -141,6 +156,14 @@ const SCREENS = {
     window.game.report.killsByKind = { soldier: 99, electric: 400, burrower: 9, psyker: 1 };
     window.game.endRun();
   },
+  // The title again, with all there can be on it: a gun to buy, a run to go on with, a daily run, and the game as an app.
+  back: () => {
+    window.fight(9);
+    window.game.pause();
+    document.getElementById('save-exit').click();
+    window.home();
+    document.getElementById('install-btn').classList.remove('hidden');
+  },
 };
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -206,6 +229,11 @@ const boot = async (page) => {
         document.getElementById('ending').click();
       }
       await new Promise((ok) => setTimeout(ok, 200));
+    };
+    /** The title, fresh. */
+    window.home = () => {
+      window.ui.openBase('armory');
+      document.getElementById('base-back').click();
     };
     window.deal = (...ids) => (window.game.rollPerks = () => perks(ids));
     window.own = (...ids) => {
@@ -317,6 +345,32 @@ const inspect = (fits) => {
       texts.push(q);
     }
   }
+  // Next to each other means next to each other: a picture too large for its place runs into the words beside it.
+  // What is laid over a picture on purpose has a position of its own.
+  const placed = (el, up) => {
+    for (; el && el !== up; el = el.parentElement) if (/absolute|fixed/.test(getComputedStyle(el).position)) return true;
+    return false;
+  };
+  for (const pic of root.querySelectorAll('img, canvas, svg, x-icon, .gunpic, .pk-pic')) {
+    if (!pic.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const p = box(pic.getBoundingClientRect());
+    // Only what is left of it after its frame has cut it.
+    for (let f = pic.parentElement; f && f !== root; f = f.parentElement) {
+      if (!/hidden|clip|auto|scroll/.test(getComputedStyle(f).overflowX)) continue;
+      const c = f.getBoundingClientRect();
+      Object.assign(p, { x0: Math.max(p.x0, c.left), y0: Math.max(p.y0, c.top), x1: Math.min(p.x1, c.right), y1: Math.min(p.y1, c.bottom) });
+    }
+    for (const t of texts) {
+      const [ox, oy] = over(p, t);
+      if (ox <= 2 * k || oy <= 2 * k) continue;
+      let both = pic.parentElement;
+      while (!both.contains(t.el)) both = both.parentElement;
+      if (!placed(pic, both) && !placed(t.el, both)) out.push(`a picture (${pic.className || pic.tagName}) runs ${ox.toFixed()} pixels into "${t.s}"`);
+    }
+  }
+  // One word on a button is one word.
+  for (const [i, t] of texts.entries())
+    if (!/\s/.test(t.s) && t.el.closest('button.big') && texts[i + 1]?.node === t.node && texts[i + 1].y0 > t.y0 + 2) out.push(`"${t.s}" is broken in two`);
   const top = (el, p) => {
     const e = document.elementFromPoint(p[0], p[1]);
     return !e || el.contains(e) || e.contains(el);

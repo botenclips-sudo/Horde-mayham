@@ -293,8 +293,9 @@ h1.tt-logo {
   color: inherit;
 }
 
+/* Short enough for the best wave to end before your soldier begins. */
 .title .profile .xpbar {
-  flex: 1;
+  flex: 0 0 calc(62 * var(--u));
   height: calc(7 * var(--u));
   background: rgba(200, 225, 240, 0.2);
 }
@@ -420,6 +421,17 @@ h1.tt-logo {
 .title .ng-icon {
   width: calc(46 * var(--u));
   font-size: calc(27 * var(--u));
+}
+
+/* A gun is long and dark: more room, and a light behind it. */
+.title .next-goal:has(.gunpic) .ng-icon {
+  width: calc(58 * var(--u));
+}
+
+.title .ng-icon .gunpic {
+  width: 100%;
+  margin: 0;
+  filter: brightness(1.4) drop-shadow(0 0 calc(5 * var(--u)) rgba(150, 205, 235, 0.45));
 }
 
 .title .ng-line {
@@ -549,7 +561,8 @@ h1.tt-logo {
   margin: 0;
   padding: 0 calc(8 * var(--u));
   font-size: calc(18 * var(--u));
-  letter-spacing: 1px;
+  letter-spacing: var(--u);
+  white-space: nowrap;
 }
 
 .title .play-row > button.coop-btn {
