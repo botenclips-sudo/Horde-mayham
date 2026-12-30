@@ -63,8 +63,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
     open, S, rnd,
     /** Everything it knows and counts in a run. */
     fresh() {
-      Object.assign(B, { t: 0, dir: { x: 0, y: 0 }, think: 0, prey: null, eye: 0, slip: 0, slipT: 0, point: null, tapping: 0, seen: new WeakMap(), cues: new WeakMap(), hitNow: 0, waveStart: null });
-      B.R = { waves: [], hits: {}, events: [], menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 };
+      Object.assign(B, { t: 0, asked: false, dir: { x: 0, y: 0 }, think: 0, prey: null, eye: 0, slip: 0, slipT: 0, point: null, tapping: 0, seen: new WeakMap(), cues: new WeakMap(), hitNow: 0, waveStart: null });
+      B.R = { waves: [], hits: {}, events: [], menus: 0, menuList: [], stops: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 };
     },
     async begin({ mode, map, story, brains, best }) {
       const g = window.game;
@@ -164,8 +164,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           for (let t = 0; t < 3; t += DT) B.step();
           B.closeWave();
           // Peek into the shop only when there's real money to spend.
-          if (g.cash > 600 && rnd() < 0.5) $('breather-shop').click();
-          else $('breather-go').click();
+          B.asked = g.cash > 600 && rnd() < 0.5;
+          $(B.asked ? 'breather-shop' : 'breather-go').click();
           continue;
         }
         if (g.state === 'over') return { over: true, wave: g.wave };
@@ -467,6 +467,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       if (!menu) return;
       B.R.menus++;
       B.R.menuList.push(menu);
+      // When it came up, and how: in the break, in the middle of a fight, or because the bot asked for it.
+      if (menu !== 'revive') B.R.stops.push([+B.t.toFixed(1), menu, g.wave, B.asked ? 'asked' : g.state === 'paused' ? 'fight' : 'break']);
       if (menu === 'perks') {
         // Mostly the shiniest card, like people do.
         const cards = [...document.querySelectorAll('#perk-cards .card')];
@@ -502,6 +504,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           }
         }
         B.R.spent += before - g.cash;
+        B.asked = false;
         $('next-wave').click();
       }
     },
@@ -520,7 +523,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], bosses: R.bosses ?? {}, levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, stops: R.stops, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], bosses: R.bosses ?? {}, levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.goalShare(), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,

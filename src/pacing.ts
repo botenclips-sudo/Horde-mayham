@@ -47,6 +47,14 @@ export const KILLS_PER_BRAIN = 22;
 /** XP for the next run level: the first comes in seconds, then a bit more than one a wave. */
 export const xpForLevel = (level: number) => (level === 0 ? 12 : 30 + 11 * level);
 
+/**
+ * Share of your health that a level gives back on the spot. The perk itself comes later, after the wave: this keeps a
+ * level worth something in the fight, and makes up for the perks you have to do without until then. Without it and with
+ * the later shop, 15 of 48 first runs ended by wave 6 instead of 5; with both as they are now it is 6 to 8, and whole runs
+ * get as far as before (mean wave 13.7 and 18.3 in the first and second run, it was 12.3 and 18.3).
+ */
+export const LEVEL_HEAL = 0.15;
+
 /** Chance a normal kill drops a medkit or a power-up: rarer per kill than before, because there are far more kills. */
 export const HEALTH_DROP = 0.012;
 /** On a mission, which has no shop and no break to patch you up. */
@@ -55,7 +63,18 @@ export const POWER_DROP = 0.013;
 /** Seconds of kill healing (Vampire) that can be saved up, so one big blast can't refill the whole bar. */
 export const LIFESTEAL_BANK = 6;
 
-/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun. */
+/**
+ * Seconds of fighting between two screens that come up by themselves (perks, shop, chopper). They only come between
+ * waves, never in a fight: level-ups are saved until then and picked in one go. On a mission, which has no waves, they
+ * wait this long too. Before this rule a screen came every 18 seconds, one in four within 10 seconds of the last.
+ */
+export const STOP_GAP = 45;
+/** The first stop of a mission comes sooner: some are won in under a minute, and what you earned there should count. */
+export const MISSION_STOP = 25;
+/** On a mission a stop waits for a moment with few of them around, but not longer than this many seconds more. */
+export const STOP_PATIENCE = 12;
+
+/** The shop opens by itself after this wave and after every 5th. This early, because most first runs used to end before anyone held a second gun (with 3, 6 of 48 first runs ended in the first three waves instead of 1 or 2). */
 export const FIRST_SHOP = 2;
 
 /** Your first three Endless runs go easier on you: this share of the damage gets through. */

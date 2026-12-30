@@ -120,6 +120,25 @@ if (STORY) {
   console.log('\nnobody on screen:', Object.entries(sum).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round((v / played) * 100)}%`).join(', '));
 }
 {
+  // Screens that come up by themselves. Several in a row, with nothing played in between, are one stop.
+  const gaps = [];
+  let [stops, fights] = [0, 0];
+  for (const r of flat) {
+    let last = -1;
+    for (const [t, , , how] of r.stops.filter((s) => s[3] !== 'asked')) {
+      if (last < 0 || t - last > 0.2) {
+        stops++;
+        if (how === 'fight') fights++;
+        if (last >= 0) gaps.push(t - last);
+      }
+      last = t;
+    }
+  }
+  const mins = flat.reduce((a, r) => a + r.time, 0) / 60;
+  const within = (s) => `${Math.round((gaps.filter((g) => g < s).length / Math.max(1, gaps.length)) * 100)}%`;
+  console.log(`stopped by a screen ${f1(stops / mins)} times a minute, ${f1(fights / mins)} of them in a fight; ${Math.round(med(gaps))} s between two, ${within(10)} within 10 s, ${within(30)} within 30 s`);
+}
+{
   const near = flat.filter((r) => r.close?.length);
   if (near.length) console.log('end screen: something affordable', `${Math.round((near.filter((r) => r.close[0] >= 1).length / near.length) * 100)}%,`, 'a goal at least 70% done', `${Math.round((near.filter((r) => r.close.some((f) => f >= 0.7 && f < 1)).length / near.length) * 100)}%`);
 }
