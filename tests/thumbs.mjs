@@ -94,6 +94,7 @@ await page.evaluate(async () => {
   g.hurtPlayer = () => {};
   g.gainXp = () => {};
   window.ui.show(null);
+  g.planner.next = () => ''; // a surprise would keep the wave going
   g.wave = 5; // wave 6: no chopper drop, and waves 6 to 8 all end in a plain break, not in the shop
   g.startWave();
 });

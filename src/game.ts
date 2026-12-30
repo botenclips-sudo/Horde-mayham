@@ -2079,7 +2079,7 @@ export class Game {
     this.ring({ x, y, r: 10, max: 90, life: 0.45, color: 'rgba(90,230,255,' });
     this.sfx.play('xplevel');
     this.haptics.play('reward');
-    if (this.coach && this.xpLevel === 1) this.toast(this.op ? '⬆ Perk saved: you pick it in a moment' : '⬆ Perk saved: you pick it after the wave');
+    if (this.coach?.tips && this.xpLevel === 1) this.toast(this.op ? '⬆ Perk saved: you pick it in a moment' : '⬆ Perk saved: you pick it after the wave');
   }
 
   /** Kills give XP and XP gives perks: every run but co-op, where nobody can stop to pick a card. */

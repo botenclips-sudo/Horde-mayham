@@ -102,17 +102,18 @@ const play = (s, opts = {}) =>
   );
 
 // 1. Nobody aims for you: standing in the middle of them without the aim thumb, the gun neither turns nor fires.
-let r = await play(4, { god: true, rest: true });
+let r = await play(6, { god: true, rest: true });
 check(r.shots === 0 && r.turned === 0, `without the aim thumb no shot, and the gun stays where it points (${r.shots} shots, turned in ${r.turned} frames)`);
 const thumbShown = () => page.evaluate(() => window.game.coach?.guide.aim.shown ?? 0);
 const hint = await thumbShown();
-r = await play(6, { god: true, collect: true });
-check(r.shots > 5 && r.kills > 0, `with it the gun shoots (${r.shots} shots, ${r.kills} kills in 6s)`);
+r = await play(3, { god: true, collect: true });
+check(r.shots > 5 && r.kills > 0, `with it the gun shoots (${r.shots} shots, ${r.kills} kills in 3s)`);
 check(hint > 0 && !(await thumbShown()), 'whoever stands there without aiming is shown how, also in a later run, and not any more once they do');
 await shot('01-aim');
 
 // 2. XP gems: kills fill the bar, and a full bar is a perk. It is saved, and the fight goes on.
-if (!r.levelUps) r = await play(40, { god: true, untilLevel: true, collect: true });
+await page.evaluate(() => (window.game.toSpawn += 20));
+r = await play(40, { god: true, untilLevel: true, collect: true });
 check(r.levelUps > 0 && r.alive > 0 && r.state === 'playing' && !r.stopped && (await waiting()) > 0, `a level-up in the middle of a wave doesn't stop it (${r.levelUps} level, ${await waiting()} saved, ${r.alive} to go, ${r.state})`);
 await shot('02-level-up');
 
