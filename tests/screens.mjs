@@ -348,6 +348,7 @@ const inspect = (fits) => {
   g.ctx.fillText = (t) => words.push(t);
   g.render(0);
   delete g.ctx.fillText;
+  words.splice(0, words.length, ...words.filter((w) => w !== 'FUEL')); // painted on the barrels of the Gas Station, today's map now and then
   for (const w of new Set(words)) if (w.trim().length > 1) out.push(`the fight's "${w}" shines through it`);
   const k = Math.min(1, innerWidth / 640, innerHeight / 360);
   const scrolls = getComputedStyle(root).overflowY !== 'hidden';

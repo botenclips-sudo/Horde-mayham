@@ -11,7 +11,6 @@ const SIZE = 52;
 
 export class Nest extends WaveEvent {
   readonly kind = 'nest';
-  readonly prized = 'nest';
   private readonly at: Point;
   private eggs: Beast[] = [];
   private laid = 0;

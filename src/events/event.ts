@@ -155,8 +155,6 @@ export abstract class WaveEvent {
   marks(): Mark[] {
     return [];
   }
-  /** Whose life is what this is about: your gun looks for them first. */
-  readonly prized: EventKind | null = null;
   /** Something you and they have to walk around. */
   solid(): (Point & { r: number }) | null {
     return null;

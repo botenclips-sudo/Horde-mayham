@@ -1,9 +1,10 @@
-// Does every perk do something for every gun? You stand on a shooting range in front of fourteen who can't die, auto-fire
-// shoots, and what lands is counted with and without the perk. A card nobody can use is a level-up thrown away: before
+// Does every perk do something for every gun? You stand on a shooting range in front of fourteen who can't die, shoot
+// at the nearest, and what lands is counted with and without the perk. A card nobody can use is a level-up thrown away: before
 // this test, six perks did nothing at all for launchers and flames, and one evolution did nothing for any gun.
 // Usage: npm run test:perks   (ONLY=smg,rifle and PERKS=pierce,crit for some; TABLE=1 for first levels and a single target too)
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { thumb } from './aim.mjs';
 
 /** What a full set of the perk has to add to the damage, at least. */
 const LEAST = 0.06;
@@ -22,6 +23,7 @@ const pages = await Promise.all(
   Array.from({ length: 4 }, async () => {
     const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
     page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+    await page.addInitScript(thumb);
     await page.goto(server.resolvedUrls.local[0]);
     await page.waitForFunction(() => window.ui);
     await page.evaluate(range);
@@ -76,7 +78,7 @@ async function range() {
       Object.assign(g, { toSpawn: 1, spawnT: 9, levelsQueued: 0, quietT: 0, waveT: 10, event: null, powers: [], state: 'playing' });
       g.pickups.length = 0;
       g.input.touchMode = true;
-      g.input.aim = null;
+      window.aimAt(window.nearest());
       g.update(1 / 60);
       if (zs.some((z) => z.slow > 0)) slowed++;
       for (const z of zs) {

@@ -83,7 +83,7 @@ check(ui.chips === 6 && ui.fits && ui.start, 'the ladder and START fit on a land
 await tap(page, '.dg-chip:nth-of-type(3)');
 check((await page.evaluate(() => window.game.danger)) === 2, 'tapping a level picks it');
 
-// Blasts from guns never hurt the shooter (auto-fire picks the moment). A thrown grenade still does.
+// Blasts from guns never hurt the shooter (they go off right in front of you when you are swarmed). A thrown grenade still does.
 const own = await page.evaluate(() => {
   const g = window.game;
   const blast = (extra) => {

@@ -1,5 +1,6 @@
 /**
- * First-run coach. Each tip waits for the moment it helps (dash when you're being swarmed, a grenade when
+ * Shows how to aim whoever stands in front of a zombie and doesn't, in any run: nobody aims for you. The rest is
+ * for the first run only. Each tip waits for the moment it helps (dash when you're being swarmed, a grenade when
  * there's a crowd), points at the real button, and gets out of the way by itself. Never a checklist.
  */
 export type TipId = 'fire' | 'dash' | 'nade' | 'gems';
@@ -8,7 +9,6 @@ export interface CoachSight {
   touch: boolean;
   /** Playing with a controller: what is printed on the button for something. */
   key?: (what: string) => string;
-  autoFire: boolean;
   /** Zombies close enough to grab you. */
   close: number;
   /** Zombies on screen. */
@@ -23,9 +23,11 @@ export interface CoachSight {
 const SHOW_T = 5;
 const GAP_T = 6;
 const MAX_SHOWS = 2;
+/** Seconds with a zombie in sight and no thumb on the aim stick before the picture of one comes up. */
+const IDLE_T = 3;
 
 const TEXT: Record<TipId, (s: CoachSight) => string> = {
-  fire: (s) => (!s.touch && !s.key ? 'WASD TO MOVE · MOUSE TO SHOOT' : s.autoFire ? 'YOUR GUN FIRES BY ITSELF: JUST MOVE' : s.key ? 'RIGHT STICK TO AIM AND SHOOT' : 'DRAG ON THE OTHER SIDE TO SHOOT'),
+  fire: (s) => (!s.touch && !s.key ? 'WASD TO MOVE · MOUSE TO SHOOT' : s.key ? 'RIGHT STICK TO AIM AND SHOOT' : 'DRAG YOUR OTHER THUMB TO AIM AND SHOOT'),
   dash: (s) => (s.touch ? 'SWARMED? TAP DASH' : `SWARMED? PRESS ${s.key?.('dash') ?? 'SPACE'} TO DASH`),
   nade: (s) => (s.touch ? 'BIG CROWD: TAP NADE' : `BIG CROWD: PRESS ${s.key?.('nade') ?? 'G'} FOR A GRENADE`),
   gems: () => 'BLUE GEMS FILL YOUR NEXT PERK',
@@ -41,9 +43,24 @@ export class Coach {
   private gap = 1;
   private shows: Record<TipId, number> = { fire: 0, dash: 0, nade: 0, gems: 0 };
   private done = new Set<TipId>();
+  private idle = 0;
 
-  /** `held`: how far you are pushing each stick (0 to 1). The pictures go once you know what to do. */
-  teach(dt: number, held: { move: number; aim: number }, wanted: { move: boolean; aim: boolean }) {
+  /** `tips`: the first run, with everything there is to learn. Otherwise only how to aim. */
+  constructor(readonly tips = true) {}
+
+  /** You have aimed and fired for a moment. */
+  get aims() {
+    return this.guide.aim.used >= 0.5;
+  }
+
+  /**
+   * `held`: how far you are pushing each stick (0 to 1). `early`: the first seconds on the ground. `foe`: there is
+   * somebody to shoot at. The pictures go once you know what to do.
+   */
+  teach(dt: number, held: { move: number; aim: number }, early: boolean, foe: boolean) {
+    if (foe && !held.aim) this.idle += dt;
+    if (this.aims) this.done.add('fire');
+    const wanted = { move: this.tips && early, aim: (this.tips && early) || (foe && this.idle > IDLE_T) };
     for (const k of ['move', 'aim'] as const) {
       const g = this.guide[k];
       if (held[k] > 0.3) g.used += dt;

@@ -99,21 +99,21 @@ def horde():
     # The ones about to reach the gun: placed by hand.
     for a in [
         ('leaper', 3.22, 5.9, 0.60, 1, 0.05, 1.50, 0.25, 0.25),
-        ('walker', 1.55, 5.2, 0.62, 0, 0.15),
+        ('walker', 1.40, 5.2, 0.62, 0, 0.15),
         ('tank', 3.9, 6.5, 0.85, 0, 0.25),
-        ('runner', 2.55, 6.6, 0.6, 1, -0.1),
-        ('soldier', 0.35, 6.4, 0.66, 1, 0.1),
+        ('bomber', 2.42, 5.9, 0.62, 0, 0.35),
+        ('soldier', 0.92, 6.7, 0.70, 1, 0.1),
         ('crawler', 1.0, 4.45, 0.42, 0, 0.0),
-        ('screamer', -1.35, 6.9, 0.62, 0, 0.0),
-        ('walker', -2.7, 6.0, 0.62, 1, 0.25),
+        ('screamer', -2.15, 7.6, 0.72, 0, 0.0),
+        ('bloater', -2.75, 6.1, 0.66, 1, 0.1),
         ('dog', -1.95, 5.1, 0.5, 0, 0.1),
-        ('mutant', 5.6, 7.4, 0.8, 0, 0.1),
+        ('shield', 5.7, 7.6, 0.8, 0, 0.1),
         ('runner', 4.6, 5.4, 0.55, 0, 0.0),
     ]:
         out.append(bug(*a))
     # The mass behind them, thicker to the right, kept off each other.
-    kinds = ['walker', 'runner', 'dog', 'soldier', 'leaper', 'tank', 'screamer', 'spitter', 'necro']
-    size = dict(walker=0.62, runner=0.58, dog=0.52, soldier=0.68, leaper=0.6, tank=0.95, screamer=0.62, spitter=0.62, necro=0.7)
+    kinds = ['walker', 'runner', 'dog', 'soldier', 'leaper', 'tank', 'screamer', 'spitter', 'necro', 'bloater', 'bomber', 'icer', 'webber']
+    size = dict(walker=0.62, runner=0.58, dog=0.52, soldier=0.68, leaper=0.6, tank=0.95, screamer=0.62, spitter=0.62, necro=0.7, bloater=0.68, bomber=0.62, icer=0.66, webber=0.64)
     spots = [(o.location.x, o.location.y, 1.0) for o in out]
     tries = 0
     while len(spots) < 92 and tries < 6000:
@@ -471,8 +471,10 @@ def shoot():
     layer = {c.name: c for c in bpy.data.collections}
     muzzle, axis = Vector(sc['muzzle']), Vector(sc['axis'])
     for m in bpy.data.materials:
-        if m.name.split('.')[0] == 'eyeball':  # at night they burn
-            m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = env('EYES', 3)
+        # At night their eyes burn. The big ones that insects have need less of it.
+        burn = {'eyeball': 1, 'roundeye': 1, 'bead': 0.9, 'lens': 0.45, 'widoweye': 0.8}.get(m.name.split('.')[0])
+        if burn:
+            m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = env('EYES', 3) * burn
     op.world((0.006, 0.014, 0.024), 1.0)
     if LAYER in ('all', 'bg') and env('FOG', 0.03) > 0:
         fog(env('FOG', 0.03))

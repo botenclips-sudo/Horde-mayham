@@ -16,10 +16,14 @@ model fits any size.
 | `bits.py` | what they carry or turn into: bone shield, plates, rolling ball, mound of earth, eggs, ice |
 | | and what is left when one bursts: grey splinters of shell, flesh, legs, a jaw. `src/gibs.ts` dyes them in the colors of the kind |
 | `wounds.py`, `spots.py` | broken shell: craters with splinters and blood in them, and the places where they go |
-| `faces.py` | heads for pictures that look them in the face: the game only sees them from above |
+| `heads.py` | a head of its own for every kind: wasp, toad, lamprey, crab, deer skull, ... Used by the game and the portraits |
+| `faces.py` | for pictures that look them in the face: lids, eyes that find you, and the classic toothy head from the front |
 
 Rules that keep them readable:
 
+- **One shape per kind.** No two may share a body plan or a head. Put them side by side in one color: if you can't tell
+  them apart by the outline alone, the new one is not done. Only the Drone, the Gilded one and the Brood Queen have the
+  classic head with the pincers. `heads.py` has one function per head; a new kind gets a new one.
 - **Bone is armor.** Pale bone on an enemy has to be shot off first (the Bastion's shield, the Guard's plates).
   Thorns on legs stay in the color of the shell; pale points mark the end that bites.
 - A normal enemy is 40 to 50 pixels per R on a phone, a boss 100 to 150. Small ones need big, calm shapes: few
@@ -39,7 +43,7 @@ python wounds.py ../../src/assets/wounds.webp
 ```
 
 Run one process per kind, one thread each, as many as there are cores. `pack_swarm.py` says if something touches the edge of
-its frame: then the kind needs a bigger span in `BUGS`. In the game: `src/swarmArt.ts` (pictures, tints, outlines),
+its frame: then the kind needs a bigger span in `BUGS` (and a bigger cell, or it gets blurry). In the game: `src/swarmArt.ts` (pictures, tints, outlines),
 `src/bugBits.ts` (loose parts), `src/wounds.ts`.
 
 ## Bosses
@@ -66,5 +70,6 @@ cd ../results && SMP=80 SIZE=512 python hazards.py out/foes      # the subway tr
 python art/swarm/pack_portraits.py out/foes .                    # from the repo root -> src/assets/foes/*.webp
 ```
 
-`src/foes.ts` decides whose picture a death gets. The title picture (`../keyart`) and the app icon (`../appicon`) are
+It prints a first guess of where the face is: that goes into `FACE` in `src/foes.ts` (guide, boss health bar), once you
+have looked at the tile. `src/foes.ts` also decides whose picture a death gets. The title picture (`../keyart`) and the app icon (`../appicon`) are
 made from the same models.

@@ -70,9 +70,13 @@ const clearWave = () =>
     for (const z of g.zombies) z.dead || g.damageZombie(z, 1e6, 0, false, 0, true);
   });
 
-/** The XP bar is full: the game opens the perk cards by itself. */
+/** A perk is saved and it is time for a stop: the game opens the cards by itself when the wave ends. */
 const levelUp = async () => {
-  await page.evaluate(() => window.game.levelsQueued++);
+  await page.evaluate(() => {
+    window.game.levelsQueued++;
+    window.game.sinceStop = 60;
+  });
+  await clearWave();
   await page.waitForFunction(() => !document.getElementById('perks').classList.contains('hidden'));
   await page.waitForTimeout(900); // cards ignore taps while they are being dealt
 };
@@ -90,7 +94,8 @@ await page.evaluate(async () => {
   g.hurtPlayer = () => {};
   g.gainXp = () => {};
   window.ui.show(null);
-  g.wave = 2; // wave 3: no chopper drop, and waves 3 and 4 both end in a plain break, not in the shop
+  g.planner.next = () => ''; // a surprise would keep the wave going
+  g.wave = 5; // wave 6: no chopper drop, and waves 6 to 8 all end in a plain break, not in the shop
   g.startWave();
 });
 await page.waitForFunction(() => window.game.live);
@@ -100,28 +105,43 @@ await press(1, 150, 260);
 await drag(1, 195, 262);
 let d = await walks();
 check(d > 40, `the thumb steers (${d} units in half a second)`);
+// The other thumb aims and fires, up and to the left, while the first one walks to the right. Off the glass, not a shot.
+const shots = (ms) =>
+  page.evaluate(async (ms) => {
+    const g = window.game;
+    let n = 0;
+    let was = g.weapons[g.wi].ammo;
+    for (const t = performance.now(); performance.now() < t + ms; ) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const { ammo } = g.weapons[g.wi];
+      if (ammo < was) n++;
+      was = ammo;
+    }
+    return { n, angle: g.p.angle, vx: g.p.vx };
+  }, ms);
+const quiet = await shots(700);
+await press(2, 480, 260);
+await drag(2, 450, 230);
+const loud = await shots(1500);
+await lift(2);
+await page.waitForTimeout(100);
+const after = await shots(700);
+check(!quiet.n && loud.n > 1 && !after.n && Math.abs(loud.angle + (Math.PI * 3) / 4) < 0.01 && loud.vx > 40, `the other thumb aims and fires, and nothing else does (${JSON.stringify([quiet, loud, after])})`);
 
-// 1. A level-up opens the perk cards under the resting thumb. The other finger takes one.
+// 1. The wave ends and the perk cards open under the resting thumb. The other finger takes one. Then comes the break:
+// the world goes on, and the thumb still steers.
 await levelUp();
 let s = await state();
 check(s.open === 'perks' && !s.live, `perk cards are open (${JSON.stringify(s)})`);
 await tap('#perk-cards .card');
-check(await until('playing'), 'the other finger picks a card while the thumb rests on the stick');
-await page.waitForTimeout(800); // the fight picks up speed again
+await page.waitForFunction(() => window.game.live, null, { timeout: 2000 }).catch(() => {});
 await page.evaluate(() => ((window.game.p.x = 700), (window.game.p.y = 800)));
+s = await state();
+check(s.bar && s.live && s.wave === 6, `the other finger picks a card while the thumb rests on the stick, and the break is alive (${JSON.stringify(s)})`);
 d = await walks();
 check(d > 40, `the same thumb still steers after the perk (${d})`);
 
-// 2. The break between two waves: the world goes on, and the thumb still steers.
-await clearWave();
-check(await until('between'), 'the wave ends');
-await page.evaluate(() => ((window.game.p.x = 700), (window.game.p.y = 800)));
-s = await state();
-check(s.bar && s.live && s.wave === 3, `the break is alive (${JSON.stringify(s)})`);
-d = await walks();
-check(d > 40, `you walk around in it (${d})`);
-
-// 3. Pause and back, in the break.
+// 2. Pause and back, in the break.
 const pause = await page.evaluate(() => {
   const g = window.game;
   const b = g.input.buttons.find((b) => b.id === 'pause');
@@ -138,26 +158,26 @@ await page.waitForTimeout(100);
 s = await state();
 check(s.state === 'between' && s.live && s.bar && s.left >= 2, `Resume goes back to the break, with time to look around (${JSON.stringify(s)})`);
 
-// 4. The next wave rolls in by itself, and the thumb never let go.
+// 3. The next wave rolls in by itself, and the thumb never let go.
 check(await until('playing'), 'the next wave starts by itself');
 await page.evaluate(() => ((window.game.p.x = 700), (window.game.p.y = 800)));
 // The thumb counts again from the first frame of the wave on.
 await page.waitForFunction(() => window.game.input.move, null, { timeout: 500 }).catch(() => {});
 s = await state();
 d = await walks();
-check(s.wave === 4 && s.thumb && d > 40, `the thumb steers straight into wave ${s.wave} (${d})`);
+check(s.wave === 7 && s.thumb && d > 40, `the thumb steers straight into wave ${s.wave} (${d})`);
 
-// 5. A thumb that leaves the glass while a menu is open must not keep the soldier running afterwards.
+// 4. A thumb that leaves the glass while a menu is open must not keep the soldier running afterwards.
 await levelUp();
 await lift(1);
 await tap('#perk-cards .card');
-await until('playing');
-await page.waitForTimeout(800);
+await page.waitForFunction(() => window.game.live, null, { timeout: 2000 }).catch(() => {});
 s = await state();
 d = await walks();
-check(!s.thumb && d < 12, `a thumb lifted over a menu lets go for good (${d})`);
+check(s.live && !s.thumb && d < 12, `a thumb lifted over a menu lets go for good (${d})`);
 
-// 6. GO skips the rest of the break, with the thumb down again.
+// 5. GO skips the rest of the break, with the thumb down again.
+await until('playing');
 await press(1, 150, 260);
 await drag(1, 105, 262);
 await clearWave();
@@ -166,16 +186,16 @@ s = await state();
 await page.waitForTimeout(450); // a tap in the moment the break begins was meant for the fight (tests/taps.mjs)
 const t = Date.now();
 await tap('#breather-go');
-check((await until('playing', 2500)) && s.wave === 4, `the other finger presses GO (${Date.now() - t} ms)`);
+check((await until('playing', 2500)) && s.wave === 8, `the other finger presses GO (${Date.now() - t} ms)`);
 
-// 7. One wrong tap on Quit does not end a run: it asks first, and Resume still goes back in.
+// 6. One wrong tap on Quit does not end a run: it asks first, and Resume still goes back in.
 const quits = () => page.evaluate(() => ({ asks: document.getElementById('quit').classList.contains('sure'), state: window.game.state, wave: window.game.wave }));
 await page.evaluate(() => window.game.pause());
 await tap('#quit');
 let q = await quits();
 check(q.asks && q.state === 'paused', `the first tap on Quit asks (${JSON.stringify(q)})`);
 await tap('#resume');
-check((await until('playing')) && (await quits()).wave === 5, 'and Resume goes back into the fight');
+check((await until('playing')) && (await quits()).wave === 9, 'and Resume goes back into the fight');
 await page.evaluate(() => window.game.pause());
 q = await quits();
 check(!q.asks, 'next time it asks again');

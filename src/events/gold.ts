@@ -20,7 +20,6 @@ const AWAY = 270;
 
 export class GoldRush extends WaveEvent {
   readonly kind = 'gold';
-  readonly prized = 'gold';
   private readonly bug: Beast;
   private spilled = 0;
   /** It catches its breath now and then: your chance to close in. */

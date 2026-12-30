@@ -1,9 +1,10 @@
 // Does every gun hit what it is pointed at? From right on top of you to the far end of its range, in the open and
-// with the enemy squeezed between you and a wall. Auto-fire shoots, like on a phone. And does every gun fire as often as
+// with the enemy squeezed between you and a wall, aimed at with a thumb. And does every gun fire as often as
 // its card says, on a slow phone as on a new one, so that every upgrade counts?
 // Usage: npm run test:guns   (ONLY=smg,rifle for some guns)
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { thumb } from './aim.mjs';
 
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
 await server.listen();
@@ -11,6 +12,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e.stack || e)));
+await page.addInitScript(thumb);
 await page.goto(server.resolvedUrls.local[0]);
 await page.waitForFunction(() => window.ui);
 
@@ -54,7 +56,7 @@ const rows = await page.evaluate(async (only) => {
         g.toSpawn = 1; // the wave goes on
         g.spawnT = 9;
         g.input.touchMode = true;
-        g.input.aim = null;
+        window.aimAt(z);
         g.state = 'playing';
         const before = g.weapons[0].ammo;
         g.update(1 / 60);
@@ -143,7 +145,8 @@ const last = await page.evaluate(async () => {
     g.spawnT = 9;
     g.xp = 0;
     g.input.touchMode = true;
-    g.input.move = g.input.aim = null;
+    g.input.move = null;
+    window.aimAt(window.nearest());
     if (g.state === 'playing') g.update(1 / 60);
     if (g.zombies.some((z) => !z.dead && Math.hypot(z.x - g.p.x, z.y - g.p.y) < 10)) inside++;
   }

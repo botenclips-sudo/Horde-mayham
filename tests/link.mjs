@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
+import { thumb } from './aim.mjs';
 
 const ONLY = process.env.ONLY?.split(',').map(Number);
 const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false, watch: null }, logLevel: 'error' });
@@ -94,6 +95,7 @@ async function phone(name, { join = '', direct = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 740, height: 360 }, isMobile: true, hasTouch: true });
   const me = { name, ctx, sockets: new Set(), offline: false, said: [] };
   const id = phones.push(me) - 1;
+  await ctx.addInitScript(thumb);
   await ctx.addInitScript(({ id, direct }) => {
     // Its line to the server ends here instead.
     const Socket = window.WebSocket;
@@ -238,6 +240,8 @@ const stage = (host, spots) =>
     Object.assign(g.p, { x: a.x > 1200 ? a.x - 900 : a.x + 900, y: a.y });
     window.them = spots.map(([x, y, kind = 'walker']) => Object.assign(g.spawnZombie(kind, a.x + x, a.y + y), { speed: 0, hp: 1e6, maxHp: 1e6, elite: undefined }));
   }, spots);
+/** From here on this phone's second thumb is on whoever is nearest. */
+const aiming = (p) => p.page.evaluate(() => void setInterval(() => window.aimAt(window.nearest()), 20));
 /** Everybody picks their perks and wants the next wave. */
 const onward = (...phones) =>
   Promise.all(
@@ -583,6 +587,7 @@ const stories = [
   // 15. A friend's perks do what the host's do, and what the squad earns together is everybody's.
   async () => {
     const { host, guest } = await fight();
+    await aiming(guest);
     const take = (...ids) =>
       guest.page.evaluate(async (ids) => {
         const { PERKS } = await import('/src/data.ts');
@@ -693,8 +698,9 @@ const stories = [
         g.wi = 0;
       }, id);
     const rest = () => guest.page.evaluate(() => Object.assign(window.game.weapons[window.game.wi], { ammo: 0, reloadT: 999 }));
-    // Nobody shoots by themselves here.
+    // An empty gun, whatever the thumb does.
     await rest();
+    await aiming(guest);
     const weak = (n) => host.page.evaluate((n) => window.them.forEach((z) => (z.hp = n)), n);
     await theirs('fire', [[130, 0]], async () => {
       await gun('flamer');

@@ -124,6 +124,7 @@ const parts = {
     await tap(b, '#start');
     await playing(b, 'endless');
     await b.evaluate(() => window.fight('endless'));
+    await b.evaluate(() => (window.game.hurtPlayer = () => {})); // nobody plays here, and nobody may die here before the other window goes on
     const c = await open(ctx);
     check(await shown(c, 'continue'), 'an endless run in one window can be continued in the other');
     await tap(c, '#continue');

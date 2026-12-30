@@ -51,9 +51,10 @@ export function botScript({ seed, skill, running, fps = 60 }) {
     window.setInterval = (f, ms, ...a) => (ms >= 1000 ? 0 : every(f, ms, ...a));
   }
   const S = {
-    novice: { react: 0.42, notice: 0.35, wobble: 0.55, dash: 0.25, nade: 0.15, fear: 85 },
-    average: { react: 0.26, notice: 0.7, wobble: 0.3, dash: 0.6, nade: 0.5, fear: 120 },
-    good: { react: 0.17, notice: 0.93, wobble: 0.12, dash: 0.9, nade: 0.8, fear: 150 },
+    // `off`: how far off their aim is (in radians, mostly), `lag`: how long the thumb takes to follow. Both are guesses.
+    novice: { react: 0.42, notice: 0.35, wobble: 0.55, dash: 0.25, nade: 0.15, fear: 85, off: 0.22, lag: 0.18 },
+    average: { react: 0.26, notice: 0.7, wobble: 0.3, dash: 0.6, nade: 0.5, fear: 120, off: 0.14, lag: 0.12 },
+    good: { react: 0.17, notice: 0.93, wobble: 0.12, dash: 0.9, nade: 0.8, fear: 150, off: 0.08, lag: 0.07 },
   }[skill];
   const $ = (id) => document.getElementById(id);
   const open = () => ['perks', 'shop', 'extract', 'revive', 'over', 'breather'].find((id) => $(id) && !$(id).classList.contains('hidden')) ?? null;
@@ -62,8 +63,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
     open, S, rnd,
     /** Everything it knows and counts in a run. */
     fresh() {
-      Object.assign(B, { t: 0, dir: { x: 0, y: 0 }, think: 0, seen: new WeakMap(), cues: new WeakMap(), hitNow: 0, waveStart: null });
-      B.R = { waves: [], hits: {}, events: [], menus: 0, menuList: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 };
+      Object.assign(B, { t: 0, asked: false, dir: { x: 0, y: 0 }, think: 0, prey: null, eye: 0, slip: 0, slipT: 0, point: null, tapping: 0, seen: new WeakMap(), cues: new WeakMap(), hitNow: 0, waveStart: null });
+      B.R = { waves: [], hits: {}, events: [], menus: 0, menuList: [], stops: [], quiet: 0, played: 0, levelT: [], hpT: 0, minHp: 1, dashes: 0, nades: 0, spent: 0 };
     },
     async begin({ mode, map, story, brains, best }) {
       const g = window.game;
@@ -163,8 +164,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           for (let t = 0; t < 3; t += DT) B.step();
           B.closeWave();
           // Peek into the shop only when there's real money to spend.
-          if (g.cash > 600 && rnd() < 0.5) $('breather-shop').click();
-          else $('breather-go').click();
+          B.asked = g.cash > 600 && rnd() < 0.5;
+          $(B.asked ? 'breather-shop' : 'breather-go').click();
           continue;
         }
         if (g.state === 'over') return { over: true, wave: g.wave };
@@ -191,7 +192,6 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       const g = window.game;
       const lv = g.xpLevel;
       g.input.touchMode = true;
-      g.input.aim = null; // auto-fire, the default on a phone
       B.think -= DT;
       if (B.think <= 0) {
         B.think = S.react * (0.7 + rnd() * 0.6);
@@ -199,6 +199,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       }
       const d = B.dir;
       g.input.move = d.x || d.y ? { id: 1, ox: 0, oy: 0, x: d.x * 60, y: d.y * 60 } : null;
+      const a = B.aim(DT);
+      g.input.aim = a === null ? null : { id: 2, ox: 0, oy: 0, x: Math.cos(a) * 60, y: Math.sin(a) * 60 };
       const hp0 = g.p.hp;
       B.hitNow = 0;
       g.update(DT);
@@ -262,6 +264,46 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       const hw = g.w / 2 / g.zoom + 10;
       const hh = g.h / 2 / g.zoom + 10;
       return g.zombies.filter((z) => !z.dead && Math.abs(z.x - g.cam.x) < hw && Math.abs(z.y - g.cam.y) < hh);
+    },
+    /** Where the right thumb points: at the nearest one, late and a little off. Null while it is off the stick, to tap a button or to rest. */
+    aim(dt) {
+      const g = window.game;
+      const p = g.p;
+      const away = (z) => Math.hypot(z.x - p.x, z.y - p.y);
+      const to = (z) => Math.atan2(z.y - p.y, z.x - p.x);
+      const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+      B.tapping -= dt;
+      B.eye -= dt;
+      if (B.prey && (B.prey.dead || B.prey.charm > 0)) {
+        // The next one takes a moment to pick. The thumb stays where it was, and so do the shots.
+        B.prey = null;
+        B.eye = Math.min(B.eye, S.react * (0.5 + rnd() * 0.5));
+      }
+      if (B.eye <= 0) {
+        B.eye = S.react * (1.5 + rnd());
+        const gun = g.weapons[g.wi].def;
+        const far = Math.min(560, gun.speed * gun.life || 420);
+        const clear = (z) => away(z) < far + z.r && g.rayWall(p.x, p.y, to(z), away(z)) >= away(z) - z.r;
+        const see = B.visible().filter((z) => !z.lurk && !(z.charm > 0)).sort((a, b) => away(a) - away(b)).slice(0, 8).filter(clear);
+        // What a surprise is about comes first, unless somebody has their claws in you.
+        const prize = ['gold', 'nest', 'bounty'].includes(g.event?.kind) && see[0] && away(see[0]) > see[0].r + 62 && see.find((z) => z.role === g.event.kind);
+        B.prey = prize || see[0] || null;
+        if (!B.prey) B.point = null;
+      }
+      if (B.prey) {
+        if ((B.slipT -= dt) <= 0) {
+          B.slipT = 0.35;
+          B.slip = S.off * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+        }
+        const want = to(B.prey) + B.slip;
+        B.point = B.point === null ? want : B.point + turn(want - B.point) * (1 - Math.exp(-dt / S.lag));
+      }
+      return B.tapping > 0 ? null : B.point;
+    },
+    /** Presses a thumb button, with the thumb that aims. */
+    tap(id) {
+      window.game.input.pressed.add(id);
+      B.tapping = 0.35;
     },
     decide() {
       const g = window.game;
@@ -406,7 +448,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       const told = (g.coach?.tip === 'dash' && see.length > 0 && rnd() < 0.15) // the coach tip says so
         || (g.zombies.some((z) => z.latch && !z.dead) && rnd() < S.dash * 0.6); // PARASITE! DASH TO SHAKE IT OFF
       if ((near >= 3 || bestS < -4 || told || rush) && g.dashCd <= 0 && (told || rnd() < S.dash)) {
-        g.input.pressed.add('dash');
+        B.tap('dash');
         B.R.dashes++;
       }
       const crowd = see.filter((z) => {
@@ -414,10 +456,10 @@ export function botScript({ seed, skill, running, fps = 60 }) {
         return d > 90 && d < 330 && Math.abs(Math.atan2(Math.sin(Math.atan2(z.y - p.y, z.x - p.x) - p.angle), Math.cos(Math.atan2(z.y - p.y, z.x - p.x) - p.angle))) < 0.5;
       }).length;
       if ((crowd >= 6 || see.some((z) => z.r > 34)) && g.grenadeCount > 0 && rnd() < S.nade * 0.5) {
-        g.input.pressed.add('nade');
+        B.tap('nade');
         B.R.nades++;
       }
-      if (g.kit?.length && see.length > 8 && rnd() < 0.3) g.input.pressed.add('deploy');
+      if (g.kit?.length && see.length > 8 && rnd() < 0.3) B.tap('deploy');
     },
     answer() {
       const g = window.game;
@@ -425,6 +467,8 @@ export function botScript({ seed, skill, running, fps = 60 }) {
       if (!menu) return;
       B.R.menus++;
       B.R.menuList.push(menu);
+      // When it came up, and how: in the break, in the middle of a fight, or because the bot asked for it.
+      if (menu !== 'revive') B.R.stops.push([+B.t.toFixed(1), menu, g.wave, B.asked ? 'asked' : g.state === 'paused' ? 'fight' : 'break']);
       if (menu === 'perks') {
         // Mostly the shiniest card, like people do.
         const cards = [...document.querySelectorAll('#perk-cards .card')];
@@ -460,6 +504,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           }
         }
         B.R.spent += before - g.cash;
+        B.asked = false;
         $('next-wave').click();
       }
     },
@@ -478,7 +523,7 @@ export function botScript({ seed, skill, running, fps = 60 }) {
           res({
             wave: g.wave, end: rep.extracted ? 'extracted' : B.capped ? 'capped' : 'died', killer: rep.extracted || B.capped ? '' : B.lastHit, time: R.played, kills: g.kills, level: g.xpLevel,
             perks: [...g.perkCounts.values()].reduce((a, b) => a + b, 0), evos: [...g.perkCounts.keys()].filter((k) => ['chainbombs', 'icehalo', 'droneswarm', 'bloodlust', 'headhunter', 'thunderdash', 'midas', 'railstorm'].includes(k)).length,
-            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], bosses: R.bosses ?? {}, levelT: R.levelT, lowHp: R.hpT,
+            build: [...g.perkCounts].map(([k, v]) => `${k}${v}`), guns: g.weapons.map((w) => `${w.def.id}${w.level}`), deadAir: R.quiet / R.played, why: R.why ?? {}, menus: R.menus, menuList: R.menuList, stops: R.stops, waves: R.waves, hits: R.hits, booms: R.booms ?? [], events: R.events ?? [], bosses: R.bosses ?? {}, levelT: R.levelT, lowHp: R.hpT,
             dashes: R.dashes, nades: R.nades, cash: Math.round(g.cash), combo: g.bestCombo, brains: m.data.brains - B.brains0, meta: { level: m.data.level, brains: m.data.brains, best: m.data.best, runs: m.data.totals.runs },
             ...(g.op && { op: Number(g.op.id.slice(2)), won: g.opS.done, stars: g.opS.done ? document.querySelectorAll('#over-stats p.gold').length : 0, took: rep.hitsTaken, share: g.goalShare(), gen: g.opS.gen ? Math.max(0, g.opS.gen.hp / g.opS.gen.max) : undefined, hpLeft: Math.max(0, g.p.hp / g.stats.maxHp), killer: g.opS.done ? '' : g.p.hp > 0 ? 'the clock' : B.lastHit }),
             missions: m.data.missions.filter((x) => x.done).length,

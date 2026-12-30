@@ -11,7 +11,7 @@ import { BossPlan } from './bossPlan';
 import { diceOf } from './dice';
 import { type Cast, castById, Casting, faces, FIRST_WAVE, specials, voiceOf } from './casts';
 import { bossesOn, DRAFT, PURSE, ROUND, rushGrade, RUSH_HURT, SPOILS, waveAfter, waveName } from './rush';
-import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, MISSION_HEALTH, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
+import { bossAdds, BOSS_CROWD, SPECIAL_SHARE, STOP_GAP, STOP_PATIENCE, crowdSize, dmgScale, FIRST_BOSS, FIRST_SHOP, fodderHp, hpScale, KILL_CASH, HEALTH_DROP, LEVEL_HEAL, MISSION_HEALTH, MISSION_STOP, KILLS_PER_BRAIN, LIFESTEAL_BANK, MINI_CROWD, PERK_SLOTS, POOL_GRACE, POWER_DROP, ROOKIE, surge, waveSize, xpForLevel } from './pacing';
 import { BORDER, isInnerGate, mapById, MapDef, WORLD_H, WORLD_W } from './maps';
 import { World } from './world';
 import { bake, type Recipe } from './bakery';
@@ -851,6 +851,8 @@ const MOST_SHOTS = 40;
 const HEAT_SHOTS = 150;
 const HEAT_COOL = 0.035;
 const SWAP_T = 0.65;
+/** Seconds the gun stays where you pointed it after you let go of the aim stick. */
+const AIM_REST = 0.7;
 /** What a reload sounds like: the share of it at which the hand is there (HANDS in soldier.ts), and how far into the sound its loudest moment is. */
 const RELOAD: [SfxKind, at: number, lead: number][] = [['magout', 0.13, 0], ['magin', 0.715, 0.12], ['cock', 0.93, 0.28]];
 /** The parts of a long gun are heavier. */
@@ -903,8 +905,6 @@ const BURSTS: [number, string, string, number][] = [
 const BURST_REST = 14;
 /** What to press on a keyboard. */
 const KEYS: Record<string, string> = { dash: 'SPACE', nade: 'G', deploy: 'F' };
-/** This close, an enemy is more urgent than anything you are after. */
-const CLAWS = 62;
 
 export interface ShopItem {
   id: string;
@@ -1000,10 +1000,10 @@ export interface Hooks {
   onOpWon?: (r: OpResult) => void;
   /** Story mode: an op ended, won or lost. */
   onOpEnd?: (r: OpResult) => void;
-  /** Hot Drop: the survivor made it to you. Offer a perk pick, then set state back to 'playing'. */
+  /** Hot Drop: the survivor made it to you. */
   onRescue?: () => void;
-  /** Flow runs: the XP bar filled mid-wave. Offer a perk pick, then set state back to 'playing'. */
-  onLevelUp?: (level: number) => void;
+  /** On a mission: time for the perks you have saved up. Offer them, then set state back to 'playing'. */
+  onPicks?: () => void;
   /** A surprise in the middle of a wave began or ended. For analytics. */
   onWaveEvent?: (kind: string, how: 'start' | 'won' | 'lost') => void;
 }
@@ -1031,8 +1031,6 @@ interface HotDrop {
   survivor: Survivor | null;
   /** Your real loadout, handed back when wave 1 ends. */
   borrowed: { weapons: OwnedWeapon[]; wi: number } | null;
-  /** Countdown from the rescue to the perk pick. */
-  perkT: number;
   /** Where you came down, and seconds since (the chopper peels away). */
   at: { x: number; y: number };
   out: number;
@@ -1162,6 +1160,7 @@ const RING = '90,225,255';
 const RING_LOW = '255,255,255';
 /** The trails of crystals and coins that fly to you. */
 const XP_TRAIL = '#3ab4ff';
+const XP_BLUE = '#5ae6ff';
 const CASH_TRAIL = '#ffc03a';
 /** The shock waves of the first waves: crits, the rescue, a new level, explosions. */
 const FIRST_SHOCKS = ['rgba(255,230,140,1)', 'rgba(93,255,122,1)', 'rgba(69,196,255,1)', 'rgba(255,170,60,1)'];
@@ -1240,9 +1239,11 @@ export class Game {
   private prismN = 0;
   /** Level-up picks earned but not taken yet (several can land from one big blast). */
   levelsQueued = 0;
+  /** Perks you may pick for something else than a level: saving the survivor. */
+  bonusPicks = 0;
+  /** Seconds of fighting since a screen last came up by itself. */
+  sinceStop = 0;
   private xpPulse = 0;
-  /** Auto-fire's current target, kept while it stays valid so the aim doesn't flicker between zombies. */
-  private autoTarget: Zombie | null = null;
   weapons: OwnedWeapon[] = [];
   wi = 0;
   cash = 0;
@@ -1251,11 +1252,10 @@ export class Game {
   grenadesMax = 2;
   private grenadeCount = 2;
   private p = { x: 0, y: 0, hp: 100, angle: 0, vx: 0, vy: 0 };
-  /** Touch aim assist (see assistAim). Saved per device by the pause menu toggle. */
-  aimAssist = true;
-  /** First-run coach tips: which step is showing (-1 = off) and progress toward finishing it. */
-  /** First solo run only: tips that show up when they help. */
-  private coach: Coach | null = null;
+  /** Seconds since you last aimed yourself. */
+  private aimRest = 0;
+  /** Shows how to aim whoever doesn't, and gives tips in the first solo run. Null once it has nothing left to say. */
+  private coach: Coach | null | undefined;
   private drop: HotDrop = Game.emptyDrop();
   private ride: Ride | null = null;
   private fireCd = 0;
@@ -1694,7 +1694,7 @@ export class Game {
     this.bossPlan = new BossPlan(this.map.boss, dice('bosses'));
     this.bosses.clear();
     this.lastHitBy = '';
-    this.coach = null;
+    this.coach = undefined;
     this.drop = Game.emptyDrop();
     this.ride = null;
     this.tossed = [];
@@ -1716,7 +1716,9 @@ export class Game {
     this.xp = 0;
     this.xpLevel = 0;
     this.levelsQueued = 0;
-    this.autoTarget = null;
+    this.bonusPicks = 0;
+    // The first wave may end in a stop however short it was.
+    this.sinceStop = this.op ? STOP_GAP - MISSION_STOP : STOP_GAP;
     this.rerolls = 2;
     this.payloadN = this.moreShots = this.strikeT = 0;
     this.choppersPassed = 0;
@@ -1887,14 +1889,30 @@ export class Game {
     return { def: tuned, level: 1, ammo: tuned.mag, reloadT: 0 };
   }
 
-  /** The run level you are on, the one your badge shows: level-ups you still have to pick a perk for don't count yet. */
+  /** The run level you are on, the one your badge shows. */
   get level() {
-    return this.xpLevel - this.levelsQueued + 1;
+    return this.xpLevel + 1;
+  }
+  /** Perks you have earned and not picked yet. */
+  get picks() {
+    return this.levelsQueued + this.bonusPicks;
+  }
+  /** One of them is picked. */
+  picked() {
+    if (this.bonusPicks > 0) this.bonusPicks--;
+    else this.levelsQueued--;
+  }
+  /**
+   * May a screen come up by itself after this wave? If not, what you have earned waits for the next one, so that you get
+   * to fight for a while in between. The shop and the chopper come when they come, and then the perks come along.
+   */
+  get stopDue() {
+    return this.shopWave() || this.chopperWaiting() || this.bonusPicks > 0 || this.sinceStop >= STOP_GAP;
   }
 
   /**
-   * Flow runs (solo, not story): perks come from XP level-ups mid-wave instead of a screen after every
-   * wave, and the shop only opens by itself now and then (shopWave). Co-op keeps the old between-wave picks
+   * Flow runs (solo, not story): perks come from XP level-ups, which are saved up and picked together after some of the
+   * waves (stopDue), and the shop only opens by itself now and then (shopWave). Co-op picks a perk after every wave
    * because the host can't pause everyone's game for one player's level-up.
    */
   get flowRun() {
@@ -2033,17 +2051,35 @@ export class Game {
     const cash = 40 + 10 * this.grade;
     this.gainCash(cash);
     this.heal(this.stats.maxHp * 0.2);
-    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, '#5ae6ff', 14);
+    this.addText(this.p.x, this.p.y - 36, `MAX LEVEL +${cash} 🪙`, XP_BLUE, 14);
     this.sfx.play('levelup');
   }
   private gainXp(v: number) {
     this.xp += v;
     this.xpPulse = 0.25;
+    const { xpLevel } = this;
     while (this.xp >= this.xpNeed()) {
       this.xp -= this.xpNeed();
       this.xpLevel++;
       this.levelsQueued++;
     }
+    if (this.xpLevel > xpLevel) this.levelUp();
+  }
+
+  /** A level in the middle of a fight: you see, hear and feel it, and fight on. The perk is saved for later. */
+  private levelUp() {
+    // Every perk maxed out: nothing to save up for, so the level pays out on the spot instead.
+    if (!this.rollPerks(1).length) {
+      for (; this.levelsQueued > 0; this.levelsQueued--) this.maxedLevel();
+      return;
+    }
+    const { x, y } = this.p;
+    if (this.medkits && this.p.hp < this.stats.maxHp) this.heal(this.stats.maxHp * LEVEL_HEAL);
+    this.addText(x, y - 46, `LEVEL ${this.level}! +1 PERK`, XP_BLUE, 16);
+    this.ring({ x, y, r: 10, max: 90, life: 0.45, color: 'rgba(90,230,255,' });
+    this.sfx.play('xplevel');
+    this.haptics.play('reward');
+    if (this.coach?.tips && this.xpLevel === 1) this.toast(this.op ? '⬆ Perk saved: you pick it in a moment' : '⬆ Perk saved: you pick it after the wave');
   }
 
   /** Kills give XP and XP gives perks: every run but co-op, where nobody can stop to pick a card. */
@@ -2386,7 +2422,7 @@ export class Game {
     this.waveT += dt;
     const E = this.event;
     if (!E) {
-      if (!this.nextUp || this.waveT < 2.5 || this.levelsQueued > 0 || this.down) return;
+      if (!this.nextUp || this.waveT < 2.5 || this.down) return;
       // Once the wave has got going: some of it is gone, or it has had its time.
       let left = this.toSpawn;
       for (const z of this.zombies) if (!z.dead && !z.lurk) left++;
@@ -2766,7 +2802,7 @@ export class Game {
   // ---------------------------------------------------------------- hot drop
 
   static emptyDrop(): HotDrop {
-    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, perkT: 0, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
+    return { phase: 'off', t: 0, dur: 0, survivor: null, borrowed: null, at: { x: 0, y: 0 }, out: 9, lift: null, heat: 0, warnT: 0 };
   }
 
   /** Solo survival runs open with the chopper drop (not story ops, co-op or Boss Rush). */
@@ -2776,7 +2812,7 @@ export class Game {
 
   /** The survivor still needs you, or the rescue perk pick is about to open: the wave can't end yet. */
   private dropBusy() {
-    return this.drop.survivor?.state === 'run' || this.drop.perkT > 0;
+    return this.drop.survivor?.state === 'run';
   }
 
   /** Everyone the horde chases: the players, plus a fleeing survivor. */
@@ -2880,7 +2916,7 @@ export class Game {
     this.sfx.play('wave');
   }
 
-  /** After touchdown: the chase, the rescue and its perk pick, and the choppers coming and going. */
+  /** After touchdown: the chase, the rescue, and the choppers coming and going. */
   private updateDrop(dt: number) {
     const D = this.drop;
     if (D.phase === 'off') return;
@@ -2891,14 +2927,6 @@ export class Game {
     // 40s) the chopper swings by and picks them up wherever they are.
     const s = D.survivor;
     if (s && s.state === 'run' && (D.out > 40 || (this.toSpawn <= 0 && !this.zombies.some((z) => !z.dead && !z.lurk)))) this.rescueSurvivor();
-    if (D.perkT > 0) {
-      D.perkT -= dt;
-      if (D.perkT <= 0 && this.hooks.onRescue) {
-        this.state = 'paused';
-        this.input.reset();
-        this.hooks.onRescue();
-      }
-    }
   }
 
   /** The chopper is heard as long as it's in the air nearby. */
@@ -2970,7 +2998,7 @@ export class Game {
     const s = D.survivor!;
     s.state = 'safe';
     D.lift = { x: s.x, y: s.y, t: 0 };
-    D.perkT = 0.7;
+    this.bonusPicks++;
     this.invT = Math.max(this.invT, 1.5);
     this.showShout('SURVIVOR RESCUED!', '#5dff7a');
     this.addText(s.x, s.y - 30, '+1 PERK', '#5dff7a', 18);
@@ -2979,6 +3007,7 @@ export class Game {
     this.haptics.play('reward');
     this.ring({ x: s.x, y: s.y, r: 10, max: 90, life: 0.45, color: 'rgba(93,255,122,' });
     this.hooks.onHighlight?.('Survivor rescued');
+    this.hooks.onRescue?.();
   }
 
   /** Hands your own guns back once the loaner's wave is over (or the run ends). */
@@ -4129,22 +4158,17 @@ export class Game {
     if (this.op) this.updateOp(dt);
     if (this.state !== 'playing' || this.opS.done) return;
 
-    // A perk pick never cuts into slow motion: it waits until the boss has come apart.
-    if (this.levelsQueued > 0 && this.slowT <= 0 && this.clearT < 0 && this.hooks.onLevelUp && !(this.drop.perkT > 0)) {
-      this.levelsQueued--;
-      // Every perk maxed out: no screen to show, so the level pays out on the spot instead.
-      if (!this.rollPerks(1).length) {
-        this.maxedLevel();
-        return;
+    this.sinceStop += dt;
+    if (this.op) {
+      // No waves here, so the perks come in the fight: seldom, together, and never in slow motion.
+      const due = this.sinceStop >= STOP_GAP && (this.quiet || this.sinceStop >= STOP_GAP + STOP_PATIENCE);
+      if (due && this.picks > 0 && this.slowT <= 0 && this.hooks.onPicks) {
+        this.state = 'paused';
+        this.input.reset();
+        this.hooks.onPicks();
       }
-      this.state = 'paused';
-      this.input.reset();
-      this.sfx.play('xplevel');
-      this.haptics.play('reward');
-      this.hooks.onLevelUp(this.level);
       return;
     }
-    if (this.op) return;
     if (this.clearT < 0 && this.toSpawn <= 0 && this.zombies.length === 0 && !this.dropBusy() && !this.event) {
       // The last one was a boss: give it the time to blow first.
       this.clearT = CLEAR_T + Math.max(0, ...this.finales.map(({ f }) => f.fuse));
@@ -4230,7 +4254,7 @@ export class Game {
       this.levelsQueued += SPOILS;
     }
     this.state = 'between';
-    if (this.coach && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
+    if (this.coach?.tips && (this.coach.finished || this.wave >= 3)) this.finishTutorial();
     this.input.reset();
     this.hooks.onWaveCleared(this.wave);
   }
@@ -4418,22 +4442,15 @@ export class Game {
     if (aim) {
       const m = Math.hypot(aim.x, aim.y);
       if (m > 0.2) {
-        p.angle = this.assistAim(Math.atan2(aim.y, aim.x));
+        p.angle = Math.atan2(aim.y, aim.x);
         firing = m > 0.35 || !!pad?.fire;
+        this.aimRest = 0;
       }
     } else if (inp.touchMode || pad) {
-      // Auto-fire: with the aim thumb free, the gun turns to the nearest zombie in sight and shoots.
+      // Nobody aims for you. The gun stays where you pointed it while your thumb goes over to NADE, then it follows your feet.
       firing = !!pad?.fire;
-      const t = settings.autoFire || firing ? this.pickAutoTarget() : null;
-      if (t) {
-        const want = Math.atan2(t.y - p.y, t.x - p.x);
-        let diff = want - p.angle;
-        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-        const turn = clamp(diff, -dt * 14, dt * 14);
-        p.angle += turn;
-        // What counts is where it points after the turn: a slow phone turns further in one picture.
-        firing = Math.abs(diff - turn) < 0.07;
-      } else if (Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
+      this.aimRest += dt;
+      if (this.aimRest > AIM_REST && Math.hypot(mv.x, mv.y) > 0.2) p.angle = Math.atan2(mv.y, mv.x);
     } else {
       const s = this.toScreen(p.x, p.y);
       p.angle = Math.atan2(inp.mouse.y - s.y, inp.mouse.x - s.x);
@@ -7513,7 +7530,7 @@ export class Game {
           continue;
         }
         this.nadeBlast = true;
-        // Only a grenade you threw yourself can hurt you: auto-fire picks when launchers shoot.
+        // Only a grenade you threw yourself can hurt you: a launcher is fired into whoever stands right in front of you.
         if (g.impact || g.bomblet) this.goOff(g.x, g.y, g.dmg ?? 0, g.radius ?? 135, g, keep);
         else this.explode(g.x, g.y, g.dmg ?? 170 * this.stats.damage, g.radius ?? 135, 18);
         this.nadeBlast = false;
@@ -7927,14 +7944,21 @@ export class Game {
   }
 
   private updateCoach(dt: number) {
-    if (!this.coach) {
-      if (meta.data.tutorial || this.net !== '' || this.mode === 'campaign' || this.wave !== 1) return;
-      this.coach = new Coach();
-    }
     const { move, aim, touchMode } = this.input;
+    if (this.coach === undefined) {
+      const tips = !meta.data.tutorial && this.net === '' && this.mode !== 'campaign' && this.wave === 1;
+      if (!tips && !touchMode) return;
+      this.coach = new Coach(tips);
+    }
+    if (!this.coach) return;
     const push = (s: Stick | null) => (s ? Math.max(0.01, Math.hypot(stickVec(s).x, stickVec(s).y)) : 0);
     const early = touchMode && this.wave === 1 && this.runTime < 25;
-    this.coach.teach(dt, { move: push(move), aim: push(aim) }, { move: early, aim: early && !settings.autoFire });
+    const foe = touchMode && this.drop.phase !== 'heli' && this.zombies.some((z) => !z.dead && !z.lurk && this.inView(z));
+    this.coach.teach(dt, { move: push(move), aim: push(aim) }, early, foe);
+    if (!this.coach.tips) {
+      if (this.coach.aims) this.coach = null;
+      return;
+    }
     // Banners, shouts and the chopper get the screen to themselves, and so does the picture of the thumb.
     if (this.banner.t > 0 || this.drop.phase === 'heli' || this.coach.guiding || this.state !== 'playing') return;
     const p = this.p;
@@ -7942,7 +7966,6 @@ export class Game {
     const see: CoachSight = {
       touch: this.input.touchMode,
       key: this.input.pad?.key,
-      autoFire: settings.autoFire,
       close: near.filter((z) => Math.hypot(z.x - p.x, z.y - p.y) < 150).length,
       crowd: near.length,
       dashReady: this.dashCd <= 0,
@@ -7991,80 +8014,9 @@ export class Game {
     ctx.restore();
   }
 
-  /** How far a gun's shots fly (0: they don't fly). */
-  private reach(def: WeaponDef) {
-    return def.speed * def.life * (firesAs(def) === 'jet' ? 1 + PIERCE.jet * this.through : 1);
-  }
-
-  /**
-   * Touch aim assist: thumbs are imprecise, so the aim stick bends toward the zombie closest to where
-   * you point (within a narrow cone, in range and in sight). Off with the setting or on desktop mice.
-   */
-  private assistAim(raw: number) {
-    if (!this.aimAssist) return raw;
-    const p = this.p;
-    const def = this.weapons[this.wi].def;
-    const range = Math.min(720, this.reach(def) || 520);
-    const cone = 0.3; // ~17 degrees either side
-    let best: Zombie | null = null;
-    let bestScore = Infinity;
-    let bestDiff = 0;
-    for (const z of this.zombies) {
-      if (z.dead || offLimits(z) || z.lurk) continue;
-      const dx = z.x - p.x;
-      const dy = z.y - p.y;
-      const d = Math.hypot(dx, dy);
-      if (d > range + z.r) continue;
-      let diff = Math.atan2(dy, dx) - raw;
-      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-      // Big zombies are easier to "point at": widen the cone by their size.
-      const lim = cone + Math.atan2(z.r, Math.max(d, 1));
-      if (Math.abs(diff) > lim) continue;
-      const score = Math.abs(diff) * 600 + d * 0.35;
-      if (score >= bestScore) continue;
-      if (this.rayWall(p.x, p.y, raw + diff, d) < d - z.r) continue; // behind a wall
-      best = z;
-      bestScore = score;
-      bestDiff = diff;
-    }
-    return best ? raw + bestDiff * 0.8 : raw;
-  }
-
-  /** On screen, so you can see what your gun is shooting at. */
+  /** On screen, so you can see it. */
   private inView(z: Zombie) {
     return Math.abs(z.x - this.cam.x) < this.w / 2 / this.zoom + z.r * 0.4 && Math.abs(z.y - this.cam.y) < this.h / 2 / this.zoom + z.r * 0.4;
-  }
-
-  /** Auto-fire target: the closest zombie in range and in sight, sticking with the last one while it stays valid. */
-  private pickAutoTarget(): Zombie | null {
-    const p = this.p;
-    const def = this.weapons[this.wi].def;
-    const range = Math.min(560, this.reach(def) * 0.9 || 420);
-    const ok = (z: Zombie, r: number) => {
-      if (z.dead || offLimits(z) || z.lurk || intangible(z) || !this.inView(z)) return false;
-      const d = Math.hypot(z.x - p.x, z.y - p.y);
-      return d <= r + z.r && this.rayWall(p.x, p.y, Math.atan2(z.y - p.y, z.x - p.x), d) >= d - z.r;
-    };
-    const cur = this.autoTarget;
-    const prize = this.event?.prized;
-    if (!prize && cur && this.zombies.includes(cur) && ok(cur, range * 1.1)) return cur;
-    // Nearest first; only the few closest pay for a wall check.
-    const near = this.zombies
-      .filter((z) => !z.dead && !z.lurk && this.inView(z) && Math.hypot(z.x - p.x, z.y - p.y) <= range + z.r)
-      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
-    if (prize && near.length && Math.hypot(near[0].x - p.x, near[0].y - p.y) > near[0].r + CLAWS) {
-      // What the event is about comes first, as long as nobody has their claws in you.
-      const z = near.find((o) => o.role === prize && ok(o, range));
-      if (z) return (this.autoTarget = z);
-    }
-    if (prize && cur && this.zombies.includes(cur) && !cur.role && ok(cur, range * 1.1)) return cur;
-    this.autoTarget = null;
-    for (let i = 0; i < Math.min(6, near.length); i++)
-      if (ok(near[i], range)) {
-        this.autoTarget = near[i];
-        break;
-      }
-    return this.autoTarget;
   }
 
   private nearestZombie(x: number, y: number, range: number, exclude: number[] = []): Zombie | null {
@@ -13418,24 +13370,34 @@ export class Game {
     const { l, b } = this.edge;
     const mid = this.w / 2;
     let [from, to] = falling ? [l + 14, l + 14 + Math.min(290, this.w * 0.36)] : [mid - 175, mid + 175];
+    const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
     if (!falling) {
-      const keepOff = (x: number, r: number) => (x < mid ? (from = Math.max(from, x + r)) : (to = Math.min(to, x - r)));
       for (const q of this.input.buttons) if (!q.hidden && q.y + q.r > this.h - 100) keepOff(q.x, q.r + 10);
-      if (this.input.touchMode) {
-        keepOff(this.thumbX('move'), 54);
-        // With a second thumb on the glass a small phone has little room left: better a word at its edge than five lines.
-        if (!settings.autoFire) keepOff(this.thumbX('aim'), Math.min(70, Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230));
-      }
+      if (this.input.touchMode) keepOff(this.thumbX('move'), 54);
     }
     const face = 54;
     const beside = face + 9;
     ctx.font = `600 13px ${TEXT}`;
-    const lines = evenLines(ctx, sb.text, to - from - beside - 11);
+    const wrap = () => evenLines(ctx, sb.text, to - from - beside - 11);
+    let lines = wrap();
+    if (this.input.touchMode && !falling) {
+      // The thumb you aim with gets room too, but on a small phone rather a word at its edge than so many lines that they lie on you.
+      const all = [from, to];
+      const most = Math.abs(this.thumbX('aim') - this.thumbX('move')) - 54 - 230;
+      for (const r of [70, 45, 20]) {
+        [from, to] = all;
+        keepOff(this.thumbX('aim'), Math.min(r, most));
+        lines = wrap();
+        if (lines.length <= 4) break;
+      }
+    }
     const long = Math.max(...lines.map((t) => widthOf(ctx, t)));
     const w = beside + Math.max(long, 150) + 11;
-    const h = Math.max(face, 25 + lines.length * 15);
+    // Five lines are the most there is room for under you.
+    const line = lines.length > 4 ? 13.5 : 15;
+    const h = Math.max(face, 25 + lines.length * line);
     const x = falling ? from : clamp(mid - w / 2, from, Math.max(from, to - w));
-    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(10, b) - h;
+    const y = falling ? this.h * 0.11 + 8 : this.h - Math.max(5, b) - h;
     this.radioBox = { x, y, w, h };
     ctx.save();
     ctx.textAlign = 'left';
@@ -13443,7 +13405,7 @@ export class Game {
     plate(ctx, x, y, w, h);
     this.drawSet(x, y, face, said, color);
     const tx = x + beside;
-    const ty = y + (h - (15 + lines.length * 15)) / 2;
+    const ty = y + (h - (15 + lines.length * line)) / 2;
     const nameW = label(ctx, sb.who, tx, ty + 7, 11, color, FONT);
     // The voice, as loud as the mouth is open.
     ctx.fillStyle = color;
@@ -13454,7 +13416,7 @@ export class Game {
     }
     ctx.font = `600 13px ${TEXT}`;
     ctx.fillStyle = '#eef2e6';
-    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * 15));
+    lines.forEach((t, i) => ctx.fillText(t, tx, ty + 23 + i * line));
     ctx.restore();
   }
 
@@ -13502,7 +13464,9 @@ export class Game {
     bar(ctx, left, y0, hw, 11, frac, low ? (blink ? '#ff5a4a' : '#b3261e') : '#8fd64f', trailing('hp', frac, this.clock), Math.min(10, Math.round(maxHp / 25)));
     label(ctx, String(Math.ceil(Math.max(0, this.p.hp))), left + hw + 7, y0 + 6, 15, low ? '#ff6a5a' : '#fff');
     // A full XP bar is a perk pick.
-    if (this.levels) bar(ctx, left - 6, y0 + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), '#5ae6ff');
+    if (this.levels) bar(ctx, left - 6, y0 + 16, hw - 4, this.xpPulse > 0 ? 5 : 4, this.xp / this.xpNeed(), XP_BLUE);
+    // Perks that wait for you.
+    if (this.picks > 0) label(ctx, `+${this.picks}`, left + hw - 3, y0 + 19, this.xpPulse > 0 ? 15 : 13, XP_BLUE, FONT);
     let lx = left - 6;
     const ly = y0 + 31;
     if (!this.op) {
@@ -13743,20 +13707,19 @@ export class Game {
     return settings.leftHanded ? this.w - x : x;
   }
 
-  /** First run: a thumb on the glass shows how to move (and to aim, if the gun doesn't do that by itself). */
+  /** A thumb on the glass shows how to move and to aim. */
   private drawGuide(C: Coach) {
     const ctx = this.ctx;
     const y = this.h * 0.68;
     ctx.textAlign = 'center';
-    for (const [k, title, sub] of [['move', 'MOVE', settings.autoFire ? 'Your gun fires by itself' : ''], ['aim', 'AIM + SHOOT', '']] as const) {
+    for (const [k, title] of [['move', 'MOVE'], ['aim', 'AIM + SHOOT']] as const) {
       const { shown } = C.guide[k];
       if (shown <= 0) continue;
       const x = this.thumbX(k);
       ctx.globalAlpha = shown;
-      dim(ctx, x, y + STICK_RADIUS + (sub ? 25 : 17), 220, sub ? 74 : 56);
+      dim(ctx, x, y + STICK_RADIUS + 17, 220, 56);
       guideStick(ctx, x, y, STICK_RADIUS, (this.clock / 2.6) % 1, x < this.w / 2 ? -1 : 1, k === 'aim');
       label(ctx, title, x, y + STICK_RADIUS + 16, 18, '#ffffff', FONT);
-      if (sub) label(ctx, sub, x, y + STICK_RADIUS + 35, 14, '#ffe2a0', `700 ${TEXT}`);
     }
     ctx.globalAlpha = 1;
   }

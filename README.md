@@ -2,7 +2,7 @@
 
 A top-down zombie horde shooter for the phone browser, inspired by SAS: Zombie Assault 4. Play it at <https://botenclips-sudo.github.io/Horde-mayham/>.
 
-A helicopter drops you into a horde. Level up in the middle of the fight, shop between waves, and get out by chopper after a boss, or stay for more.
+A helicopter drops you into a horde. Level up in the fight, pick your perks and shop between waves, and get out by chopper after a boss, or stay for more.
 
 - **Seven maps**, each with a danger of its own (trains, exploding fuel pumps, steam, ice and blizzards, lasers) and a boss who lives there and waits at wave 10.
 - **33 enemies**, seven of them bosses with several stages. From wave 4 on many waves are led by somebody: a pack of leapers, a wall of shields, a choir. You are told who is coming, so you can shop for it.
@@ -19,7 +19,7 @@ A helicopter drops you into a horde. Level up in the middle of the fight, shop b
 
 ## Controls
 
-- **Phone:** left thumb moves, the gun fires by itself. Buttons for dash, grenade, swap and reload. To aim yourself, drag on the right half (or switch auto-fire off in Settings).
+- **Phone:** left thumb moves, right thumb aims and fires. Buttons for dash, grenade, swap and reload.
 - **PC:** WASD to move, mouse to aim, left click to fire, Space or right click to dash, G for a grenade, Q / 1-4 / mouse wheel to swap, R to reload, F to put things down, P or Esc to pause.
 - **Controller:** sticks to move and aim, and every menu works with it too.
 
