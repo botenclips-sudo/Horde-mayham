@@ -80,7 +80,7 @@ for k, (span, cell) in KINDS.items():
         light.paste(glow, (i * (cell // 2), 0))
         if i == 0:
             first = im, glow.resize((cell, cell))
-    for name, pic, q in ((k, strip, 88), (k + '_glow', light, 84)):
+    for name, pic, q in ((k, strip, 85), (k + '_glow', light, 82)):
         p = os.path.join(OUTD, name + '.webp')
         pic.save(p, 'WEBP', quality=q, method=6, alpha_quality=88)
         total += os.path.getsize(p)

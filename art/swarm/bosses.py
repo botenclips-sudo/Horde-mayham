@@ -39,6 +39,7 @@ class Coat:
         self.flesh = C.flesh('flesh', fl, fd, blend(fl, '#ffffff', 0.3), veins=blend(fd, '#5a1030', 0.4))
         self.horn = C.horn('horn', *(horn or ('#5a4030', '#c6aa82', '#f4e9d2')))
         self.eye = C.eyeball('eyeball', eye)
+        self.look = eye
         self.dark = C.flesh('pit', '#1c1016', '#060306', '#3a2028', rough=0.3, sss=0.0)
 
 
@@ -148,6 +149,12 @@ def claw_parts(rig, m, sh, el, wr, size, open_=0.3, tooth=None):
                 C.spike(f'ft{t_}', b, b - side * s * size * 0.10 * (1.1 - u * 0.5) + dd * size * 0.02, size * 0.05 * (1.15 - u * 0.5), tooth or m.horn, rings=0)
         rig.joint(f'finger{j}', base, tip)
     rig.joint('arm', sh, el, wr)
+
+
+def heads():
+    """heads.py needs drones.py, and that needs this file: so it comes in late."""
+    import heads as H
+    return H
 
 
 def skull(m, x, z, r, eyes=2, eye_size=None, horns=2, crest=1.0, brow=1.0, mat=None, long=1.0):
@@ -265,9 +272,8 @@ def r_titan(rig):
             zz = 0.60 + 0.46 * math.sqrt(max(0.0, 1 - ((x + 0.25) / 0.88) ** 2 - (y / 0.98) ** 2))
             C.shards(f'ice{j}', (x, y, zz), sz, ice, n=n, lean=(lx, ly), seed=j + 3)
     with rig.part('head', (0.4, 0, 0.55), parent='body', hard=False, layer=3):
-        skull(m, 0.55, 0.55, 0.32, eyes=2, horns=2)
-        C.shards('hice', (0.36, 0, 0.78), 0.20, ice, n=5, lean=(-1.0, 0), seed=21)
-    mandible(rig, m, 0.55, 0.55, 0.3, 0.34)
+        heads().yeti(m, 0.60, 0.55, 0.36)
+        C.shards('hice', (0.36, 0, 0.82), 0.20, ice, n=5, lean=(-1.0, 0), seed=21)
     rig.joint('head', (0.4, 0, 0.55), (0.55, 0, 0.55))
     s = R_SIDE
     claw_parts(rig, m, (0.3, s * 0.65, 0.6), (0.75, s * 1.0, 0.5), (1.1, s * 0.75, 0.4), 0.7, open_=0.3)
@@ -511,7 +517,7 @@ def r_juggernaut(rig):
         C.shell('shield', (0.42, 0, 0.62), (0.47, 0.68, 0.42), m.shell, shield, outline=lambda a: 1 + 0.045 * np.cos(a * 2) * -1 + 0.03 * np.cos(a * 14) * smooth(np.abs(np.sin(a)), 0.5, 0.9),
                 nu=360, nv=160, flat=1.1, lip=0.09)
         rim_thorns('js', m, (0.42, 0), (0.47, 0.68), 0.66, (62, 112, 3), ln=0.17, r=0.06, back=0.1)
-        skull(m, 0.86, 0.46, 0.27, eyes=2, horns=0, crest=0.6)
+        heads().furnace(m, 0.92, 0.46, 0.32)
 
         def hr(u):
             return 0.150 * ((1 - u) ** 0.55 * 0.92 + 0.08) * (1 + 0.35 * np.exp(-u * 9))
@@ -527,7 +533,6 @@ def r_juggernaut(rig):
             C.spike(f'fork{s}', (1.18, s * 0.02, 1.32), (1.46, s * 0.20, 1.50), 0.072, m.horn, bend=(0, s * 0.03, 0.03), rings=3)
             C.spike(f'side{s}', (0.58, s * 0.36, 0.92), (0.96, s * 0.50, 1.10), 0.085, m.horn, bend=(0.02, s * 0.05, 0.03), rings=6)
             C.spike(f'nub{s}', (0.72, s * 0.15, 1.02), (0.90, s * 0.24, 1.16), 0.045, m.horn, rings=3)
-    mandible(rig, m, 0.85, 0.45, 0.3, 0.35)
     rig.joint('head', (0.2, 0, 0.6), (0.85, 0, 0.45))
 
 
@@ -628,11 +633,10 @@ def r_brood(rig):
         for s in (-1, 1):
             C.spike(f'spin{s}', (-1.26, s * 0.07, 0.56), (-1.46, s * 0.11, 0.54), 0.05, m.horn, rings=5)
     with rig.part('head', (0.45, 0, 0.55), parent='body', hard=False, layer=3):
-        skull(m, 0.58, 0.52, 0.28, eyes=4, eye_size=0.095, horns=0, crest=0.7)
+        heads().widow(m, 0.62, 0.52, 0.32, eyes=((0.72, 0.24, 0.20, 0.22), (0.56, 0.62, 0.24, 0.20), (0.40, 0.26, 0.58, 0.20), (0.10, 0.62, 0.62, 0.17)), hair=hair, big=1.35)
         a = rnd.uniform(-1.9, 1.9, 60)
         b = np.stack([0.54 + np.cos(a) * 0.24, np.sin(a) * 0.24, np.full(60, 0.62)], 1)
         C.bristles('hh', b, b + np.stack([np.cos(a) * 0.09, np.sin(a) * 0.09, np.full(60, 0.04)], 1) * rnd.uniform(0.5, 1.2, (60, 1)), 0.007, hair)
-    mandible(rig, m, 0.58, 0.52, 0.28, 0.38)
     rig.joint('head', (0.45, 0, 0.55), (0.58, 0, 0.52))
 
 
@@ -702,11 +706,10 @@ def r_reaper(rig):
         tergite('thorax', m, (0.10, 0, 0.72), (0.42, 0.31, 0.28), seed=3, ribs=5, rings=4, nubs=12, lit=1.0, keel=0.09, narrow=0.05)
         rim_thorns('rc', m, (0.10, 0), (0.42, 0.31), 0.74, (55, 125, 3), ln=0.12, r=0.034)
     with rig.part('head', (0.5, 0, 0.95), parent='body', hard=False, layer=3):
-        skull(m, 0.70, 1.0, 0.29, eyes=2, eye_size=0.115, horns=2, crest=1.0, long=1.08)
+        heads().mantis(m, 0.72, 1.0, 0.34)
         for s in (-1, 1):
             C.tube(f'ant{s}', [(0.82, s * 0.10, 1.14), (1.02, s * 0.26, 1.24), (1.08, s * 0.50, 1.18), (0.96, s * 0.68, 1.10)], [0.020, 0.016, 0.011, 0.005], m.limb,
                    lambda p, t, a: 0.003 * np.sin(t * 90), nu=20, nv=160, tone=-0.3)
-    mandible(rig, m, 0.70, 1.0, 0.3, 0.32)
     rig.joint('head', (0.5, 0, 0.95), (0.7, 0, 1.0))
     scythe_parts(rig, m, (0.35, 0.3, 0.85), length=1.45, thick=0.09, curl=0.82, teeth=9, wide=1.12, out=1.5)
 
@@ -802,13 +805,18 @@ def r_sludge(rig):
         C.ball('blob', (0.66, 0, 0.34), (0.34, 0.31, 0.25), goo, face, nu=150, nv=100, depth=0.03)
         for s in (-1, 1):
             C.eye(f'eye{s}', (0.87, s * 0.15, 0.42), 0.066, (0.75, s * 0.4, 0.55), m.eye, m.dark)
-            C.spike(f'lip{s}', (0.90, s * 0.09, 0.24), (1.02, s * 0.13, 0.26), 0.035, m.horn, rings=2)
+        # Lips like a cushion, teeth like piano keys, one of them gold.
+        H = heads()
+        H.gulp((1.02, 0, 0.25), 0.27, 0.10, ('#8ab02a', '#26380a', '#eaffa0'), '#16240a', strings=3)
+        ivory, gold = H.tooth(('#5a5020', '#d8d0a0', '#fffbe0')), C.metal('goldtooth', '#ffb81e', '#6a3a04', '#fff0b0')
+        for i in range(6):
+            y = lerp(-0.17, 0.17, i / 5)
+            C.ball(f'key{i}', (1.03 - 1.4 * y * y, y, 0.315 - 1.1 * y * y), (0.030, 0.030, 0.050), gold if i == 1 else ivory, nu=24, nv=18)
     s = R_SIDE
     with rig.part('stalk', (0.72, s * 0.1, 0.45), parent='head', hard=False, layer=3):
         C.tube('stalk', [(0.72, s * 0.1, 0.45), (0.80, s * 0.16, 0.62), (0.92, s * 0.23, 0.78)], [0.062, 0.046, 0.040, 0.052], goo, lambda p, t, a: 0.006 * np.sin(t * 40) + fbm(p, 12, 3) * 0.02, nu=44, nv=90)
         C.eye('stalkeye', (0.95, s * 0.245, 0.83), 0.092, (0.55, s * 0.25, 0.8), m.eye, goo)
     rig.joint('stalk', (0.72, s * 0.1, 0.45), (0.9, s * 0.2, 0.75))
-    mandible(rig, m, 0.6, 0.3, 0.26, 0.27)
     rig.joint('head', (0.45, 0, 0.3), (0.65, 0, 0.35))
 
 
@@ -916,8 +924,7 @@ def r_zero(rig):
             b = v(0.02, 0, 1.04) + o * 0.285
             C.spike(f'lash{i}', b, b + o * (0.13 + 0.03 * (i % 2)) + v(0, 0, 0.05), 0.030, m.horn, bend=o * -0.01 + v(0, 0, 0.03), rings=3)
     with rig.part('head', (0.4, 0, 0.58), parent='body', hard=False, layer=3):
-        skull(m, 0.58, 0.58, 0.30, eyes=3, eye_size=0.095, horns=2, crest=1.0)
-    mandible(rig, m, 0.58, 0.58, 0.3, 0.38)
+        heads().petals(m, 0.60, 0.58, 0.33)
     rig.joint('head', (0.4, 0, 0.58), (0.58, 0, 0.58))
 
 

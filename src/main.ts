@@ -3006,7 +3006,7 @@ function newThings(): NewThing[] {
   };
   return [
     { id: 'weekly', name: 'Weekly run', text: `A new rule every Monday. This week: ${week.rule.name}.`, pic: [fight], go: to(() => openMode('weekly')) },
-    { id: 'guide', name: 'Monster guide', text: `All ${KINDS.length} enemies, with tips. Hunt a kind and you hit it harder.`, pic: [foePic('wraith')], go: to(() => openBase('guide')) },
+    { id: 'guide', name: 'New looks for the monsters', text: `All ${KINDS.length} are in the guide, now each with a body and a face of its own.`, pic: [foePic('bomber')], go: to(() => openBase('guide')) },
     { id: 'story', name: 'The whole story', text: 'Commander Hale and Dr. Okafor on the radio, and an ending.', pic: [face('CMDR. HALE'), face('DR. OKAFOR')], go: to(() => openMode('campaign')) },
     { id: 'perks', name: 'Fight without stops', text: 'A level heals you, and its perk waits until the wave is over.', pic: ['frost', 'multi', 'vampire'].map(perk), go: to(() => openBase('armory')) },
     { id: 'coop', name: 'Co-op with one link', text: 'Send it to a friend, and they stand next to you.', pic: SUITS.slice(0, 3).map((s) => titleArt.portrait(jacketLight(s[2]))), go: to(() => openCoop()) },

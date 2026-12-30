@@ -265,9 +265,9 @@ export function swarmGlow(kind: string, f: number, icy: boolean, worn?: Bit): HT
 /** How far a glowing eye's halo reaches, in R units. */
 export const EYE_HALO = 0.9;
 
-/** The middle between its eyes in this frame, in R units. */
+/** The middle between its eyes in this frame, in R units. The Bomber has only one. */
 function between(kind: string, f: number): [number, number] {
-  const [a, b] = SWARM_EYES[kind].at[f];
+  const [a, b = a] = SWARM_EYES[kind].at[f];
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
